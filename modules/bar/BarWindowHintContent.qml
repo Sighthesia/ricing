@@ -2347,6 +2347,11 @@ Item {
             radius: parent.radius
             color: LazerTheme.flashWash
             surfaceColor: LazerTheme.settingsSection
+            // The crossing is the event: the light runs as long as the frame does,
+            // on the crossing's own duration and curve, instead of outliving it on
+            // the click clock while being gone by the time the frame arrives.
+            flashDuration: MotionTokens.page
+            flashEasing: Easing.InOutQuad
             // Every other clock on this surface carries the debug scale.
             durationScale: root.debugTimeScale
         }

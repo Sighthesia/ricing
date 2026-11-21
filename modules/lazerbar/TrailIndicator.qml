@@ -323,5 +323,13 @@ Item {
         color: LazerTheme.flashWash
         surfaceColor: root.flashSurface
         glowSpread: 6
+
+        // The light belongs to the same gesture as the wake, so it runs on the
+        // tail's clock rather than the click's. On the click clock it is a fifth of
+        // its strength by the time the tail has let go, and the mark is still
+        // moving when the light is gone; OutSine holds instead of collapsing, and
+        // the two end together.
+        flashDuration: MotionTokens.slow * 2
+        flashEasing: Easing.OutSine
     }
 }
