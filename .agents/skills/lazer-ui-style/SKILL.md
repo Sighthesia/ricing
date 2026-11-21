@@ -131,14 +131,15 @@ scripts/check-theme-tokens.sh      # 兜住 `LazerTheme.xxx` 臆造名（单例�
 `check-motion.py` 三段，覆盖光晕之外的全部动效：
 
 1. **档位**：扫所有 `ClickFlash` / `GlowBleed`，逐条判定 click / indicator / entry / manual，报三类偏差——时钟与峰值跨档（半个 entry）、时长/缓动写成字面数字、`edgeAlpha` 写字面值；并列出每个宿主的 reach 与是否传 `surfaceColor`（**bar 场与卡片上的宿主不传是偏差**，其余可留空，留空得到未染色的纯光）。
-2. **时长命名**：任何 `duration: <数字>`（0 除外）必须来自 `MotionTokens`。现存 23 处是历史欠账，脚本带预算比较，**预算只能降不能升**——新增字面时长即失败。
+2. **时长命名**：任何 `duration: <数字>`（0 除外）必须来自 `MotionTokens`。历史欠账已清零，预算为 **0**：新增字面时长即失败。唯一允许的例外写在脚本的 `LITERAL_ALLOWED` 里，并附理由——service 层不能 import 视图层（`RipplePulseService` 的环扫时长由 shell 注入、`WindowHintService` 的拉取沉降时长由它自己持有），这类例外必须显式登记，不能靠"这次先这样"。
 3. **降动效门控**：动 `x`/`y`/`scale`/`rotation` 的文件必须在文件内出现过 `reducedMotion`；只做颜色/透明度淡入淡出的文件不在此列（降动效免责的是位移与缩放），只消费宿主进度值的组件也不算。当前基线是 **0**，任何新增未门控的位移/缩放都会失败。
 
 干净输出形如：
 
 ```
 42 host(s): click 36, indicator 2, entry 1, manual 3
-literal durations: 23 (budget 23)
+literal durations: 0 (budget 0)
+  allowed: services/RipplePulseService.qml  (ring sweep: shell injects MotionTokens.glowSweep)
 check-motion: tiers, durations and gating are all consistent
 ```
 

@@ -18,6 +18,8 @@ Singleton {
     property real pullProgress: 0.0
     Behavior on pullProgress {
         NumberAnimation {
+            // A service may not import the view layer's MotionTokens, so this stays
+            // a literal here and is listed as an exception by check-motion.py.
             duration: 300
             easing.type: Easing.OutCubic
         }

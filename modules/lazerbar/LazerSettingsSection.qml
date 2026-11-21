@@ -165,7 +165,7 @@ Item {
         color: "#000000"
         visible: root.sectionActive ? opacity > 0.01 : true
         opacity: root.sectionActive ? 0 : (root.sectionHovered ? 0.3 : 0.5)
-        Behavior on opacity { enabled: !MotionTokens.reducedMotion; NumberAnimation { duration: 300; easing.type: Easing.OutQuint } }
+        Behavior on opacity { enabled: !MotionTokens.reducedMotion; NumberAnimation { duration: MotionTokens.settingsBlockDim; easing.type: Easing.OutQuint } }
     }
 
     // Let the first click on a dimmed block scroll it into view (osu behavior).

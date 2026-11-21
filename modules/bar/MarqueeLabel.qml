@@ -176,7 +176,7 @@ Item {
 
         loops: Animation.Infinite
 
-        PauseAnimation { duration: 1400 }
+        PauseAnimation { duration: MotionTokens.marqueeHold }
         NumberAnimation {
             target: label
             property: "x"
@@ -186,7 +186,7 @@ Item {
             duration: marqueeLegDuration()
             easing.type: Easing.Linear
         }
-        PauseAnimation { duration: 1400 }
+        PauseAnimation { duration: MotionTokens.marqueeHold }
         NumberAnimation {
             target: label
             property: "x"

@@ -278,7 +278,7 @@ Item {
 
             Behavior on opacity {
                 enabled: !MotionTokens.reducedMotion
-                NumberAnimation { duration: 200; easing.type: Easing.OutQuad }
+                NumberAnimation { duration: MotionTokens.placeholderFade; easing.type: Easing.OutQuad }
             }
         }
 

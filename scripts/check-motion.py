@@ -57,8 +57,17 @@ TIER_KEYS = tuple(CLICK.keys())
 
 # Debts measured when this check was written. They may only go down: see the note
 # in the docstring.
-BUDGET_LITERAL_DURATIONS = 23
+BUDGET_LITERAL_DURATIONS = 0
 BUDGET_UNGATED_FILES = 0
+
+# A literal duration that cannot be a token. A service may not import the view
+# layer (that is why LazerTheme takes its services injected), so a duration a
+# service owns has to stay a number here; the shell injects the real token and the
+# literal is only the harness fallback.
+LITERAL_ALLOWED = {
+    "services/RipplePulseService.qml": "ring sweep: shell injects MotionTokens.glowSweep",
+    "services/WindowHintService.qml": "pull settle: the view layer is not importable from a service",
+}
 
 # Files whose halo lands on the bar's field or a card/panel surface: the light has
 # to be tinted by that surface or it reads as white paint floating over it.
@@ -196,6 +205,8 @@ def literal_durations() -> list[str]:
                 for m in re.finditer(r"\bduration\s*:\s*(-?[0-9]+)", code):
                     if int(m.group(1)) == 0:
                         continue  # a zero-length step is not a duration choice
+                    if rel in LITERAL_ALLOWED:
+                        continue  # documented below
                     findings.append(f"{rel}:{i}  duration: {m.group(1)}")
     return findings
 
@@ -269,6 +280,8 @@ def main() -> int:
             print(f"\nliteral durations: {len(durations)} (budget {BUDGET_LITERAL_DURATIONS})")
             for f in durations:
                 print("  " + f)
+        for rel, why in LITERAL_ALLOWED.items():
+            print(f"  allowed: {rel}  ({why})")
         if ungated:
             print(f"\nungated motion: {len(ungated)} file(s) (budget {BUDGET_UNGATED_FILES})")
             for f in ungated:

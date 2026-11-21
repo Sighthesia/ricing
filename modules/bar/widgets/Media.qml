@@ -499,7 +499,7 @@ BarPill {
 
                 Behavior on height {
                     enabled: !MotionTokens.reducedMotion
-                    NumberAnimation { duration: 220; easing.type: Easing.OutQuad }
+                    NumberAnimation { duration: MotionTokens.barFillSettle; easing.type: Easing.OutQuad }
                 }
             }
         }

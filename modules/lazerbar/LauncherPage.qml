@@ -1182,7 +1182,7 @@ Item {
 
                 Behavior on opacity {
                     enabled: !MotionTokens.reducedMotion
-                    NumberAnimation { duration: 200; easing.type: Easing.OutQuad }
+                    NumberAnimation { duration: MotionTokens.placeholderFade; easing.type: Easing.OutQuad }
                 }
             }
         }
@@ -2204,7 +2204,7 @@ Item {
             id: scrollAnim
             target: resultsView
             property: "contentY"
-            duration: 300
+            duration: MotionTokens.launcherScroll
             easing.type: Easing.OutQuint
         }
 

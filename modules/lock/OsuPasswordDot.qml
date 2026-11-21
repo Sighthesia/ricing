@@ -94,7 +94,7 @@ Item {
             property: "height"
             from: 0
             to: dot.capsuleHeight
-            duration: 500
+            duration: MotionTokens.passwordCellGrow
             easing.type: Easing.OutQuint
         }
         NumberAnimation {
@@ -102,7 +102,7 @@ Item {
             property: "opacity"
             from: 0
             to: 1
-            duration: 500
+            duration: MotionTokens.passwordCellGrow
             easing.type: Easing.OutQuint
         }
     }
@@ -115,14 +115,14 @@ Item {
             property: "y"
             from: 0
             to: dot.cellHeight
-            duration: 200
+            duration: MotionTokens.passwordCellFall
             easing.type: Easing.InQuad
         }
         NumberAnimation {
             target: capsule
             property: "opacity"
             to: 0
-            duration: 200
+            duration: MotionTokens.passwordCellFall
             easing.type: Easing.Linear
         }
         onFinished: dot.resetEmpty()

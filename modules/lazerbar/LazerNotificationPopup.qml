@@ -216,7 +216,7 @@ Item {
 
     SequentialAnimation {
         id: flingFade
-        NumberAnimation { target: root; property: "opacity"; to: 0; duration: 600; easing.type: Easing.InQuad }
+        NumberAnimation { target: root; property: "opacity"; to: 0; duration: MotionTokens.notificationFlingFade; easing.type: Easing.InQuad }
         ScriptAction { script: root.dismissRequested() }
     }
 
@@ -244,8 +244,8 @@ Item {
 
         ParallelAnimation {
             id: springBack
-            NumberAnimation { target: dragContainer; property: "dragX"; to: 0; duration: 800; easing.type: Easing.OutElastic }
-            NumberAnimation { target: dragContainer; property: "dragY"; to: 0; duration: 800; easing.type: Easing.OutElastic }
+            NumberAnimation { target: dragContainer; property: "dragX"; to: 0; duration: MotionTokens.notificationSpringBack; easing.type: Easing.OutElastic }
+            NumberAnimation { target: dragContainer; property: "dragY"; to: 0; duration: MotionTokens.notificationSpringBack; easing.type: Easing.OutElastic }
         }
 
         // Pop-in slide from the screen edge, like osu LoadComplete MoveToX(500 OutQuint).

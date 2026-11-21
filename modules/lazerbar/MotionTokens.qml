@@ -147,6 +147,33 @@ QtObject {
     readonly property int dropdownExpand: 140
     readonly property int dropdownItem: 60
 
+    // Durations that used to be numbers at their call sites. Each is named for the
+    // thing that moves, not for how long it takes, so a reader can find the gesture
+    // rather than the value. No value changed here when they were named.
+    //
+    // A muted label (a placeholder, a hint line) fading in or out of its slot.
+    readonly property int placeholderFade: 200
+    // The bar's own fill settling after a value change (media progress height).
+    readonly property int barFillSettle: 220
+    // A settings block dimming under a hovered section.
+    readonly property int settingsBlockDim: 300
+    // Programmatic scroll of a settings category and of the launcher's results.
+    readonly property int settingsScroll: 300
+    readonly property int launcherScroll: 300
+    // The dock zone's background deformation while a hint is pulled.
+    readonly property int hintPullSettle: 300
+    // osu PasswordTextBox: the capsule lands in 500, falls away in 200.
+    readonly property int passwordCellGrow: 500
+    readonly property int passwordCellFall: 200
+    // osu loading plate: 3.5 turns of the field per revolution, and the ring turns
+    // with it. The value is upstream's, kept exact.
+    readonly property int loadingRingTurn: 3150
+    // A marquee holds at each end before crossing again.
+    readonly property int marqueeHold: 1400
+    // A notification flung off the screen, and the spring that pulls it back.
+    readonly property int notificationFlingFade: 600
+    readonly property int notificationSpringBack: 800
+
     readonly property var outSoft: [0.22, 1.0, 0.36, 1.0, 1.0, 1.0]
     readonly property var outStd: [0.2, 0.0, 0.0, 1.0, 1.0, 1.0]
     readonly property var inStd: [0.4, 0.0, 1.0, 1.0, 1.0, 1.0]

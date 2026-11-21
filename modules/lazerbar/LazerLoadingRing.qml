@@ -280,7 +280,7 @@ Item {
                 from: 0
                 to: 360
                 // 3.5 turns per plate revolution, matching upstream exactly.
-                duration: 3150
+                duration: MotionTokens.loadingRingTurn
             }
         }
     }
@@ -295,6 +295,6 @@ Item {
         from: 0
         to: 360
         // 3.5 turns per field revolution, matching upstream exactly.
-        duration: 3150
+        duration: MotionTokens.loadingRingTurn
     }
 }

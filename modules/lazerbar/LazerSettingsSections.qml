@@ -430,7 +430,7 @@ Flickable {
         id: scrollAnim
         target: root
         property: "contentY"
-        duration: 300
+        duration: MotionTokens.settingsScroll
         easing.type: Easing.OutQuint
         onStopped: {
             root._syncingScroll = false
