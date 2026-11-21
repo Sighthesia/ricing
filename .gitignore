@@ -43,3 +43,7 @@ __pycache__/
 /*_e2e.qml
 /task-*-report.md
 /stream.wav
+
+# In-process QML plugin build output (built by scripts/build-beat-plugin.sh;
+# the python bridge stays as the fallback when it has not been built)
+/Afloat/

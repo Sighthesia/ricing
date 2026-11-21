@@ -53,3 +53,14 @@
 2. 再字面回退到 aubio 之前的 `services/spectrum/BeatDetect.js`（cava 低频 onset + 8 秒包络自相关）。它靠 24 根 cava 柱、30fps 的数据，分辨率更粗，配器一换同样漂。
 
 结论：在这类「节拍权重随配器变化」的素材上，**便宜的实时检测器都不稳定**，这是素材与数据带宽的限制，不是参数问题。现状已回到 aubio 桥（`scripts/beat_tracker_bridge.py`）+ `get_bpm()` 直通，视觉每拍触发、时长按 `60000/bpm` 派生。要真正解决，只有两条路：换成对这些素材更鲁棒的模型（madmom/BeatThis 一类，代价是 py3.14 不可用或需要 torch），或者干脆不呈现 BPM 数字、只保留随频谱走的视觉。
+
+## 现状：aubio 跑在进程内
+
+`plugin/` 是一个 CMake 工程，产出 QML 模块 `Afloat.Beat`（`BeatTracker`：`bpm` / `beat(bpm)` / `active` / `start()` / `stop()`），在 shell 进程里用 libpipewire 抓默认 sink monitor、aubio `("complex", 2048, 512, 44100)` 分析，QML 侧由 `services/spectrum/BeatTrackerCpp.qml` 经 `Loader` 载入。
+
+两条必须知道的部署约束：
+
+1. **Quickshell 不把配置根当 QML import path**（配置根只合成模块 `qs` 自己）。`import Afloat.Beat` 只有在 `QML_IMPORT_PATH` 包含配置根时才能解析；本机写在 `~/.config/environment.d/60-afloat-qml.conf`（登录后生效），临时验证可用 `QML_IMPORT_PATH=<repo> qs -p <repo>`。
+2. **Loader 是安全网**：模块没构建或找不到时，`BeatTrackerCpp.qml` 单独失败，`SpectrumService` 回退到 `scripts/beat_tracker_bridge.py`，顶栏不会因此挂掉。日志里会打印走了哪条路（`beat tracking in-process` / `Afloat.Beat plugin unavailable`）。
+
+实测（同一段素材）：进程内 132 拍 / 间隔中位 420.0ms，与 python 桥逐项一致；成本从「桥 1.67% + 17.7MB + pw-record 0.27% + 5.2MB + pw-metadata」降到 shell 内一个线程 **0.6%（+ PipeWire data-loop 0.4%）**、无额外进程。

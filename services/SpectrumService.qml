@@ -169,6 +169,18 @@ Singleton {
         if (!isFinite(timestamp) || timestamp < 0)
             return
 
+        // A beat proves the bridge is alive, so a crash loop only counts exits
+        // that produced none. The in-process tracker has no exit to count.
+        root._beatCrashCount = 0
+        root._acceptBeat(timestamp, Number(payload.bpm))
+    }
+
+    // One detected beat, from either source. `timestamp` is the bridge's stream
+    // time, or 0 when the source reports only the tempo (the in-process tracker).
+    function _acceptBeat(timestamp, bpm) {
+        if (!(timestamp >= 0))
+            return
+
         // Aubio keeps hallucinating a steady tempo in silence (observed
         // conf 0.0-0.26 with no audio), which would re-spike the beat
         // pulse forever. Only trust beats while cava reports actual
@@ -177,11 +189,47 @@ Singleton {
             return
 
         // Caelestia-style passthrough: trust aubio's own tempo estimate.
-        const bpm = Number(payload.bpm)
-        root._beatCrashCount = 0
-        root._reportedBpm = isFinite(bpm) && bpm > 0 ? bpm : root._reportedBpm
+        root._reportedBpm = bpm > 0 ? bpm : root._reportedBpm
         root._reportedPulse = 1
         root.beat()
+    }
+
+    // The Afloat.Beat plugin when it loaded, the python bridge otherwise.
+    readonly property bool _useCppBeatTracker: beatLoader.status === Loader.Ready
+    property bool _beatPathLogged: false
+
+    function _startBeatBridge() {
+        if (!root._shouldRun || root._useCppBeatTracker || beatProcess.running)
+            return
+
+        if (!root._beatPathLogged) {
+            console.info("SpectrumService: beat tracking via the python bridge")
+            root._beatPathLogged = true
+        }
+        root._reportedBpm = 0
+        beatProcess.running = true
+    }
+
+    function _stopBeatBridge() {
+        if (beatProcess.running)
+            beatProcess.running = false
+    }
+
+    function _syncBeatBridge() {
+        // The in-process tracker has the same lifecycle the bridge has: it only
+        // needs to run while something is consuming the spectrum. Its start and
+        // stop are already exposed for exactly this.
+        const inProcess = root._useCppBeatTracker ? beatLoader.item : null
+        if (inProcess) {
+            if (root._shouldRun)
+                inProcess.start()
+            else
+                inProcess.stop()
+        }
+        if (root._shouldRun && !inProcess)
+            root._startBeatBridge()
+        else
+            root._stopBeatBridge()
     }
 
     on_ShouldRunChanged: {
@@ -191,13 +239,11 @@ Singleton {
             cavaProcess.running = false
         }
 
-        if (root._shouldRun && !beatProcess.running) {
+        if (root._shouldRun && !root._useCppBeatTracker) {
             root._reportedBpm = 0
             root._beatCrashCount = 0
-            beatProcess.running = true
-        } else if (!root._shouldRun && beatProcess.running) {
-            beatProcess.running = false
         }
+        root._syncBeatBridge()
     }
 
     Component.onCompleted: root._resetValues()
@@ -277,7 +323,8 @@ Singleton {
             root._reportedPulse = 0
             root._reportedBpm = 0
 
-            if (!root._shouldRun)
+            // Handing over to the in-process tracker is not a bridge crash.
+            if (!root._shouldRun || root._useCppBeatTracker)
                 return
 
             root._beatCrashCount += 1
@@ -301,15 +348,45 @@ Singleton {
     }
 
     // Bridge restarts are rarer than cava's (it reconnects its own capture),
-    // so give a failed spawn more room before retrying.
+    // so give a failed spawn more room before retrying. The crash counter is
+    // deliberately left alone here, or a bridge that dies on every spawn would
+    // retry forever.
     Timer {
         id: beatRestartTimer
 
         interval: 2000
         repeat: false
-        onTriggered: {
-            if (root._shouldRun && !beatProcess.running)
-                beatProcess.running = true
+        onTriggered: root._startBeatBridge()
+    }
+
+    // In-process tracker, tried first. Loading it through a Loader keeps a
+    // missing plugin from failing the Services import itself: status becomes
+    // Error, the python bridge above stays in charge, and AFLOAT_BEAT_TRACKER_CMD
+    // still overrides it.
+    Loader {
+        id: beatLoader
+
+        source: "spectrum/BeatTrackerCpp.qml"
+        asynchronous: false
+
+        onLoaded: {
+            item.beat.connect(bpm => root._acceptBeat(0, bpm))
+            if (!root._beatPathLogged) {
+                console.info("SpectrumService: beat tracking in-process (Afloat.Beat plugin)")
+                root._beatPathLogged = true
+            }
+            root._syncBeatBridge()
+        }
+
+        onStatusChanged: {
+            if (status !== Loader.Error)
+                return
+
+            if (!root._beatPathLogged) {
+                console.info("SpectrumService: Afloat.Beat plugin unavailable, using the python bridge")
+                root._beatPathLogged = true
+            }
+            root._syncBeatBridge()
         }
     }
 }
