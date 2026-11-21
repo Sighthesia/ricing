@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
-"""Audit every flash and halo against the tier table.
+"""Audit motion across the shell: glow tiers, named durations, and gating.
 
-Why a script: the shell now has one flash component and one halo component, and
-what makes them feel like one language is that each host picks a *named tier*
-rather than its own numbers. That is exactly the kind of rule that decays
-silently - a host adds `flashDuration:` in one place and forgets `haloPeak`, and
-the result is a flash that is half entry, half click, which no reader would spot
-in a diff.
+Three things make the shell's motion read as one system rather than as a pile of
+tweens, and all three decay silently in a diff:
 
-Tiers (see .agents/skills/lazer-ui-style/SKILL.md):
+  * every flash is on a named tier, not on per-host numbers - an entry wash with a
+    click clock looks like two harmless properties;
+  * every animation length comes from MotionTokens, not from a number written at
+    the call site;
+  * anything that moves or scales is gated on MotionTokens.reducedMotion, which is
+    invisible when a new animation forgets it because it only shows for users who
+    turned the setting on.
+
+Glow tiers (see .agents/skills/lazer-ui-style/SKILL.md):
   click      washPeak clickFlashOpacity, flashDuration clickFlashDuration,
              flashEasing clickFlashEasing, haloPeak glowPeakClick
   indicator  same peaks as a click, but the duration and curve of the gesture the
@@ -16,9 +20,13 @@ Tiers (see .agents/skills/lazer-ui-style/SKILL.md):
   entry      washPeak 1, flashDuration entryFlashDuration,
              flashEasing entryFlashEasing, haloPeak glowPeakEntry
 
+The last two checks carry a budget: the counts below are what the tree has today,
+and they may only go down. A new literal duration or a new ungated animation
+fails the check, which is the point - the existing ones are debt, not policy.
+
 Usage:
-  scripts/check-glow-tiers.py           # table + deviations, non-zero on deviation
-  scripts/check-glow-tiers.py --quiet   # deviations only
+  scripts/check-motion.py            # table + every finding, non-zero on deviation
+  scripts/check-motion.py --quiet    # findings only
 """
 
 from __future__ import annotations
@@ -46,6 +54,11 @@ ENTRY = {
 # A host that runs the light on the gesture's own clock keeps the click peaks and
 # replaces the clock; the value is host-specific, so it is not listed here.
 TIER_KEYS = tuple(CLICK.keys())
+
+# Debts measured when this check was written. They may only go down: see the note
+# in the docstring.
+BUDGET_LITERAL_DURATIONS = 23
+BUDGET_UNGATED_FILES = 0
 
 # Files whose halo lands on the bar's field or a card/panel surface: the light has
 # to be tinted by that surface or it reads as white paint floating over it.
@@ -169,6 +182,47 @@ def classify(props: dict[str, str]) -> tuple[str, list[str]]:
     return "mixed", problems
 
 
+
+def literal_durations() -> list[str]:
+    """Animation lengths written as numbers instead of MotionTokens names."""
+    findings: list[str] = []
+    for d in SCAN_DIRS:
+        for path in sorted((ROOT / d).rglob("*.qml")):
+            if path.name == "MotionTokens.qml":
+                continue
+            rel = str(path.relative_to(ROOT))
+            for i, line in enumerate(path.read_text(encoding="utf-8", errors="replace").split("\n"), 1):
+                code = re.sub(r"//.*$", "", line)
+                for m in re.finditer(r"\bduration\s*:\s*(-?[0-9]+)", code):
+                    if int(m.group(1)) == 0:
+                        continue  # a zero-length step is not a duration choice
+                    findings.append(f"{rel}:{i}  duration: {m.group(1)}")
+    return findings
+
+
+def ungated_motion() -> list[str]:
+    """Files that move or scale something without consulting reduced motion.
+
+    Movement and scale are what reduced motion asks to be spared; a colour or
+    opacity fade is not, so a file whose only animations are fades is not a
+    finding. A file that does not animate at all - it just consumes a progress
+    value its host animates - is not one either.
+    """
+    findings: list[str] = []
+    animates = re.compile(r"\b(NumberAnimation|PropertyAnimation|SpringAnimation|Behavior)\b")
+    moves = re.compile(r'property\s*:\s*"(x|y|scale|rotation)"'
+                       r'|Behavior\s+on\s+(x|y|scale|rotation)\b')
+    for d in SCAN_DIRS:
+        for path in sorted((ROOT / d).rglob("*.qml")):
+            text = path.read_text(encoding="utf-8", errors="replace")
+            if not animates.search(text) or not moves.search(text):
+                continue
+            if "reducedMotion" in text:
+                continue
+            findings.append(str(path.relative_to(ROOT)))
+    return findings
+
+
 def main() -> int:
     quiet = "--quiet" in sys.argv
     rows: list[tuple[str, int, str, str, str]] = []
@@ -208,14 +262,32 @@ def main() -> int:
               + ", ".join(f"{t} {sum(1 for r in rows if r[3] == t)}"
                           for t in ("click", "indicator", "entry", "manual")))
 
+    durations = literal_durations()
+    ungated = ungated_motion()
+    if not quiet:
+        if durations:
+            print(f"\nliteral durations: {len(durations)} (budget {BUDGET_LITERAL_DURATIONS})")
+            for f in durations:
+                print("  " + f)
+        if ungated:
+            print(f"\nungated motion: {len(ungated)} file(s) (budget {BUDGET_UNGATED_FILES})")
+            for f in ungated:
+                print("  " + f)
+    if len(durations) > BUDGET_LITERAL_DURATIONS:
+        problems.append(f"{len(durations)} literal durations, budget {BUDGET_LITERAL_DURATIONS}: "
+                        "name the length in MotionTokens")
+    if len(ungated) > BUDGET_UNGATED_FILES:
+        problems.append(f"{len(ungated)} animation file(s) never gate on reducedMotion, "
+                        f"budget {BUDGET_UNGATED_FILES}")
+
     if problems:
         print("\ndeviations:", file=sys.stderr)
         for p in problems:
             print("  " + p, file=sys.stderr)
-        print(f"\ncheck-glow-tiers: {len(problems)} deviation(s)", file=sys.stderr)
+        print(f"\ncheck-motion: {len(problems)} deviation(s)", file=sys.stderr)
         return 1
 
-    print("\ncheck-glow-tiers: every flash is on a named tier, every halo tinted by its surface")
+    print("\ncheck-motion: tiers, durations and gating are all consistent")
     return 0
 
 

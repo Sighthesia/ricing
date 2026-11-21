@@ -222,8 +222,8 @@ Item {
         border.color: root.rowHighlighted ? LazerTheme.settingsAccent : "transparent"
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
         Behavior on width { enabled: !MotionTokens.reducedMotion; NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint } }
-        Behavior on border.width { NumberAnimation { duration: 100 } }
-        Behavior on border.color { ColorAnimation { duration: 100 } }
+        Behavior on border.width { NumberAnimation { duration: MotionTokens.fast } }
+        Behavior on border.color { ColorAnimation { duration: MotionTokens.fast } }
 
     }
 
@@ -242,8 +242,8 @@ Item {
         border.color: root.rowHighlighted ? LazerTheme.settingsAccent : "transparent"
         enabled: false
         Behavior on width { enabled: !MotionTokens.reducedMotion; NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint } }
-        Behavior on border.width { NumberAnimation { duration: 100 } }
-        Behavior on border.color { ColorAnimation { duration: 100 } }
+        Behavior on border.width { NumberAnimation { duration: MotionTokens.fast } }
+        Behavior on border.color { ColorAnimation { duration: MotionTokens.fast } }
     }
 
     // Propagate availability to the single injected control.

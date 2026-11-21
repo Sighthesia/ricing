@@ -120,17 +120,31 @@ hover / focus / active / 禁用：用色块亮度、透明度、指示条切换�
 
 光晕的 reach 也是三档，按宿主有多少空间选，不按口味：`glowReachNarrow` 5（被药丸夹住的细条、频谱柱）、`glowReach` 8（普通控件，`GlowBleed` 默认）、`glowReachWide` 12（整张卡片）。细条可以只给横向 reach，纵向用宿主真实余量——超出去会被 `clip` 切成平口。
 
-**一致性检查（必须是脚本结论，不是印象）**
+### 动效一致性检查（结论必须来自脚本，不能是印象）
 
 ```bash
-scripts/check-glow-tiers.py          # 全表 + 偏差，有偏差退出非零
-scripts/check-glow-tiers.py --quiet  # 只看偏差
-scripts/check-theme-tokens.sh        # 兜住 `LazerTheme.xxx` 臆造名
+scripts/check-motion.py            # 全表 + 全部findings，有偏差退出非零
+scripts/check-motion.py --quiet    # 只看偏差
+scripts/check-theme-tokens.sh      # 兜住 `LazerTheme.xxx` 臆造名（单例上不存在的成员是 undefined，不报错）
 ```
 
-`check-glow-tiers.py` 扫描所有 `ClickFlash` / `GlowBleed` 块，逐条判定档位，并报三类偏差：① 时钟与峰值跨档（半个 entry）；② 时长/缓动写成字面数字而非 `MotionTokens`；③ `edgeAlpha` 写字面值。它还会在表里列出每个宿主的 reach 与是否传了 `surfaceColor`——**bar 场与卡片上的宿主没传 surfaceColor 是偏差**，其余宿主可留空（留空得到的是未染色的纯光）。
+`check-motion.py` 三段，覆盖光晕之外的全部动效：
 
-干净的输出形如 `42 host(s): click 36, indicator 2, entry 1, manual 3` 加 `every flash is on a named tier, every halo tinted by its surface`。`manual` 是直接使用 `GlowBleed` 的宿主（`ClickFlash` 自己的光晕、media 进度条、频谱柱），它们本来就不经过档位表。
+1. **档位**：扫所有 `ClickFlash` / `GlowBleed`，逐条判定 click / indicator / entry / manual，报三类偏差——时钟与峰值跨档（半个 entry）、时长/缓动写成字面数字、`edgeAlpha` 写字面值；并列出每个宿主的 reach 与是否传 `surfaceColor`（**bar 场与卡片上的宿主不传是偏差**，其余可留空，留空得到未染色的纯光）。
+2. **时长命名**：任何 `duration: <数字>`（0 除外）必须来自 `MotionTokens`。现存 23 处是历史欠账，脚本带预算比较，**预算只能降不能升**——新增字面时长即失败。
+3. **降动效门控**：动 `x`/`y`/`scale`/`rotation` 的文件必须在文件内出现过 `reducedMotion`；只做颜色/透明度淡入淡出的文件不在此列（降动效免责的是位移与缩放），只消费宿主进度值的组件也不算。当前基线是 **0**，任何新增未门控的位移/缩放都会失败。
+
+干净输出形如：
+
+```
+42 host(s): click 36, indicator 2, entry 1, manual 3
+literal durations: 23 (budget 23)
+check-motion: tiers, durations and gating are all consistent
+```
+
+`manual` 是直接使用 `GlowBleed` 的宿主（`ClickFlash` 自己的光晕、media 进度条、频谱柱），它们本来就不经过档位表。
+
+**新增任何动效时**：先在上面三档里选一档（或明确属于"不闪烁"的颜色/透明度过渡），时长与缓动只在 `MotionTokens` 里取名字，位移/缩放必须有 `reducedMotion` 分支，最后跑一次 `check-motion.py` 再提交。
 
 ### 双层覆盖几何（矩形月牙）
 
