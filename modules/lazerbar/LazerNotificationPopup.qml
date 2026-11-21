@@ -481,6 +481,8 @@ Item {
                                 id: actionFlash
                                 anchors.fill: parent
                                 radius: parent.radius
+                                // The light lands on the card, not on paper.
+                                surfaceColor: LazerTheme.settingsCard
                             }
 
                             MouseArea {

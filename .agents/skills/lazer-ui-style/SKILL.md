@@ -106,6 +106,32 @@ hover / focus / active / 禁用：用色块亮度、透明度、指示条切换�
 - **禁止保留第二套闪烁时钟**：`TrailIndicator`、电平条、窗口提示指示器原先各自手写 `flashOpacity` + `NumberAnimation`，已全部并入 `ClickFlash`；新增地方若又出现手写闪烁，就是回归。
 - 共享参数固定为 `clickFlashOpacity: 0.3`、`clickFlashDuration: 800`、`clickFlashEasing: Easing.OutQuint`；闪烁与光晕都是非交互视觉层，不得改变命中区域或布局尺寸。
 
+### 闪烁与光晕的三档（新增宿主时照表选档，不要自己配数值）
+
+`ClickFlash` 有四个旋钮，默认值就是「点击」档；换档 = 把这四个一起换，**不许只换一半**（只改时长不改峰值，或只改峰值不改时长，会得到半个 entry 的闪烁，diff 里看不出来、屏幕上很怪）。
+
+| 档位 | 用于 | `washPeak` | `flashDuration` | `flashEasing` | `haloPeak` | 落点 `surfaceColor` |
+| --- | --- | --- | --- | --- | --- | --- |
+| **click** | 按钮、行、菜单、卡片内元素，一切「按下了」的确认 | 默认 `clickFlashOpacity` 0.3 | 默认 `clickFlashDuration` 800 | 默认 `clickFlashEasing` OutQuint | 默认 `glowPeakClick` 0.55 | 有已知表面就传 |
+| **indicator** | 指示条/标记位的切换：光属于那段位移 | 同 click | **跟随该手势**：`TrailIndicator` 用 tail 的 `slow * 2` + `OutSine`；窗口提示用 `page` + `InOutQuad` | 同左 | 同 click | 传（bar 场 / `settingsRail`） |
+| **entry** | 事件级：卡片落地、锁屏密码被接受/被拒绝 | `1` | `MotionTokens.entryFlashDuration` 2000 | `MotionTokens.entryFlashEasing` OutQuart | `glowPeakEntry` 1 | 必须传 |
+
+为什么 entry 是「整面 + 长」而不是「更亮的光晕」：光晕是压在表面上的半透明漆，浅色表面已到白的 90%，峰值再高也只有几个亮度级；能读出强弱的是**整面 wash + 停留时间**（entry 档在 200ms 时还剩 0.66，click 档只剩 0.24，面积差 3 倍）。
+
+光晕的 reach 也是三档，按宿主有多少空间选，不按口味：`glowReachNarrow` 5（被药丸夹住的细条、频谱柱）、`glowReach` 8（普通控件，`GlowBleed` 默认）、`glowReachWide` 12（整张卡片）。细条可以只给横向 reach，纵向用宿主真实余量——超出去会被 `clip` 切成平口。
+
+**一致性检查（必须是脚本结论，不是印象）**
+
+```bash
+scripts/check-glow-tiers.py          # 全表 + 偏差，有偏差退出非零
+scripts/check-glow-tiers.py --quiet  # 只看偏差
+scripts/check-theme-tokens.sh        # 兜住 `LazerTheme.xxx` 臆造名
+```
+
+`check-glow-tiers.py` 扫描所有 `ClickFlash` / `GlowBleed` 块，逐条判定档位，并报三类偏差：① 时钟与峰值跨档（半个 entry）；② 时长/缓动写成字面数字而非 `MotionTokens`；③ `edgeAlpha` 写字面值。它还会在表里列出每个宿主的 reach 与是否传了 `surfaceColor`——**bar 场与卡片上的宿主没传 surfaceColor 是偏差**，其余宿主可留空（留空得到的是未染色的纯光）。
+
+干净的输出形如 `42 host(s): click 36, indicator 2, entry 1, manual 3` 加 `every flash is on a named tier, every halo tinted by its surface`。`manual` 是直接使用 `GlowBleed` 的宿主（`ClickFlash` 自己的光晕、media 进度条、频谱柱），它们本来就不经过档位表。
+
 ### 双层覆盖几何（矩形月牙）
 
 设置面板的标志性构成手法（权威实现：`LazerSettingsRow` 默认按钮），可复用于任何"角部附属控件嵌进主表面"的场景：
