@@ -8,6 +8,7 @@ active palette for the effective light/dark mode, then applies them:
 - gsettings org.gnome.desktop.interface color-scheme  -> system light/dark
 - kitty.conf include line + SIGUSR1 reload            -> live kitty colors
 - gtk-3.0/gtk-4.0 gtk.css @import                     -> GTK css pickup
+- gtk-3.0/settings.ini gtk-theme-name                 -> theme that reads them
 - qt5ct/qt6ct [Appearance] color_scheme_path          -> ct-based Qt palettes
 
 Usage:
@@ -427,22 +428,97 @@ def _theme_exists(name: str) -> bool:
     return any((base / name).is_dir() for base in bases)
 
 
-def _sync_gtk_theme(gsettings: str, mode: str) -> None:
-    """Pair gtk-theme with the mode (adw-gtk3 <-> adw-gtk3-dark style).
+# GTK3 resolves its theme name from ~/.config/gtk-3.0/settings.ini when no
+# XSettings daemon is running (niri, like every non-GNOME session). It must be
+# a theme that consumes the libadwaita colour names rendered into
+# gtk-3.0/colors.css (window_bg_color, card_bg_color, ...): adw-gtk3 does,
+# stock Adwaita does not, so the palette renders and nothing uses it.
+_GTK_SETTINGS_INI = ".config/gtk-3.0/settings.ini"
+_GTK_THEME_FALLBACK = "adw-gtk3"
 
-    Derives the base name from the current value so any -dark-suffixed
-    family works, and only sets when the counterpart actually exists.
+
+def _ini_value(path: Path, key: str) -> str:
+    """Read key=value from a GKeyFile-style settings file (any group)."""
+    if not path.exists():
+        return ""
+    for raw in path.read_text().splitlines():
+        name, sep, value = raw.partition("=")
+        if sep and name.strip() == key:
+            return value.strip()
+    return ""
+
+
+def set_ini_value(path: Path, key: str, value: str) -> bool:
+    """Write key=value into [Settings], in place, keeping every other line.
+
+    Returns True when the file changed. Insertion goes right after the group
+    header so hand-ordered groups elsewhere stay untouched.
     """
-    try:
-        current = subprocess.run(
-            [gsettings, "get", "org.gnome.desktop.interface", "gtk-theme"],
-            capture_output=True, text=True, timeout=5).stdout.strip().strip("'")
-    except (OSError, subprocess.TimeoutExpired) as e:
-        print(f"Warning: gtk-theme read failed: {e}", file=sys.stderr)
-        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = path.read_text().splitlines() if path.exists() else []
+    replacement = f"{key}={value}"
+
+    for index, raw in enumerate(lines):
+        name, sep, _ = raw.partition("=")
+        if sep and name.strip() == key:
+            if raw == replacement:
+                return False
+            lines[index] = replacement
+            break
+    else:
+        try:
+            header = lines.index("[Settings]")
+        except ValueError:
+            if lines and lines[-1].strip():
+                lines.append("")
+            lines.extend(["[Settings]", replacement])
+        else:
+            lines.insert(header + 1, replacement)
+
+    path.write_text("\n".join(lines) + "\n")
+    return True
+
+
+def _sync_gtk_theme(mode: str) -> None:
+    """Pair the GTK theme with the mode (adw-gtk3 <-> adw-gtk3-dark style).
+
+    Writes settings.ini because that is the source GTK3 actually reads here,
+    and mirrors the value into gsettings for the settings portal (GTK4/
+    libadwaita) and for sessions that do run an XSettings daemon. A current
+    value that names no installed theme -- e.g. a gsettings error string that
+    once got stored as the value -- is discarded instead of being suffixed
+    into another missing name.
+    """
+    ini = Path.home() / _GTK_SETTINGS_INI
+    current = _ini_value(ini, "gtk-theme-name")
+
+    gsettings = _which("gsettings")
+    if not current and gsettings:
+        try:
+            current = subprocess.run(
+                [gsettings, "get", "org.gnome.desktop.interface", "gtk-theme"],
+                capture_output=True, text=True, timeout=5).stdout.strip().strip("'")
+        except (OSError, subprocess.TimeoutExpired) as e:
+            print(f"Warning: gtk-theme read failed: {e}", file=sys.stderr)
+
     base = current[:-5] if current.endswith("-dark") else current
+    if not _theme_exists(base):
+        base = _GTK_THEME_FALLBACK
     target = base + ("" if mode == "light" else "-dark")
-    if target == current or not _theme_exists(target):
+    if not _theme_exists(target):
+        print(f"Warning: GTK theme not installed: {target}", file=sys.stderr)
+        return
+
+    # adw-gtk3 ships both variants through this flag; leaving it at a stale
+    # true renders light mode with the dark palette.
+    changed = set_ini_value(ini, "gtk-theme-name", target)
+    changed |= set_ini_value(
+        ini, "gtk-application-prefer-dark-theme",
+        "true" if mode == "dark" else "false")
+    if changed:
+        print(f"GTK theme: {target}")
+
+    if not gsettings:
         return
     try:
         subprocess.run(
@@ -460,6 +536,7 @@ def sync_system_theme(mode: str) -> None:
     """
     gsettings = _which("gsettings")
     if not gsettings:
+        _sync_gtk_theme(mode)
         return
     value = "prefer-dark" if mode == "dark" else "prefer-light"
     try:
@@ -473,9 +550,10 @@ def sync_system_theme(mode: str) -> None:
                 capture_output=True, text=True, timeout=5)
     except (OSError, subprocess.TimeoutExpired) as e:
         print(f"Warning: gsettings sync failed: {e}", file=sys.stderr)
+        _sync_gtk_theme(mode)
         return
     # GTK3 visual theme pairs with the scheme (adw-gtk3 family).
-    _sync_gtk_theme(gsettings, mode)
+    _sync_gtk_theme(mode)
 
 
 def run_hooks(mode: str) -> None:
