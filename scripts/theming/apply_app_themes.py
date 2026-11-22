@@ -86,6 +86,52 @@ def ensure_line(path: Path, line: str) -> bool:
         return False
 
 
+# Managed header for a user CSS file we had to unwrap from a theme symlink.
+_GTK_CSS_MANAGED_BEGIN = (
+    "/* >>> Afloat managed: imports the theme this file was linked to, then"
+    " the Afloat palette. */"
+)
+_GTK_CSS_MANAGED_END = "/* <<< Afloat managed. */"
+
+
+def ensure_css_import(path: Path, line: str) -> bool:
+    """Like ensure_line, but survives a user CSS file symlinked into a theme.
+
+    nwg-look's GTK4 route replaces ~/.config/gtk-4.0/gtk.css with a symlink to
+    the packaged adw-gtk3 gtk.css (root-owned), which makes the palette import
+    impossible: the file cannot be appended to, and no other user CSS path
+    exists for GTK4. Rewrite the link into a regular file that imports what it
+    pointed at and then our colours, so both survive. Idempotent: once the file
+    is ours (the managed header is present) nothing is rewritten.
+    """
+    if not path.is_symlink():
+        return ensure_line(path, line)
+
+    try:
+        target = path.resolve(strict=True)
+    except OSError:
+        # Dangling link: replace it outright, there is nothing to preserve.
+        target = None
+
+    try:
+        path.unlink()
+    except OSError as e:
+        print(f"Warning: cannot replace symlink {path}: {e}", file=sys.stderr)
+        return False
+
+    imports = [_GTK_CSS_MANAGED_BEGIN]
+    if target is not None:
+        imports.append(f"@import url('{target}');")
+    imports.extend([line, _GTK_CSS_MANAGED_END])
+    try:
+        path.write_text("\n".join(imports) + "\n")
+    except OSError as e:
+        print(f"Warning: cannot write {path}: {e}", file=sys.stderr)
+        return False
+    print(f"GTK css: {path} unwrapped from {target or 'a dangling symlink'}")
+    return True
+
+
 def _which(name: str) -> str | None:
     from shutil import which
     return which(name)
@@ -140,7 +186,6 @@ _LEGACY_COMMENTS = {
 }
 
 _NIRI_INCLUDE = 'include "./afloat-colors.kdl"'
-
 
 def sync_niri_config(home: Path) -> bool:
     """Replace DynamicShell color includes and ensure Afloat's include."""
@@ -652,8 +697,8 @@ def main() -> int:
 
     home = Path.home()
     ensure_line(home / ".config/kitty/kitty.conf", "include kitty-colors.conf")
-    ensure_line(home / ".config/gtk-3.0/gtk.css", "@import 'colors.css';")
-    ensure_line(home / ".config/gtk-4.0/gtk.css", "@import 'colors.css';")
+    ensure_css_import(home / ".config/gtk-3.0/gtk.css", "@import 'colors.css';")
+    ensure_css_import(home / ".config/gtk-4.0/gtk.css", "@import 'colors.css';")
     sync_kitty_clear_text(home, args.terminal_clear_text)
     sync_kde_theme(home)
     sync_qtct_theme(home)
