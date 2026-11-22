@@ -62,16 +62,28 @@ def parse_args() -> argparse.Namespace:
 
 
 def ensure_line(path: Path, line: str) -> bool:
-    """Append line to path when missing. Returns True when file changed."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    existing = path.read_text() if path.exists() else ""
-    if line in existing:
+    """Append line to path when missing. Returns True when file changed.
+
+    Never raises: one unwritable file must not abort the syncs that follow.
+    `~/.config/gtk-4.0/gtk.css` is legitimately a symlink into a packaged
+    theme (the adw-gtk3 libadwaita route), which is root-owned, so an append
+    there fails with EACCES -- and when that exception escaped, every sync
+    after it (kdeglobals, qtct, niri, herdr) was silently dropped while the
+    templates still rendered.
+    """
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        existing = path.read_text() if path.exists() else ""
+        if line in existing:
+            return False
+        with open(path, "a") as f:
+            if existing and not existing.endswith("\n"):
+                f.write("\n")
+            f.write(line + "\n")
+        return True
+    except OSError as e:
+        print(f"Warning: cannot add {line!r} to {path}: {e}", file=sys.stderr)
         return False
-    with open(path, "a") as f:
-        if existing and not existing.endswith("\n"):
-            f.write("\n")
-        f.write(line + "\n")
-    return True
 
 
 def _which(name: str) -> str | None:
@@ -452,8 +464,18 @@ def set_ini_value(path: Path, key: str, value: str) -> bool:
     """Write key=value into [Settings], in place, keeping every other line.
 
     Returns True when the file changed. Insertion goes right after the group
-    header so hand-ordered groups elsewhere stay untouched.
+    header so hand-ordered groups elsewhere stay untouched. Never raises, for
+    the same reason as ensure_line: one unwritable file must not abort the
+    remaining syncs.
     """
+    try:
+        return _write_ini_value(path, key, value)
+    except OSError as e:
+        print(f"Warning: cannot set {key} in {path}: {e}", file=sys.stderr)
+        return False
+
+
+def _write_ini_value(path: Path, key: str, value: str) -> bool:
     path.parent.mkdir(parents=True, exist_ok=True)
     lines = path.read_text().splitlines() if path.exists() else []
     replacement = f"{key}={value}"
