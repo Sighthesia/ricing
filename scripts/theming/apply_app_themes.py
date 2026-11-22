@@ -8,6 +8,7 @@ active palette for the effective light/dark mode, then applies them:
 - gsettings org.gnome.desktop.interface color-scheme  -> system light/dark
 - kitty.conf include line + SIGUSR1 reload            -> live kitty colors
 - gtk-3.0/gtk-4.0 gtk.css @import                     -> GTK css pickup
+- qt5ct/qt6ct [Appearance] color_scheme_path          -> ct-based Qt palettes
 
 Usage:
     python3 apply_app_themes.py --palette PATH --mode dark|light
@@ -238,6 +239,82 @@ def sync_kde_theme(home: Path) -> bool:
     except (configparser.Error, OSError) as e:
         print(f"Warning: KDE theme sync failed: {e}", file=sys.stderr)
         return False
+
+
+# qt5ct/qt6ct do not pick up Afloat.colors: they read their own
+# [Appearance] block in ~/.config/qt{5,6}ct/qt{5,6}ct.conf. The color
+# scheme files themselves are rendered by the qt5ct/qt6ct template targets;
+# here we only point the settings files at them, since a stale
+# color_scheme_path (a previous shell's scheme) made every ct-based app keep
+# the old palette. Key names and the "custom_palette" gate mirror what
+# qt6ct::readSettings() looks at; without it color_scheme_path is ignored.
+_QTCT_TOOLS = ("qt5ct", "qt6ct")
+_QTCT_NAME = "Afloat"
+
+
+def _qtct_scheme_file(conf: Path) -> Path:
+    """Rendered palette next to the settings file (template output name)."""
+    return conf.parent / "colors" / f"{_QTCT_NAME}.conf"
+
+
+def _qtct_initial_text(conf: Path) -> str:
+    """Existing settings, else the packaged default qtct itself would copy.
+
+    qt6ct::initConfig() copies <XDG_CONFIG_DIRS>/<tool>/<tool>.conf on first
+    run; writing a stub over that lookup would silently drop the packaged
+    defaults, so seed from the same place when it exists.
+    """
+    if conf.exists():
+        return conf.read_text()
+    import os
+    dirs = os.environ.get("XDG_CONFIG_DIRS", "/etc/xdg").split(":")
+    for directory in dirs:
+        if not directory:
+            continue
+        template = Path(directory) / conf.parent.name / conf.name
+        if template.exists():
+            return template.read_text()
+    return ""
+
+
+def sync_qtct_theme(home: Path) -> bool:
+    """Point qt5ct/qt6ct at the rendered Afloat scheme."""
+    import io
+
+    changed = False
+    for tool in _QTCT_TOOLS:
+        conf = home / f".config/{tool}/{tool}.conf"
+        try:
+            text = _qtct_initial_text(conf)
+            parser = configparser.RawConfigParser()
+            parser.optionxform = str
+            if text:
+                parser.read_string(text, source=str(conf))
+
+            appearance = "Appearance"
+            if not parser.has_section(appearance):
+                parser.add_section(appearance)
+            color_path = str(_qtct_scheme_file(conf))
+            want = {
+                "color_scheme": _QTCT_NAME,
+                "color_scheme_path": color_path,
+                "custom_palette": "true",
+            }
+            for key, value in want.items():
+                parser.set(appearance, key, value)
+
+            buffer = io.StringIO()
+            parser.write(buffer, space_around_delimiters=False)
+            rendered = buffer.getvalue()
+            if rendered == text:
+                continue
+            conf.parent.mkdir(parents=True, exist_ok=True)
+            conf.write_text(rendered)
+            changed = True
+            print(f"{tool}: color_scheme={_QTCT_NAME} -> {color_path}")
+        except (configparser.Error, OSError) as e:
+            print(f"Warning: {tool} theme sync failed: {e}", file=sys.stderr)
+    return changed
 
 
 # Herdr keeps its theme in one static [theme.custom] table: herdr > 0.9 only reads
@@ -479,6 +556,7 @@ def main() -> int:
     ensure_line(home / ".config/gtk-4.0/gtk.css", "@import 'colors.css';")
     sync_kitty_clear_text(home, args.terminal_clear_text)
     sync_kde_theme(home)
+    sync_qtct_theme(home)
     sync_niri_config(home)
     herdr_changed = sync_herdr_theme(home, args.mode)
 
