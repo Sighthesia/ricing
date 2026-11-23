@@ -74,6 +74,14 @@ Afloat 的视觉域：osu!lazer "sharp" 形态语言、风格权威样本（设�
 
 反模式（避免）：可见表面瞬时换色；radius 无过渡跳变；opacity 硬切且无配套状态变化；blur 突然出现/消失；spacing 或 scale 变化造成硬视觉跳变；只动画一个相关属性而把其余硬切。
 
+### 派生色 token 从哪张表面派生
+
+一个 "rail" 式派生色必须从它真正落座的表面派生，不能从同色系里更靠外的表面借。`settingsRail` 是 `Qt.darker(mSurface, 1.15)`，对坐在 `settingsPanel`（= mSurface）上的设置侧栏成立；卡片坐的是 `settingsCard`（暗色 = `surfaceContainerLow`），而生成的调色板里这个 token 可能本身就在 surface 之下，从面板派生的 rail 会落到卡片同一色阶（实测 `#241511` vs 卡片 `#221411`，差 2/1/0，即没有边）。卡片上的 rail 用 `notificationRail`（`darker(settingsCard, 1.4)`，相对亮度差 5.8%，略高于设置侧栏可接受的 5.3%）。
+
+### 二级菜单项被点击时的退场
+
+二级菜单项激活时，收回动画不能陪宿主一起消失：同一帧 `dismissRequested()` 会让宿主 exit reveal 吞掉收回动作，面板行看起来是"直接消失"。做法是先把子面板收回到 `submenuProgress === 0`，再在 `submenuAnimation.onFinished` 里发 `dismissRequested()`（`leafDismissPending`）；一级菜单项（`level !== 2`）和有子面板打开时仍立即关闭。收起期间要挡住 hover 重新召唤，并在宿主因其它原因离开时取消这次延迟关闭。
+
 ### 动效令牌与权威源文件
 
 设置面板是 Afloat 全项目的风格权威样本。任何新的可见效果——高亮、点击反馈、按压形变、滚动、动效曲线——**先在下面的权威源文件里找到对应实现，再复用其模式与数值**。找不到对应模式时才允许新设计，且新设计必须回写本 skill 或说明理由。
