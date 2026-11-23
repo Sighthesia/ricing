@@ -24,6 +24,60 @@ function offset(value, distance) {
     return Number(distance) * (1 - Math.max(0, Math.min(1, Number(value))))
 }
 
+// What one layer of the popup paints, given the exchange state.
+//
+// During a replacement two bodies and two identity rails are mounted at once and
+// every one of them decides its own opacity and x from the same handful of host
+// fields. Written inline that decision was six copies of
+// `committed ? slide : 1` / `committed ? ... : 0`, which is how "both layers
+// fully opaque before commit" gets encoded: the two copies have to agree, and
+// nothing makes them. Collected here the paint is one pure function of the
+// transition state, so the numbers can be compared against a table instead of
+// against five other bindings.
+//
+// `role` picks the direction: the incoming layer slides in from the right while
+// fading up (`committed ? slide : 1`) and the outgoing one slides out to the
+// left while fading down (`committed ? 1 - slide : 1`). Both offsets are zero
+// until the exchange commits, which is what parks the outgoing body still and
+// opaque under the incoming one for the measure window.
+//
+// `outgoingDistance` exists because the two layers are not obliged to travel the
+// same distance forever - a media(420) -> tray(260) hop leaves a wider outgoing
+// body. Today the host still encodes one shared distance, so an omitted
+// `outgoingDistance` falls back to `slideDistance` and reproduces it exactly.
+//
+// Deliberately no clamping: `contentSlideProgress` is driven by OutCubic over
+// [0, 1], and an opacity that silently saturated here would stop being the
+// value the host reports in its own diagnostic snapshot.
+function panelPaint(params) {
+    var input = params || {}
+    var committed = input.committed === true
+    var slide = Number(input.slide)
+    if (!isFinite(slide))
+        slide = 0
+    var sign = Number(input.sign)
+    if (!isFinite(sign))
+        sign = 1
+    var distance = Number(input.slideDistance)
+    if (!isFinite(distance))
+        distance = 0
+    var outDistance = Number(input.outgoingDistance)
+    if (!isFinite(outDistance))
+        outDistance = distance
+
+    // Both layers paint at full opacity until the exchange commits; the offset
+    // is likewise zero on that side of the commit.
+    if (String(input.role) === "outgoing")
+        return {
+            "opacity": committed ? 1 - slide : 1,
+            "x": committed ? -sign * outDistance * slide : 0,
+        }
+    return {
+        "opacity": committed ? slide : 1,
+        "x": committed ? sign * distance * (1 - slide) : 0,
+    }
+}
+
 // Whether the popup's content slot must keep its clip pinned to the painted
 // panel instead of the wider input canvas.
 //

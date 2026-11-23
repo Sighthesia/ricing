@@ -364,6 +364,65 @@ PanelWindow {
         return popupViewport.y
     }
 
+    // The paint slots are ids of the Loader's inner scope, so they are found by
+    // name the same way _contentSlot() finds its ancestor. Read this way the
+    // snapshot reports what is on screen, not what the host believes it set.
+    function _slotChild(name) {
+        var slot = root._contentSlot()
+        if (!slot)
+            return null
+        for (var i = 0; i < slot.children.length; i++) {
+            var child = slot.children[i]
+            if (child && String(child.objectName) === name)
+                return child
+        }
+        return null
+    }
+
+    function _identityChild(name) {
+        var host = popupItem ? popupItem.sidebarLayer : null
+        if (!host)
+            return null
+        for (var i = 0; i < host.children.length; i++) {
+            var child = host.children[i]
+            if (!child)
+                continue
+            // Same Loader indirection as _contentSlot(): the loader carries its
+            // own objectName, its `item` is the transition rail.
+            var rail = child.item ? child.item : child
+            if (!rail || String(rail.objectName) !== "popupIdentityTransition")
+                continue
+            for (var j = 0; j < rail.children.length; j++) {
+                var bar = rail.children[j]
+                if (bar && String(bar.objectName) === name)
+                    return bar
+            }
+        }
+        return null
+    }
+
+    // One layer of an exchange. `paint` is included next to the live opacity/x
+    // on purpose: the descriptor saying one thing while the item paints another
+    // is exactly the failure a boolean-driven exchange produces, and only the
+    // two side by side show it.
+    function _debugPanel(item) {
+        if (!item)
+            return null
+        var entry = {
+            "objectName": String(item.objectName || ""),
+            "opacity": Number(item.opacity),
+            "x": Math.round(Number(item.x) * 10) / 10,
+            "width": Math.round(Number(item.width) * 10) / 10,
+        }
+        // The identity rail fades its contents rather than itself, so its own
+        // opacity stays 1 and reports nothing about the exchange.
+        if (item.foregroundOpacity !== undefined)
+            entry["foregroundOpacity"] = Number(item.foregroundOpacity)
+        if (item.paint !== undefined)
+            entry["paint"] = item.paint
+        return entry
+    }
+
     function _noteMap(what) {
         root._mapChurn += 1
         root._regionCommits += 1
@@ -642,6 +701,30 @@ PanelWindow {
                 "content": root._debugRect(popup.contentLayer),
                 "sidebarOpacity": Number(popup.sidebarLayer.opacity),
                 "contentOpacity": Number(popup.contentLayer.opacity),
+            },
+            // The exchange, layer by layer. Every slot below is painted from
+            // BarPopupMotion.panelPaint(); the two widths are the numbers the
+            // same panel is sized from, so a body painting past the panel shows
+            // up as x/width exceeding them.
+            "panels": {
+                "identity": root._debugPanel(root._identityChild("popupIdentity")),
+                "identityOutgoing": root._debugPanel(
+                    root._identityChild("popupIdentityOutgoing")),
+                "actions": root._debugPanel(root._slotChild("popupActions")),
+                "actionsOutgoing": root._debugPanel(root._slotChild("popupActionsOutgoing")),
+                "contextActions": root._debugPanel(root._slotChild("contextPopupActions")),
+                "contextActionsOutgoing": root._debugPanel(
+                    root._slotChild("contextPopupActionsOutgoing")),
+                "slot": root._debugRect(root._contentSlot()),
+                // Recomputed through the public width function, not read off the
+                // incoming/outgoingPopupWidth properties, so a broken width
+                // provider is caught rather than echoed.
+                "widths": {
+                    "incoming": Number(root.popupWidthForIntent(
+                        root.currentIntent, popupActions)),
+                    "outgoing": Number(root.popupWidthForIntent(
+                        root._transitionOutgoingIntent, popupActionsOutgoing)),
+                },
             },
         }
     }
@@ -1955,9 +2038,19 @@ PanelWindow {
                             BarPopupIdentity {
                                 objectName: "popupIdentity"
                                 z: 1
-                                foregroundOpacity: root._exchangeCommitted ? root.contentSlideProgress : 1
-                                x: root._exchangeCommitted
-                                        ? root.contentSlideSign * root._contentSlideDistance * (1 - root.contentSlideProgress) : 0
+                                // Paint comes from the shared descriptor, not from a
+                                // local ternary: every layer of an exchange reads its
+                                // opacity and offset off the same pure function.
+                                readonly property var paint: BarPopupMotion.panelPaint({
+                                    "committed": root._exchangeCommitted,
+                                    "slide": root.contentSlideProgress,
+                                    "sign": root.contentSlideSign,
+                                    "slideDistance": root._contentSlideDistance,
+                                    "outgoingDistance": root._contentSlideDistance,
+                                    "role": "incoming",
+                                })
+                                foregroundOpacity: paint.opacity
+                                x: paint.x
                                 title: root.currentIntent ? (root.currentIntent.title || "") : ""
                                 iconSource: root.currentIntent ? (root.currentIntent.iconSource || "") : ""
                                 tintIcon: root.currentIntent ? root.currentIntent.tintIcon === true : false
@@ -1978,10 +2071,17 @@ PanelWindow {
                             BarPopupIdentity {
                                 objectName: "popupIdentityOutgoing"
                                 z: 0
-                                foregroundOpacity: root._exchangeCommitted ? 1 - root.contentSlideProgress : 1
+                                readonly property var paint: BarPopupMotion.panelPaint({
+                                    "committed": root._exchangeCommitted,
+                                    "slide": root.contentSlideProgress,
+                                    "sign": root.contentSlideSign,
+                                    "slideDistance": root._contentSlideDistance,
+                                    "outgoingDistance": root._contentSlideDistance,
+                                    "role": "outgoing",
+                                })
+                                foregroundOpacity: paint.opacity
                                 visible: root._transitionOutgoingIntent !== null
-                                x: root._exchangeCommitted
-                                        ? -root.contentSlideSign * root._contentSlideDistance * root.contentSlideProgress : 0
+                                x: paint.x
                                 title: root._transitionOutgoingIntent ? (root._transitionOutgoingIntent.title || "") : ""
                                 iconSource: root._transitionOutgoingIntent ? (root._transitionOutgoingIntent.iconSource || "") : ""
                                 tintIcon: root._transitionOutgoingIntent ? root._transitionOutgoingIntent.tintIcon === true : false
@@ -2090,9 +2190,16 @@ PanelWindow {
                                  id: popupActions
                                  objectName: "popupActions"
                                  z: 1
-                                 opacity: root._exchangeCommitted ? root.contentSlideProgress : 1
-                                 x: root._exchangeCommitted
-                                         ? root.contentSlideSign * root._contentSlideDistance * (1 - root.contentSlideProgress) : 0
+                                 readonly property var paint: BarPopupMotion.panelPaint({
+                                     "committed": root._exchangeCommitted,
+                                     "slide": root.contentSlideProgress,
+                                     "sign": root.contentSlideSign,
+                                     "slideDistance": root._contentSlideDistance,
+                                     "outgoingDistance": root._contentSlideDistance,
+                                     "role": "incoming",
+                                 })
+                                 opacity: paint.opacity
+                                 x: paint.x
                                  width: parent.width
                                  height: implicitHeight
                                  actionKind: root.currentIntent && root.currentIntent.kind !== "context"
@@ -2107,11 +2214,18 @@ PanelWindow {
                                   id: popupActionsOutgoing
                                   objectName: "popupActionsOutgoing"
                                  z: 0
-                                 opacity: root._exchangeCommitted ? 1 - root.contentSlideProgress : 1
+                                 readonly property var paint: BarPopupMotion.panelPaint({
+                                     "committed": root._exchangeCommitted,
+                                     "slide": root.contentSlideProgress,
+                                     "sign": root.contentSlideSign,
+                                     "slideDistance": root._contentSlideDistance,
+                                     "outgoingDistance": root._contentSlideDistance,
+                                     "role": "outgoing",
+                                 })
+                                 opacity: paint.opacity
                                  visible: root._transitionOutgoingIntent !== null
                                  enabled: false
-                                 x: root._exchangeCommitted
-                                         ? -root.contentSlideSign * root._contentSlideDistance * root.contentSlideProgress : 0
+                                 x: paint.x
                                  width: parent.width
                                  height: implicitHeight
                                  actionKind: root._transitionOutgoingIntent
@@ -2142,9 +2256,16 @@ PanelWindow {
                                  id: contextPopupActions
                                  objectName: "contextPopupActions"
                                  z: 1
-                                 opacity: root._exchangeCommitted ? root.contentSlideProgress : 1
-                                 x: root._exchangeCommitted
-                                         ? root.contentSlideSign * root._contentSlideDistance * (1 - root.contentSlideProgress) : 0
+                                 readonly property var paint: BarPopupMotion.panelPaint({
+                                     "committed": root._exchangeCommitted,
+                                     "slide": root.contentSlideProgress,
+                                     "sign": root.contentSlideSign,
+                                     "slideDistance": root._contentSlideDistance,
+                                     "outgoingDistance": root._contentSlideDistance,
+                                     "role": "incoming",
+                                 })
+                                 opacity: paint.opacity
+                                 x: paint.x
                                  width: parent.width
                                  height: implicitHeight
                                 actionKind: root.currentIntent && root.currentIntent.kind === "context" ? "context" : ""
@@ -2166,11 +2287,18 @@ PanelWindow {
                              BarContextPopupActions {
                                  objectName: "contextPopupActionsOutgoing"
                                  z: 0
-                                 opacity: root._exchangeCommitted ? 1 - root.contentSlideProgress : 1
+                                 readonly property var paint: BarPopupMotion.panelPaint({
+                                     "committed": root._exchangeCommitted,
+                                     "slide": root.contentSlideProgress,
+                                     "sign": root.contentSlideSign,
+                                     "slideDistance": root._contentSlideDistance,
+                                     "outgoingDistance": root._contentSlideDistance,
+                                     "role": "outgoing",
+                                 })
+                                 opacity: paint.opacity
                                  visible: root._transitionOutgoingIntent !== null
                                  enabled: false
-                                 x: root._exchangeCommitted
-                                         ? -root.contentSlideSign * root._contentSlideDistance * root.contentSlideProgress : 0
+                                 x: paint.x
                                  width: parent.width
                                  height: implicitHeight
                                  actionKind: root._transitionOutgoingIntent
