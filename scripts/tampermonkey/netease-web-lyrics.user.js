@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Afloat NetEase Lyrics Bridge
 // @namespace    https://sighthesia/afloat
-// @version      0.2.3
+// @version      0.2.4
 // @description  Capture NetEase web lyrics and artwork state and forward it to afloat's localhost bridge.
 // @match        https://music.163.com/*
 // @run-at       document-start
@@ -736,6 +736,14 @@
         const durationMs = Number.isFinite(activeAudio.duration) ? Math.max(0, Math.round(activeAudio.duration * 1000)) : 0;
         const positionMs = Number.isFinite(activeAudio.currentTime) ? Math.max(0, Math.round(activeAudio.currentTime * 1000)) : 0;
         const playbackState = activeAudio.paused ? 'paused' : 'playing';
+
+        // A page that was reloaded mid-playback resumes without announcing
+        // itself through mediaSession again, so the session-start gate must
+        // also accept an audio element that is demonstrably playing.
+        // Otherwise the probe stays silent for the rest of the tab's life and
+        // the shell sees no web-side state at all (no artwork, no transport).
+        if (playbackState === 'playing')
+          hasPlayedOnce = true;
 
         if (durationMs !== state.durationMs) {
           state.durationMs = durationMs;
