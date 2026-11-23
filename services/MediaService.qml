@@ -286,6 +286,26 @@ Singleton {
         const failedCache = root._cloneArtCache(root._failedArtUrlCache)
         failedCache[normalizedArtUrl] = true
         root._failedArtUrlCache = failedCache
+
+        // A cover that just failed to open is worthless as a cached fallback:
+        // the bar would only retry the same dead temp file and blank the slot.
+        // Drop its entries so this URL is never handed back as a track's art.
+        const cache = root._artUrlCache || {}
+        const keys = Object.keys(cache)
+        let pruned = null
+        for (let index = 0; index < keys.length; index += 1) {
+            if (root._normalizeArtUrl(cache[keys[index]]) !== normalizedArtUrl)
+                continue
+            if (pruned === null)
+                pruned = root._cloneArtCache(cache)
+            delete pruned[keys[index]]
+        }
+        if (pruned !== null) {
+            root._artUrlCache = pruned
+            root._cacheVersion += 1
+            artCacheAdapter.artUrlCache = pruned
+            artCacheSaveTimer.restart()
+        }
     }
 
     function reportArtLoadFailure(artUrl) {
