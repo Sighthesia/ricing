@@ -782,25 +782,6 @@ PanelWindow {
             return
         }
 
-        // A mod-key hint and a hover panel are two different panels that happen
-        // to share this surface: the hint's identity band is 748 wide where a
-        // tray menu is 244, and the swap is asymmetric because the tray body has
-        // to re-fetch its DBus rows while the hint's is already built. Morphing
-        // one into the other therefore shows a wide slab with a narrow menu
-        // inside it and a cold body collapsing to its unmeasured height before
-        // growing again - what "flies over and tears" looked like. They retire
-        // and re-open instead: each leg is the reveal both panels are polished
-        // on, and only the rare case of holding mod with a menu already open
-        // pays for both.
-        var incomingHint = String(intentObj.actionKind || "") === "window-hint"
-        var currentHint = root.currentIntent
-                ? String(root.currentIntent.actionKind || "") === "window-hint" : false
-        if (root.open && root.currentIntent && incomingHint !== currentHint) {
-            root.traceMotion("boundary-retire", { "incoming": String(intentObj.actionKind || "") })
-            root.beginBoundarySwap(intentObj)
-            return
-        }
-
         // A tray delegate re-publishes its intent when the strip moves under it,
         // and HoverHandler reports hovered for a frame after a fast crossing, so
         // the icon the pointer just left could otherwise swap the popup back
@@ -892,44 +873,6 @@ PanelWindow {
         clearIntentTimer.stop()
         root.debugLog("open", { "windowVisible": root.visible, "surfaceActive": true,
                                 "direction": root.direction, "anchorX": root.anchorX })
-    }
-
-    // A hint/hover boundary retires the panel and re-opens the other one. The
-    // swap itself happens at reveal 0, where nothing is painted: the surface
-    // stays mapped (an unmap/remap loses pointer focus outright) but the old
-    // intent, its bodies and its geometry are released while invisible.
-    property var _boundaryIntent: null
-    function beginBoundarySwap(intentObj) {
-        root._boundaryIntent = intentObj
-        root.transitionSerial += 1
-        root.pendingIntent = null
-        root._deferredRebaseSerial = -1
-        root.invalidateContentTransition(true)
-        root.open = false
-        root.closeRequested()
-        if (MotionTokens.reducedMotion)
-            root.applyBoundarySwap()
-    }
-
-    function applyBoundarySwap() {
-        var next = root._boundaryIntent
-        root._boundaryIntent = null
-        if (!next)
-            return
-        // The owner may have given the popup up while it retracted (the pointer
-        // left, mod was released). Re-opening into nothing is the flicker we
-        // are removing, so an unowned swap is dropped.
-        if (!root.widgetHovered && !root.popupHovered
-                && !Services.WindowHintService.hintHeld) {
-            root.traceMotion("boundary-dropped", { "incoming": String(next.actionKind || "") })
-            return
-        }
-        root.traceMotion("boundary-open", { "incoming": String(next.actionKind || "") })
-        // Not live any more (no current intent, nothing painted): updateIntent
-        // takes the fresh-open path, which homes the display onto the new
-        // target and re-runs the reveal from 0.
-        root.currentIntent = null
-        root.updateIntent(next)
     }
 
     function applyIntentFields(intentObj) {
@@ -1089,7 +1032,7 @@ PanelWindow {
         // displaced body's own offset on later hops - so the outgoing body
         // never cleared the panel and the incoming face swept the desktop
         // beside it for the whole exchange.
-        root._contentSlideDistance = Math.max(root.popupSlotWidth, 260)
+        root._contentSlideDistance = Math.max(root.incomingPopupWidth, 260)
         root.contentSlideProgress = 0
         if (MotionTokens.reducedMotion)
             root.contentSlideProgress = 1
@@ -1313,7 +1256,30 @@ PanelWindow {
     readonly property real incomingPopupWidth: popupWidthForIntent(root.currentIntent, popupActions)
     readonly property real outgoingPopupWidth: popupWidthForIntent(
         root._transitionOutgoingIntent, popupActionsOutgoing)
+    // During an exchange the slot TRAVELS between the two panels' widths on the
+    // exchange clock, instead of standing at the wider one for the whole
+    // crossfade and snapping narrow only after it. A 748-wide hint handing back
+    // to a 260-wide tray menu was that: the identity rail kept painting the
+    // hint's full width inside a panel that was supposed to be a menu, and the
+    // width only came back once the slide had finished - the wide slab with a
+    // narrow menu in it. Both layers keep their own layout (each body is given
+    // its own host width), and the slot clip - already forced closed for every
+    // exchange - is what cuts the leaving panel at the new edge. Equal widths,
+    // i.e. every widget-to-widget hop, read the same constant as before, so that
+    // motion is untouched.
+    readonly property real exchangePopupWidth: root._transitionOutgoingIntent !== null
+        ? root.outgoingPopupWidth
+            + (root.incomingPopupWidth - root.outgoingPopupWidth) * root.contentSlideProgress
+        : root.incomingPopupWidth
+    // Everything that must fit BOTH layers (the content canvas, the input
+    // reservation) keeps the static union: resizing those per frame re-commits
+    // the input region on every frame of the slide, which is the churn that
+    // costs the pointer its focus mid-flight.
     readonly property real popupSlotWidth: Math.max(root.incomingPopupWidth, root.outgoingPopupWidth)
+    // The identity rail is the one painted full-width element, so it is the one
+    // that reads as a slab when it keeps the leaving panel's width. It travels
+    // on the exchange clock instead.
+    readonly property real identitySlotWidth: Math.max(240, root.exchangePopupWidth)
     // Reserve the complete tray input canvas from the first tray frame. The
     // action body and its menu root become wide enough for the second-level
     // catcher, while their primary visuals stay on the fixed 260/244 columns.
@@ -1809,13 +1775,6 @@ PanelWindow {
         // ever stops happening.
         duration: MotionTokens.reducedMotion ? MotionTokens.fast : MotionTokens.settingsSlide
         onFinished: {
-            // The boundary swap's own settle point: reveal 0 is the one frame
-            // where neither panel is painted, so the identity/content/geometry
-            // change costs nothing to look at.
-            if (popup.revealProgress <= 0.01 && !root.open && root._boundaryIntent) {
-                root.applyBoundarySwap()
-                return
-            }
             // Pick up any geometry deferred mid-slide so the final size
             // settles with one gentle motion after the reveal, not a bounce.
             // Flush a deferred post-exchange rebase first so B measures with
@@ -2174,8 +2133,8 @@ PanelWindow {
                         // leave the body offset by a band nothing paints.
                         Item {
                             objectName: "popupIdentityTransition"
-                            width: root.popupSlotWidth
-                            implicitWidth: root.popupSlotWidth
+                            width: root.identitySlotWidth
+                            implicitWidth: root.identitySlotWidth
                             height: root.identityHeight
                             implicitHeight: height
                             visible: root.identityHeight > 0.5
@@ -2200,7 +2159,7 @@ PanelWindow {
                                 animatedText: root.currentIntent ? root.currentIntent.animatedText === true : false
                                 changeFlash: root.currentIntent ? root.currentIntent.changeFlash === true : false
                                 announceToken: root.currentIntent ? Number(root.currentIntent.announceToken || 0) : 0
-                                hostWidth: root.popupSlotWidth
+                                hostWidth: root.identitySlotWidth
                                 showClose: root.currentIntent ? String(root.currentIntent.kind || "") === "context" : false
                                 onCloseRequested: root.requestAnimatedClose()
                             }
@@ -2217,7 +2176,7 @@ PanelWindow {
                                 iconSource: root._transitionOutgoingIntent ? (root._transitionOutgoingIntent.iconSource || "") : ""
                                 tintIcon: root._transitionOutgoingIntent ? root._transitionOutgoingIntent.tintIcon === true : false
                                 summary: root._transitionOutgoingIntent ? (root._transitionOutgoingIntent.summary || "") : ""
-                                hostWidth: root.popupSlotWidth
+                                hostWidth: root.identitySlotWidth
                                 showClose: false
                             }
                         }
