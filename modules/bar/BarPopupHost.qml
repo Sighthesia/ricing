@@ -646,7 +646,7 @@ PanelWindow {
         }
     }
 
-    function debugLog(event, payload) {
+    function debugLog(event, payload, mirror) {
         if (!root.debugEnabled)
             return
         var entry = Object.assign({ "event": event }, payload || ({}))
@@ -666,7 +666,8 @@ PanelWindow {
         console.log("[afloat:PopupDebug]", signature)
         // Mirror to the settings cache: the popup half of the hover diagnostics
         // is otherwise only readable from the shell's stdout.
-        Services.SettingsService.recordHoverSnapshot(signature)
+        if (mirror !== false)
+            Services.SettingsService.recordHoverSnapshot(signature)
     }
 
     function emitDebugSnapshot() {
@@ -751,6 +752,25 @@ PanelWindow {
         if (String(intentObj.kind || "hover") !== "context"
                 && root.open && root.currentIntent
                 && String(root.currentIntent.kind || "") === "context")
+            return
+
+        // The mod-key hint is keyboard-owned and holds the popup for as long as
+        // mod is down. A hover intent arriving in that window (a tray delegate
+        // republishing the icon the pointer is parked on, a widget re-anchoring
+        // itself) must not take the panel over: both directions ran, so the two
+        // intents alternated for the length of the hold and the panel was left
+        // painted as one intent's rail over the other's body - the "Overview |
+        // Workspace 2" title above a tray menu. TopBar already drops hover
+        // traffic while mod is down, but a tray delegate publishes straight to
+        // this host when its strip moves, so the gate has to exist here too.
+        //
+        // Gated on the HOLD, not on the current intent: releasing mod hands the
+        // popup back by re-emitting the widget's hover intent while the hint is
+        // still the current one, and that intent has to be accepted.
+        if (Services.WindowHintService.hintHeld
+                && root.currentIntent
+                && String(root.currentIntent.actionKind || "") === "window-hint"
+                && String(intentObj.actionKind || "") !== "window-hint")
             return
 
         // A tray delegate re-publishes its intent when the strip moves under it,
@@ -932,7 +952,10 @@ PanelWindow {
         }
         if (extra)
             Object.assign(payload, extra)
-        root.debugLog(event, payload)
+        // Motion traces fire several times per pointer sweep, and the settings
+        // mirror rewrites an 80-line file per line written. With them mirrored,
+        // the diagnostic channel alone was the slowest thing on the desktop.
+        root.debugLog(event, payload, false)
     }
 
     // Rebase without resetting progress: start = live display, target = new

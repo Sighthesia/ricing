@@ -46,6 +46,10 @@ Singleton {
         if (root.overviewOpen === next)
             return
         root.overviewOpen = next
+        // One line per transition, in the shell log: this is the only signal the
+        // shell gets about a compositor state its popups must react to, and a
+        // silent flip is indistinguishable from an event that never arrived.
+        console.log("[afloat:NiriOverview]", next ? "open" : "closed")
     }
     signal workspacesUpdated()
     signal workspaceActivated()
