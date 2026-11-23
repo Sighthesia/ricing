@@ -210,6 +210,10 @@ PanelWindow {
     property real contentSlideProgress: 0
     property int contentSlideSign: 1
     property real _contentSlideDistance: 260
+    // The leaving layer travels its OWN width, not the arriving one's: a 748px
+    // hint handing back to a 260px menu has to clear the panel completely, and a
+    // 260px slide only moved it a third of the way out.
+    readonly property real outgoingSlideDistance: Math.max(root.outgoingPopupWidth, 260)
 
     function startReveal(target) {
         revealMotion.stop()
@@ -1267,19 +1271,7 @@ PanelWindow {
     // exchange - is what cuts the leaving panel at the new edge. Equal widths,
     // i.e. every widget-to-widget hop, read the same constant as before, so that
     // motion is untouched.
-    readonly property real exchangePopupWidth: root._transitionOutgoingIntent !== null
-        ? root.outgoingPopupWidth
-            + (root.incomingPopupWidth - root.outgoingPopupWidth) * root.contentSlideProgress
-        : root.incomingPopupWidth
-    // Everything that must fit BOTH layers (the content canvas, the input
-    // reservation) keeps the static union: resizing those per frame re-commits
-    // the input region on every frame of the slide, which is the churn that
-    // costs the pointer its focus mid-flight.
     readonly property real popupSlotWidth: Math.max(root.incomingPopupWidth, root.outgoingPopupWidth)
-    // The identity rail is the one painted full-width element, so it is the one
-    // that reads as a slab when it keeps the leaving panel's width. It travels
-    // on the exchange clock instead.
-    readonly property real identitySlotWidth: Math.max(240, root.exchangePopupWidth)
     // Reserve the complete tray input canvas from the first tray frame. The
     // action body and its menu root become wide enough for the second-level
     // catcher, while their primary visuals stay on the fixed 260/244 columns.
@@ -2133,8 +2125,8 @@ PanelWindow {
                         // leave the body offset by a band nothing paints.
                         Item {
                             objectName: "popupIdentityTransition"
-                            width: root.identitySlotWidth
-                            implicitWidth: root.identitySlotWidth
+                            width: root.popupSlotWidth
+                            implicitWidth: root.popupSlotWidth
                             height: root.identityHeight
                             implicitHeight: height
                             visible: root.identityHeight > 0.5
@@ -2159,7 +2151,12 @@ PanelWindow {
                                 animatedText: root.currentIntent ? root.currentIntent.animatedText === true : false
                                 changeFlash: root.currentIntent ? root.currentIntent.changeFlash === true : false
                                 announceToken: root.currentIntent ? Number(root.currentIntent.announceToken || 0) : 0
-                                hostWidth: root.identitySlotWidth
+                                // Each rail is its OWN panel's width, not the
+                                // slot's: the slot is the union so neither layer
+                                // is clipped mid-slide, but a rail stretched to
+                                // the union is a title band longer than the rows
+                                // underneath it.
+                                hostWidth: root.incomingPopupWidth
                                 showClose: root.currentIntent ? String(root.currentIntent.kind || "") === "context" : false
                                 onCloseRequested: root.requestAnimatedClose()
                             }
@@ -2171,12 +2168,12 @@ PanelWindow {
                                 foregroundOpacity: root._exchangeCommitted ? 1 - root.contentSlideProgress : 1
                                 visible: root._transitionOutgoingIntent !== null
                                 x: root._exchangeCommitted
-                                        ? -root.contentSlideSign * root._contentSlideDistance * root.contentSlideProgress : 0
+                                        ? -root.contentSlideSign * root.outgoingSlideDistance * root.contentSlideProgress : 0
                                 title: root._transitionOutgoingIntent ? (root._transitionOutgoingIntent.title || "") : ""
                                 iconSource: root._transitionOutgoingIntent ? (root._transitionOutgoingIntent.iconSource || "") : ""
                                 tintIcon: root._transitionOutgoingIntent ? root._transitionOutgoingIntent.tintIcon === true : false
                                 summary: root._transitionOutgoingIntent ? (root._transitionOutgoingIntent.summary || "") : ""
-                                hostWidth: root.identitySlotWidth
+                                hostWidth: root.outgoingPopupWidth
                                 showClose: false
                             }
                         }
@@ -2301,7 +2298,7 @@ PanelWindow {
                                  visible: root._transitionOutgoingIntent !== null
                                  enabled: false
                                  x: root._exchangeCommitted
-                                         ? -root.contentSlideSign * root._contentSlideDistance * root.contentSlideProgress : 0
+                                         ? -root.contentSlideSign * root.outgoingSlideDistance * root.contentSlideProgress : 0
                                  width: parent.width
                                  height: implicitHeight
                                  actionKind: root._transitionOutgoingIntent
@@ -2360,7 +2357,7 @@ PanelWindow {
                                  visible: root._transitionOutgoingIntent !== null
                                  enabled: false
                                  x: root._exchangeCommitted
-                                         ? -root.contentSlideSign * root._contentSlideDistance * root.contentSlideProgress : 0
+                                         ? -root.contentSlideSign * root.outgoingSlideDistance * root.contentSlideProgress : 0
                                  width: parent.width
                                  height: implicitHeight
                                  actionKind: root._transitionOutgoingIntent
