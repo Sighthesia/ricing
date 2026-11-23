@@ -48,15 +48,29 @@ function labelOf(entry) {
 function shouldOpenSubmenu(entry) {
     return hasChildren(entry) && isEnabled(entry) && !isSeparator(entry)
 }
+// QsMenuButtonType.Enum: None = 0, CheckBox = 1, RadioButton = 2. Stub rows are
+// plain objects without the property, so a missing kind means "not a toggle".
+function isToggleEntry(entry) {
+    if (!entry)
+        return false
+    var kind = entry.buttonType
+    if (kind === undefined || kind === null)
+        return false
+    return Number(kind) === 1 || Number(kind) === 2
+}
 function shouldCloseSubmenuOnRow(level, rowHasChildren) {
     return Number(level) === 1 && !rowHasChildren
 }
+// A toggle keeps the menu open so several can be flipped; anything else is a
+// committed action and closes it. This must read `buttonType`, not `checkState`:
+// every native QsMenuEntry carries a real Qt::CheckState (default Unchecked = 0),
+// so testing it for undefined made ordinary items look like toggles and nothing
+// ever dismissed - the popup only disappeared when the app invalidated the menu
+// data on activation, which is also why no exit motion was ever visible.
 function shouldDismissOnTrigger(entry) {
     if (!entry || isSeparator(entry) || hasChildren(entry))
         return false
-    if (entry.checkState !== undefined && entry.checkState !== null)
-        return false
-    return true
+    return !isToggleEntry(entry)
 }
 function emptyStateVisible(handle, entries, loading) {
     if (!handle)

@@ -83,9 +83,24 @@ Item {
     readonly property var menuSections: sectionize(stubEntriesActive
         ? entryModel
         : (rootOpenerLoader.item ? rootOpenerLoader.item.values : []))
-    readonly property var submenuSections: sectionize(stubEntriesActive
+    // Live second-level rows, straight from the app's child list.
+    readonly property var liveSubmenuSections: sectionize(stubEntriesActive
         ? submenuEntries
         : (submenuOpenerLoader.item ? submenuOpenerLoader.item.values : []))
+    // Last non-empty snapshot of those rows. A retract must not run on a list
+    // the activation just emptied: the panel would slide back as a bare title
+    // block, which reads as "it vanished" even though the surface is moving.
+    // Latched only while open - a menu that genuinely changes stays live.
+    property var heldSubmenuSections: []
+    onLiveSubmenuSectionsChanged: {
+        if (liveSubmenuSections.length > 0)
+            heldSubmenuSections = liveSubmenuSections
+    }
+    // Rows to paint: live while there are any, the held snapshot while the
+    // level retracts, nothing once it is closed.
+    readonly property var submenuSections:
+        liveSubmenuSections.length > 0 ? liveSubmenuSections
+        : (submenuPhase === "closing" ? heldSubmenuSections : [])
     onSubmenuSectionsChanged: resolveSubHoverFromMemory()
     readonly property bool menuLoading: resolvedMenuHandle != null && !stubEntriesActive
         && liveCount === 0
@@ -268,24 +283,31 @@ Item {
             if (typeof entry.triggered === "function")
                 entry.triggered()
         } catch (err) {}
-        if (Logic.shouldDismissOnTrigger(entry)) {
-            // Retract the second level on the click frame so a submenu-leaf
-            // activation exits with the shared retract motion (data releases
-            // at progress 0) instead of vanishing with the host. No-op when
-            // no submenu is open.
+        // Activating an item makes many apps republish (or destroy) the menu,
+        // and the second level is the part that loses its data: its rows come
+        // from the app's child list, and `submenuSurface.visible` requires
+        // content OR a closing phase. With the phase still "open", a child list
+        // emptied by the click takes the panel off screen in one frame - which
+        // is what "the submenu just disappears" was. So a second-level leaf
+        // always retracts first, and the panel's `visible`/height gates keep its
+        // last frame for the length of that retract (`hasSubmenuContent ||
+        // phase === "closing"`, plus the held rows below).
+        var closesPopup = Logic.shouldDismissOnTrigger(entry)
+        traceLeaf("activate", entry, "level=" + level + " closesPopup=" + closesPopup)
+        if (level === 2 && (submenuEntry !== null || submenuProgress > 0)) {
+            // Picking anything from the second level ends the menu, toggles
+            // included: the choice is committed one level down, and leaving the
+            // root list floating with no reason to still be there is worse than
+            // closing. The retire is what must not be immediate - a same-frame
+            // dismiss is what made the retract invisible, because the host's
+            // exit reveal took the surface away before it could run.
             dismissingForLeaf = true
-            // The host dismiss is what used to swallow that motion: it closed
-            // the whole popup on the same frame, so the panel left with the
-            // exit reveal and the second level simply disappeared. With a
-            // visible second level the dismiss is therefore deferred to the
-            // end of the retract; a leaf reached with nothing open still
-            // closes at once.
-            leafDismissPending = level === 2
-                && (submenuEntry !== null || submenuProgress > 0)
+            leafDismissPending = true
             closeSubmenu()
-            if (!leafDismissPending)
-                dismissRequested()
+            return
         }
+        if (closesPopup)
+            dismissRequested()
     }
 
     function openSubmenu(entry, row) {
@@ -357,6 +379,7 @@ Item {
         }
         submenuPhase = "closing"
         submenuAnimation.restart()
+        traceLeaf("close-start", submenuEntry)
     }
 
     // Keep a stable panel while opener data is still arriving asynchronously.
@@ -546,6 +569,23 @@ Item {
         }
         console.log("[afloat:TrayEvent] " + owner + " " + kind + " at " + lx + "," + ly
             + " n=" + n)
+    }
+    // Second-level lifecycle trace, on the same diagnostics switch. The exit a
+    // leaf click produces has four owners that can each swallow it (the click
+    // path, the phase, the panel's visibility gate, and the app's data), and
+    // from outside they all look like "the submenu vanished".
+    function traceLeaf(kind, entry, extra) {
+        if (!debugEvents)
+            return
+        console.log("[afloat:TrayLeaf] " + kind
+            + " label=\"" + Logic.labelOf(entry) + "\""
+            + " phase=" + submenuPhase
+            + " progress=" + Math.round(submenuProgress * 100) / 100
+            + " live=" + liveSubmenuSections.length
+            + " held=" + heldSubmenuSections.length
+            + " visible=" + submenuSurface.visible
+            + " pending=" + leafDismissPending
+            + (extra ? " " + extra : ""))
     }
 
     function transitToSubmenu() {
@@ -893,6 +933,7 @@ Item {
         objectName: "traySubmenuSurface"
         z: 1
         visible: submenuProgress > 0.01 && (hasSubmenuContent || submenuPhase === "closing")
+        onVisibleChanged: root.traceLeaf(visible ? "surface-show" : "surface-hide", null)
         width: root.primaryMenuWidth
         height: submenuNeedsHeight ? submenuSurfaceHeight : menuFlick.height
         // Restore the visual 8px meeting gap. The input catcher deliberately
@@ -1075,6 +1116,7 @@ Item {
                 // dismissRequested from being dropped as already-pending.
                 if (leafDismissPending) {
                     leafDismissPending = false
+                    root.traceLeaf("dismiss-after-retract", null)
                     root.dismissRequested()
                 }
             } else if (submenuProgress === 1) {
