@@ -210,10 +210,6 @@ PanelWindow {
     property real contentSlideProgress: 0
     property int contentSlideSign: 1
     property real _contentSlideDistance: 260
-    // The leaving layer travels its OWN width, not the arriving one's: a 748px
-    // hint handing back to a 260px menu has to clear the panel completely, and a
-    // 260px slide only moved it a third of the way out.
-    readonly property real outgoingSlideDistance: Math.max(root.outgoingPopupWidth, 260)
 
     function startReveal(target) {
         revealMotion.stop()
@@ -650,7 +646,7 @@ PanelWindow {
         }
     }
 
-    function debugLog(event, payload, mirror) {
+    function debugLog(event, payload) {
         if (!root.debugEnabled)
             return
         var entry = Object.assign({ "event": event }, payload || ({}))
@@ -670,8 +666,7 @@ PanelWindow {
         console.log("[afloat:PopupDebug]", signature)
         // Mirror to the settings cache: the popup half of the hover diagnostics
         // is otherwise only readable from the shell's stdout.
-        if (mirror !== false)
-            Services.SettingsService.recordHoverSnapshot(signature)
+        Services.SettingsService.recordHoverSnapshot(signature)
     }
 
     function emitDebugSnapshot() {
@@ -699,7 +694,8 @@ PanelWindow {
         if (popupHoverWasActive && !popupHovered) {
             root.noteLeave("popup-surface")
             requestClose()
-        } else if (popupHovered) {            // The pointer is demonstrably back on the popup, so any deferred
+        } else if (popupHovered) {
+            // The pointer is demonstrably back on the popup, so any deferred
             // close was a hand-off artefact and the debt is settled.
             root._regionLeaveBudget = 3
             root._departureInsideRegion = false
@@ -713,36 +709,9 @@ PanelWindow {
         root.widgetHoverWasSet = true
     }
 
-    // The overview opening retires the popup outright instead of playing the
-    // exit reveal: the reveal is a transform of this surface, and this surface is
-    // exactly what gets transformed with the overview. Nothing is left for the
-    // compositor to carry onto it.
-    property Connections _overviewWatcher: Connections {
-        target: Services.NiriService
-        function onOverviewOpenChanged() {
-            if (!Services.NiriService.overviewOpen)
-                return
-            if (root.open || root.surfaceActive)
-                root.dismissImmediately()
-        }
-    }
-
     function updateIntent(intentObj) {
         if (!intentObj)
             return
-
-        // niri's overview is a transformed view of the whole output: every
-        // surface still mapped goes through that transform, so a popup left
-        // open while it appears is carried onto the overview with its geometry
-        // and content tearing. A popup is a hover affordance for the desktop
-        // underneath, and the overview is not that desktop - so no intent is
-        // accepted while it is open, and the change itself retires any live
-        // popup (see the Connections below).
-        if (Services.NiriService.overviewOpen) {
-            root.traceMotion("rejected", { "why": "overview",
-                "incoming": String(intentObj.actionKind || "") })
-            return
-        }
 
         // A context menu holds the popup until it is explicitly dismissed (its
         // close button, or an action). Hovering something else must not take it
@@ -758,33 +727,8 @@ PanelWindow {
         // the intent, so this does not make it immortal.
         if (String(intentObj.kind || "hover") !== "context"
                 && root.open && root.currentIntent
-                && String(root.currentIntent.kind || "") === "context") {
-            root.traceMotion("rejected", { "why": "context-holds",
-                "incoming": String(intentObj.actionKind || "") })
+                && String(root.currentIntent.kind || "") === "context")
             return
-        }
-
-        // The mod-key hint is keyboard-owned and holds the popup for as long as
-        // mod is down. A hover intent arriving in that window (a tray delegate
-        // republishing the icon the pointer is parked on, a widget re-anchoring
-        // itself) must not take the panel over: both directions ran, so the two
-        // intents alternated for the length of the hold and the panel was left
-        // painted as one intent's rail over the other's body - the "Overview |
-        // Workspace 2" title above a tray menu. TopBar already drops hover
-        // traffic while mod is down, but a tray delegate publishes straight to
-        // this host when its strip moves, so the gate has to exist here too.
-        //
-        // Gated on the HOLD, not on the current intent: releasing mod hands the
-        // popup back by re-emitting the widget's hover intent while the hint is
-        // still the current one, and that intent has to be accepted.
-        if (Services.WindowHintService.hintHeld
-                && root.currentIntent
-                && String(root.currentIntent.actionKind || "") === "window-hint"
-                && String(intentObj.actionKind || "") !== "window-hint") {
-            root.traceMotion("rejected", { "why": "hint-holds",
-                "incoming": String(intentObj.actionKind || "") })
-            return
-        }
 
         // A tray delegate re-publishes its intent when the strip moves under it,
         // and HoverHandler reports hovered for a frame after a fast crossing, so
@@ -816,7 +760,7 @@ PanelWindow {
         var isReplacement = isLive && !root.sameIntent(root.currentIntent, intentObj)
         if (!isLive) {
             root._reviving = false
-            root.invalidateContentTransition(true)
+            root.invalidateContentTransition()
             root.currentIntent = intentObj
             root.applyIntentFields(intentObj)
             root.updateTargetGeometry(intentObj)
@@ -836,28 +780,8 @@ PanelWindow {
             // intent = newest accepted for diagnostics; content stays on A
             // until the shared progress crosses the exchange threshold.
             root._reviving = isExiting
-            // A replacement that is already pending refreshed itself. The hint
-            // republishes on every key-state change, and the tray delegate
-            // republishes whenever its strip moves, so this is the ordinary
-            // case during a hold - not a new replacement. Restarting the glide
-            // for each of those put the panel back at progress 0 on every
-            // refresh, i.e. a popup that stutters across the bar and never
-            // settles. Retarget instead, and keep whatever clock is running.
-            if (root.pendingIntent && root.sameIntent(root.pendingIntent, intentObj)) {
-                root.pendingIntent = intentObj
-                root.applyIntentFields(intentObj)
-                var refreshGeom = targetGeometryFor(intentObj, root.targetWidth,
-                    root.targetHeight)
-                root.targetX = refreshGeom.x
-                root.targetY = refreshGeom.y
-                root.commitRevealDistance()
-                root.traceMotion("replace-refresh")
-                if (!contentSlideMotion.running)
-                    root.rebaseGlide()
-            } else {
-                root.applyIntentFields(intentObj)
-                root.beginIntentReplacement(intentObj)
-            }
+            root.applyIntentFields(intentObj)
+            root.beginIntentReplacement(intentObj)
         } else {
             // Same instance updates (for example a tray delegate label or a
             // refreshed callback payload) stay live without a crossfade.
@@ -902,23 +826,13 @@ PanelWindow {
             root.direction = BarHoverLogic.popupDirection(pos)
     }
 
-    function invalidateContentTransition(force) {
+    function invalidateContentTransition() {
+        contentSlideMotion.stop()
         root.transitionSerial += 1
         root.pendingIntent = null
-        root._deferredRebaseSerial = -1
-        // Mid-slide the committed flag and the outgoing body are what keep the
-        // crossfade continuous: clearing them pops the outgoing panel out from
-        // under a half-slid-in one. A same-instance update (a tray delegate
-        // relabelling itself, a refreshed callback) writes here and can land
-        // anywhere in the 240ms slide, so the slide is left to its own settle.
-        // Teardown paths pass `true`: there is nothing left to stay continuous
-        // with, and a leftover committed flag would have the next fresh open
-        // measure its body at a partial slide offset.
-        if (!force && contentSlideMotion.running)
-            return
-        contentSlideMotion.stop()
         root._exchangeCommitted = false
         root._transitionOutgoingIntent = null
+        root._deferredRebaseSerial = -1
     }
 
     // Displayed geometry is a pure function of the shared eased progress.
@@ -951,44 +865,6 @@ PanelWindow {
         root.transitionProgress = 0
         root._applyProgress()
         transitionMotion.restart()
-        root.traceMotion("glide-start")
-    }
-
-    // One line per motion decision, on the existing diagnostics switch. The
-    // tearing reports (a fast bar sweep, niri's overview opening) are questions
-    // about WHICH channel jumped and when, and none of the existing events
-    // carries the geometry: they record open/close and the input region, and
-    // the 120ms snapshot polls a state that may already have settled.
-    function traceMotion(event, extra) {
-        if (!root.debugEnabled)
-            return
-        var current = root.currentIntent
-        var pending = root.pendingIntent
-        var payload = {
-            "from": current ? String(current.widgetId || "") + "/"
-                + String(current.delegateKey || "") + "/"
-                + String(current.actionKind || "") : "none",
-            "to": pending ? String(pending.widgetId || "") + "/"
-                + String(pending.delegateKey || "") + "/"
-                + String(pending.actionKind || "") : "none",
-            "target": [Math.round(root.targetX), Math.round(root.targetY),
-                Math.round(root.targetWidth), Math.round(root.targetHeight)],
-            "display": [Math.round(root.displayX), Math.round(root.displayY),
-                Math.round(root.displayWidth), Math.round(root.displayHeight)],
-            "anchorX": Math.round(root.anchorX),
-            "reveal": Math.round(Number(popup.revealProgress) * 100) / 100,
-            "revealDistance": Math.round(root.revealDistance),
-            "glide": Math.round(root.transitionProgress * 100) / 100,
-            "committed": root._exchangeCommitted,
-            "slide": Math.round(root.contentSlideProgress * 100) / 100,
-            "outgoing": root._transitionOutgoingIntent !== null,
-        }
-        if (extra)
-            Object.assign(payload, extra)
-        // Motion traces fire several times per pointer sweep, and the settings
-        // mirror rewrites an 80-line file per line written. With them mirrored,
-        // the diagnostic channel alone was the slowest thing on the desktop.
-        root.debugLog(event, payload, false)
     }
 
     // Rebase without resetting progress: start = live display, target = new
@@ -1013,7 +889,6 @@ PanelWindow {
         } else if (!transitionMotion.running) {
             transitionMotion.restart()
         }
-        root.traceMotion("glide-rebase")
     }
 
     function commitExchange(serial) {
@@ -1036,7 +911,7 @@ PanelWindow {
         // displaced body's own offset on later hops - so the outgoing body
         // never cleared the panel and the incoming face swept the desktop
         // beside it for the whole exchange.
-        root._contentSlideDistance = Math.max(root.incomingPopupWidth, 260)
+        root._contentSlideDistance = Math.max(root.popupSlotWidth, 260)
         root.contentSlideProgress = 0
         if (MotionTokens.reducedMotion)
             root.contentSlideProgress = 1
@@ -1044,60 +919,15 @@ PanelWindow {
             contentSlideMotion.restart()
         var captured = serial
         Qt.callLater(function() { root.remeasureAndRebase(captured) })
-        root.traceMotion("exchange-commit")
     }
 
     // Exchange cleanup lives here so the slide animation and tests share one
     // settle path; stale guards keep a cancelled transition from clearing.
     function settleContentSlide() {
-        if (!root._exchangeCommitted)
-            return
-        // A replacement that arrived mid-slide was queued rather than committed
-        // (see beginIntentReplacement). The panel that just finished sliding in
-        // becomes the outgoing one, so the queued intent enters over it with its
-        // own slide instead of replacing it in a single frame.
-        if (root.pendingIntent) {
-            // A close landed while the slide was finishing: committing into a
-            // closed popup is refused, and un-committing first would leave the
-            // bodies' `committed ? progress : 1` bindings reading 1 for BOTH
-            // layers - the incoming body at full opacity with the content
-            // already swapped, painted over the outgoing one. That torn frame is
-            // what a mismatched title/content screenshot was. Drop the queued
-            // exchange and keep the settled state instead.
-            if (!root.open) {
-                root.pendingIntent = null
-                root._transitionOutgoingIntent = null
-                root.traceMotion("queued-dropped")
-                return
-            }
-            // Dropping the flag at progress 1 is invisible: the bodies' bindings
-            // already read opacity 1 / offset 0 there.
-            root._exchangeCommitted = false
-            root.traceMotion("queued-exchange")
-            root.commitExchange(root.transitionSerial)
-            if (!root._exchangeCommitted) {
-                // commitExchange refused after the flag was dropped (a close
-                // between the two calls). Restore the coherent state rather than
-                // leaving two full-opacity layers stacked.
-                root._exchangeCommitted = true
-                root._transitionOutgoingIntent = null
-                root.traceMotion("queued-refused")
-            }
-            return
-        }
-        root._transitionOutgoingIntent = null
-        root.traceMotion("slide-settled")
-        // Releasing the outgoing layer is the moment the surface should narrow
-        // back to the incoming panel's own width: the slot is the max of both
-        // layers' widths, and nothing else recomputes it. Measured on a
-        // window-hint(748) -> tray(260) hand-back, the tray menu was left sitting
-        // inside a 748-wide surface for good - a wide empty panel beside a
-        // 244-wide menu.
-        Qt.callLater(function() {
-            if (root.open)
-                root.remeasureAndRebase(root.transitionSerial)
-        })
+        if (root._exchangeCommitted && !root.pendingIntent)
+            root._transitionOutgoingIntent = null
     }
+
     function remeasureAndRebase(serial) {
         if (serial !== root.transitionSerial || !root.open)
             return
@@ -1123,28 +953,6 @@ PanelWindow {
     }
 
     function beginIntentReplacement(intentObj) {
-        root.traceMotion("replace-begin")
-        // A replacement landing while the previous exchange is still sliding must
-        // not un-commit it. Both bodies read their opacity and offset from
-        // `_exchangeCommitted ? contentSlideProgress : 1`, so un-committing snaps
-        // the incoming body to a full panel at offset 0 - with the content
-        // already swapped while the outgoing one is still painted - and a fast
-        // sweep (A -> B -> C within one 240ms slide) does it repeatedly. That is
-        // the flash-and-tear. Queue it instead: the geometry glide still follows
-        // the pointer on this frame, because that channel rebases at any
-        // progress, and settleContentSlide() starts the queued exchange the
-        // moment the running slide lands.
-        if (root._exchangeCommitted && contentSlideMotion.running) {
-            root.pendingIntent = intentObj
-            root.transitionSerial += 1
-            root._deferredRebaseSerial = -1
-            var queuedGeom = targetGeometryFor(intentObj, root.targetWidth, root.targetHeight)
-            root.targetX = queuedGeom.x
-            root.targetY = queuedGeom.y
-            root.commitRevealDistance()
-            root.rebaseGlide()
-            return
-        }
         root.pendingIntent = intentObj
         root.transitionSerial += 1
         root._exchangeCommitted = false
@@ -1281,17 +1089,6 @@ PanelWindow {
     readonly property real incomingPopupWidth: popupWidthForIntent(root.currentIntent, popupActions)
     readonly property real outgoingPopupWidth: popupWidthForIntent(
         root._transitionOutgoingIntent, popupActionsOutgoing)
-    // During an exchange the slot TRAVELS between the two panels' widths on the
-    // exchange clock, instead of standing at the wider one for the whole
-    // crossfade and snapping narrow only after it. A 748-wide hint handing back
-    // to a 260-wide tray menu was that: the identity rail kept painting the
-    // hint's full width inside a panel that was supposed to be a menu, and the
-    // width only came back once the slide had finished - the wide slab with a
-    // narrow menu in it. Both layers keep their own layout (each body is given
-    // its own host width), and the slot clip - already forced closed for every
-    // exchange - is what cuts the leaving panel at the new edge. Equal widths,
-    // i.e. every widget-to-widget hop, read the same constant as before, so that
-    // motion is untouched.
     readonly property real popupSlotWidth: Math.max(root.incomingPopupWidth, root.outgoingPopupWidth)
     // Reserve the complete tray input canvas from the first tray frame. The
     // action body and its menu root become wide enough for the second-level
@@ -1654,7 +1451,7 @@ PanelWindow {
         revealMotion.stop()
         transitionMotion.stop()
         contentSlideMotion.stop()
-        root.invalidateContentTransition(true)
+        root.invalidateContentTransition()
         popup.revealProgress = 0
         root.open = false
         root.widgetHovered = false
@@ -1840,7 +1637,7 @@ PanelWindow {
         interval: popup.revealDuration + 40
         onTriggered: {
             if (!root.open) {
-                root.invalidateContentTransition(true)
+                root.invalidateContentTransition()
                 root.intent = null
                 root.currentIntent = null
                 root.surfaceActive = false
@@ -2158,19 +1955,7 @@ PanelWindow {
                             BarPopupIdentity {
                                 objectName: "popupIdentity"
                                 z: 1
-                                // The rail is opaque paint; fading only its two
-                                // text layers left the BAND itself at full
-                                // opacity for the whole crossfade. That is the
-                                // wide title strip hanging over the narrow rows
-                                // in the captures: the leaving panel's rail, still
-                                // solid while its body had already faded. Both
-                                // rails now ride the exchange clock as whole
-                                // panels, and the text keeps its own weight.
-                                opacity: root._transitionOutgoingIntent !== null
-                                        ? root.contentSlideProgress : 1
-                                visible: root._transitionOutgoingIntent === null
-                                        || root.measuredContentHeight(root.currentIntent) > 0
-                                foregroundOpacity: 1
+                                foregroundOpacity: root._exchangeCommitted ? root.contentSlideProgress : 1
                                 x: root._exchangeCommitted
                                         ? root.contentSlideSign * root._contentSlideDistance * (1 - root.contentSlideProgress) : 0
                                 title: root.currentIntent ? (root.currentIntent.title || "") : ""
@@ -2184,12 +1969,7 @@ PanelWindow {
                                 animatedText: root.currentIntent ? root.currentIntent.animatedText === true : false
                                 changeFlash: root.currentIntent ? root.currentIntent.changeFlash === true : false
                                 announceToken: root.currentIntent ? Number(root.currentIntent.announceToken || 0) : 0
-                                // Each rail is its OWN panel's width, not the
-                                // slot's: the slot is the union so neither layer
-                                // is clipped mid-slide, but a rail stretched to
-                                // the union is a title band longer than the rows
-                                // underneath it.
-                                hostWidth: root.incomingPopupWidth
+                                hostWidth: root.popupSlotWidth
                                 showClose: root.currentIntent ? String(root.currentIntent.kind || "") === "context" : false
                                 onCloseRequested: root.requestAnimatedClose()
                             }
@@ -2198,22 +1978,15 @@ PanelWindow {
                             BarPopupIdentity {
                                 objectName: "popupIdentityOutgoing"
                                 z: 0
-                                opacity: root._transitionOutgoingIntent !== null
-                                        ? 1 - root.contentSlideProgress : 1
-                                foregroundOpacity: 1
-                                // A stale outgoing layer is mounted only to keep the slot's clip
-                                // shape stable while a replacement is pending; it
-                                // must not paint until the exchange commits, or two
-                                // panels are drawn at full opacity over each other.
+                                foregroundOpacity: root._exchangeCommitted ? 1 - root.contentSlideProgress : 1
                                 visible: root._transitionOutgoingIntent !== null
-                                    && root._exchangeCommitted
                                 x: root._exchangeCommitted
-                                        ? -root.contentSlideSign * root.outgoingSlideDistance * root.contentSlideProgress : 0
+                                        ? -root.contentSlideSign * root._contentSlideDistance * root.contentSlideProgress : 0
                                 title: root._transitionOutgoingIntent ? (root._transitionOutgoingIntent.title || "") : ""
                                 iconSource: root._transitionOutgoingIntent ? (root._transitionOutgoingIntent.iconSource || "") : ""
                                 tintIcon: root._transitionOutgoingIntent ? root._transitionOutgoingIntent.tintIcon === true : false
                                 summary: root._transitionOutgoingIntent ? (root._transitionOutgoingIntent.summary || "") : ""
-                                hostWidth: root.outgoingPopupWidth
+                                hostWidth: root.popupSlotWidth
                                 showClose: false
                             }
                         }
@@ -2335,15 +2108,10 @@ PanelWindow {
                                   objectName: "popupActionsOutgoing"
                                  z: 0
                                  opacity: root._exchangeCommitted ? 1 - root.contentSlideProgress : 1
-                                 // A stale outgoing layer is mounted only to keep the slot's clip
-                                // shape stable while a replacement is pending; it
-                                // must not paint until the exchange commits, or two
-                                // panels are drawn at full opacity over each other.
-                                visible: root._transitionOutgoingIntent !== null
-                                    && root._exchangeCommitted
+                                 visible: root._transitionOutgoingIntent !== null
                                  enabled: false
                                  x: root._exchangeCommitted
-                                         ? -root.contentSlideSign * root.outgoingSlideDistance * root.contentSlideProgress : 0
+                                         ? -root.contentSlideSign * root._contentSlideDistance * root.contentSlideProgress : 0
                                  width: parent.width
                                  height: implicitHeight
                                  actionKind: root._transitionOutgoingIntent
@@ -2399,15 +2167,10 @@ PanelWindow {
                                  objectName: "contextPopupActionsOutgoing"
                                  z: 0
                                  opacity: root._exchangeCommitted ? 1 - root.contentSlideProgress : 1
-                                 // A stale outgoing layer is mounted only to keep the slot's clip
-                                // shape stable while a replacement is pending; it
-                                // must not paint until the exchange commits, or two
-                                // panels are drawn at full opacity over each other.
-                                visible: root._transitionOutgoingIntent !== null
-                                    && root._exchangeCommitted
+                                 visible: root._transitionOutgoingIntent !== null
                                  enabled: false
                                  x: root._exchangeCommitted
-                                         ? -root.contentSlideSign * root.outgoingSlideDistance * root.contentSlideProgress : 0
+                                         ? -root.contentSlideSign * root._contentSlideDistance * root.contentSlideProgress : 0
                                  width: parent.width
                                  height: implicitHeight
                                  actionKind: root._transitionOutgoingIntent
