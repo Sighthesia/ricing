@@ -1057,11 +1057,32 @@ PanelWindow {
         // becomes the outgoing one, so the queued intent enters over it with its
         // own slide instead of replacing it in a single frame.
         if (root.pendingIntent) {
+            // A close landed while the slide was finishing: committing into a
+            // closed popup is refused, and un-committing first would leave the
+            // bodies' `committed ? progress : 1` bindings reading 1 for BOTH
+            // layers - the incoming body at full opacity with the content
+            // already swapped, painted over the outgoing one. That torn frame is
+            // what a mismatched title/content screenshot was. Drop the queued
+            // exchange and keep the settled state instead.
+            if (!root.open) {
+                root.pendingIntent = null
+                root._transitionOutgoingIntent = null
+                root.traceMotion("queued-dropped")
+                return
+            }
             // Dropping the flag at progress 1 is invisible: the bodies' bindings
             // already read opacity 1 / offset 0 there.
             root._exchangeCommitted = false
             root.traceMotion("queued-exchange")
             root.commitExchange(root.transitionSerial)
+            if (!root._exchangeCommitted) {
+                // commitExchange refused after the flag was dropped (a close
+                // between the two calls). Restore the coherent state rather than
+                // leaving two full-opacity layers stacked.
+                root._exchangeCommitted = true
+                root._transitionOutgoingIntent = null
+                root.traceMotion("queued-refused")
+            }
             return
         }
         root._transitionOutgoingIntent = null
@@ -2166,7 +2187,12 @@ PanelWindow {
                                 objectName: "popupIdentityOutgoing"
                                 z: 0
                                 foregroundOpacity: root._exchangeCommitted ? 1 - root.contentSlideProgress : 1
+                                // A stale outgoing layer is mounted only to keep the slot's clip
+                                // shape stable while a replacement is pending; it
+                                // must not paint until the exchange commits, or two
+                                // panels are drawn at full opacity over each other.
                                 visible: root._transitionOutgoingIntent !== null
+                                    && root._exchangeCommitted
                                 x: root._exchangeCommitted
                                         ? -root.contentSlideSign * root.outgoingSlideDistance * root.contentSlideProgress : 0
                                 title: root._transitionOutgoingIntent ? (root._transitionOutgoingIntent.title || "") : ""
@@ -2295,7 +2321,12 @@ PanelWindow {
                                   objectName: "popupActionsOutgoing"
                                  z: 0
                                  opacity: root._exchangeCommitted ? 1 - root.contentSlideProgress : 1
-                                 visible: root._transitionOutgoingIntent !== null
+                                 // A stale outgoing layer is mounted only to keep the slot's clip
+                                // shape stable while a replacement is pending; it
+                                // must not paint until the exchange commits, or two
+                                // panels are drawn at full opacity over each other.
+                                visible: root._transitionOutgoingIntent !== null
+                                    && root._exchangeCommitted
                                  enabled: false
                                  x: root._exchangeCommitted
                                          ? -root.contentSlideSign * root.outgoingSlideDistance * root.contentSlideProgress : 0
@@ -2354,7 +2385,12 @@ PanelWindow {
                                  objectName: "contextPopupActionsOutgoing"
                                  z: 0
                                  opacity: root._exchangeCommitted ? 1 - root.contentSlideProgress : 1
-                                 visible: root._transitionOutgoingIntent !== null
+                                 // A stale outgoing layer is mounted only to keep the slot's clip
+                                // shape stable while a replacement is pending; it
+                                // must not paint until the exchange commits, or two
+                                // panels are drawn at full opacity over each other.
+                                visible: root._transitionOutgoingIntent !== null
+                                    && root._exchangeCommitted
                                  enabled: false
                                  x: root._exchangeCommitted
                                          ? -root.contentSlideSign * root.outgoingSlideDistance * root.contentSlideProgress : 0
