@@ -412,12 +412,12 @@ BarPill {
             // Beat flash across the whole track (reads mostly on the
             // unplayed remainder); sits under the played fill overlay.
             //
-            // Light thrown by a beat, not a second accent wash: the accent's
-            // lighter tint is still 104 levels below the bar surface on a light
-            // palette, so washing the track with it darkened the remainder instead
-            // of flashing it. Paper white is the only direction with headroom, and
-            // covering the whole column is what makes the beat read at the size of
-            // the bar rather than as a rim on three pixels.
+            // Light thrown by a beat, not a second accent wash: on a light palette
+            // a saturated wash sits below the bar surface, so washing the track
+            // with the accent darkened the remainder instead of flashing it. The
+            // light a beat throws is the one thing that can sit above the field,
+            // and covering the whole column is what makes the beat read at the size
+            // of the bar rather than as a rim on three pixels.
             Rectangle {
                 anchors.fill: parent
                 color: LazerTheme.flashGlow
@@ -475,14 +475,15 @@ BarPill {
                 // Beat flash: brightness pulse riding the shared beatPulse
                 // decay, so the bar blinks once per detected beat.
                 //
-                // On a light surface this is the part that actually reads, and it
-                // has to reach past the surface: the field around the bar sits at
-                // 88% of white, so a halo there can add only a few levels, while
-                // the bar itself starts at the accent and has the whole range to
-                // climb. Reaching paper white means the beat peak is the brightest
-                // thing on that part of the bar - the same relationship a bright
-                // bar has to a dark field - and the halo then has something lit to
-                // spill from.
+                // On a light surface the fill starts at the accent and has the
+                // whole range to climb, so this is the half that reads: at the
+                // beat's own peak (0.54 alpha) the accent's luminous tint lifts the
+                // fill 21.5 dL and leaves the composite at chroma 0.43, so the fill
+                // still says which hue is playing. No scheme factor is applied here
+                // - the tint already carries the scheme and `flashGlowEdge` carries
+                // the halo's - and the one that used to sit in this expression
+                // saturated the peak to opaque paper on a light palette, erasing
+                // the fill's hue at the moment it should blink.
                 Rectangle {
                     anchors.fill: parent
                     radius: 1.5
@@ -490,7 +491,7 @@ BarPill {
                     opacity: MotionTokens.reducedMotion
                         ? 0
                         : Math.min(1, Services.SpectrumService.beatPulse * MotionTokens.clickFlashOpacity
-                                            * 1.8 * LazerTheme.flashGlowGain)
+                                            * 1.8)
                     visible: opacity > 0.01
 
                     Behavior on color { ColorAnimation { duration: MotionTokens.fast } }

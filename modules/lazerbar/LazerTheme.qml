@@ -123,10 +123,25 @@ QtObject {
                        : shade(colorService.mTertiary, 0x24 / 255))
         : "#2400FFA2"
     readonly property color focusRing: adapt && colorService ? colorService.mPrimary : "#FFF2F8"
-    // Beat/tick flash wash: the accent's luminous tint at 2x in both
-    // schemes so the hue survives the flash — pure white chalks fills.
+    // Beat/tick flash wash: the accent's luminous tint, so the hue survives the
+    // flash — pure white chalks fills.
+    //
+    // Dark keeps the accent at 2x, which is already near paper there. Light cannot
+    // take that route: `Qt.lighter` drives the value up and leaves the chroma of
+    // the result in proportion, so #c44422 at 2x lands on #ffc5b5, a flash whose
+    // hue is nearly spent. Blending toward paper keeps the hue's ratio while the
+    // value climbs, and the distance is set by the flash's own peak rather than by
+    // taste:
+    //   - the media tick reaches 0.54 alpha (beatPulse 1 x clickFlashOpacity 0.3 x
+    //     1.8), and there the fill it covers has to rise 20 dL to read as a beat;
+    //     pure paper manages 13.6 at that alpha and a 0.55 blend 13.5, while 0.78
+    //     measures 21.5 and still leaves the composite at chroma 0.43;
+    //   - the workspace mark's own blink stops at washPeak 0.30, and there 0.78
+    //     measures +9.8 dL over the osuGreen mark at chroma 0.54 - the hue is in
+    //     the composite at both tiers, which is the point of the blend.
     readonly property color flashWash: !adapt || !colorService ? textPrimary
-        : Qt.lighter(colorService.mPrimary, 2.0)
+        : (lightScheme ? mix(colorService.mPrimary, paperWhite, 0.78)
+                       : Qt.lighter(colorService.mPrimary, 2.0))
     // Glow-pulse ring: the one mark in the pulse that has to out-read the
     // surface it crosses, so it gets its own token rather than riding on
     // flashWash. A wallpaper palette can be dark enough that a 2x lighten
@@ -151,35 +166,63 @@ QtObject {
     readonly property color notificationFlash: mix(paperWhite, accentColor, 0.5)
     // Click-flash halo: the light a flash throws outside its own surface.
     //
-    // Which direction it can travel is decided by what is underneath. A halo over
-    // a dark surface raises the luminance the eye is watching, so it takes a blend
-    // leaning to paper. Over a light surface only one direction exists - toward
-    // white - and any tint at all goes the wrong way: the accent at 82% white is
-    // still darker than #FDF7EE, so an accent halo there reads as a shadow.
-    // The light a flash of `baseColor` throws outside its own surface.
-    //
     // Derived from the wash rather than given its own palette: a flash and the
     // light it throws are one event, and two independently chosen colours read as
     // two - a saturated accent wash under a paper-white halo has no hue in common
-    // at all. Lifting the wash toward paper keeps the hue and is the only
-    // direction with headroom over a surface that is already light, so both
-    // schemes use the same rule at different distances.
+    // at all. Both schemes lift the same `baseColor` toward paper, at the distance
+    // their own field leaves them.
+    //
+    // Which direction a halo can travel is decided by what is underneath. Over a
+    // dark surface it raises the luminance the eye is watching, so it leans to
+    // paper. A light surface offers that same direction and almost no room: the bar
+    // field is 75.3 dL and paper white 100, and one pixel out from the host the
+    // ramp still holds most of its alpha (measured +9.7 dL at that pixel once the
+    // halo is paper). A tint merely brighter than the field cannot show up in the
+    // 25 dL that is left: the earlier 0.94-to-paper blend, pulled 0.35 of the way
+    // back to the surface, measured +3.2 dL there and read as light only where it
+    // crossed a darker neighbour - a white patch on 11.5% of each adjacent
+    // workspace cell, and nothing anywhere else.
+    //
+    // So the light scheme's halo is paper carrying a trace of the flash's hue:
+    // enough to tie it to the wash, not enough to spend the contrast that makes it
+    // read as light. That ordering is the light scheme's own and is not the dark
+    // one's: dark measures body #f3c5b9 over halo #927971 over field #291814, while
+    // light measures halo #fbf0ee over field #f8dbd3 over body #dd927f, because
+    // there the body is the accent and the field is already paper. What both
+    // schemes do agree on is the event: the halo sits above the field it lands on,
+    // and the body above its own resting colour.
+    //
     // `surfaceColor` is what the light lands on. A halo is translucent paint over
     // that surface, so a colour chosen without it reads as a band of its own
     // floating above the surface - on a tinted bar a near-white ring is exactly
-    // that. Given the surface, the halo is pulled most of the way toward it, and
-    // the light then reads as the surface brightening rather than as white paint.
+    // that. Given the surface, the halo is pulled toward it, and the light then
+    // reads as the surface brightening rather than as white paint. How far is the
+    // scheme's own answer for the same reason as above: the dark field has 50 dL of
+    // headroom above it, so the light can be pulled most of the way to the surface
+    // and still read; the light field has 25 and the same pull would eat it, so it
+    // stays at 8%.
     function glowFor(baseColor, surfaceColor) {
         // One gate for every halo host: GlowBleed takes all of its colours from
         // here, so returning transparent is what turns the light off without
         // fighting each host's own opacity or visible.
         if (!root.glowEnabled)
             return "transparent"
-        const lit = lightScheme ? mix(baseColor, paperWhite, 0.94)
+        const lit = lightScheme ? mix(baseColor, paperWhite, 0.95)
                                 : mix(baseColor, paperWhite, 0.65)
-        if (!surfaceColor)
+        // A host that does not know its surface passes `"transparent"` - a valid
+        // colour object with alpha 0, not a missing argument - so the test has to
+        // be on alpha. Testing the value for truthiness let that colour through to
+        // the surface branch below, and the halo was mixed out of *transparent
+        // black*: a darkened, mostly transparent colour that GlowBleed's shade()
+        // then put back to full alpha as an opaque dark ring. On the light scheme
+        // that ring is the black halo around every control that had not named its
+        // surface (about thirty ClickFlash hosts: bar buttons, the tray, menu rows,
+        // notification actions); on the dark scheme the same path landed 15% under
+        // the light it was supposed to be, which is why it went unnoticed. No
+        // surface means no pull toward one: the light stands on its own.
+        if (!surfaceColor || surfaceColor.a <= 0.001)
             return lit
-        return mix(surfaceColor, lit, lightScheme ? 0.35 : 0.85)
+        return mix(surfaceColor, lit, lightScheme ? 0.92 : 0.85)
     }
     // Master switch for every flash halo. Defaults on when there is no settings
     // service, so a standalone theme still paints light.
@@ -197,22 +240,43 @@ QtObject {
     // The surface a bar widget's light lands on: the bar's own field, which is
     // the wallpaper-extracted surface rather than paper.
     readonly property color barSurface: lightScheme ? bgLight : bgDark
-    // What a bar widget's tick flash pushes its fill toward. On a light field the
-    // fill has to climb past the field itself to read as lit - the accent's lighter
-    // tint is still far below it - so the light scheme tints toward paper and the
-    // dark scheme keeps the accent's luminous tint.
-    readonly property color barTickWash: lightScheme ? paperWhite : flashWash
-    // The scheme correction, kept for the hosts that scale their halo layer by it.
-    // It no longer buys contrast in the light scheme - white saturates against
-    // paper and further alpha cannot brighten a surface that is already white -
-    // but a light surface that is not white (a pill, a card, the wallpaper) has
-    // headroom above it, and the halo fills that headroom.
-    readonly property real flashGlowGain: lightScheme ? 3 : 1
+    // What a bar widget's tick flash pushes its fill toward. Both schemes answer
+    // with the accent's luminous tint: a tick is the same event as a mark's blink,
+    // and one tint for both keeps the bar's flashes one family. The light scheme
+    // has no separate direction to take here - paper white was that attempt, and at
+    // the tick's own peak it erased the fill's hue instead of lighting it.
+    readonly property color barTickWash: flashWash
     // Peak alpha the halo may paint with. The light scheme reaches all the way to
-    // 1 because what it is doing there is closing the gap to white: measured on
-    // screen, a halo authored below that landed at roughly half its intended
-    // light once the flash's own layer opacity had taken its cut.
+    // 1: this is the lightness the halo has to spend, and light has almost none of
+    // it - one pixel out the ramp still carries most of this alpha into a field
+    // that is only 25 dL from paper. Measured on the indicator's halo, the edge at
+    // 1 lands +9.7 dL at 1px and +8.2 at 2px; at 0.85 the same hue gives +8.3 and
+    // +6.8, i.e. no margin over the 8 dL a light halo needs to be seen at all.
+    // What stops a light halo from painting its own host out is `glowOverlap`, not
+    // this.
     readonly property real flashGlowEdge: lightScheme ? 1 : 0.7
+    // How far a halo continues under its host's own edge, in pixels. The host's
+    // border pixel is a blend of the host and what is behind it, and a light that
+    // stops on the geometric edge leaves that pixel blending with an unlit
+    // background - a hairline tracing every edge it should be lighting. On the dark
+    // scheme the halo is 50..95 dL above the field, so covering that pixel costs
+    // nothing visible but the seam it hides. On the light scheme the halo is paper
+    // on a paper field and the same overlap does not hide a seam, it paints the
+    // host's own edge out: on a 3px bar the outer two columns became halo and the
+    // bar kept only its middle column of its own colour.
+    //
+    // The light scheme therefore takes no overlap at all, and the reason it needs
+    // none is the same one that makes an overlap necessary in the dark: what the
+    // dark hides is a *dark* hairline between light and field, and in the light
+    // scheme both sides of that edge are pale. Measured, the light scheme loses
+    // nothing by it - a still frame of the media fill is pixel-identical to the one
+    // before this change (AE 0) and its edge columns match its interior to 0.0 dL,
+    // and at the beat peak all three of its columns read the same washed body
+    // (#dd927f) instead of halo / body / halo. A fractional overlap does not buy
+    // the light scheme anything either: 0.35 still painted the left edge column
+    // out completely (#fcf4f2 over the accent), because the band's partial pixel
+    // rasterises whole.
+    readonly property real glowOverlap: lightScheme ? 0 : 0.75
     // Peak opacity of each kind of flash light, stated here once so the four
     // events cannot drift apart. Every host multiplies one of these by its own
     // 0..1 driver - the wash's fade, the beat's decay, the sweep's front.

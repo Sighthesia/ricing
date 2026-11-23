@@ -70,8 +70,10 @@ Item {
     // pixel is a blend of the host and whatever is behind it, and if the light
     // stops exactly on the geometric edge that pixel blends with the untouched
     // background instead - a dark hairline tracing every edge it should be
-    // lighting. One pixel of overlap puts the light under that edge.
-    readonly property real overlap: 0.75
+    // lighting. How much of that pixel the light may take is the scheme's
+    // question and lives on the token, which is where the measurements for both
+    // answers are written down.
+    readonly property real overlap: LazerTheme.glowOverlap
     // Where the ramp ends once the overlap is added: beyond it the edge alpha
     // holds, so the extra pixel does not stretch the falloff.
     readonly property real bandStopX: root.spreadX / Math.max(0.001, root.spreadX + root.overlap)
