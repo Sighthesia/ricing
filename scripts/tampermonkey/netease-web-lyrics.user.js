@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Afloat NetEase Lyrics Bridge
 // @namespace    https://sighthesia/afloat
-// @version      0.2.4
+// @version      0.2.5
 // @description  Capture NetEase web lyrics and artwork state and forward it to afloat's localhost bridge.
 // @match        https://music.163.com/*
 // @run-at       document-start
@@ -48,6 +48,19 @@
     return value == null ? '' : String(value).trim();
   }
 
+  // NetEase's media-session artwork asks the image host for a resized WebP
+  // thumbnail. The shell decodes whatever arrives, and a Qt build without the
+  // WebP plugin cannot open it, which leaves the cover blank. The same path
+  // without those params is the original JPEG.
+  function normalizeArtworkUrl(value) {
+    const normalized = normalizeText(value);
+    if (!normalized || normalized.indexOf('imageView') === -1)
+      return normalized;
+
+    const queryIndex = normalized.indexOf('?');
+    return queryIndex > 0 ? normalized.slice(0, queryIndex) : normalized;
+  }
+
   function clampInt(value) {
     const parsed = Number(value);
     if (!Number.isFinite(parsed))
@@ -71,7 +84,7 @@
       progress,
       rawLyric: normalizeText(payload.rawLyric),
       translatedLyric: normalizeText(payload.translatedLyric),
-      artUrl: normalizeText(payload.artUrl || payload.coverUrl || payload.trackArtUrl),
+      artUrl: normalizeArtworkUrl(payload.artUrl || payload.coverUrl || payload.trackArtUrl),
     };
   }
 

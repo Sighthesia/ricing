@@ -168,6 +168,21 @@ Singleton {
         return value != null ? String(value).trim() : ""
     }
 
+    // NetEase's media-session artwork asks the image host for a resized WebP
+    // thumbnail through imageView/type params. Not every Qt install ships a
+    // WebP image plugin: the bar's Image reports "Error decoding", the track's
+    // cover is then blacklisted, and the slot stays blank until the URL
+    // changes. The same path without those params is the original JPEG, which
+    // decodes everywhere.
+    function _normalizeArtworkUrl(value) {
+        const normalized = root._normalizeText(value)
+        if (normalized === "" || normalized.indexOf("imageView") === -1)
+            return normalized
+
+        const queryIndex = normalized.indexOf("?")
+        return queryIndex > 0 ? normalized.slice(0, queryIndex) : normalized
+    }
+
     function _normalizeNumber(value, fallbackValue) {
         const parsed = Number(value)
         return Number.isFinite(parsed) ? parsed : fallbackValue
@@ -457,7 +472,7 @@ Singleton {
         const nextSongId = root._normalizeText(payload.songId || payload.id)
         const nextTitle = root._normalizeText(payload.title)
         const nextArtist = root._normalizeText(payload.artist)
-        const nextArtUrl = root._normalizeText(payload.artUrl || payload.coverUrl || payload.trackArtUrl)
+        const nextArtUrl = root._normalizeArtworkUrl(payload.artUrl || payload.coverUrl || payload.trackArtUrl)
         const nextPlaybackState = root._normalizePlaybackState(payload.playbackState)
         const nextProgress = root._normalizeProgress(payload.progress)
         const nextDurationMs = Math.max(0, Math.round(root._normalizeNumber(payload.durationMs != null ? payload.durationMs : payload.duration, 0)))
