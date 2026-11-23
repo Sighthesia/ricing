@@ -782,6 +782,25 @@ PanelWindow {
             return
         }
 
+        // A mod-key hint and a hover panel are two different panels that happen
+        // to share this surface: the hint's identity band is 748 wide where a
+        // tray menu is 244, and the swap is asymmetric because the tray body has
+        // to re-fetch its DBus rows while the hint's is already built. Morphing
+        // one into the other therefore shows a wide slab with a narrow menu
+        // inside it and a cold body collapsing to its unmeasured height before
+        // growing again - what "flies over and tears" looked like. They retire
+        // and re-open instead: each leg is the reveal both panels are polished
+        // on, and only the rare case of holding mod with a menu already open
+        // pays for both.
+        var incomingHint = String(intentObj.actionKind || "") === "window-hint"
+        var currentHint = root.currentIntent
+                ? String(root.currentIntent.actionKind || "") === "window-hint" : false
+        if (root.open && root.currentIntent && incomingHint !== currentHint) {
+            root.traceMotion("boundary-retire", { "incoming": String(intentObj.actionKind || "") })
+            root.beginBoundarySwap(intentObj)
+            return
+        }
+
         // A tray delegate re-publishes its intent when the strip moves under it,
         // and HoverHandler reports hovered for a frame after a fast crossing, so
         // the icon the pointer just left could otherwise swap the popup back
@@ -873,6 +892,44 @@ PanelWindow {
         clearIntentTimer.stop()
         root.debugLog("open", { "windowVisible": root.visible, "surfaceActive": true,
                                 "direction": root.direction, "anchorX": root.anchorX })
+    }
+
+    // A hint/hover boundary retires the panel and re-opens the other one. The
+    // swap itself happens at reveal 0, where nothing is painted: the surface
+    // stays mapped (an unmap/remap loses pointer focus outright) but the old
+    // intent, its bodies and its geometry are released while invisible.
+    property var _boundaryIntent: null
+    function beginBoundarySwap(intentObj) {
+        root._boundaryIntent = intentObj
+        root.transitionSerial += 1
+        root.pendingIntent = null
+        root._deferredRebaseSerial = -1
+        root.invalidateContentTransition(true)
+        root.open = false
+        root.closeRequested()
+        if (MotionTokens.reducedMotion)
+            root.applyBoundarySwap()
+    }
+
+    function applyBoundarySwap() {
+        var next = root._boundaryIntent
+        root._boundaryIntent = null
+        if (!next)
+            return
+        // The owner may have given the popup up while it retracted (the pointer
+        // left, mod was released). Re-opening into nothing is the flicker we
+        // are removing, so an unowned swap is dropped.
+        if (!root.widgetHovered && !root.popupHovered
+                && !Services.WindowHintService.hintHeld) {
+            root.traceMotion("boundary-dropped", { "incoming": String(next.actionKind || "") })
+            return
+        }
+        root.traceMotion("boundary-open", { "incoming": String(next.actionKind || "") })
+        // Not live any more (no current intent, nothing painted): updateIntent
+        // takes the fresh-open path, which homes the display onto the new
+        // target and re-runs the reveal from 0.
+        root.currentIntent = null
+        root.updateIntent(next)
     }
 
     function applyIntentFields(intentObj) {
@@ -1752,6 +1809,13 @@ PanelWindow {
         // ever stops happening.
         duration: MotionTokens.reducedMotion ? MotionTokens.fast : MotionTokens.settingsSlide
         onFinished: {
+            // The boundary swap's own settle point: reveal 0 is the one frame
+            // where neither panel is painted, so the identity/content/geometry
+            // change costs nothing to look at.
+            if (popup.revealProgress <= 0.01 && !root.open && root._boundaryIntent) {
+                root.applyBoundarySwap()
+                return
+            }
             // Pick up any geometry deferred mid-slide so the final size
             // settles with one gentle motion after the reveal, not a bounce.
             // Flush a deferred post-exchange rebase first so B measures with
