@@ -271,6 +271,18 @@ QtObject {
     // brighten at all. 1.75 puts the light peak at 0.945 - paper over the accent,
     // 16.5 dL above the field - while the dark scheme keeps the 0.54 it was tuned at.
     readonly property real barTickGain: lightScheme ? 1.75 : 1
+    // Peak alpha a bar level bar's *value* tick (volume, brightness, bluetooth,
+    // network, battery) paints its wash at. Same ceiling as above and the same
+    // answer: at the dark-tuned click tier (MotionTokens.clickFlashOpacity, 0.30) the
+    // light tick sits at -45.7 dL against the field, i.e. it darkens the bar it is
+    // confirming, and even 0.62 only reaches -21.4. 0.945 lands +16.5, the same flare
+    // the media beat takes - the two are the same kind of event on the same 3px bar.
+    //
+    // Restated as a number rather than read off MotionTokens: a module directory's
+    // qmldir removes implicit sibling resolution, so this singleton cannot reference
+    // that one. The dark value is exactly clickFlashOpacity, so dark hosts are
+    // unchanged by it.
+    readonly property real barTickPeak: lightScheme ? 0.945 : 0.3
     // Peak alpha the halo may paint with. The light scheme reaches all the way to
     // 1: this is the lightness the halo has to spend, and light has almost none of
     // it - one pixel out the ramp still carries most of this alpha into a field

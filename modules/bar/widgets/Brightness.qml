@@ -146,6 +146,7 @@ BarPill {
             glowSpread: 7
             surfaceColor: LazerTheme.barSurface
             color: LazerTheme.barTickWash
+            washPeak: LazerTheme.barTickPeak
 
             Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
         }
