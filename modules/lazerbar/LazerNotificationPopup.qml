@@ -285,7 +285,10 @@ Item {
                 anchors.bottom: parent.bottom
                 width: root.iconStripWidth
                 radius: root.cardRadius
-                color: LazerTheme.settingsRail
+                // Rail token, not `settingsRail`: the card body is
+                // `settingsCard`, and a rail derived from the panel surface
+                // collapses into it on the generated dark palettes.
+                color: LazerTheme.notificationRail
 
                 Item {
                     id: placeholderItem

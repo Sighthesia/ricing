@@ -410,6 +410,23 @@ QtObject {
     readonly property color settingsCardHover: adapt && colorService
         ? (lightScheme ? settingsRail : colorService.mSurfaceContainerHigh)
         : "#272332"
+    // Icon rail on a `settingsCard` body (the notification card's 40px strip).
+    //
+    // `settingsRail` is derived from the PANEL surface (`Qt.darker(mSurface,
+    // 1.15)`), which is the right relation for the settings sidebar. It is the
+    // wrong one here: the notification card sits on `settingsCard`, and the
+    // generated dark palettes put `surfaceContainerLow` itself BELOW the
+    // surface (this session: surface #291814, card #221411), so a rail taken
+    // from the panel landed on #241511 - two, one and zero units per channel
+    // away from the card, i.e. an invisible strip. Derive the rail from the
+    // card it actually sits on, so the step survives whatever direction the
+    // palette ladder runs - and a step deeper than the sidebar's 1.15, because
+    // this card is already the darker tone and a 40px strip has less room to
+    // show an edge. 1.4 measures 5.8% relative luminance against the card,
+    // where the settings sidebar's accepted pair measures 5.3%.
+    readonly property color notificationRail: adapt && colorService
+        ? (lightScheme ? settingsRail : Qt.darker(settingsCard, 1.4))
+        : "#131217"
     readonly property color settingsSelected: adapt && colorService ? shade(colorService.mPrimary, 0x40 / 255) : "#40765BFF"
     readonly property real settingsScrimOpacity: 0.6
     readonly property int settingsRadius: 16
