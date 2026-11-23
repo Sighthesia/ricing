@@ -734,8 +734,11 @@ PanelWindow {
         // underneath, and the overview is not that desktop - so no intent is
         // accepted while it is open, and the change itself retires any live
         // popup (see the Connections below).
-        if (Services.NiriService.overviewOpen)
+        if (Services.NiriService.overviewOpen) {
+            root.traceMotion("rejected", { "why": "overview",
+                "incoming": String(intentObj.actionKind || "") })
             return
+        }
 
         // A context menu holds the popup until it is explicitly dismissed (its
         // close button, or an action). Hovering something else must not take it
@@ -751,8 +754,11 @@ PanelWindow {
         // the intent, so this does not make it immortal.
         if (String(intentObj.kind || "hover") !== "context"
                 && root.open && root.currentIntent
-                && String(root.currentIntent.kind || "") === "context")
+                && String(root.currentIntent.kind || "") === "context") {
+            root.traceMotion("rejected", { "why": "context-holds",
+                "incoming": String(intentObj.actionKind || "") })
             return
+        }
 
         // The mod-key hint is keyboard-owned and holds the popup for as long as
         // mod is down. A hover intent arriving in that window (a tray delegate
@@ -770,8 +776,11 @@ PanelWindow {
         if (Services.WindowHintService.hintHeld
                 && root.currentIntent
                 && String(root.currentIntent.actionKind || "") === "window-hint"
-                && String(intentObj.actionKind || "") !== "window-hint")
+                && String(intentObj.actionKind || "") !== "window-hint") {
+            root.traceMotion("rejected", { "why": "hint-holds",
+                "incoming": String(intentObj.actionKind || "") })
             return
+        }
 
         // A tray delegate re-publishes its intent when the strip moves under it,
         // and HoverHandler reports hovered for a frame after a fast crossing, so
@@ -823,8 +832,28 @@ PanelWindow {
             // intent = newest accepted for diagnostics; content stays on A
             // until the shared progress crosses the exchange threshold.
             root._reviving = isExiting
-            root.applyIntentFields(intentObj)
-            root.beginIntentReplacement(intentObj)
+            // A replacement that is already pending refreshed itself. The hint
+            // republishes on every key-state change, and the tray delegate
+            // republishes whenever its strip moves, so this is the ordinary
+            // case during a hold - not a new replacement. Restarting the glide
+            // for each of those put the panel back at progress 0 on every
+            // refresh, i.e. a popup that stutters across the bar and never
+            // settles. Retarget instead, and keep whatever clock is running.
+            if (root.pendingIntent && root.sameIntent(root.pendingIntent, intentObj)) {
+                root.pendingIntent = intentObj
+                root.applyIntentFields(intentObj)
+                var refreshGeom = targetGeometryFor(intentObj, root.targetWidth,
+                    root.targetHeight)
+                root.targetX = refreshGeom.x
+                root.targetY = refreshGeom.y
+                root.commitRevealDistance()
+                root.traceMotion("replace-refresh")
+                if (!contentSlideMotion.running)
+                    root.rebaseGlide()
+            } else {
+                root.applyIntentFields(intentObj)
+                root.beginIntentReplacement(intentObj)
+            }
         } else {
             // Same instance updates (for example a tray delegate label or a
             // refreshed callback payload) stay live without a crossfade.
@@ -1033,6 +1062,16 @@ PanelWindow {
         }
         root._transitionOutgoingIntent = null
         root.traceMotion("slide-settled")
+        // Releasing the outgoing layer is the moment the surface should narrow
+        // back to the incoming panel's own width: the slot is the max of both
+        // layers' widths, and nothing else recomputes it. Measured on a
+        // window-hint(748) -> tray(260) hand-back, the tray menu was left sitting
+        // inside a 748-wide surface for good - a wide empty panel beside a
+        // 244-wide menu.
+        Qt.callLater(function() {
+            if (root.open)
+                root.remeasureAndRebase(root.transitionSerial)
+        })
     }
     function remeasureAndRebase(serial) {
         if (serial !== root.transitionSerial || !root.open)
