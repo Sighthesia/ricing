@@ -240,12 +240,37 @@ QtObject {
     // The surface a bar widget's light lands on: the bar's own field, which is
     // the wallpaper-extracted surface rather than paper.
     readonly property color barSurface: lightScheme ? bgLight : bgDark
-    // What a bar widget's tick flash pushes its fill toward. Both schemes answer
-    // with the accent's luminous tint: a tick is the same event as a mark's blink,
-    // and one tint for both keeps the bar's flashes one family. The light scheme
-    // has no separate direction to take here - paper white was that attempt, and at
-    // the tick's own peak it erased the fill's hue instead of lighting it.
-    readonly property color barTickWash: flashWash
+    // What a bar widget's tick flash pushes its fill toward.
+    //
+    // Dark takes the accent's luminous tint (already near paper at 2x); light takes
+    // paper itself, and the two answers differ because the thing being lit differs.
+    // The fill underneath is the accent in both schemes, and on a light bar the only
+    // direction that reads as *light* is up past the field: the bar field sits at
+    // 75.3 dL and paper at 100, so a tint lower than paper can end up darker than the
+    // field it is supposed to flash above. Measured, the accent's pale tint (blend
+    // 0.78 to paper, 71 dL) put the light tick at -37.9 dL against the field at its
+    // peak - a beat that darkened the bar - while paper at the same peak lands +16.5
+    // and reads as the played part lighting up, which is what the dark scheme's
+    // white tick does there. The hue a light flash keeps lives in the surround
+    // (`barBeatTrackWash` underneath, `glowFor` around) and in the decay through the
+    // accent, not in the peak of a 3px column.
+    readonly property color barTickWash: lightScheme ? paperWhite : flashWash
+    // The whole-track beat wash under a media progress bar. On a dark bar the beat's
+    // light (flashGlow) spills over the unplayed remainder and reads as light; on the
+    // light scheme that same near-paper tint is invisible there, so the beat carries
+    // its own colour instead and the column tints warm while the played fill goes to
+    // paper above it. One event, two values: light on a dark field, colour on a paper
+    // one.
+    readonly property color barBeatTrackWash: lightScheme
+        ? mix(accentColor, paperWhite, 0.72)
+        : flashGlow
+    // How much of the beat's alpha the fill's own tick is allowed to take. The
+    // expression it scales (`beatPulse x clickFlashOpacity x 1.8`) peaks at 0.54,
+    // and 0.54 of any wash is capped at 19 + 0.54 x (wash - 19) dL: on the light
+    // scheme that ceiling is below the field even for paper, so the fill could never
+    // brighten at all. 1.75 puts the light peak at 0.945 - paper over the accent,
+    // 16.5 dL above the field - while the dark scheme keeps the 0.54 it was tuned at.
+    readonly property real barTickGain: lightScheme ? 1.75 : 1
     // Peak alpha the halo may paint with. The light scheme reaches all the way to
     // 1: this is the lightness the halo has to spend, and light has almost none of
     // it - one pixel out the ramp still carries most of this alpha into a field

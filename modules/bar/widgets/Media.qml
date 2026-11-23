@@ -412,15 +412,15 @@ BarPill {
             // Beat flash across the whole track (reads mostly on the
             // unplayed remainder); sits under the played fill overlay.
             //
-            // Light thrown by a beat, not a second accent wash: on a light palette
-            // a saturated wash sits below the bar surface, so washing the track
-            // with the accent darkened the remainder instead of flashing it. The
-            // light a beat throws is the one thing that can sit above the field,
-            // and covering the whole column is what makes the beat read at the size
-            // of the bar rather than as a rim on three pixels.
+            // Light thrown by a beat on the dark scheme, colour carried by one on the
+            // light scheme - see `barBeatTrackWash`. On a paper field the beat's light
+            // is invisible over the remainder, so it tints it instead while the fill
+            // above goes to paper: the column reads warm with a hot played part,
+            // which is the same anatomy the dark scheme has (white core, warm spill)
+            // with the two tiers' colours swapped to the ones each field can show.
             Rectangle {
                 anchors.fill: parent
-                color: LazerTheme.flashGlow
+                color: LazerTheme.barBeatTrackWash
                 opacity: MotionTokens.reducedMotion
                     ? 0
                     : Services.SpectrumService.beatPulse * MotionTokens.clickFlashOpacity * 1.6
@@ -475,15 +475,13 @@ BarPill {
                 // Beat flash: brightness pulse riding the shared beatPulse
                 // decay, so the bar blinks once per detected beat.
                 //
-                // On a light surface the fill starts at the accent and has the
-                // whole range to climb, so this is the half that reads: at the
-                // beat's own peak (0.54 alpha) the accent's luminous tint lifts the
-                // fill 21.5 dL and leaves the composite at chroma 0.43, so the fill
-                // still says which hue is playing. No scheme factor is applied here
-                // - the tint already carries the scheme and `flashGlowEdge` carries
-                // the halo's - and the one that used to sit in this expression
-                // saturated the peak to opaque paper on a light palette, erasing
-                // the fill's hue at the moment it should blink.
+                // The peak alpha is what decides whether this reads at all, and it is
+                // the light view of the whole event: at the dark-tuned 0.54 the wash
+                // can never lift the fill above the bar field (`barTickGain` records
+                // the arithmetic), so the light scheme runs it up to 0.945 and the
+                // fill reaches paper while the whole-track wash below it carries the
+                // hue. The played part ends up the brightest thing in its column, the
+                // same relationship the dark scheme's white tick has to its field.
                 Rectangle {
                     anchors.fill: parent
                     radius: 1.5
@@ -491,7 +489,7 @@ BarPill {
                     opacity: MotionTokens.reducedMotion
                         ? 0
                         : Math.min(1, Services.SpectrumService.beatPulse * MotionTokens.clickFlashOpacity
-                                            * 1.8)
+                                            * 1.8 * LazerTheme.barTickGain)
                     visible: opacity > 0.01
 
                     Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
