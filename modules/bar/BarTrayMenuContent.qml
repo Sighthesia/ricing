@@ -274,13 +274,27 @@ Item {
             // at progress 0) instead of vanishing with the host. No-op when
             // no submenu is open.
             dismissingForLeaf = true
+            // The host dismiss is what used to swallow that motion: it closed
+            // the whole popup on the same frame, so the panel left with the
+            // exit reveal and the second level simply disappeared. With a
+            // visible second level the dismiss is therefore deferred to the
+            // end of the retract; a leaf reached with nothing open still
+            // closes at once.
+            leafDismissPending = level === 2
+                && (submenuEntry !== null || submenuProgress > 0)
             closeSubmenu()
-            dismissRequested()
+            if (!leafDismissPending)
+                dismissRequested()
         }
     }
 
     function openSubmenu(entry, row) {
         if (!Logic.shouldOpenSubmenu(entry))
+            return
+        // A leaf has already been activated through this panel: the host is
+        // waiting on the retract to finish, so hover must not summon the second
+        // level again in the frames that remain.
+        if (leafDismissPending)
             return
         // Pin the panel to the anchor row; a gone row keeps the last pin.
         function pinAnchor(candidate) {
@@ -547,6 +561,14 @@ Item {
     // transitToSubmenu. Cleared when a hover summons the panel again or when
     // the retraction has fully released.
     property bool dismissingForLeaf: false
+    // A leaf activation has asked for the popup to close and the retract of the
+    // second level is still running: the dismiss fires from the animation's own
+    // `onFinished` at progress 0 instead of here.
+    property bool leafDismissPending: false
+    // A host that leaves for any other reason (hover exit, another widget's
+    // intent) owns the teardown: a deferred leaf dismissal must not fire into
+    // whatever popup comes next.
+    onVisibleChanged: if (!visible) leafDismissPending = false
     // Submenu hover state lives here at root level: functions nested inside
     // the surface are unreachable via root.* and fail silently.
     property Item highlightedSubmenuRow: null
@@ -1048,6 +1070,13 @@ Item {
                 submenuAnchorRow = null
                 submenuPhase = "closed"
                 dismissingForLeaf = false
+                // Deferred leaf dismissal: the panel is away, now let the host
+                // close. Clearing the flag first keeps a re-entrant
+                // dismissRequested from being dropped as already-pending.
+                if (leafDismissPending) {
+                    leafDismissPending = false
+                    root.dismissRequested()
+                }
             } else if (submenuProgress === 1) {
                 submenuPhase = "open"
                 root.resolveSubHoverFromMemory()
