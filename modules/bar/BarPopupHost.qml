@@ -2158,7 +2158,19 @@ PanelWindow {
                             BarPopupIdentity {
                                 objectName: "popupIdentity"
                                 z: 1
-                                foregroundOpacity: root._exchangeCommitted ? root.contentSlideProgress : 1
+                                // The rail is opaque paint; fading only its two
+                                // text layers left the BAND itself at full
+                                // opacity for the whole crossfade. That is the
+                                // wide title strip hanging over the narrow rows
+                                // in the captures: the leaving panel's rail, still
+                                // solid while its body had already faded. Both
+                                // rails now ride the exchange clock as whole
+                                // panels, and the text keeps its own weight.
+                                opacity: root._transitionOutgoingIntent !== null
+                                        ? root.contentSlideProgress : 1
+                                visible: root._transitionOutgoingIntent === null
+                                        || root.measuredContentHeight(root.currentIntent) > 0
+                                foregroundOpacity: 1
                                 x: root._exchangeCommitted
                                         ? root.contentSlideSign * root._contentSlideDistance * (1 - root.contentSlideProgress) : 0
                                 title: root.currentIntent ? (root.currentIntent.title || "") : ""
@@ -2186,7 +2198,9 @@ PanelWindow {
                             BarPopupIdentity {
                                 objectName: "popupIdentityOutgoing"
                                 z: 0
-                                foregroundOpacity: root._exchangeCommitted ? 1 - root.contentSlideProgress : 1
+                                opacity: root._transitionOutgoingIntent !== null
+                                        ? 1 - root.contentSlideProgress : 1
+                                foregroundOpacity: 1
                                 // A stale outgoing layer is mounted only to keep the slot's clip
                                 // shape stable while a replacement is pending; it
                                 // must not paint until the exchange commits, or two
