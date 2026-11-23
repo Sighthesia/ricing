@@ -881,31 +881,24 @@ Item {
                         font.pixelSize: 14
                     }
 
-                    Rectangle {
+                    // Confirm an accepted command, on the shell's one flash
+                    // implementation (the hand-rolled wash + NumberAnimation
+                    // that used to live here was a second clock).
+                    Lazer.ClickFlash {
                         id: clickFlash
+                        z: 2
                         anchors.fill: parent
                         radius: parent.radius
-                        color: Lazer.LazerTheme.textPrimary
-                        opacity: 0
+                        // The halo lands on the section block the row sits on,
+                        // not on the card the wash covers.
+                        surfaceColor: Lazer.LazerTheme.settingsPanel
                     }
-
-
 
                     TapHandler {
                         onTapped: {
-                            clickFlash.opacity = Lazer.MotionTokens.clickFlashOpacity
-                            clickFlashFade.restart()
+                            clickFlash.restart()
                             activateEntry(modelData, level, rootRow)
                         }
-                    }
-
-                    NumberAnimation {
-                        id: clickFlashFade
-                        target: clickFlash
-                        property: "opacity"
-                        to: 0
-                        duration: Lazer.MotionTokens.clickFlashDuration
-                        easing.type: Lazer.MotionTokens.clickFlashEasing
                     }
                                 }
                             }
@@ -1061,9 +1054,26 @@ Item {
                                             color: Lazer.LazerTheme.textPrimary
                                             font.pixelSize: 13
                                         }
+                                        // The second level answers a tap the same
+                                        // way the first does. Without this the
+                                        // row left on the click frame with no
+                                        // confirmation at all - and since a
+                                        // second-level click now retracts the
+                                        // panel at once, the flash is the only
+                                        // thing that says the tap landed.
+                                        Lazer.ClickFlash {
+                                            id: submenuClickFlash
+                                            z: 2
+                                            anchors.fill: parent
+                                            radius: parent.radius
+                                            surfaceColor: Lazer.LazerTheme.settingsPanel
+                                        }
                                         TapHandler {
                                             enabled: root.submenuInteractable
-                                            onTapped: activateEntry(modelData, 2)
+                                            onTapped: {
+                                                submenuClickFlash.restart()
+                                                activateEntry(modelData, 2)
+                                            }
                                         }
                                     }
                                 }
