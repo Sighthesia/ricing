@@ -694,8 +694,7 @@ PanelWindow {
         if (popupHoverWasActive && !popupHovered) {
             root.noteLeave("popup-surface")
             requestClose()
-        } else if (popupHovered) {
-            // The pointer is demonstrably back on the popup, so any deferred
+        } else if (popupHovered) {            // The pointer is demonstrably back on the popup, so any deferred
             // close was a hand-off artefact and the debt is settled.
             root._regionLeaveBudget = 3
             root._departureInsideRegion = false
@@ -709,8 +708,32 @@ PanelWindow {
         root.widgetHoverWasSet = true
     }
 
+    // The overview opening retires the popup outright instead of playing the
+    // exit reveal: the reveal is a transform of this surface, and this surface is
+    // exactly what gets transformed with the overview. Nothing is left for the
+    // compositor to carry onto it.
+    property Connections _overviewWatcher: Connections {
+        target: Services.NiriService
+        function onOverviewOpenChanged() {
+            if (!Services.NiriService.overviewOpen)
+                return
+            if (root.open || root.surfaceActive)
+                root.dismissImmediately()
+        }
+    }
+
     function updateIntent(intentObj) {
         if (!intentObj)
+            return
+
+        // niri's overview is a transformed view of the whole output: every
+        // surface still mapped goes through that transform, so a popup left
+        // open while it appears is carried onto the overview with its geometry
+        // and content tearing. A popup is a hover affordance for the desktop
+        // underneath, and the overview is not that desktop - so no intent is
+        // accepted while it is open, and the change itself retires any live
+        // popup (see the Connections below).
+        if (Services.NiriService.overviewOpen)
             return
 
         // A context menu holds the popup until it is explicitly dismissed (its
@@ -760,7 +783,7 @@ PanelWindow {
         var isReplacement = isLive && !root.sameIntent(root.currentIntent, intentObj)
         if (!isLive) {
             root._reviving = false
-            root.invalidateContentTransition()
+            root.invalidateContentTransition(true)
             root.currentIntent = intentObj
             root.applyIntentFields(intentObj)
             root.updateTargetGeometry(intentObj)
@@ -826,13 +849,23 @@ PanelWindow {
             root.direction = BarHoverLogic.popupDirection(pos)
     }
 
-    function invalidateContentTransition() {
-        contentSlideMotion.stop()
+    function invalidateContentTransition(force) {
         root.transitionSerial += 1
         root.pendingIntent = null
+        root._deferredRebaseSerial = -1
+        // Mid-slide the committed flag and the outgoing body are what keep the
+        // crossfade continuous: clearing them pops the outgoing panel out from
+        // under a half-slid-in one. A same-instance update (a tray delegate
+        // relabelling itself, a refreshed callback) writes here and can land
+        // anywhere in the 240ms slide, so the slide is left to its own settle.
+        // Teardown paths pass `true`: there is nothing left to stay continuous
+        // with, and a leftover committed flag would have the next fresh open
+        // measure its body at a partial slide offset.
+        if (!force && contentSlideMotion.running)
+            return
+        contentSlideMotion.stop()
         root._exchangeCommitted = false
         root._transitionOutgoingIntent = null
-        root._deferredRebaseSerial = -1
     }
 
     // Displayed geometry is a pure function of the shared eased progress.
@@ -865,6 +898,41 @@ PanelWindow {
         root.transitionProgress = 0
         root._applyProgress()
         transitionMotion.restart()
+        root.traceMotion("glide-start")
+    }
+
+    // One line per motion decision, on the existing diagnostics switch. The
+    // tearing reports (a fast bar sweep, niri's overview opening) are questions
+    // about WHICH channel jumped and when, and none of the existing events
+    // carries the geometry: they record open/close and the input region, and
+    // the 120ms snapshot polls a state that may already have settled.
+    function traceMotion(event, extra) {
+        if (!root.debugEnabled)
+            return
+        var current = root.currentIntent
+        var pending = root.pendingIntent
+        var payload = {
+            "from": current ? String(current.widgetId || "") + "/"
+                + String(current.delegateKey || "") + "/"
+                + String(current.actionKind || "") : "none",
+            "to": pending ? String(pending.widgetId || "") + "/"
+                + String(pending.delegateKey || "") + "/"
+                + String(pending.actionKind || "") : "none",
+            "target": [Math.round(root.targetX), Math.round(root.targetY),
+                Math.round(root.targetWidth), Math.round(root.targetHeight)],
+            "display": [Math.round(root.displayX), Math.round(root.displayY),
+                Math.round(root.displayWidth), Math.round(root.displayHeight)],
+            "anchorX": Math.round(root.anchorX),
+            "reveal": Math.round(Number(popup.revealProgress) * 100) / 100,
+            "revealDistance": Math.round(root.revealDistance),
+            "glide": Math.round(root.transitionProgress * 100) / 100,
+            "committed": root._exchangeCommitted,
+            "slide": Math.round(root.contentSlideProgress * 100) / 100,
+            "outgoing": root._transitionOutgoingIntent !== null,
+        }
+        if (extra)
+            Object.assign(payload, extra)
+        root.debugLog(event, payload)
     }
 
     // Rebase without resetting progress: start = live display, target = new
@@ -889,6 +957,7 @@ PanelWindow {
         } else if (!transitionMotion.running) {
             transitionMotion.restart()
         }
+        root.traceMotion("glide-rebase")
     }
 
     function commitExchange(serial) {
@@ -919,15 +988,29 @@ PanelWindow {
             contentSlideMotion.restart()
         var captured = serial
         Qt.callLater(function() { root.remeasureAndRebase(captured) })
+        root.traceMotion("exchange-commit")
     }
 
     // Exchange cleanup lives here so the slide animation and tests share one
     // settle path; stale guards keep a cancelled transition from clearing.
     function settleContentSlide() {
-        if (root._exchangeCommitted && !root.pendingIntent)
-            root._transitionOutgoingIntent = null
+        if (!root._exchangeCommitted)
+            return
+        // A replacement that arrived mid-slide was queued rather than committed
+        // (see beginIntentReplacement). The panel that just finished sliding in
+        // becomes the outgoing one, so the queued intent enters over it with its
+        // own slide instead of replacing it in a single frame.
+        if (root.pendingIntent) {
+            // Dropping the flag at progress 1 is invisible: the bodies' bindings
+            // already read opacity 1 / offset 0 there.
+            root._exchangeCommitted = false
+            root.traceMotion("queued-exchange")
+            root.commitExchange(root.transitionSerial)
+            return
+        }
+        root._transitionOutgoingIntent = null
+        root.traceMotion("slide-settled")
     }
-
     function remeasureAndRebase(serial) {
         if (serial !== root.transitionSerial || !root.open)
             return
@@ -953,6 +1036,28 @@ PanelWindow {
     }
 
     function beginIntentReplacement(intentObj) {
+        root.traceMotion("replace-begin")
+        // A replacement landing while the previous exchange is still sliding must
+        // not un-commit it. Both bodies read their opacity and offset from
+        // `_exchangeCommitted ? contentSlideProgress : 1`, so un-committing snaps
+        // the incoming body to a full panel at offset 0 - with the content
+        // already swapped while the outgoing one is still painted - and a fast
+        // sweep (A -> B -> C within one 240ms slide) does it repeatedly. That is
+        // the flash-and-tear. Queue it instead: the geometry glide still follows
+        // the pointer on this frame, because that channel rebases at any
+        // progress, and settleContentSlide() starts the queued exchange the
+        // moment the running slide lands.
+        if (root._exchangeCommitted && contentSlideMotion.running) {
+            root.pendingIntent = intentObj
+            root.transitionSerial += 1
+            root._deferredRebaseSerial = -1
+            var queuedGeom = targetGeometryFor(intentObj, root.targetWidth, root.targetHeight)
+            root.targetX = queuedGeom.x
+            root.targetY = queuedGeom.y
+            root.commitRevealDistance()
+            root.rebaseGlide()
+            return
+        }
         root.pendingIntent = intentObj
         root.transitionSerial += 1
         root._exchangeCommitted = false
@@ -1451,7 +1556,7 @@ PanelWindow {
         revealMotion.stop()
         transitionMotion.stop()
         contentSlideMotion.stop()
-        root.invalidateContentTransition()
+        root.invalidateContentTransition(true)
         popup.revealProgress = 0
         root.open = false
         root.widgetHovered = false
@@ -1637,7 +1742,7 @@ PanelWindow {
         interval: popup.revealDuration + 40
         onTriggered: {
             if (!root.open) {
-                root.invalidateContentTransition()
+                root.invalidateContentTransition(true)
                 root.intent = null
                 root.currentIntent = null
                 root.surfaceActive = false

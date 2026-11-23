@@ -35,6 +35,18 @@ Singleton {
     // and never invalidated, so the bar would never learn a fullscreen window
     // appeared. Reading this property inside the binding is what registers it.
     readonly property var fullscreenOutputs: _fullscreenOutputs
+    // Niri's overview is a transformed view of the whole output. Every surface
+    // still mapped goes through that transform, so a hover popup left open
+    // "travels" onto the overview with its geometry and content tearing. Hover
+    // affordances belong to the desktop, not to the overview, so consumers close
+    // them when this flips true and refuse new ones while it is open.
+    property bool overviewOpen: false
+    function setOverviewOpen(isOpen) {
+        const next = isOpen === true
+        if (root.overviewOpen === next)
+            return
+        root.overviewOpen = next
+    }
     signal workspacesUpdated()
     signal workspaceActivated()
     signal windowsUpdated()
@@ -543,6 +555,8 @@ Singleton {
                         root.updateWindowLayouts(event.WindowLayoutsChanged.changes)
                     else if (event.OutputsChanged)
                         root.updateOutputs(event.OutputsChanged)
+                    else if (event.OverviewOpenedOrClosed)
+                        root.setOverviewOpen(event.OverviewOpenedOrClosed.is_open)
                     else if (event.WindowOpenedOrChanged || event.WindowClosed)
                         root.reloadWindows()
                 } catch (e) {}
