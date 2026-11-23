@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Afloat NetEase Lyrics Bridge
 // @namespace    https://sighthesia/afloat
-// @version      0.2.2
-// @description  Capture NetEase web lyrics state and forward it to afloat's localhost bridge.
+// @version      0.2.3
+// @description  Capture NetEase web lyrics and artwork state and forward it to afloat's localhost bridge.
 // @match        https://music.163.com/*
 // @run-at       document-start
 // @grant        GM_xmlhttpRequest
@@ -19,11 +19,13 @@
   const EVENT_TYPE = 'afloat-netease-lyrics-state-event';
   const BRIDGE_URL = 'http://127.0.0.1:18765/push';
   const LYRIC_API_PREFIX = 'https://music.163.com/api/song/lyric?id=';
+  const SONG_DETAIL_API_PREFIX = 'https://music.163.com/api/song/detail?ids=';
   const SEARCH_API_PREFIX = 'https://music.163.com/api/search/get/web?csrf_token=&type=1&offset=0&total=true&limit=10&s=';
   const DEBUG_PREFIX = '[afloat:NeteaseLyricsUserscript]';
   const DEBUG_ENABLED = window.localStorage && window.localStorage.getItem('afloatNeteaseLyricsDebug') === '1';
 
   const lyricCache = new Map();
+  const artworkCache = new Map();
   const songIdLookupCache = new Map();
   let lastForwardedSignature = '';
   let latestLookupKey = '';
@@ -311,6 +313,41 @@
     return lyricPromise;
   }
 
+  // The page does not always expose artwork: Firefox's MPRIS exporter then
+  // republishes whichever temp file it wrote last, which is deleted (or still
+  // holds the previous track's cover) as soon as another media session takes
+  // over. The album cover from the song detail API is a permanent remote URL,
+  // so it is the only artwork source that survives those switches.
+  function fetchArtwork(songId) {
+    if (!songId)
+      return Promise.resolve('');
+
+    if (artworkCache.has(songId))
+      return Promise.resolve(artworkCache.get(songId));
+
+    const artworkPromise = requestJson(SONG_DETAIL_API_PREFIX + encodeURIComponent('[' + songId + ']'))
+      .then((data) => {
+        const song = data && Array.isArray(data.songs) ? data.songs[0] : null;
+        const candidates = [
+          song && song.album && song.album.picUrl,
+          song && song.album && song.album.blurPicUrl,
+          song && song.al && song.al.picUrl,
+          song && Array.isArray(song.artists) && song.artists[0] && song.artists[0].picUrl,
+        ];
+
+        for (const candidate of candidates) {
+          const normalized = normalizeText(candidate);
+          if (normalized)
+            return normalized;
+        }
+        return '';
+      })
+      .catch(() => '');
+
+    artworkCache.set(songId, artworkPromise);
+    return artworkPromise;
+  }
+
   function enrichAndPush(payload, songId) {
     const normalized = normalizePayload(payload);
     const resolvedPayload = songId ? { ...normalized, songId } : normalized;
@@ -319,11 +356,19 @@
     if (!resolvedPayload.songId)
       return;
 
-    fetchLyrics(resolvedPayload.songId).then((lyrics) => {
+    const lyricsPromise = fetchLyrics(resolvedPayload.songId);
+    const artworkPromise = resolvedPayload.artUrl ? Promise.resolve('') : fetchArtwork(resolvedPayload.songId);
+
+    Promise.all([lyricsPromise, artworkPromise]).then(([lyrics, artwork]) => {
+      const resolvedArtUrl = resolvedPayload.artUrl || artwork || '';
+      if (resolvedArtUrl)
+        debugLog('artwork:resolve', { songId: resolvedPayload.songId, resolvedArtUrl });
+
       postToBridge({
         ...resolvedPayload,
         rawLyric: lyrics.rawLyric || resolvedPayload.rawLyric,
         translatedLyric: lyrics.translatedLyric || resolvedPayload.translatedLyric,
+        artUrl: resolvedArtUrl,
       });
     });
   }
