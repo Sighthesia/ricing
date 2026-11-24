@@ -2113,7 +2113,15 @@ PanelWindow {
                                     "outgoingDistance": root._contentSlideDistance,
                                     "role": "incoming",
                                 })
-                                foregroundOpacity: paint.opacity
+                                // The rail is an opaque rectangle: fading only its
+                                // two text layers left the BAND itself at full
+                                // opacity for the whole crossfade - the snapshot
+                                // caught the outgoing rail at 1.0 while the
+                                // incoming body was at 0.13, which is the wide
+                                // title strip hanging over the narrow rows. The
+                                // whole rail now rides the exchange clock.
+                                opacity: paint.opacity
+                                foregroundOpacity: 1
                                 x: paint.x
                                 title: root.currentIntent ? (root.currentIntent.title || "") : ""
                                 iconSource: root.currentIntent ? (root.currentIntent.iconSource || "") : ""
@@ -2143,7 +2151,15 @@ PanelWindow {
                                     "outgoingDistance": root._contentSlideDistance,
                                     "role": "outgoing",
                                 })
-                                foregroundOpacity: paint.opacity
+                                // The rail is an opaque rectangle: fading only its
+                                // two text layers left the BAND itself at full
+                                // opacity for the whole crossfade - the snapshot
+                                // caught the outgoing rail at 1.0 while the
+                                // incoming body was at 0.13, which is the wide
+                                // title strip hanging over the narrow rows. The
+                                // whole rail now rides the exchange clock.
+                                opacity: paint.opacity
+                                foregroundOpacity: 1
                                 visible: root._transitionOutgoingIntent !== null
                                 x: paint.x
                                 title: root._transitionOutgoingIntent ? (root._transitionOutgoingIntent.title || "") : ""
