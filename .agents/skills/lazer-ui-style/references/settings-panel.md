@@ -13,6 +13,23 @@
 - 设置分类标题保留底部细分隔线；它是结构线，不是圆角外框。
 - row 的控件内容通常保留 `8px` 左右内缩；默认按钮区域不应改变 row 内容的预留宽度契约。
 
+### 阶梯顺序与两种方案的同构（两套 scheme 同一个顺序）
+
+五层平面的顺序对两套 scheme 都是：
+
+```
+rail < control/search < card < panel < section
+```
+
+深色实测 L\*：rail 8.0 / card 8.0 / control 8.0 / panel 10.4 / section 17.6。
+浅色实测 L\*：rail 83.8 / control 92.1 / card 93.2 / panel 95.3 / section 97.3。
+
+浅色**不要**改回“卡片比区块亮”：`LazerSettingsSection.qml` 的注释写明 section
+要比 row 卡片略亮（分类块读成一个表面），只有“卡片在区块之下”才符合它；反过来
+会让卡片读成比分类更重要的表面。浅色台阶之所以小，是因为从 rail 到纸白只有 16
+L\*，五层摊不开深色那种 10 L\* 的 header 台阶；`section − panel` 仅 2.0 L\*、
+`card − control` 仅 1.1 L\*，后者靠输入框自己的细边框承担，改这两处前先重跑审计。
+
 ## Row 几何
 
 - 普通 row 的卡片圆角由 `LazerSettingsRow.cardRadius` 统一控制，当前为 `6px`。
