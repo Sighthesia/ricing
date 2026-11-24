@@ -137,6 +137,9 @@ Item {
         }
         if (loaderItem.popupCloseRequested) {
             loaderItem.popupCloseRequested.connect(function() {
+                // The previous widget can report its leave after the next widget enters.
+                if (root._activeHoverLoader !== loaderRef)
+                    return
                 root._activeHoverIntent = null
                 root._activeHoverLoader = null
                 root.popupCloseRequested()
@@ -144,6 +147,8 @@ Item {
         }
         if (loaderItem.popupAnchorUpdate) {
             loaderItem.popupAnchorUpdate.connect(function(intent) {
+                if (root._activeHoverLoader !== loaderRef)
+                    return
                 root._activeHoverIntent = intent
                 root.popupAnchorUpdate(intent)
             })

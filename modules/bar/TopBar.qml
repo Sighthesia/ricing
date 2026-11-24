@@ -1088,19 +1088,11 @@ Variants {
                     startupStaging: root.startupStaging
 
                     // While mod is held the hint owns the popup, so a widget's own hover traffic
-                    // must not reach the host. Two reasons, both observable:
-                    // a leave from the widget the pointer started on would run
-                    // the host's close timer and retire the hint while mod is
-                    // still down, and a second widget's hover or anchor update
-                    // would take the popup over mid-hold, turning every refresh
-                    // into an alternating replacement crossfade. The widget's
-                    // recorded intent is kept either way, so releasing mod hands
-                    // the popup straight back to it (see closeWindowHint).
-                    readonly property bool hintOwnsPopup: screenScope.windowHintHeld
-
-                    // Forward hover intents to the per-screen popup host.
+                    // stays recorded in BarContent for closeWindowHint() to replay.
+                    // Read the service directly so the replay sees the released key
+                    // even when it runs inside the service's change notification.
                     onPopupRequested: intent => {
-                        if (!intent || screenScope.hintOwnsPopup) return
+                        if (!intent || Services.WindowHintService.hintHeld) return
                         var enriched = Object.assign({}, intent)
                         enriched.screenWidth = screenScope.modelData ? Number(screenScope.modelData.width) : 1920
                         enriched.screenHeight = screenScope.modelData ? Number(screenScope.modelData.height) : 1080
@@ -1111,7 +1103,7 @@ Variants {
                         popupHost.updateIntent(enriched)
                     }
                     onPopupCloseRequested: {
-                        if (screenScope.hintOwnsPopup) return
+                        if (Services.WindowHintService.hintHeld) return
                         // A tray icon losing hover must not retire a context
                         // menu, which is dismissed explicitly and not by the
                         // pointer wandering off a widget.
@@ -1122,7 +1114,7 @@ Variants {
                         popupHost.requestClose()
                     }
                     onPopupAnchorUpdate: intent => {
-                        if (!intent || !popupHost.open || screenScope.hintOwnsPopup) return
+                        if (!intent || !popupHost.open || Services.WindowHintService.hintHeld) return
                         var enriched = Object.assign({}, intent)
                         enriched.screenWidth = screenScope.modelData ? Number(screenScope.modelData.width) : 1920
                         enriched.screenHeight = screenScope.modelData ? Number(screenScope.modelData.height) : 1080

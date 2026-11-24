@@ -65,6 +65,10 @@ PanelWindow {
     // Shared replacement glide progress: 0→1 per replacement, 1 = settled.
     // intent = newest accepted (diagnostics); currentIntent = rendered.
     property real transitionProgress: 1
+    // How long the next geometry glide runs. Replacements start with a HOLD (fast
+    // token) that only reaches the commit threshold; every real glide resets it
+    // to medium, so a hold can never leave a later retarget hurried.
+    property int glideDuration: MotionTokens.reducedMotion ? 0 : MotionTokens.medium
     readonly property real exchangeThreshold: 0.45
     property real _startX: 0
     property real _startY: 0
@@ -213,6 +217,47 @@ PanelWindow {
     // re-deriving it would hand the exchange a number the user never saw.
     property real _exchangeFromHeight: 0
     property real _exchangeFromRailHeight: 0
+    // The rect that was ON SCREEN when the exchange committed. The slide clock
+    // renders the frame from this rect to the arriving intent's own committed
+    // rect (see applyExchangeProgress), so position and size move in the same
+    // frames as the seam and the frame width.
+    property real _exchangeFromDisplayX: 0
+    property real _exchangeFromDisplayY: 0
+    property real _exchangeFromDisplayW: 0
+    property real _exchangeFromDisplayH: 0
+
+    // True while the slide clock owns the rendered frame. Everything that used
+    // to write display* from the geometry glide has to re-lerp instead of
+    // rebasing or snapping: display* IS the exchange's output for those frames.
+    readonly property bool exchangeSlideOwnsGeometry: root._exchangeCommitted
+            && root.exchangeMounted && !MotionTokens.reducedMotion
+
+    // One replacement, one clock. The frame is rendered from the rect the user
+    // was already looking at to the rect the arriving intent commits, at the
+    // same progress that places the seam and morphs the frame width. Written as
+    // one function because it was two clocks and they disagreed: X rode the
+    // geometry glide (OutQuint, front-loaded) while the width rode the slide
+    // (OutCubic, later), and a window-hint(748) -> tray(260) hop therefore
+    // travelled ~360px sideways at its OLD width first - measured on the
+    // desktop at x 466.6 w 748 -> x 609.6 w 748 -> x 1009.7 w 651.5 for a
+    // destination of x 1030 w 260. Same progress, same frames: the panel can no
+    // longer arrive before it has shrunk, or shrink after it has arrived.
+    //
+    // Nothing here re-commits geometry per frame: target* is written once, at
+    // the commit, so the layer-shell region and the surface rect stay put.
+    function applyExchangeProgress() {
+        if (!root.exchangeMounted || !root._exchangeCommitted)
+            return
+        var p = Math.max(0, Math.min(1, Number(root.contentSlideProgress)))
+        root.displayX = root._exchangeFromDisplayX
+            + (root.targetX - root._exchangeFromDisplayX) * p
+        root.displayY = root._exchangeFromDisplayY
+            + (root.targetY - root._exchangeFromDisplayY) * p
+        root.displayWidth = root._exchangeFromDisplayW
+            + (root.targetWidth - root._exchangeFromDisplayW) * p
+        root.displayHeight = root._exchangeFromDisplayH
+            + (root.targetHeight - root._exchangeFromDisplayH) * p
+    }
 
     // THE EXCHANGE FRAME. Width comes from the seam (see
     // BarPopupMotion.exchangeGeometry): it interpolates between the outgoing
@@ -1092,6 +1137,7 @@ PanelWindow {
         root._snapshotStart()
         root._snapshotTarget()
         transitionMotion.stop()
+        root.glideDuration = MotionTokens.reducedMotion ? 0 : MotionTokens.medium
         root.transitionProgress = 0
         root._applyProgress()
         transitionMotion.restart()
@@ -1100,6 +1146,14 @@ PanelWindow {
     // Rebase without resetting progress: start = live display, target = new
     // goals, progress untouched. Continuity holds by construction.
     function rebaseGlide() {
+        // The exchange owns display* while its slide runs: rebasing the glide
+        // here would apply the newly measured target on a progress the slide has
+        // not reached, so rows arriving mid-slide would snap the panel ahead of
+        // its own content. Re-lerp on the slide's progress instead.
+        if (root.exchangeSlideOwnsGeometry) {
+            root.applyExchangeProgress()
+            return
+        }
         root._snapshotStart()
         root._snapshotTarget()
         root._applyProgress()
@@ -1134,6 +1188,16 @@ PanelWindow {
         // the user never saw.
         root._exchangeFromHeight = root._contentWindowHeight()
         root._exchangeFromRailHeight = root.identityHeight
+        // The rect that is on screen, latched before anything below mutates
+        // `currentIntent`: the first rendered frame of the exchange has to be the
+        // frame the user already had.
+        root._exchangeFromDisplayX = root.displayX
+        root._exchangeFromDisplayY = root.displayY
+        root._exchangeFromDisplayW = root.displayWidth
+        root._exchangeFromDisplayH = root.displayHeight
+        // Layout notifications from the arriving body can run during the swap.
+        // Start at the captured frame before those notifications retarget it.
+        root.contentSlideProgress = 0
         // Outgoing intent FIRST, then the commit flag: every intermediate state
         // below keeps the old panel painted somewhere inside the frame (as the
         // outgoing face until `currentIntent` moves, as the incoming one after),
@@ -1153,11 +1217,35 @@ PanelWindow {
         // the latched heights (see exchangeGeometry), so the morphing shell
         // width cannot jitter the sliding layers and no distance needs a copy of
         // its own.
-        root.contentSlideProgress = 0
-        if (MotionTokens.reducedMotion)
+        // The arriving intent's targets are committed ONCE, here - a discrete
+        // geometry commit, so the layer-shell region and the surface rect are
+        // not re-committed per frame - and the slide clock then renders the
+        // frame from the latched visible rect to those targets.
+        root.computeAndCommitTargets(root.currentIntent)
+        // Freeze the geometry glide on that same frame. Assigning
+        // transitionProgress = 1 runs _applyProgress(), so the snapshot pair is
+        // collapsed onto the visible rect first and the assignment is a no-op
+        // rather than an immediate jump to the targets committed above.
+        transitionMotion.stop()
+        root._startX = root.displayX
+        root._startY = root.displayY
+        root._startW = root.displayWidth
+        root._startH = root.displayHeight
+        root._targetSnapX = root.displayX
+        root._targetSnapY = root.displayY
+        root._targetSnapW = root.displayWidth
+        root._targetSnapH = root.displayHeight
+        root.transitionProgress = 1
+        // A queued retarget may have shortened this animation; the exchange's
+        // own slide always runs the full token.
+        contentSlideMotion.duration = MotionTokens.reducedMotion ? 0 : MotionTokens.slow
+        if (MotionTokens.reducedMotion) {
             root.contentSlideProgress = 1
-        else
+            root.settleContentSlide()
+        } else {
+            root.applyExchangeProgress()
             contentSlideMotion.restart()
+        }
         var captured = serial
         Qt.callLater(function() { root.remeasureAndRebase(captured) })
     }
@@ -1199,8 +1287,31 @@ PanelWindow {
 
     function beginIntentReplacement(intentObj) {
         root.pendingIntent = intentObj
-        if (root.exchangeMounted && !MotionTokens.reducedMotion)
+        if (root.exchangeMounted && !MotionTokens.reducedMotion) {
+            // A sweep across the bar delivers one intent per hover frame, and
+            // queueing each of them behind the full slow slide is what made
+            // switching menus by sweeping impossible: the newest target only
+            // started once the previous exchange had COMPLETELY settled. Finish
+            // the face that is already leaving within the fast token instead -
+            // from where the slide actually is, so the frames stay continuous -
+            // and the newest intent starts as the NEXT exchange. Still two faces
+            // on screen, never three: the queue never mounts a third body.
+            var remaining = Math.max(0, 1 - Number(root.contentSlideProgress))
+            if (remaining <= 0.001) {
+                contentSlideMotion.stop()
+                root.contentSlideProgress = 1
+                root.settleContentSlide()
+            } else if (contentSlideMotion.duration === MotionTokens.slow) {
+                contentSlideMotion.stop()
+                contentSlideMotion.duration = Math.max(1,
+                        Math.round(MotionTokens.fast * remaining))
+                // From the current value (the animation has no fixed `from`),
+                // so the retarget continues the visible frame instead of
+                // restarting the seam at the old panel's edge.
+                contentSlideMotion.restart()
+            }
             return
+        }
         root.transitionSerial += 1
         root._exchangeCommitted = false
         root._transitionOutgoingIntent = null
@@ -1224,17 +1335,28 @@ PanelWindow {
             root.transitionProgress = 1
             return
         }
-        // Start the position glide on the same frame using A's committed
-        // size (targetWidth/Height), not the transient display value: with
-        // rapid A->B->C cascades the display may still carry an older intent's
-        // mid-glide value, while target* is A's measured size. currentIntent
-        // stays on A. Continuity holds because startGlide snapshots the live
-        // display as the glide start.
-        var posGeom = targetGeometryFor(intentObj, root.targetWidth, root.targetHeight)
-        root.targetX = posGeom.x
-        root.targetY = posGeom.y
+        // HOLD the visible frame while the arriving face lays out. This used to
+        // be a glide toward the NEW anchor at the OLD width, which is exactly the
+        // reported motion: a 748px window hint slid ~140px sideways before it had
+        // begun to shrink. Geometry now moves on the slide clock, from the rect
+        // on screen to the arriving intent's own clamped rect (see
+        // applyExchangeProgress), so this pass only advances transitionProgress
+        // to the commit threshold - and it does that on the fast token rather
+        // than the medium glide. currentIntent stays on A.
+        root._startX = root.displayX
+        root._startY = root.displayY
+        root._startW = root.displayWidth
+        root._startH = root.displayHeight
+        root._targetSnapX = root.displayX
+        root._targetSnapY = root.displayY
+        root._targetSnapW = root.displayWidth
+        root._targetSnapH = root.displayHeight
         root.commitRevealDistance()
-        root.startGlide()
+        root.glideDuration = MotionTokens.reducedMotion ? 0 : MotionTokens.fast
+        transitionMotion.stop()
+        root.transitionProgress = 0
+        root._applyProgress()
+        transitionMotion.restart()
     }
 
     function applyPendingIntent(serial) {
@@ -1622,6 +1744,14 @@ PanelWindow {
             root.transitionProgress = 1
             return
         }
+        // The exchange owns the rendered frame while its slide runs: refresh the
+        // targets above, then re-lerp onto the slide's own progress. Snapping or
+        // rebasing here would let a row that measured late pull the panel ahead
+        // of the content it is presenting.
+        if (root.exchangeSlideOwnsGeometry) {
+            root.applyExchangeProgress()
+            return
+        }
         // Replacement glide active (pending pre-exchange, or post-exchange
         // still travelling): rebase from live display, keep progress.
         if (root.pendingIntent || (root._exchangeCommitted && root.transitionProgress < 0.999)) {
@@ -1657,19 +1787,16 @@ PanelWindow {
     function requestClose() {
         if (closeTimer.running)
             return
-        // A pre-exchange close cancels the replacement outright. A
-        // post-exchange close freezes the shell glide but lets the content
-        // slide and height finish under the exit reveal instead of snapping
-        // them to their end state. The serial bump drops deferred swaps so
-        // nothing installs content after the close has begun.
-        transitionMotion.stop()
-        if (root.pendingIntent && !root.exchangeMounted)
-            root.invalidateContentTransition()
-        else {
-            root.pendingIntent = null
-            root.transitionSerial += 1
-            root._deferredRebaseSerial = -1
-        }
+        // Nothing is torn down here. The close is not decided until closeTimer
+        // fires, and a bar sweep delivers the next widget's enter inside that
+        // grace - at which point cancelClose() keeps the panel. Stopping the
+        // replacement glide or dropping its queued intent on the leave instead
+        // killed the NEXT widget's request whenever the enter/leave notifications
+        // arrived in that order: measured on the desktop, a requestClose() right
+        // after showIntent(clock) left the clock never becoming current. The
+        // teardown the close owns already happens in closeTimer.onTriggered (and
+        // in dismissAnimated/dismissImmediately for explicit dismissal), which is
+        // the point where the close is actually committed.
         root.debugLog("closePending", { "widgetHovered": root.widgetHovered, "popupHovered": root.popupHovered })
         closeTimer.start()
     }
@@ -1876,7 +2003,9 @@ PanelWindow {
         property: "transitionProgress"
         from: 0
         to: 1
-        duration: MotionTokens.reducedMotion ? 0 : MotionTokens.medium
+        // Assigned by startGlide() (medium) and by beginIntentReplacement()'s
+        // pre-commit hold (fast).
+        duration: root.glideDuration
         easing.type: Easing.OutQuint
     }
 
@@ -1888,12 +2017,18 @@ PanelWindow {
         id: contentSlideMotion
         target: root
         property: "contentSlideProgress"
-        from: 0
+        // No fixed `from`: the slide always starts at the value the property
+        // already holds (0 at a commit, mid-flight when a newer intent
+        // retargets the exchange), so accelerating it continues the visible
+        // frame instead of snapping the seam back to the old panel's edge.
         to: 1
         duration: MotionTokens.reducedMotion ? 0 : MotionTokens.slow
         easing.type: Easing.OutCubic
         onFinished: root.settleContentSlide()
     }
+
+    // The exchange's own render pass, on the exchange's own clock.
+    onContentSlideProgressChanged: root.applyExchangeProgress()
 
     // Clear the intent only after the exit reveal has finished so the
     // fading layers remain intact during the staggered fade.
