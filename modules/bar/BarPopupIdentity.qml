@@ -35,6 +35,10 @@ Rectangle {
     // `changeFlash` washes the rail with the shared click-flash recipe so the
     // change is noticed from the corner of an eye that is not reading the text.
     property bool changeFlash: false
+    // Which edge the change flash's light enters from, forwarded to ClickFlash. The
+    // host passes it because the rail does not know where the bar is; see the note on
+    // `ClickFlash.lightFrom` for why this rail needs a directional wash at all.
+    property int lightFrom: 0
     // What the announcement is keyed on: a counter the host bumps once per fired
     // shortcut. Only meaningful together with `animatedText` / `changeFlash`.
     property int announceToken: 0
@@ -54,28 +58,21 @@ Rectangle {
     // icon and the two lines: the flash says "something changed here", and a
     // wash over the glyphs would instead read as the text itself flickering.
     //
-    // Same recipe as every click flash in the shell - `textPrimary` at
-    // `clickFlashOpacity`, falling to zero on `clickFlashDuration` with
-    // `clickFlashEasing` - so the rail flashing when a shortcut changes and a
-    // settings row flashing when it is clicked are visibly the same event.
-    Rectangle {
+    // The shared ClickFlash, not a local Rectangle: this event used to paint a
+    // bare wash of its own, so a fired shortcut lit the rail but threw no light -
+    // the one flash in the shell with no halo - while every other control's click
+    // carried both tiers. The colour is `flashWash` (the scheme's own light) and
+    // the surface it lands on is the rail, so the halo is pulled toward that
+    // tone instead of reading as a white ring floating over it.
+    ClickFlash {
         id: changeFlashSurface
         objectName: "identityChangeFlash"
         anchors.fill: parent
-        color: LazerTheme.textPrimary
-        opacity: 0
-        enabled: false
-        visible: opacity > 0.001
-    }
-
-    NumberAnimation {
-        id: changeFlashRun
-        target: changeFlashSurface
-        property: "opacity"
-        from: MotionTokens.clickFlashOpacity
-        to: 0
-        duration: MotionTokens.clickFlashDuration
-        easing.type: MotionTokens.clickFlashEasing
+        radius: 0
+        color: LazerTheme.flashWash
+        surfaceColor: LazerTheme.settingsRail
+        glowSpread: 6
+        lightFrom: root.lightFrom
     }
 
     // Left-aligned row: optional 16px icon plus title/summary column.
@@ -180,11 +177,10 @@ Rectangle {
     // text change and NOT an event, so it may transition (it happens under the
     // opening reveal) but it must not flash.
     function _flash() {
-        if (!root.changeFlash || MotionTokens.reducedMotion)
+        if (!root.changeFlash)
             return
-        changeFlashRun.stop()
-        changeFlashSurface.opacity = MotionTokens.clickFlashOpacity
-        changeFlashRun.restart()
+        // Reduced motion and the restart semantics belong to ClickFlash now.
+        changeFlashSurface.restart()
     }
 
     onAnnounceTokenChanged: {
@@ -244,7 +240,26 @@ Rectangle {
             Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
         }
 
+        // Same click flash as every other control: the ✕ is the one affordance in
+        // the persistent menu header that closed the panel, and it answered with a
+        // hover fill and a press scale but no blink - the confirmation the rest of
+        // the shell gives on every accepted activation was missing here.
+        ClickFlash {
+            id: closeFlash
+            anchors.fill: parent
+            radius: 0
+            surfaceColor: LazerTheme.settingsRail
+            glowSpread: 6
+        }
+
         HoverHandler { id: closeHover; blocking: false }
-        TapHandler { id: closePress; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: root.closeRequested() }
+        TapHandler {
+            id: closePress
+            gesturePolicy: TapHandler.ReleaseWithinBounds
+            onTapped: {
+                closeFlash.restart()
+                root.closeRequested()
+            }
+        }
     }
 }

@@ -22,6 +22,27 @@ Rectangle {
     // scheme: a light surface takes the theme colour so the blink reads as colour
     // instead of as the control dimming.
     color: LazerTheme.clickFlashWash
+    // A flat colour unless the host asked for a directional wash: with `lightFrom`
+    // at 0 both stops carry the wash's full alpha, so the gradient paints exactly
+    // what the flat fill did. With an edge named, the near stop keeps that alpha and
+    // the far stop drops to zero, so the ramp spans the host the way the halo's own
+    // ramp would have spanned the space outside it. Always a Gradient rather than a
+    // ternary, because QML only accepts the inline `Gradient { }` form as a direct
+    // property value.
+    gradient: Gradient {
+        orientation: (root.lightFrom === 3 || root.lightFrom === 4)
+            ? Gradient.Horizontal : Gradient.Vertical
+        GradientStop {
+            position: 0
+            color: LazerTheme.shade(root.color,
+                (root.lightFrom === 2 || root.lightFrom === 4) ? 0 : 1)
+        }
+        GradientStop {
+            position: 1
+            color: LazerTheme.shade(root.color,
+                (root.lightFrom === 1 || root.lightFrom === 3) ? 0 : 1)
+        }
+    }
     // A wash that confirms a discrete value change follows the part of the
     // control that carries it (a slider's travelled fill), not the whole
     // control. Those callers leave `followItem` set and keep their own
@@ -59,6 +80,17 @@ Rectangle {
     // can never be two different colours.
     property color glowColor: LazerTheme.glowFor(root.color, root.surfaceColor)
     property real glowSpread: 8
+    // Which edge the wash's light comes FROM, for a host that is boxed in by a
+    // clipping ancestor and therefore has nowhere outside itself to glow into: the
+    // identity rail of a bar popup is exactly as tall as the band that clips it, so
+    // its halo (which lives outside its own box) is cut away on every side and the
+    // flash reads as a flat wash with no light at all. 0 keeps that flat wash, which
+    // is what every other host wants; 1..4 paint the same wash as a gradient away
+    // from that edge instead, so the light is inside the host where the clip cannot
+    // take it. The host decides the edge because only it knows where the bar is.
+    //
+    //  0 none · 1 from the top · 2 from the bottom · 3 from the left · 4 from the right
+    property int lightFrom: 0
     // Follows this layer's own radius, so a caller that set one gets a halo that
     // wraps its corners without having to pass the radius a second time.
     property real glowRadius: root.radius

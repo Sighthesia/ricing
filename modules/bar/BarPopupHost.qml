@@ -2832,6 +2832,11 @@ PanelWindow {
                             BarPopupIdentity {
                                 objectName: "popupIdentity"
                                 z: 1
+                                // The bar side is where the rail's light comes from.
+                                // The rail is exactly as tall as the band that clips
+                                // it, so its halo has no outside; the flash paints the
+                                // light inside the band instead.
+                                lightFrom: root.direction === "up" ? 2 : 1
                                 // Paint comes from the shared descriptor, not from a
                                 // local ternary: every layer of an exchange reads its
                                 // opacity and offset off the same pure function.
