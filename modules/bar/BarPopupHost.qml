@@ -405,7 +405,12 @@ PanelWindow {
     // on purpose: the descriptor saying one thing while the item paints another
     // is exactly the failure a boolean-driven exchange produces, and only the
     // two side by side show it.
-    function _debugPanel(item) {
+    //
+    // `faceWidth` is the single width that intent lays itself out at and
+    // `canvasWidth` the region it may slide through; both are passed in rather
+    // than read off the item, so a layer sized from a stale number cannot report
+    // its own mistake as the expected value.
+    function _debugPanel(item, faceWidth, canvasWidth) {
         if (!item)
             return null
         var entry = {
@@ -414,6 +419,10 @@ PanelWindow {
             "x": Math.round(Number(item.x) * 10) / 10,
             "width": Math.round(Number(item.width) * 10) / 10,
         }
+        if (isFinite(Number(faceWidth)))
+            entry["faceWidth"] = Math.round(Number(faceWidth) * 10) / 10
+        if (isFinite(Number(canvasWidth)))
+            entry["canvasWidth"] = Math.round(Number(canvasWidth) * 10) / 10
         // The identity rail fades its contents rather than itself, so its own
         // opacity stays 1 and reports nothing about the exchange.
         if (item.foregroundOpacity !== undefined)
@@ -703,27 +712,43 @@ PanelWindow {
                 "contentOpacity": Number(popup.contentLayer.opacity),
             },
             // The exchange, layer by layer. Every slot below is painted from
-            // BarPopupMotion.panelPaint(); the two widths are the numbers the
-            // same panel is sized from, so a body painting past the panel shows
-            // up as x/width exceeding them.
+            // BarPopupMotion.panelPaint(); `faceWidth` is the one width that
+            // intent lays itself out at, and `canvasWidth` is the input canvas it
+            // may slide through. The live `width` sits next to both so a layer
+            // sized from a number other than its own face shows up as the pair
+            // disagreeing.
             "panels": {
-                "identity": root._debugPanel(root._identityChild("popupIdentity")),
+                "identity": root._debugPanel(root._identityChild("popupIdentity"),
+                        root.incomingFaceWidth),
                 "identityOutgoing": root._debugPanel(
-                    root._identityChild("popupIdentityOutgoing")),
-                "actions": root._debugPanel(root._slotChild("popupActions")),
-                "actionsOutgoing": root._debugPanel(root._slotChild("popupActionsOutgoing")),
-                "contextActions": root._debugPanel(root._slotChild("contextPopupActions")),
+                    root._identityChild("popupIdentityOutgoing"),
+                        root.outgoingFaceWidth),
+                "actions": root._debugPanel(root._slotChild("popupActions"),
+                        root.incomingFaceWidth, root.popupContentWidth),
+                "actionsOutgoing": root._debugPanel(root._slotChild("popupActionsOutgoing"),
+                        root.outgoingFaceWidth, root.popupContentWidth),
+                "contextActions": root._debugPanel(root._slotChild("contextPopupActions"),
+                        root.incomingFaceWidth, root.popupContentWidth),
                 "contextActionsOutgoing": root._debugPanel(
-                    root._slotChild("contextPopupActionsOutgoing")),
+                    root._slotChild("contextPopupActionsOutgoing"),
+                        root.outgoingFaceWidth, root.popupContentWidth),
                 "slot": root._debugRect(root._contentSlot()),
                 // Recomputed through the public width function, not read off the
                 // incoming/outgoingPopupWidth properties, so a broken width
                 // provider is caught rather than echoed.
+                //
+                // One frame has to hold one face per intent and one canvas:
+                // reporting all four here is what makes "a second width answer"
+                // visible instead of something to be reasoned about.
                 "widths": {
                     "incoming": Number(root.popupWidthForIntent(
                         root.currentIntent, popupActions)),
                     "outgoing": Number(root.popupWidthForIntent(
                         root._transitionOutgoingIntent, popupActionsOutgoing)),
+                    "incomingFace": Number(root.incomingFaceWidth),
+                    "outgoingFace": Number(root.outgoingFaceWidth),
+                    "canvas": Number(root.popupContentWidth),
+                    "trayCanvas": Number(root.trayInputWidth),
                 },
             },
         }
@@ -1144,61 +1169,70 @@ PanelWindow {
         return _intentNumber(intentObj, "screenHeight", root.activeScreenHeight, 1)
     }
 
-    // Popup width follows the intent: media carries a wide card (cover +
-    // identity + spectrum), and the window hint's own width is the body's, since
-    // the number of columns depends on how many workspaces have windows.
-    //
-    // The hint therefore takes the matching actions' width rather than a number
-    // from this table. The input slot is sized from the same figure the panel is
-    // painted at, and a second copy of the width here could not follow the panel
-    // narrowing when a neighbour workspace ran empty - leaving a band of
-    // transparent input region beside a narrower panel.
-    function popupWidthForIntent(intentObj, actions) {
-        if (!intentObj || String(intentObj.kind || "") === "context")
-            return 260
-        var kind = String(intentObj.actionKind || "")
-        if (kind === "media")
-            return 420
-        if (kind === "window-hint")
-            return Number(actions ? actions.implicitWidth : 0) || 260
-        return 260
+    // Which row of the width table an intent paints. The context menu is named
+    // by its own `kind`; every other intent by the action body it mounts.
+    function popupFaceKind(intentObj) {
+        if (!intentObj)
+            return ""
+        if (String(intentObj.kind || "") === "context")
+            return "context"
+        return String(intentObj.actionKind || "")
     }
 
-    // Slot width fits both sliding layers during an exchange so the
-    // outgoing body is never squeezed before it leaves. Each layer is asked for
-    // its OWN width, because a window hint's two layers can differ: the incoming
-    // body has already committed to a new set of columns while the outgoing one
-    // is still painting the old.
+    // Face width per intent, resolved through the shared table so there is one
+    // answer to "how wide is this panel" for every layout width below.
+    //
+    // The hint takes the matching actions' natural width rather than a number
+    // from this file: its column count follows how many workspaces have windows,
+    // and a second copy of the width here could not follow the panel narrowing
+    // when a neighbour workspace ran empty - leaving a band of transparent input
+    // region beside a narrower panel.
+    function popupWidthForIntent(intentObj, actions) {
+        return BarPopupMotion.panelFaceWidth(root.popupFaceKind(intentObj),
+                actions ? Number(actions.implicitWidth) : 0)
+    }
+
+    // Each layer is asked for its OWN face, because a window hint's two layers
+    // can differ: the incoming body has already committed to a new set of
+    // columns while the outgoing one is still painting the old.
     readonly property real incomingPopupWidth: popupWidthForIntent(root.currentIntent, popupActions)
     readonly property real outgoingPopupWidth: popupWidthForIntent(
         root._transitionOutgoingIntent, popupActionsOutgoing)
+
+    // The width of the panel the user is looking at: the incoming intent's own
+    // face, not the wider of the two bodies. Everything that lays out inside the
+    // popup - the identity slot and the rails in it, the section surface under
+    // the rows, the content slot's clip - reads one of these two and nothing
+    // else, so the rail cannot be sized from a different number than the rows it
+    // heads.
+    //
+    // During a slide the panel is the incoming one, so a media(420) -> tray(260)
+    // hop has to bound the slot at 260; using the max left 160px of the incoming
+    // tray face painting to the right of its own panel. The outgoing body is
+    // wider in that case and is meant to be cut by the panel edge on its way out
+    // - that is what a carousel does.
+    readonly property real incomingFaceWidth: root.incomingPopupWidth
+    readonly property real outgoingFaceWidth: root.outgoingPopupWidth
+
+    // The union of both faces: a CANVAS and geometry number only, never a layout
+    // width. It exists so the wider of two sliding bodies is not squeezed before
+    // it leaves, and its whole job is to be wider than the face that is painting.
     readonly property real popupSlotWidth: Math.max(root.incomingPopupWidth, root.outgoingPopupWidth)
-    // Reserve the complete tray input canvas from the first tray frame. The
-    // action body and its menu root become wide enough for the second-level
-    // catcher, while their primary visuals stay on the fixed 260/244 columns.
-    readonly property real trayInputWidth: root.popupSlotWidth
+    // Reserve the complete tray input canvas from the first tray frame, derived
+    // explicitly from the face that is painting: the second-level band is one
+    // face plus its allowance. Deriving it from the union instead kept the canvas
+    // as wide as a body that was already leaving, so a media(420) -> tray(260)
+    // hop reserved a band beside a panel that no longer painted it.
+    readonly property real trayInputWidth: root.incomingFaceWidth
         + (popupActions && popupActions.trayMenuContent
             ? Number(popupActions.trayMenuContent.primaryMenuWidth) : 244)
-    // The painted face stops at 260 even though the tray canvas below reserves
-    // a second-level band, so the canvas is a hit-test region and not a paint
-    // region.
-    readonly property real trayFaceWidth: 260
+    // The tray's painted face is the table's tray row, and the canvas below
+    // stops at that face even though it reserves a second-level band, so the
+    // canvas is a hit-test region and not a paint region.
     readonly property real popupContentWidth: root.currentIntent
         && String(root.currentIntent.actionKind || "") === "tray"
         ? Math.max(root.popupSlotWidth, root.trayInputWidth, root.targetWidth)
         : root.popupSlotWidth
-
-    // The width of the panel the user is looking at: the incoming intent's own
-    // painted face, not the wider of the two bodies. During a slide the panel
-    // is the incoming one, so a media(420) -> tray(260) hop has to bound the
-    // slot at 260; using the max left 160px of the incoming tray face painting
-    // to the right of its own panel. The outgoing body is wider in that case
-    // and is meant to be cut by the panel edge on its way out - that is what a
-    // carousel does.
-    readonly property real paintedPanelWidth: root.currentIntent
-            && String(root.currentIntent.kind || "") !== "context"
-            && String(root.currentIntent.actionKind || "") === "tray"
-        ? root.trayFaceWidth : root.popupWidthForIntent(root.currentIntent, popupActions)
 
     // True exactly while the content slot's clip must stay pinned to the painted
     // panel. The slot narrows to the panel for exactly this window and is the
@@ -2026,8 +2060,12 @@ PanelWindow {
                         // leave the body offset by a band nothing paints.
                         Item {
                             objectName: "popupIdentityTransition"
-                            width: root.popupSlotWidth
-                            implicitWidth: root.popupSlotWidth
+                            // The face width it heads, so the rail is never wider
+                            // than the block under it. The outgoing rail may be
+                            // wider when the intents differ and is cut by this
+                            // slot's clip on its way out, exactly like the body.
+                            width: root.incomingFaceWidth
+                            implicitWidth: root.incomingFaceWidth
                             height: root.identityHeight
                             implicitHeight: height
                             visible: root.identityHeight > 0.5
@@ -2062,7 +2100,7 @@ PanelWindow {
                                 animatedText: root.currentIntent ? root.currentIntent.animatedText === true : false
                                 changeFlash: root.currentIntent ? root.currentIntent.changeFlash === true : false
                                 announceToken: root.currentIntent ? Number(root.currentIntent.announceToken || 0) : 0
-                                hostWidth: root.popupSlotWidth
+                                hostWidth: root.incomingFaceWidth
                                 showClose: root.currentIntent ? String(root.currentIntent.kind || "") === "context" : false
                                 onCloseRequested: root.requestAnimatedClose()
                             }
@@ -2086,7 +2124,7 @@ PanelWindow {
                                 iconSource: root._transitionOutgoingIntent ? (root._transitionOutgoingIntent.iconSource || "") : ""
                                 tintIcon: root._transitionOutgoingIntent ? root._transitionOutgoingIntent.tintIcon === true : false
                                 summary: root._transitionOutgoingIntent ? (root._transitionOutgoingIntent.summary || "") : ""
-                                hostWidth: root.popupSlotWidth
+                                hostWidth: root.outgoingFaceWidth
                                 showClose: false
                             }
                         }
@@ -2120,7 +2158,7 @@ PanelWindow {
                             // summonable. Displaced is exactly the slide, and the slide
                             // ends before a submenu can be summoned, so binding to it
                             // keeps both contracts without a second clip owner.
-                            width: root.contentBodiesDisplaced ? root.paintedPanelWidth
+                            width: root.contentBodiesDisplaced ? root.incomingFaceWidth
                                     : root.popupContentWidth
                             implicitWidth: root.popupContentWidth
                             implicitHeight: root.popupHeightForIntent(root.currentIntent)
@@ -2177,9 +2215,11 @@ PanelWindow {
                                 objectName: "popupContentSurface"
                                 x: 0
                                 y: root.direction === "down" ? -1 : 0
-                                width: root.currentIntent
-                                    && String(root.currentIntent.actionKind || "") === "tray"
-                                    ? root.trayFaceWidth : parent.width
+                                // The face, not the slot it sits in: the slot is
+                                // the input canvas and is wider during an
+                                // exchange, so a surface sized from it painted a
+                                // band beside the rows.
+                                width: root.incomingFaceWidth
                                 height: parent.height + 1
                                 color: LazerTheme.settingsSection
                             }

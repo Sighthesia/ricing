@@ -24,6 +24,39 @@ function offset(value, distance) {
     return Number(distance) * (1 - Math.max(0, Math.min(1, Number(value))))
 }
 
+// How wide one intent paints its panel: the single face width every layout
+// width in the popup reads.
+//
+// The host used to carry the same width in four places at once - an identity
+// slot, the section surface under the rows, a clip rect and an input canvas -
+// and they disagreed on the frame an exchange started. That is how the identity
+// rail ended up two to three times wider than the row block it heads: the rail
+// was sized from the union of both sliding intents while the rows were sized
+// from something else. The rule is that ONE intent has exactly ONE face width,
+// resolved here:
+//
+//   * `tray` and `context` are the fixed column.
+//   * `media` carries a wide card (cover + identity + spectrum).
+//   * `window-hint` is as wide as its actions body's natural width, because its
+//     column count follows how many workspaces have windows; an unmeasured
+//     body falls back to the column rather than to zero.
+//   * anything else is the column.
+//
+// Whatever the popup paints OUTSIDE the face - the tray's second-level band,
+// the union both bodies slide through - is derived from these numbers at the
+// call site. It is a canvas, and it is never a second answer for a layout
+// width.
+function panelFaceWidth(kind, actionsWidth) {
+    var name = String(kind === null || kind === undefined ? "" : kind)
+    if (name === "media")
+        return 420
+    if (name === "window-hint") {
+        var natural = Number(actionsWidth)
+        return isFinite(natural) && natural > 0 ? natural : 260
+    }
+    return 260
+}
+
 // What one layer of the popup paints, given the exchange state.
 //
 // During a replacement two bodies and two identity rails are mounted at once and
