@@ -24,7 +24,7 @@
 // Every input is a plain object/array so the decision can be read without
 // instantiating QML:
 //
-//   windows: [{ workspaceId, isFloating, tileWidth, tileHeight, viewX, viewY }]
+//   windows: [{ workspaceId, isFocused, isFloating, colIdx, tileWidth, tileHeight, viewX, viewY }]
 //   query:   { workspaceId, workingTop, workingHeight, workingWidth, bandTop, bandBottom,
 //              leftX0, leftX1, rightX0, rightX1 }
 //
@@ -68,8 +68,37 @@ function tiledCoversFullWidth(w, q, width) {
     return width >= workingWidth - Math.max(2, touchTolerance)
 }
 
+// The column of the workspace's focused window, or -1 when the workspace has no
+// focused tiled window.
+//
+// The scrolling viewport is always positioned on the focused column, and an
+// edge-maximized tile is exactly one viewport wide. So only the focused column
+// can be showing the screen's own edges: any other column is either scrolled out
+// of view or clipped by the viewport at one edge, and neither reaches the corner
+// the seam band sits in. Without this, one edge-maximized window parked in a
+// background column suppressed the shoulder on every other column of that
+// workspace — the shoulder vanished from a perfectly ordinary gap between the
+// bar and the window under it.
+//
+// A floating focused window reports no column. Callers then read every column,
+// so an unfamiliar state errs toward hiding the seam rather than painting it
+// through a window.
+function focusedColumn(windows, workspaceId) {
+    for (var i = 0; i < windows.length; i++) {
+        var w = windows[i]
+        if (!w || w.isFocused !== true || w.isFloating === true)
+            continue
+        if (String(w.workspaceId) !== String(workspaceId))
+            continue
+        var col = Number(w.colIdx)
+        if (isFinite(col))
+            return col
+    }
+    return -1
+}
+
 // Which seam ends one window covers, as { left, right }.
-function windowCoveredSides(w, q) {
+function windowCoveredSides(w, q, focusedCol) {
     var result = { left: false, right: false }
     if (!w || String(w.workspaceId === undefined ? "" : w.workspaceId) !== String(q.workspaceId))
         return result
@@ -93,10 +122,16 @@ function windowCoveredSides(w, q) {
         return result
     }
 
-    if (tiledReachesBand(w, q, height) && tiledCoversFullWidth(w, q, width)) {
-        result.left = true
-        result.right = true
-    }
+    if (!tiledReachesBand(w, q, height) || !tiledCoversFullWidth(w, q, width))
+        return result
+    // A tile only reaches the band's corners while its own column is the one on
+    // screen. A column index niri did not report is treated as "not the focused
+    // column": the seam's job is to be visible over the open desktop, and a
+    // window with no place in the layout has no claim on those pixels.
+    if (focusedCol >= 0 && Number(w.colIdx) !== focusedCol)
+        return result
+    result.left = true
+    result.right = true
     return result
 }
 
@@ -105,8 +140,9 @@ function occludedSides(windows, q) {
     var result = { left: false, right: false }
     if (!windows || !q || !q.workspaceId)
         return result
+    var focusedCol = focusedColumn(windows, q.workspaceId)
     for (var i = 0; i < windows.length; i++) {
-        var covered = windowCoveredSides(windows[i], q)
+        var covered = windowCoveredSides(windows[i], q, focusedCol)
         if (covered.left)
             result.left = true
         if (covered.right)

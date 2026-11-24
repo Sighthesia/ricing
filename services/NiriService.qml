@@ -362,6 +362,11 @@ Singleton {
                 tileWidth: win.tileWidth,
                 tileHeight: win.tileHeight,
                 isFloating: win.isFloating === true,
+                // The window's column in the scrolling layout. The seam's
+                // occlusion test needs it because an edge-maximized tile is one
+                // viewport wide: it can only be at the screen's own edges while
+                // its column is the one the viewport is showing.
+                colIdx: win.colIdx,
                 viewX: win.viewX,
                 viewY: win.viewY
             })
