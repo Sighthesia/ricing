@@ -312,11 +312,13 @@ PanelWindow {
     readonly property real _interruptRestBodyTop: Math.max(0, root._restBodyTop)
     readonly property real _interruptRestBodyBottom: Math.min(popupViewport.height,
             root._restBodyBottom)
-    readonly property real _interruptFrameTop: root._interruptFromBodyTop
+    // The BODY contour of the moving frame: the body window's own near and far
+    // edges, from what was captured to the arriving face's resting rect.
+    readonly property real _interruptBodyFrameTop: root._interruptFromBodyTop
             + (root._interruptRestBodyTop - root._interruptFromBodyTop)
                 * root._interruptProgress
             - (root.direction === "up" ? root._heightLag : 0)
-    readonly property real _interruptFrameBottom: root._interruptFromBodyBottom
+    readonly property real _interruptBodyFrameBottom: root._interruptFromBodyBottom
             + (root._interruptRestBodyBottom - root._interruptFromBodyBottom)
                 * root._interruptProgress
             // A late row batch moves the arriving face's measured endpoint. The
@@ -324,8 +326,53 @@ PanelWindow {
             // is carried here, so an arrival mid-interruption does not step the
             // frame while its owner eases the offset away.
             + (root.direction === "down" ? root._heightLag : 0)
+
+    // Each section background meets the painted edge of its own rail.
+    // Intersect the rail's fixed span with the moving rail clip to find it.
+    readonly property real _interruptIncomingRailEdge: root.direction === "up"
+            ? Math.max(root._interruptBandFrameTop, root._interruptRestBandTop)
+            : Math.min(root._interruptBandFrameBottom, root._interruptRestBandBottom)
+    readonly property real _interruptOutgoingRailEdge: root.direction === "up"
+            // Bounded by the captured body's far edge: the leaving face may not
+            // be revealed past the contour the pointer was looking at.
+            ? Math.min(Math.max(root._interruptBandFrameTop, root._interruptFromBandTop),
+                root._interruptFromBodyBottom)
+            : Math.min(root._interruptBandFrameBottom, root._interruptFromBandBottom)
+
+    // Extend the background clip toward the bar enough to cover both seams.
+    // The row clip continues to use the original body contour.
+    readonly property real _interruptFrameTop: root.direction === "up"
+            ? root._interruptBodyFrameTop
+            : Math.min(root._interruptBodyFrameTop,
+                root._interruptIncomingRailEdge, root._interruptOutgoingRailEdge)
+    readonly property real _interruptFrameBottom: root.direction === "up"
+            ? Math.max(root._interruptBodyFrameBottom,
+                root._interruptIncomingRailEdge, root._interruptOutgoingRailEdge)
+            : root._interruptBodyFrameBottom
     readonly property real _interruptFrameHeight: Math.max(1,
             root._interruptFrameBottom - root._interruptFrameTop)
+
+    // Only the arriving section can grow past the captured body's far edge.
+    function _interruptSectionRect(edge, outgoing) {
+        var up = root.direction === "up"
+        var top = root._interruptFrameTop
+        var bottom = root._interruptFrameBottom
+        if (up) {
+            var start = outgoing ? Math.max(top, root._interruptFromBodyTop) : top
+            var end = Math.min(bottom, Math.max(edge + 1, root._interruptBodyFrameBottom))
+            if (outgoing)
+                end = Math.min(end, root._interruptFromBodyBottom)
+            return { "y": start - top, "height": Math.max(0, end - start) }
+        }
+        var bodyTop = outgoing ? root._interruptFromBodyTop : root._interruptRestBodyTop - 1
+        var near = Math.max(top, Math.min(edge, Math.max(root._interruptBodyFrameTop, bodyTop)))
+        var far = outgoing ? Math.min(bottom, root._interruptFromBodyBottom) : bottom
+        return { "y": near - top, "height": Math.max(0, far - near) }
+    }
+    readonly property var _interruptIncomingSection:
+            root._interruptSectionRect(root._interruptIncomingRailEdge, false)
+    readonly property var _interruptOutgoingSection:
+            root._interruptSectionRect(root._interruptOutgoingRailEdge, true)
     readonly property real _interruptFromBandTop: Math.max(0, root._interruptBandTop)
     readonly property real _interruptFromBandBottom: Math.min(popupViewport.height,
             root._interruptBandTop + root._interruptBandHeight)
@@ -635,11 +682,8 @@ PanelWindow {
     // cannot also be the surface that cuts a sliding face.
     function _slotChild(name) {
         var slot = root._contentSlot()
-        // Two levels: the slot's own children (the exchange window) and theirs
-        // (the bodies). Bounded on purpose - the snapshot is a diagnostic, and a
-        // full descent through a tray menu's delegates would cost more than the
-        // frame it is describing.
-        return slot ? root._childByName(slot, name, 2) : null
+        // Descend through the exchange window and its row clip only.
+        return slot ? root._childByName(slot, name, 3) : null
     }
 
     function _childByName(host, name, depth) {
@@ -1075,6 +1119,17 @@ PanelWindow {
                         "bottom": Math.round(root._interruptFrameBottom * 10) / 10,
                         "bandTop": Math.round(root._interruptBandFrameTop * 10) / 10,
                         "bandBottom": Math.round(root._interruptBandFrameBottom * 10) / 10,
+                    },
+                    // The edge each face's rail and section share, and the
+                    // section rect derived from it. A `seam` that differs from
+                    // the role's painted rail edge is the tear this fix removes.
+                    "seam": {
+                        "incoming": Math.round(root._interruptIncomingRailEdge * 10) / 10,
+                        "outgoing": Math.round(root._interruptOutgoingRailEdge * 10) / 10,
+                        "incomingY": Math.round(root._interruptIncomingSection.y * 10) / 10,
+                        "incomingH": Math.round(root._interruptIncomingSection.height * 10) / 10,
+                        "outgoingY": Math.round(root._interruptOutgoingSection.y * 10) / 10,
+                        "outgoingH": Math.round(root._interruptOutgoingSection.height * 10) / 10,
                     },
                     "rest": {
                         "bodyTop": Math.round(root._interruptRestBodyTop * 10) / 10,
@@ -2967,147 +3022,163 @@ PanelWindow {
                                     // The face, not the slot it sits in: the slot is
                                     // the input canvas and is wider than the panel.
                                     x: Number(root.exchangeGeometry.incomingX)
-                                    // Never above the arriving body's own resting
-                                    // top: for a short face replaced by a taller
-                                    // one the captured contour starts above it, and a
-                                    // skirt painted there would sit in front of the
-                                    // leaving rail.
+                                    // Its own rail edge, not the arriving body's
+                                    // resting top: during an interrupted exchange
+                                    // the band is still being revealed while the
+                                    // rows are already pinned at rest, and the strip
+                                    // between the two used to be painted by nobody.
+                                    // See _interruptSectionRect.
                                     y: root._interruptFraming
-                                            ? Math.max(0, root._interruptRestBodyTop
-                                                - root._interruptFrameTop) - 1
+                                            ? root._interruptIncomingSection.y
                                             : (root.direction === "down" ? -1 : 0)
                                     width: root.incomingFaceWidth
-                                    height: parent.height + 1
+                                    height: root._interruptFraming
+                                            ? root._interruptIncomingSection.height
+                                            : parent.height + 1
                                     color: LazerTheme.settingsSection
                                 }
 
-                                // The leaving face carries its own band out with it.
+                                // The leaving face carries its own band out with it,
+                                // ending at the rail edge it still paints: its rows
+                                // are cut by the frame, so a section that stopped at
+                                // the frame instead would leave the gap between the
+                                // two visible.
                                 Rectangle {
                                     objectName: "popupContentSurfaceOutgoing"
                                     x: Number(root.exchangeGeometry.outgoingX)
-                                    // Pinned with the rows it sits under: a band that
-                                    // followed the frame's top would uncover the top
-                                    // of a body that is not moving vertically.
                                     y: root._interruptFraming
-                                            ? root._interruptBodyTop - root._interruptFrameTop
+                                            ? root._interruptOutgoingSection.y
                                             : (root.direction === "down" ? -1 : 0)
                                     width: root.outgoingFaceWidth
                                     height: root._interruptFraming
-                                            ? root._interruptBodyHeight + 1 : parent.height + 1
+                                            ? root._interruptOutgoingSection.height
+                                            : parent.height + 1
                                     color: LazerTheme.settingsSection
                                     visible: root.exchangeGeometry.committed
                                 }
 
-                                // The arriving hover body owns pointer and dismiss actions.
-                                BarPopupActions {
-                                    id: popupActions
-                                    objectName: "popupActions"
-                                    z: 1
-                                    visible: root.currentIntent !== null && !root.incomingContext
-                                    readonly property var paint: root.incomingPaint
-                                    opacity: paint.opacity
-                                    x: paint.x
-                                    // Keep the tray catcher inside its ancestors at rest.
-                                    // The tray paints its primary column at a fixed width.
-                                    width: actionKind === "tray" && !root.contentBodiesDisplaced
-                                        ? parent.width : paint.width
-                                    height: implicitHeight
-                                    // The arriving body is placed where it will
-                                    // REST - the frame reveals it - instead of
-                                    // riding a reveal translate that leaves it
-                                    // hundreds of pixels above the viewport.
+                                // The section can reach the rail while the rows remain
+                                // clipped to the original moving body contour.
+                                Item {
+                                    width: parent.width
                                     y: root._interruptFraming
-                                            ? root._interruptRestBodyTop - root._interruptFrameTop
-                                            : (root.direction === "up" ? parent.height - height : 0)
-                                    actionKind: root.incomingContext ? "context"
-                                           : (root.currentIntent ? (root.currentIntent.actionKind || "") : "")
-                                    payload: root.currentIntent ? root.currentIntent.payload : null
-                                    onDismissRequested: root.dismissAnimated()
-                                }
+                                        ? root._interruptBodyFrameTop - root._interruptFrameTop : 0
+                                    height: root._interruptFraming
+                                        ? Math.max(0, root._interruptBodyFrameBottom
+                                            - root._interruptBodyFrameTop) : parent.height
+                                    clip: root._interruptFraming
 
-                                // The leaving hover body is visual only.
-                                BarPopupActions {
-                                    id: popupActionsOutgoing
-                                    objectName: "popupActionsOutgoing"
-                                    z: 0
-                                    readonly property var paint: root.outgoingPaint
-                                    opacity: paint.opacity
-                                    visible: root.exchangeMounted && !root.outgoingContext
-                                    enabled: false
-                                    x: paint.x
-                                    width: paint.width
-                                    height: implicitHeight
-                                    // The leaving body keeps the rows it already
-                                    // exposed and nothing else: pinned against the
-                                    // frame, which is the only thing that cuts it
-                                    // on the way out.
-                                    y: root._interruptFraming
-                                            ? root._interruptBodyTop - root._interruptFrameTop
-                                            : (root.direction === "up" ? parent.height - height : 0)
-                                    actionKind: root.outgoingContext ? "context"
-                                           : (root._transitionOutgoingIntent
-                                               ? (root._transitionOutgoingIntent.actionKind || "") : "")
-                                    payload: root._transitionOutgoingIntent
-                                           ? root._transitionOutgoingIntent.payload : null
-                                }
-
-                                // The arriving context menu owns its page controls.
-                                BarContextPopupActions {
-                                    id: contextPopupActions
-                                    objectName: "contextPopupActions"
-                                    z: 1
-                                    readonly property var paint: root.incomingPaint
-                                    opacity: paint.opacity
-                                    x: paint.x
-                                    width: paint.width
-                                    height: implicitHeight
-                                    y: root._interruptFraming
-                                            ? root._interruptRestBodyTop - root._interruptFrameTop
-                                            : (root.direction === "up" ? parent.height - height : 0)
-                                    visible: root.incomingContext
-                                    actionKind: root.incomingContext ? "context" : ""
-                                    widgetId: root.currentIntent ? (root.currentIntent.widgetId || "") : ""
-                                    instanceKey: root.currentIntent ? (root.currentIntent.instanceKey || "") : ""
-                                    section: root.currentIntent ? (root.currentIntent.section || "center") : "center"
-                                    hasSettings: root.currentIntent ? root.currentIntent.hasSettings === true : false
-                                    layoutMode: root.currentIntent ? root.currentIntent.layoutMode === true : false
-                                    availableWidgets: root.currentIntent ? (root.currentIntent.availableWidgets || []) : []
-                                    payload: root.currentIntent ? root.currentIntent.payload : null
-                                    onActionRequested: action => {
-                                        if (action === "close" || action === "toggleLayoutMode")
-                                            root.requestAnimatedClose()
+                                    // The arriving hover body owns pointer and dismiss actions.
+                                    BarPopupActions {
+                                        id: popupActions
+                                        objectName: "popupActions"
+                                        z: 1
+                                        visible: root.currentIntent !== null && !root.incomingContext
+                                        readonly property var paint: root.incomingPaint
+                                        opacity: paint.opacity
+                                        x: paint.x
+                                        // Keep the tray catcher inside its ancestors at rest.
+                                        // The tray paints its primary column at a fixed width.
+                                        width: actionKind === "tray" && !root.contentBodiesDisplaced
+                                            ? parent.width : paint.width
+                                        height: implicitHeight
+                                        // The arriving body is placed where it will
+                                        // REST - the frame reveals it - instead of
+                                        // riding a reveal translate that leaves it
+                                        // hundreds of pixels above the viewport.
+                                        y: root._interruptFraming
+                                                ? root._interruptRestBodyTop - root._interruptBodyFrameTop
+                                                : (root.direction === "up" ? parent.height - height : 0)
+                                        actionKind: root.incomingContext ? "context"
+                                               : (root.currentIntent ? (root.currentIntent.actionKind || "") : "")
+                                        payload: root.currentIntent ? root.currentIntent.payload : null
+                                        onDismissRequested: root.dismissAnimated()
                                     }
-                                }
 
-                                // A leaving context menu retains its own action rows.
-                                BarContextPopupActions {
-                                    objectName: "contextPopupActionsOutgoing"
-                                    z: 0
-                                    readonly property var paint: root.outgoingPaint
-                                    opacity: paint.opacity
-                                    visible: root.exchangeMounted && root.outgoingContext
-                                    enabled: false
-                                    x: paint.x
-                                    width: paint.width
-                                    height: implicitHeight
-                                    y: root._interruptFraming
-                                            ? root._interruptBodyTop - root._interruptFrameTop
-                                            : (root.direction === "up" ? parent.height - height : 0)
-                                    actionKind: root.outgoingContext ? "context" : ""
-                                    widgetId: root._transitionOutgoingIntent
-                                           ? (root._transitionOutgoingIntent.widgetId || "") : ""
-                                    instanceKey: root._transitionOutgoingIntent
-                                           ? (root._transitionOutgoingIntent.instanceKey || "") : ""
-                                    section: root._transitionOutgoingIntent
-                                           ? (root._transitionOutgoingIntent.section || "center") : "center"
-                                    hasSettings: root._transitionOutgoingIntent
-                                           ? root._transitionOutgoingIntent.hasSettings === true : false
-                                    layoutMode: root._transitionOutgoingIntent
-                                           ? root._transitionOutgoingIntent.layoutMode === true : false
-                                    availableWidgets: root._transitionOutgoingIntent
-                                           ? (root._transitionOutgoingIntent.availableWidgets || []) : []
-                                    payload: root._transitionOutgoingIntent
-                                           ? root._transitionOutgoingIntent.payload : null
+                                    // The leaving hover body is visual only.
+                                    BarPopupActions {
+                                        id: popupActionsOutgoing
+                                        objectName: "popupActionsOutgoing"
+                                        z: 0
+                                        readonly property var paint: root.outgoingPaint
+                                        opacity: paint.opacity
+                                        visible: root.exchangeMounted && !root.outgoingContext
+                                        enabled: false
+                                        x: paint.x
+                                        width: paint.width
+                                        height: implicitHeight
+                                        // The leaving body keeps the rows it already
+                                        // exposed and nothing else: pinned against the
+                                        // frame, which is the only thing that cuts it
+                                        // on the way out.
+                                        y: root._interruptFraming
+                                                ? root._interruptBodyTop - root._interruptBodyFrameTop
+                                                : (root.direction === "up" ? parent.height - height : 0)
+                                        actionKind: root.outgoingContext ? "context"
+                                               : (root._transitionOutgoingIntent
+                                                   ? (root._transitionOutgoingIntent.actionKind || "") : "")
+                                        payload: root._transitionOutgoingIntent
+                                               ? root._transitionOutgoingIntent.payload : null
+                                    }
+
+                                    // The arriving context menu owns its page controls.
+                                    BarContextPopupActions {
+                                        id: contextPopupActions
+                                        objectName: "contextPopupActions"
+                                        z: 1
+                                        readonly property var paint: root.incomingPaint
+                                        opacity: paint.opacity
+                                        x: paint.x
+                                        width: paint.width
+                                        height: implicitHeight
+                                        y: root._interruptFraming
+                                                ? root._interruptRestBodyTop - root._interruptBodyFrameTop
+                                                : (root.direction === "up" ? parent.height - height : 0)
+                                        visible: root.incomingContext
+                                        actionKind: root.incomingContext ? "context" : ""
+                                        widgetId: root.currentIntent ? (root.currentIntent.widgetId || "") : ""
+                                        instanceKey: root.currentIntent ? (root.currentIntent.instanceKey || "") : ""
+                                        section: root.currentIntent ? (root.currentIntent.section || "center") : "center"
+                                        hasSettings: root.currentIntent ? root.currentIntent.hasSettings === true : false
+                                        layoutMode: root.currentIntent ? root.currentIntent.layoutMode === true : false
+                                        availableWidgets: root.currentIntent ? (root.currentIntent.availableWidgets || []) : []
+                                        payload: root.currentIntent ? root.currentIntent.payload : null
+                                        onActionRequested: action => {
+                                            if (action === "close" || action === "toggleLayoutMode")
+                                                root.requestAnimatedClose()
+                                        }
+                                    }
+
+                                    // A leaving context menu retains its own action rows.
+                                    BarContextPopupActions {
+                                        objectName: "contextPopupActionsOutgoing"
+                                        z: 0
+                                        readonly property var paint: root.outgoingPaint
+                                        opacity: paint.opacity
+                                        visible: root.exchangeMounted && root.outgoingContext
+                                        enabled: false
+                                        x: paint.x
+                                        width: paint.width
+                                        height: implicitHeight
+                                        y: root._interruptFraming
+                                                ? root._interruptBodyTop - root._interruptBodyFrameTop
+                                                : (root.direction === "up" ? parent.height - height : 0)
+                                        actionKind: root.outgoingContext ? "context" : ""
+                                        widgetId: root._transitionOutgoingIntent
+                                               ? (root._transitionOutgoingIntent.widgetId || "") : ""
+                                        instanceKey: root._transitionOutgoingIntent
+                                               ? (root._transitionOutgoingIntent.instanceKey || "") : ""
+                                        section: root._transitionOutgoingIntent
+                                               ? (root._transitionOutgoingIntent.section || "center") : "center"
+                                        hasSettings: root._transitionOutgoingIntent
+                                               ? root._transitionOutgoingIntent.hasSettings === true : false
+                                        layoutMode: root._transitionOutgoingIntent
+                                               ? root._transitionOutgoingIntent.layoutMode === true : false
+                                        availableWidgets: root._transitionOutgoingIntent
+                                               ? (root._transitionOutgoingIntent.availableWidgets || []) : []
+                                        payload: root._transitionOutgoingIntent
+                                               ? root._transitionOutgoingIntent.payload : null
+                                    }
                                 }
                             }
                         }
