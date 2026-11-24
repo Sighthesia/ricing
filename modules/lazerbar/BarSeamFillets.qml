@@ -14,6 +14,14 @@ import "BarSeamArc.js" as SeamLogic
 // cannot be ordered against each other, so that surface has to be the painter
 // (see modules/lazerbar/WallpaperBackground.qml). The host places this item on
 // the bar's free edge, in its own surface coordinates.
+//
+// The price of this placement: niri renders the Background and Bottom layers
+// once per *workspace*, transformed with its animated geometry, while Top and
+// Overlay are rendered once per output. So during a workspace switch the bar
+// holds still and these fillets ride the wallpaper. Pinning them is only
+// possible on Top/Overlay, which would paint over windows. Kept as is by
+// decision; the measurements and the ruled-out fixes are in
+// docs/niri-layer-rendering.md — read it before changing where the seam lives.
 Item {
     id: root
 
