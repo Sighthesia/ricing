@@ -2249,6 +2249,16 @@ PanelWindow {
                                  id: popupActions
                                  objectName: "popupActions"
                                  z: 1
+                                 // One body slot per intent kind, never both.
+                                 // `actionKind` below falls back to "context" so
+                                 // that a context intent's payload reaches THIS
+                                 // body too, which meant the context menu was
+                                 // rendered here AND in `contextPopupActions` at
+                                 // the same time - two identical panels drawn on
+                                 // top of each other, and the reason a context
+                                 // switch could still show two faces.
+                                 visible: !root.currentIntent
+                                     || String(root.currentIntent.kind || "") !== "context"
                                  readonly property var paint: BarPopupMotion.panelPaint({
                                      "committed": root._exchangeCommitted,
                                      "slide": root.contentSlideProgress,
@@ -2273,6 +2283,11 @@ PanelWindow {
                                   id: popupActionsOutgoing
                                   objectName: "popupActionsOutgoing"
                                  z: 0
+                                 // Same one-slot-per-kind rule as the incoming
+                                 // body: a context intent must not be painted by
+                                 // this slot as well as by the context one.
+                                 visible: !root._transitionOutgoingIntent
+                                     || String(root._transitionOutgoingIntent.kind || "") !== "context"
                                  readonly property var paint: BarPopupMotion.panelPaint({
                                      "committed": root._exchangeCommitted,
                                      "slide": root.contentSlideProgress,
