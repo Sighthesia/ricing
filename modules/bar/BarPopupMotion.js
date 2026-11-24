@@ -57,81 +57,135 @@ function panelFaceWidth(kind, actionsWidth) {
     return 260
 }
 
-// What one layer of the popup paints, given the exchange state.
+function _finite(value, fallback) {
+    var n = Number(value)
+    return isFinite(n) ? n : fallback
+}
+
+function _clamp01(value) {
+    var n = Number(value)
+    if (!isFinite(n))
+        return 0
+    return Math.max(0, Math.min(1, n))
+}
+
+// THE EXCHANGE, AS ONE SEAM BETWEEN TWO ADJACENT PANELS.
 //
-// During a replacement two bodies and two identity rails are mounted at once and
-// every one of them decides its own opacity and x from the same handful of host
-// fields. Written inline that decision was six copies of
-// `committed ? slide : 1` / `committed ? ... : 0`, which is how "both layers
-// fully opaque before commit" gets encoded: the two copies have to agree, and
-// nothing makes them. Collected here the paint is one pure function of the
-// transition state, so the numbers can be compared against a table instead of
-// against five other bindings.
+// A committed replacement draws both faces at full opacity and slides them past
+// each other. What decides whether that reads as one panel moving or as two
+// panels stacked is not the offset - it is whether the two painted intervals are
+// ADJACENT and whether the clip that cuts them is the frame they actually fill.
+// Both were wrong when each face carried its own `distance * (1 - slide)`:
 //
-// `role` picks the direction: the incoming layer slides in from the right while
-// fading up (`committed ? slide : 1`) and the outgoing one slides out to the
-// left while fading down (`committed ? 1 - slide : 1`). The incoming offset is
-// zero until the exchange commits, which is what parks it still for the measure
-// window. The outgoing layer is NOT painted on that side of the commit - see
-// the suppression branch below.
+//   * A media(420) -> tray(260) hop travelled both faces 420px, so the leaving
+//     face cleared the panel while the arriving one was still 130px to the right
+//     of its own edge. Between them sat 130px of nothing.
+//   * The frame was the incoming face's width for the whole slide, so the wider
+//     leaving face was cut at 260 from its left edge at slide 0 - the first frame
+//     of the exchange was already narrower than the panel it was replacing.
 //
-// `outgoingDistance` exists because the two layers are not obliged to travel the
-// same distance forever - a media(420) -> tray(260) hop leaves a wider outgoing
-// body. Today the host still encodes one shared distance, so an omitted
-// `outgoingDistance` falls back to `slideDistance` and reproduces it exactly.
+// One number fixes both: the SEAM, the boundary the two faces share at progress
+// `p`. Each face is placed against it, so the intervals are always adjacent, and
+// the frame is their union, which interpolates from the outgoing face to the
+// incoming one:
 //
-// Deliberately no clamping: `contentSlideProgress` is driven by OutCubic over
-// [0, 1], and an opacity that silently saturated here would stop being the
-// value the host reports in its own diagnostic snapshot.
-function panelPaint(params) {
+//   + direction (arriving from the right)
+//       seam       = (1 - p) * fromWidth
+//       outgoingX  = seam - fromWidth      paints [0, seam]
+//       incomingX  = seam                  paints [seam, seam + toWidth]
+//
+//   - direction (arriving from the left)
+//       seam       = p * toWidth
+//       incomingX  = seam - toWidth        paints [0, seam]
+//       outgoingX  = seam                  paints [seam, seam + fromWidth]
+//
+// The frame is `fromWidth + (toWidth - fromWidth) * p` in both directions, i.e.
+// the panel morphs from the size it had to the size it is taking while the seam
+// travels. At p = 0 it is exactly the old panel (outgoingX 0, incoming parked at
+// its far edge), at p = 1 exactly the resting one (incomingX 0, outgoing one
+// width past the left edge). No frame has a gap, and the terminal frame is the
+// resting geometry by construction rather than by a second clock.
+//
+// `committed` false means "no exchange is painting": the incoming face owns the
+// frame at x 0 and the outgoing layer is suppressed (see panelPaint).
+function exchangeGeometry(params) {
     var input = params || {}
     var committed = input.committed === true
-    var slide = Number(input.slide)
-    if (!isFinite(slide))
-        slide = 0
-    var sign = Number(input.sign)
-    if (!isFinite(sign))
-        sign = 1
-    var distance = Number(input.slideDistance)
-    if (!isFinite(distance))
-        distance = 0
-    var outDistance = Number(input.outgoingDistance)
-    if (!isFinite(outDistance))
-        outDistance = distance
+    var fromWidth = Math.max(0, _finite(input.fromWidth, 0))
+    var toWidth = Math.max(0, _finite(input.toWidth, 0))
+    if (!committed) {
+        return {
+            "committed": false,
+            "progress": 0,
+            "fromWidth": fromWidth,
+            "toWidth": toWidth,
+            "width": toWidth,
+            "seam": 0,
+            "incomingX": 0,
+            "outgoingX": 0,
+        }
+    }
+    var slide = _clamp01(input.slide)
+    var sign = _finite(input.sign, 1) < 0 ? -1 : 1
+    var seam = sign > 0 ? (1 - slide) * fromWidth : slide * toWidth
+    return {
+        "committed": true,
+        "progress": slide,
+        "fromWidth": fromWidth,
+        "toWidth": toWidth,
+        "width": fromWidth + (toWidth - fromWidth) * slide,
+        "seam": seam,
+        "incomingX": sign > 0 ? seam : seam - toWidth,
+        "outgoingX": sign > 0 ? seam - fromWidth : seam,
+    }
+}
 
-    // The incoming layer paints at full opacity until the exchange commits; its
-    // offset is likewise zero on that side of the commit.
-    //
-    // The outgoing layer before commit belongs to a PREVIOUS exchange: it is the
-    // stale snapshot of the intent that exchange retired, still mounted only
+// What ONE layer of the exchange paints: its own face width, its offset off the
+// seam above, and full opacity.
+//
+// During a replacement two bodies and two identity rails are mounted at once and
+// every one of them decides its own opacity, x and width from the same handful of
+// host fields. Written inline that decision was six copies of
+// `committed ? slide : 1` / `committed ? ... : 0`, which is how "both layers
+// fully opaque before commit" gets encoded: the copies have to agree, and nothing
+// makes them. Collected here the paint is one pure function of the transition
+// state, so the numbers can be compared against a table instead of against five
+// other bindings.
+//
+// The face's WIDTH is `fromWidth` for the outgoing role and `toWidth` for the
+// incoming one - never the frame width and never a canvas width. That is what
+// stops a 504px input canvas from stretching the rows of a 260px panel, and what
+// keeps a leaving 420px card 420px wide while it slides out from behind a 260px
+// one.
+//
+// Both roles paint at opacity 1 once the exchange commits: a committed
+// replacement TRANSLATES the two panels, it does not fade them, so the eye
+// follows one surface moving rather than two films dissolving.
+function panelPaint(geometry, outgoing) {
+    var width = outgoing ? geometry.fromWidth : geometry.toWidth
+    // Before the commit the outgoing layer belongs to a PREVIOUS exchange: it is
+    // the stale snapshot of the intent that exchange retired, still mounted only
     // because `settleContentSlide()` has not cleared it yet, or because a third
     // intent arrived mid-slide. The incoming layer already paints
-    // `currentIntent` at full opacity on that side of the commit, so an opaque
+    // `currentIntent` at opacity 1 on that side of the commit, so an opaque
     // outgoing layer paints a second face underneath it - that is exactly the
     // frame where two panels are drawn at once. Suppress it: zero opacity, still
     // parked at x 0 so nothing jumps when the commit lands. `tainted` is the
     // suppression flag the host's diagnostic snapshot echoes; it carries no
     // meaning for opacity or x.
-    if (String(input.role) === "outgoing") {
-        if (!committed)
-            return { "opacity": 0, "x": 0, "tainted": true }
-        // A committed exchange TRANSLATES the two panels; it does not fade
-        // them. Both faces stay fully opaque while one slides out and the other
-        // in, so the eye follows one surface moving rather than two films
-        // dissolving.
-        return {
-            "opacity": 1,
-            "x": -sign * outDistance * slide,
-        }
-    }
+    if (outgoing && !geometry.committed)
+        return { "opacity": 0, "x": 0, "width": width, "tainted": true }
     return {
         "opacity": 1,
-        "x": committed ? sign * distance * (1 - slide) : 0,
+        "x": outgoing ? geometry.outgoingX : geometry.incomingX,
+        "width": width,
+        "seam": geometry.seam,
+        "frameWidth": geometry.width,
     }
 }
 
-// Whether the popup's content slot must keep its clip pinned to the painted
-// panel instead of the wider input canvas.
+// Whether the exchange must clip at the moving frame instead of at the resting
+// input canvas.
 //
 // Three independent states each pin it, and none of them may be keyed off the
 // exchange flag alone:

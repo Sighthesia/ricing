@@ -188,12 +188,11 @@ PanelWindow {
     // intent has no rail to stagger, so its travel collapses to the same
     // one-pixel seam the two-layer layout leaves between the layers.
     readonly property bool identityHidden: !!(currentIntent && currentIntent.noIdentity)
-    // Rail height for the identity layer: the shared 48, or 0 for a body-only
-    // intent. Snapped, not animated: the shell's own geometry glide
-    // (`transitionProgress`, already running on every replacement) carries the
-    // height change from the outside, and a second clock on the rail would put
-    // the content's own offset on a different curve than the surface resizing
-    // around it.
+    // Rail height for the identity layer of ONE intent: the shared 48, or 0 for
+    // a body-only intent (the mod-key window hint). Per face, because the rail
+    // that is leaving does not stop existing when a body-only panel arrives -
+    // the exchange band interpolates between the two, which is also what makes
+    // the body slide up as the band collapses instead of snapping at settle.
     readonly property real identityHeight: root.identityHidden ? 0 : 48
     readonly property real travelSign: root.direction === "up" ? 1 : -1
     readonly property real identityTravel: root.identityHidden ? 1
@@ -203,13 +202,53 @@ PanelWindow {
     readonly property real identityOffset: root.travelSign * root.identityTravel
     readonly property real slideOffset: root.travelSign * root.contentTravel
     // Content slide runs on its own clock after the exchange (the geometry
-    // glide's eased tail is too abrupt) and freezes its travel distance at
-    // commit so the morphing shell width cannot jitter the sliding layers.
-    // The same clock drives the layer fade: incoming fades 0->1 while the
-    // outgoing fades 1->0, so asymmetric hops never read as a rigid shift.
+    // glide's eased tail is too abrupt). ONE clock drives the seam, the frame
+    // size and the rail band, so width, height and translation cannot disagree
+    // about the phase of the replacement.
     property real contentSlideProgress: 0
     property int contentSlideSign: 1
-    property real _contentSlideDistance: 260
+    // Heights latched at the commit point, from the panel that is still on
+    // screen. The outgoing body cannot be measured through its intent (the
+    // intent only names a face, and its body slot is now the incoming one), and
+    // re-deriving it would hand the exchange a number the user never saw.
+    property real _exchangeFromHeight: 0
+    property real _exchangeFromRailHeight: 0
+
+    // THE EXCHANGE FRAME. Width comes from the seam (see
+    // BarPopupMotion.exchangeGeometry): it interpolates between the outgoing
+    // face and the incoming one on the slide clock, so at commit it is the panel
+    // that was already painted and at settle the one that stays.
+    readonly property bool exchangeMounted: root._transitionOutgoingIntent !== null
+    readonly property bool outgoingIdentityHidden: !!root._transitionOutgoingIntent
+            && root._transitionOutgoingIntent.noIdentity === true
+    readonly property var exchangeGeometry: BarPopupMotion.exchangeGeometry({
+        "committed": root.exchangeMounted && root._exchangeCommitted,
+        "fromWidth": root.outgoingFaceWidth,
+        "toWidth": root.incomingFaceWidth,
+        "sign": root.contentSlideSign,
+        "slide": root.contentSlideProgress,
+    })
+    readonly property var incomingPaint: BarPopupMotion.panelPaint(root.exchangeGeometry, false)
+    readonly property var outgoingPaint: BarPopupMotion.panelPaint(root.exchangeGeometry, true)
+    readonly property real exchangeProgress: root.exchangeGeometry.progress
+    readonly property real exchangeFaceWidth: Number(root.exchangeGeometry.width)
+    // Same interpolation for the visible height, on the same clock and between
+    // the same two panels: the latch taken at commit and the incoming content's
+    // own measured height. It is not a second height clock - `progress` is the
+    // slide's, and at 1 the expression is exactly `popupHeightForIntent()`, the
+    // resting slot height - so the terminal frame cannot differ from the rest.
+    readonly property real exchangeFromHeight: root.exchangeMounted
+            ? root._exchangeFromHeight : root.popupHeightForIntent(root.currentIntent)
+    readonly property real exchangeWindowHeight: root.exchangeFromHeight
+            + (root.popupHeightForIntent(root.currentIntent) - root.exchangeFromHeight)
+                * root.exchangeProgress
+    // The identity band. A body-only incoming must not erase the rail that is
+    // still leaving, so the band is the interpolation of the two faces' own rail
+    // heights (48 or 0) rather than the incoming intent's answer alone.
+    readonly property real exchangeRailFrom: root.exchangeMounted
+            ? root._exchangeFromRailHeight : root.identityHeight
+    readonly property real exchangeRailHeight: root.exchangeRailFrom
+            + (root.identityHeight - root.exchangeRailFrom) * root.exchangeProgress
 
     function startReveal(target) {
         revealMotion.stop()
@@ -364,17 +403,48 @@ PanelWindow {
         return popupViewport.y
     }
 
+    // The rendered height of the content window: the exchange's "from"
+    // dimension, read off the slot instead of recomputed. Latching what is on
+    // screen is what makes the first frame of the exchange the frame the panel
+    // already showed.
+    function _contentWindowHeight() {
+        var slot = root._contentSlot()
+        var live = slot ? Number(slot.height) : 0
+        return live > 0 ? live : root.popupHeightForIntent(root.currentIntent)
+    }
+
     // The paint slots are ids of the Loader's inner scope, so they are found by
     // name the same way _contentSlot() finds its ancestor. Read this way the
     // snapshot reports what is on screen, not what the host believes it set.
+    //
+    // Depth-first, because the four bodies and the two section backdrops now sit
+    // inside the exchange window (popupExchangeWindow) rather than directly under
+    // the slot: the window is the clip owner, and a slot that is the input canvas
+    // cannot also be the surface that cuts a sliding face.
     function _slotChild(name) {
         var slot = root._contentSlot()
-        if (!slot)
+        // Two levels: the slot's own children (the exchange window) and theirs
+        // (the bodies). Bounded on purpose - the snapshot is a diagnostic, and a
+        // full descent through a tray menu's delegates would cost more than the
+        // frame it is describing.
+        return slot ? root._childByName(slot, name, 2) : null
+    }
+
+    function _childByName(host, name, depth) {
+        if (!host)
             return null
-        for (var i = 0; i < slot.children.length; i++) {
-            var child = slot.children[i]
-            if (child && String(child.objectName) === name)
+        var children = host.children
+        for (var i = 0; i < children.length; i++) {
+            var child = children[i]
+            if (!child)
+                continue
+            if (String(child.objectName) === name)
                 return child
+            if (depth > 1) {
+                var nested = root._childByName(child, name, depth - 1)
+                if (nested)
+                    return nested
+            }
         }
         return null
     }
@@ -724,10 +794,10 @@ PanelWindow {
             },
             // The exchange, layer by layer. Every slot below is painted from
             // BarPopupMotion.panelPaint(); `faceWidth` is the one width that
-            // intent lays itself out at, and `canvasWidth` is the input canvas it
-            // may slide through. The live `width` sits next to both so a layer
-            // sized from a number other than its own face shows up as the pair
-            // disagreeing.
+            // intent lays itself out at, and `canvasWidth` is the input canvas the
+            // slot reserves (a hit-test region, never a layout width). The live
+            // `width` sits next to both so a layer sized from a number other than
+            // its own face shows up as the pair disagreeing.
             "panels": {
                 "identity": root._debugPanel(root._identityChild("popupIdentity"),
                         root.incomingFaceWidth),
@@ -744,6 +814,43 @@ PanelWindow {
                     root._slotChild("contextPopupActionsOutgoing"),
                         root.outgoingFaceWidth, root.popupContentWidth),
                 "slot": root._debugRect(root._contentSlot()),
+                // THE FRAME the two faces are cut by, and the seam they meet on.
+                // Reported as the live item rect as well as the numbers it was
+                // derived from, so "the geometry says adjacent" and "the pixels are
+                // adjacent" can be compared instead of assumed. `progress` is the
+                // slide clock; a frame width that disagrees with
+                // from + (to - from) * progress is the bug this block exists to
+                // expose.
+                "window": root._debugRect(root._slotChild("popupExchangeWindow")),
+                "exchange": {
+                    "mounted": root.exchangeMounted,
+                    "committed": root._exchangeCommitted,
+                    "progress": Number(root.exchangeProgress),
+                    "seam": Math.round(Number(root.exchangeGeometry.seam) * 10) / 10,
+                    "faceWidth": Math.round(Number(root.exchangeFaceWidth) * 10) / 10,
+                    "incomingX": Math.round(Number(root.exchangeGeometry.incomingX) * 10) / 10,
+                    "outgoingX": Math.round(Number(root.exchangeGeometry.outgoingX) * 10) / 10,
+                    "height": Math.round(Number(root.exchangeWindowHeight) * 10) / 10,
+                    "fromHeight": Math.round(Number(root.exchangeFromHeight) * 10) / 10,
+                    "railHeight": Math.round(Number(root.exchangeRailHeight) * 10) / 10,
+                    "railFrom": Math.round(Number(root.exchangeRailFrom) * 10) / 10,
+                    "incomingContext": root.incomingContext,
+                    "outgoingContext": root.outgoingContext,
+                },
+                // The role rects as they are on screen: the four bodies and both
+                // rails, in the frame's coordinates. Reading them off the items
+                // (not off the descriptors) is what lets a wrong face width or a
+                // stale gate be seen rather than inferred.
+                "roles": {
+                    "identity": root._debugRect(root._identityChild("popupIdentity")),
+                    "identityOutgoing": root._debugRect(
+                        root._identityChild("popupIdentityOutgoing")),
+                    "actions": root._debugRect(root._slotChild("popupActions")),
+                    "actionsOutgoing": root._debugRect(root._slotChild("popupActionsOutgoing")),
+                    "contextActions": root._debugRect(root._slotChild("contextPopupActions")),
+                    "contextActionsOutgoing": root._debugRect(
+                        root._slotChild("contextPopupActionsOutgoing")),
+                },
                 // Recomputed through the public width function, not read off the
                 // incoming/outgoingPopupWidth properties, so a broken width
                 // provider is caught rather than echoed.
@@ -904,10 +1011,12 @@ PanelWindow {
             root.applyIntentFields(intentObj)
             root.beginIntentReplacement(intentObj)
         } else {
-            // Same instance updates (for example a tray delegate label or a
-            // refreshed callback payload) stay live without a crossfade.
+            // Payload refreshes for the arriving panel keep the slide in flight.
             root._reviving = isExiting
-            root.invalidateContentTransition()
+            if (root.exchangeMounted && !isExiting)
+                root.pendingIntent = null
+            else
+                root.invalidateContentTransition()
             root.currentIntent = intentObj
             root.applyIntentFields(intentObj)
             root.updateTargetGeometry(intentObj)
@@ -1017,8 +1126,21 @@ PanelWindow {
             return
         if (root._exchangeCommitted)
             return
-        root._exchangeCommitted = true
+        // Latch the panel that is STILL on screen before anything moves: its
+        // height and its rail height are the exchange's "from" dimensions. The
+        // outgoing body cannot be measured through its intent - `measuredContentHeight()`
+        // reads the two live body slots, which are the incoming ones by the end
+        // of this function - and re-deriving it would hand the exchange a number
+        // the user never saw.
+        root._exchangeFromHeight = root._contentWindowHeight()
+        root._exchangeFromRailHeight = root.identityHeight
+        // Outgoing intent FIRST, then the commit flag: every intermediate state
+        // below keeps the old panel painted somewhere inside the frame (as the
+        // outgoing face until `currentIntent` moves, as the incoming one after),
+        // so no binding evaluation in between can produce a frame with nothing
+        // in it.
         root._transitionOutgoingIntent = root.currentIntent
+        root._exchangeCommitted = true
         // Slide direction follows the pointer: moving right brings the new
         // content in from the right edge; moving left mirrors the track.
         var fromX = root.currentIntent ? Number(root.currentIntent.anchorX) : 0
@@ -1026,13 +1148,11 @@ PanelWindow {
         root.contentSlideSign = isFinite(fromX) && isFinite(toX) && toX < fromX ? -1 : 1
         root.currentIntent = root.pendingIntent
         root.pendingIntent = null
-        // One painted panel width, measured after currentIntent moved so the
-        // incoming face is counted. Reading the content layer instead picked up
-        // whatever the canvas happened to be wide - 504 for a tray, and the
-        // displaced body's own offset on later hops - so the outgoing body
-        // never cleared the panel and the incoming face swept the desktop
-        // beside it for the whole exchange.
-        root._contentSlideDistance = Math.max(root.popupSlotWidth, 260)
+        // Nothing else has to be frozen here any more: the seam, the frame width
+        // and the height interpolation all read the two intents' own faces and
+        // the latched heights (see exchangeGeometry), so the morphing shell
+        // width cannot jitter the sliding layers and no distance needs a copy of
+        // its own.
         root.contentSlideProgress = 0
         if (MotionTokens.reducedMotion)
             root.contentSlideProgress = 1
@@ -1042,11 +1162,15 @@ PanelWindow {
         Qt.callLater(function() { root.remeasureAndRebase(captured) })
     }
 
-    // Exchange cleanup lives here so the slide animation and tests share one
-    // settle path; stale guards keep a cancelled transition from clearing.
+    // Finish the visible handoff before starting the latest queued replacement.
     function settleContentSlide() {
-        if (root._exchangeCommitted && !root.pendingIntent)
-            root._transitionOutgoingIntent = null
+        if (!root.exchangeMounted)
+            return
+        var next = root.pendingIntent
+        root._transitionOutgoingIntent = null
+        root.pendingIntent = null
+        if (next && root.open)
+            root.beginIntentReplacement(next)
     }
 
     function remeasureAndRebase(serial) {
@@ -1073,22 +1197,12 @@ PanelWindow {
         }
     }
 
-    // One departure layer, ever. A->B->C: when C arrives while B is still
-    // sliding (or while A->B's outgoing layer has not been settled yet), the
-    // existing outgoing layer is DISCARDED rather than stacked under the new
-    // one. Replacing it keeps `_transitionOutgoingIntent` a single slot whose
-    // contents are always "the intent the current exchange retired", which is
-    // what the paint descriptor assumes; stacking would have given the popup a
-    // third face to paint and no rule for which of the two leaves. The layer
-    // that leaves is re-derived at the commit point (`commitExchange()` is the
-    // only place that sets it), so nothing is lost by clearing it here.
     function beginIntentReplacement(intentObj) {
         root.pendingIntent = intentObj
+        if (root.exchangeMounted && !MotionTokens.reducedMotion)
+            return
         root.transitionSerial += 1
         root._exchangeCommitted = false
-        // Drop any layer still leaving from the previous exchange: the commit
-        // below the transition threshold will install the one that belongs to
-        // this exchange instead of adding a second.
         root._transitionOutgoingIntent = null
         root._deferredRebaseSerial = -1
         if (MotionTokens.reducedMotion) {
@@ -1233,12 +1347,24 @@ PanelWindow {
     // heads.
     //
     // During a slide the panel is the incoming one, so a media(420) -> tray(260)
-    // hop has to bound the slot at 260; using the max left 160px of the incoming
-    // tray face painting to the right of its own panel. The outgoing body is
-    // wider in that case and is meant to be cut by the panel edge on its way out
-    // - that is what a carousel does.
+    // hop has to bound the frame at 260 once the incoming face has arrived; the
+    // outgoing body is wider in that case and is cut by the frame edge on its
+    // way out - that is what a carousel does. Where the frame is during the
+    // slide is the seam's business (exchangeGeometry), not this pair's.
     readonly property real incomingFaceWidth: root.incomingPopupWidth
     readonly property real outgoingFaceWidth: root.outgoingPopupWidth
+
+    // ONE PREDICATE PER FACE, shared by every slot and by the snapshot. The four
+    // bodies used to gate themselves with four copies of
+    // `kind !== "context"` / `actionKind === "context"`, and the outgoing
+    // context body's copy was inverted: it painted the context menu for a
+    // leaving tray or hint (the payload it was handed is a tray's) and hid the
+    // context menu that was really leaving. Both faces now answer the same
+    // question the same way.
+    readonly property bool incomingContext: !!root.currentIntent
+            && String(root.currentIntent.kind || "") === "context"
+    readonly property bool outgoingContext: !!root._transitionOutgoingIntent
+            && String(root._transitionOutgoingIntent.kind || "") === "context"
 
     // The union of both faces: a CANVAS and geometry number only, never a layout
     // width. It exists so the wider of two sliding bodies is not squeezed before
@@ -1260,13 +1386,12 @@ PanelWindow {
         ? Math.max(root.popupSlotWidth, root.trayInputWidth, root.targetWidth)
         : root.popupSlotWidth
 
-    // True exactly while the content slot's clip must stay pinned to the painted
-    // panel. The slot narrows to the panel for exactly this window and is the
-    // full input canvas again the moment it settles, which is also before a tray
-    // submenu can be summoned - so the catcher never loses its ancestors.
+    // True exactly while the exchange's frame must clip instead of the resting
+    // canvas. The content slot itself is now always the input canvas (the tray's
+    // second-level band is hit-tested from it), and the clip that cuts a leaving
+    // face is the exchange window inside it - see popupExchangeWindow.
     //
-    // Three separate states each pin it, and none of them may be keyed off
-    // `_exchangeCommitted` alone:
+    // Nothing here is keyed off `_exchangeCommitted` alone:
     //
     //  * A stale body is still mounted. `settleContentSlide()` clears
     //    `_transitionOutgoingIntent` only after the slide, so between the mount
@@ -1274,13 +1399,10 @@ PanelWindow {
     //    rows that have not arrived - empty cards.
     //  * A replacement is pending. `beginIntentReplacement()` resets
     //    `_exchangeCommitted` on the very frame the new intent lands, and it
-    //    deliberately leaves `_transitionOutgoingIntent` mounted. Gating on
-    //    `_exchangeCommitted` released the clip there: measured on a fast sweep
-    //    between two adjacent tray icons, the slot went 260 -> 504 (the whole
-    //    tray input canvas) on exactly that frame while `outgoing=true` and
-    //    `committed=false`, with `clip` still true, so the clip rect was 244px
-    //    wider than the panel and the stale body painted the band beside it -
-    //    the "empty dark cards to the right of the menu" frame.
+    //    deliberately leaves `_transitionOutgoingIntent` mounted until the
+    //    commit. Gating on `_exchangeCommitted` released the clip there, and a
+    //    fast sweep between two adjacent tray icons is exactly the hop that
+    //    lands inside that window.
     //  * A slide is in flight, on either body.
     //
     // The pending clause is the one a fast tray-to-tray hop needs: it is the
@@ -1371,10 +1493,9 @@ PanelWindow {
         var displayedIntent = root.currentIntent || intentObj
         var isTrayIntent = displayedIntent
             && String(displayedIntent.actionKind || "") === "tray"
-        var baseWidth = Math.max(240, popup.sidebarLayer.implicitWidth || 260,
-                isTrayIntent ? 260 : (popup.contentLayer.implicitWidth || 260))
+        var baseWidth = root.incomingFaceWidth
         var width = baseWidth
-        if (isFinite(trayExtraWidth) && trayExtraWidth > 0)
+        if (isTrayIntent && isFinite(trayExtraWidth) && trayExtraWidth > 0)
             width = baseWidth + trayExtraWidth
         // Reads the animated rail height, not a 48 floor: a body-only intent has to
         // measure 0 here or the layer-shell surface would keep a 48px band the
@@ -1542,9 +1663,10 @@ PanelWindow {
         // them to their end state. The serial bump drops deferred swaps so
         // nothing installs content after the close has begun.
         transitionMotion.stop()
-        if (root.pendingIntent)
+        if (root.pendingIntent && !root.exchangeMounted)
             root.invalidateContentTransition()
         else {
+            root.pendingIntent = null
             root.transitionSerial += 1
             root._deferredRebaseSerial = -1
         }
@@ -1984,19 +2106,22 @@ PanelWindow {
         Item {
             id: popupContainer
             objectName: "popupContainer"
-            // The clip owner is the PANEL, and during an exchange the panel's
-            // edge is what cuts the leaving face. It travels on the same clock
-            // as the two panels' offsets (contentSlideProgress), not on the
-            // geometry glide, so width and translation can never disagree -
-            // a mismatch there is what let a 748-wide rail sit over 244-wide
-            // rows for the whole crossfade.
-            width: root._transitionOutgoingIntent !== null
-                ? root.outgoingFaceWidth
-                    + (root.incomingFaceWidth - root.outgoingFaceWidth) * root.contentSlideProgress
-                : root.displayWidth
+            // The box the pointer and the geometry live in - NOT a clip owner.
+            // The clip that cuts a leaving face is the exchange window inside
+            // the content slot, which travels on the slide's own clock; this
+            // rect stays on the geometry glide so the surface's hover area is
+            // never narrower than the committed panel (a container that shrank
+            // with the frame would drop `popupHovered` on a tray whose submenu
+            // is still standing beside it, and the close timer would run off
+            // that).
+            width: root.displayWidth
             height: root.revealViewportHeight
             x: root.displayX
-            y: root.displayY - popupViewport.y
+            // Bottom-bar popups keep the painted stack against the bar as it resizes.
+            y: root.direction === "up"
+                ? Math.max(0, popupViewport.height - popup.sidebarLayer.height
+                    - popup.contentLayer.height - 1)
+                : root.displayY - popupViewport.y
 
             // Non-blocking hover bridge on the popup surface.
             HoverHandler {
@@ -2095,15 +2220,23 @@ PanelWindow {
                         // leave the body offset by a band nothing paints.
                         Item {
                             objectName: "popupIdentityTransition"
-                            // The face width it heads, so the rail is never wider
-                            // than the block under it. The outgoing rail may be
-                            // wider when the intents differ and is cut by this
-                            // slot's clip on its way out, exactly like the body.
-                            width: root.incomingFaceWidth
-                            implicitWidth: root.incomingFaceWidth
-                            height: root.identityHeight
-                            implicitHeight: height
-                            visible: root.identityHeight > 0.5
+                            // The exchange FRAME, exactly like the body window:
+                            // the band that is cut by a moving edge. Interpolating
+                            // rather than taking the incoming face alone is what
+                            // keeps a wider outgoing rail intact on the first
+                            // frame of a media -> tray hop, and what lets a
+                            // leaving rail be clipped by the same edge the rows
+                            // beside it are clipped by.
+                            width: root.exchangeFaceWidth
+                            implicitWidth: root.exchangeFaceWidth
+                            // Per-face rail presence, interpolated: a body-only
+                            // incoming does not erase the outgoing rail, and the
+                            // band collapsing to 0 is what carries the incoming
+                            // body up to its resting offset through
+                            // TwoLayerPopup's own contentSlot.y.
+                            height: root.exchangeRailHeight
+                            implicitHeight: root.exchangeRailHeight
+                            visible: root.exchangeRailHeight > 0.5
                             clip: true
 
                             // Incoming identity enters from the right and settles in
@@ -2114,24 +2247,28 @@ PanelWindow {
                                 // Paint comes from the shared descriptor, not from a
                                 // local ternary: every layer of an exchange reads its
                                 // opacity and offset off the same pure function.
-                                readonly property var paint: BarPopupMotion.panelPaint({
-                                    "committed": root._exchangeCommitted,
-                                    "slide": root.contentSlideProgress,
-                                    "sign": root.contentSlideSign,
-                                    "slideDistance": root._contentSlideDistance,
-                                    "outgoingDistance": root._contentSlideDistance,
-                                    "role": "incoming",
-                                })
+                                readonly property var paint: root.incomingPaint
                                 // The rail is an opaque rectangle: fading only its
                                 // two text layers left the BAND itself at full
                                 // opacity for the whole crossfade - the snapshot
                                 // caught the outgoing rail at 1.0 while the
                                 // incoming body was at 0.13, which is the wide
-                                // title strip hanging over the narrow rows. The
-                                // whole rail now rides the exchange clock.
+                                // title strip hanging over the narrow rows. Both
+                                // rails now translate at full opacity, against the
+                                // one seam both bodies use.
                                 opacity: paint.opacity
                                 foregroundOpacity: 1
+                                // Its OWN face width, off the shared seam.
+                                width: paint.width
                                 x: paint.x
+                                // A body-only face has no rail to show; it is not
+                                // painted at a stale x instead.
+                                visible: !root.identityHidden
+                                // Down: the band's top edge is shared. Up: the bar
+                                // side is the shared edge, so the rail sits on the
+                                // band's bottom (the frame clips the overshoot as
+                                // the band collapses).
+                                y: root.direction === "up" ? root.exchangeRailHeight - height : 0
                                 title: root.currentIntent ? (root.currentIntent.title || "") : ""
                                 iconSource: root.currentIntent ? (root.currentIntent.iconSource || "") : ""
                                 tintIcon: root.currentIntent ? root.currentIntent.tintIcon === true : false
@@ -2152,25 +2289,18 @@ PanelWindow {
                             BarPopupIdentity {
                                 objectName: "popupIdentityOutgoing"
                                 z: 0
-                                readonly property var paint: BarPopupMotion.panelPaint({
-                                    "committed": root._exchangeCommitted,
-                                    "slide": root.contentSlideProgress,
-                                    "sign": root.contentSlideSign,
-                                    "slideDistance": root._contentSlideDistance,
-                                    "outgoingDistance": root._contentSlideDistance,
-                                    "role": "outgoing",
-                                })
-                                // The rail is an opaque rectangle: fading only its
-                                // two text layers left the BAND itself at full
-                                // opacity for the whole crossfade - the snapshot
-                                // caught the outgoing rail at 1.0 while the
-                                // incoming body was at 0.13, which is the wide
-                                // title strip hanging over the narrow rows. The
-                                // whole rail now rides the exchange clock.
+                                readonly property var paint: root.outgoingPaint
+                                // Same translation contract as the incoming rail:
+                                // full opacity, its own face width, the shared
+                                // seam.
                                 opacity: paint.opacity
                                 foregroundOpacity: 1
-                                visible: root._transitionOutgoingIntent !== null
+                                width: paint.width
+                                // Mounted AND railed: the two facts are separate,
+                                // and the rail only exists for a face that has one.
+                                visible: root.exchangeMounted && !root.outgoingIdentityHidden
                                 x: paint.x
+                                y: root.direction === "up" ? root.exchangeRailHeight - height : 0
                                 title: root._transitionOutgoingIntent ? (root._transitionOutgoingIntent.title || "") : ""
                                 iconSource: root._transitionOutgoingIntent ? (root._transitionOutgoingIntent.iconSource || "") : ""
                                 tintIcon: root._transitionOutgoingIntent ? root._transitionOutgoingIntent.tintIcon === true : false
@@ -2198,51 +2328,30 @@ PanelWindow {
                     sourceComponent: Component {
                         Item {
                             objectName: "popupContentSlot"
-                            // The slot is the ancestor whose rect bounds a displaced
-                            // body: `Item.clip` clips a child to the CLIPPING item's own
-                            // rect, so clipping each body only trims that body's own
-                            // children and does nothing about where the body sits. A
-                            // body offset to x=260 paints 260..520 against a 260 panel.
-                            //
-                            // The slot is also the input canvas carrying the submenu
-                            // catcher, so it may not shrink while that catcher is
-                            // summonable. Displaced is exactly the slide, and the slide
-                            // ends before a submenu can be summoned, so binding to it
-                            // keeps both contracts without a second clip owner.
-                            width: root.contentBodiesDisplaced ? root.incomingFaceWidth
-                                    : root.popupContentWidth
+                            // THE INPUT CANVAS, and it stays one for the whole life
+                            // of the popup: the tray's second-level band, its flipped
+                            // variant and the mask's allowance are all measured from
+                            // this rect, so it may not narrow for a slide. The
+                            // surface that cuts a moving face is the exchange window
+                            // inside it.
+                            width: root.popupContentWidth
                             implicitWidth: root.popupContentWidth
                             implicitHeight: root.popupHeightForIntent(root.currentIntent)
-                            height: implicitHeight
-                            // Visible height channel: animate toward the new content's
-                            // natural height so an INTENT exchange grows and shrinks
-                            // smoothly instead of snapping while the slide travels.
-                            //
-                            // Context menus are excluded, and that exclusion is the
-                            // whole point. A menu body animates its own height already
-                            // (a page swap interpolates its clip over 240ms), so
-                            // `implicitHeight` changes on every frame of that animation
-                            // - and a Behavior restarts from the live value on every
-                            // change, so it can never make progress while its input is
-                            // moving. Measured on a page swap: implicitHeight climbed
-                            // 220 -> 340 across the slide while this slot sat frozen at
-                            // 220, then ran its own 240ms ease only after the page had
-                            // stopped. The menu was therefore always one full animation
-                            // behind its own content, which is what a drilled-down page
-                            // overflowing the panel looks like. Context bodies follow
-                            // their measurement outright; every other body keeps this
-                            // ease.
-                            Behavior on height {
-                                enabled: root._exchangeCommitted && !MotionTokens.reducedMotion
-                                    && String(root.currentIntent ? root.currentIntent.kind : "") !== "context"
-                                NumberAnimation { duration: MotionTokens.slow; easing.type: Easing.OutCubic }
-                            }
-                            // Keep hover replacement layers inside the content column;
-                            // an open tray submenu is the only intentional overflow.
-                            // While an exchange is mounted both bodies slide
-                            // horizontally, so force the clip even with a submenu open:
-                            // otherwise the sliding layers paint past the slot edge.
-                            clip: root._transitionOutgoingIntent !== null || !root.traySubmenuPanelAttached
+                            // THE VISIBLE FRAME HEIGHT, on the exchange's own clock:
+                            // from the height latched at commit to the incoming
+                            // content's measured height. Not a second clock - at
+                            // progress 1 this is exactly `popupHeightForIntent()`,
+                            // the resting slot height, so the terminal frame cannot
+                            // differ from the rest. The Behaviour this replaces WAS
+                            // that second clock: it re-eased from the live value on
+                            // every frame while the content was still measuring, then
+                            // ran its own 240ms after the slide it was meant to
+                            // accompany.
+                            height: root.exchangeWindowHeight
+                            // Resting contract: clip at the canvas, since an open tray
+                            // submenu is the only intentional overflow. During an
+                            // exchange the window below clips at the moving frame.
+                            clip: root.contentBodiesDisplaced || !root.traySubmenuPanelAttached
                             enabled: root.contentInteractive
                             onImplicitHeightChanged: {
                                 // Record first: this handler is outside the implicitHeight
@@ -2252,96 +2361,6 @@ PanelWindow {
                                 root.updateTargetGeometry(root.currentIntent)
                             }
                             onImplicitWidthChanged: root.scheduleWidthRetarget()
-
-                            // The bodies themselves are ids of THIS scope, which the
-                            // enclosing file cannot see, so they are republished for
-                            // the host to measure and read the tray menu from.
-                            readonly property var actionsBody: popupActions
-                            readonly property var outgoingActionsBody: popupActionsOutgoing
-                            readonly property var contextBody: contextPopupActions
-
-                            // Settings section-block surface under the action rows; the
-                            // darker cards float on it exactly like the settings panel.
-                            Rectangle {
-                                objectName: "popupContentSurface"
-                                x: 0
-                                y: root.direction === "down" ? -1 : 0
-                                // The face, not the slot it sits in: the slot is
-                                // the input canvas and is wider during an
-                                // exchange, so a surface sized from it painted a
-                                // band beside the rows.
-                                width: root.incomingFaceWidth
-                                height: parent.height + 1
-                                color: LazerTheme.settingsSection
-                            }
-
-                            // Action layer bound to the hovered widget intent.
-                             // Incoming body enters from the right with the header.
-                             BarPopupActions {
-                                 id: popupActions
-                                 objectName: "popupActions"
-                                 z: 1
-                                 // One body slot per intent kind, never both.
-                                 // `actionKind` below falls back to "context" so
-                                 // that a context intent's payload reaches THIS
-                                 // body too, which meant the context menu was
-                                 // rendered here AND in `contextPopupActions` at
-                                 // the same time - two identical panels drawn on
-                                 // top of each other, and the reason a context
-                                 // switch could still show two faces.
-                                 visible: !root.currentIntent
-                                     || String(root.currentIntent.kind || "") !== "context"
-                                 readonly property var paint: BarPopupMotion.panelPaint({
-                                     "committed": root._exchangeCommitted,
-                                     "slide": root.contentSlideProgress,
-                                     "sign": root.contentSlideSign,
-                                     "slideDistance": root._contentSlideDistance,
-                                     "outgoingDistance": root._contentSlideDistance,
-                                     "role": "incoming",
-                                 })
-                                 opacity: paint.opacity
-                                 x: paint.x
-                                 width: parent.width
-                                 height: implicitHeight
-                                 actionKind: root.currentIntent && root.currentIntent.kind !== "context"
-                                         ? (root.currentIntent.actionKind || "") : "context"
-                                 payload: root.currentIntent ? root.currentIntent.payload : null
-                                 onDismissRequested: root.dismissAnimated()
-                             }
-
-                              // Outgoing body leaves to the left while its replacement
-                              // is measured and morphs the host width/height.
-                              BarPopupActions {
-                                  id: popupActionsOutgoing
-                                  objectName: "popupActionsOutgoing"
-                                 z: 0
-                                 // Same one-slot-per-kind rule as the incoming
-                                 // body: a context intent must not be painted by
-                                 // this slot as well as by the context one.
-                                 readonly property var paint: BarPopupMotion.panelPaint({
-                                     "committed": root._exchangeCommitted,
-                                     "slide": root.contentSlideProgress,
-                                     "sign": root.contentSlideSign,
-                                     "slideDistance": root._contentSlideDistance,
-                                     "outgoingDistance": root._contentSlideDistance,
-                                     "role": "outgoing",
-                                 })
-                                 opacity: paint.opacity
-                                 // One slot per kind, and only while a layer is
-                                 // actually leaving: a context intent must not be
-                                 // painted here as well as by the context slot.
-                                 visible: root._transitionOutgoingIntent !== null
-                                     && String(root._transitionOutgoingIntent.kind || "") !== "context"
-                                 enabled: false
-                                 x: paint.x
-                                 width: parent.width
-                                 height: implicitHeight
-                                 actionKind: root._transitionOutgoingIntent
-                                         && root._transitionOutgoingIntent.kind !== "context"
-                                         ? (root._transitionOutgoingIntent.actionKind || "") : "context"
-                                 payload: root._transitionOutgoingIntent
-                                         ? root._transitionOutgoingIntent.payload : null
-                             }
 
                             // Retarget the layer-shell mask when a tray submenu grows or retracts.
                             // extraWidth is the only channel needed: it flips 0<->panelWidth once
@@ -2357,79 +2376,157 @@ PanelWindow {
                                 }
                             }
 
-                            // Context actions reuse the same content owner and geometry.
-                             // Incoming context body follows the same right-to-left
-                             // content track as ordinary popup actions.
-                             BarContextPopupActions {
-                                 id: contextPopupActions
-                                 objectName: "contextPopupActions"
-                                 z: 1
-                                 readonly property var paint: BarPopupMotion.panelPaint({
-                                     "committed": root._exchangeCommitted,
-                                     "slide": root.contentSlideProgress,
-                                     "sign": root.contentSlideSign,
-                                     "slideDistance": root._contentSlideDistance,
-                                     "outgoingDistance": root._contentSlideDistance,
-                                     "role": "incoming",
-                                 })
-                                 opacity: paint.opacity
-                                 x: paint.x
-                                 width: parent.width
-                                 height: implicitHeight
-                                actionKind: root.currentIntent && root.currentIntent.kind === "context" ? "context" : ""
-                                widgetId: root.currentIntent ? (root.currentIntent.widgetId || "") : ""
-                                instanceKey: root.currentIntent ? (root.currentIntent.instanceKey || "") : ""
-                                section: root.currentIntent ? (root.currentIntent.section || "center") : "center"
-                                hasSettings: root.currentIntent ? root.currentIntent.hasSettings === true : false
-                                layoutMode: root.currentIntent ? root.currentIntent.layoutMode === true : false
-                                availableWidgets: root.currentIntent ? (root.currentIntent.availableWidgets || []) : []
-                                payload: root.currentIntent ? root.currentIntent.payload : null
-                                onActionRequested: action => {
-                                    if (action === "close" || action === "toggleLayoutMode")
-                                        root.requestAnimatedClose()
-                                 }
-                             }
+                            // The bodies themselves are ids of THIS scope, which the
+                            // enclosing file cannot see, so they are republished for
+                            // the host to measure and read the tray menu from.
+                            readonly property var actionsBody: popupActions
+                            readonly property var outgoingActionsBody: popupActionsOutgoing
+                            readonly property var contextBody: contextPopupActions
 
-                             // Outgoing context actions remain mounted until the
-                             // shared transition reaches its settled state.
-                             BarContextPopupActions {
-                                 objectName: "contextPopupActionsOutgoing"
-                                 z: 0
-                                 readonly property var paint: BarPopupMotion.panelPaint({
-                                     "committed": root._exchangeCommitted,
-                                     "slide": root.contentSlideProgress,
-                                     "sign": root.contentSlideSign,
-                                     "slideDistance": root._contentSlideDistance,
-                                     "outgoingDistance": root._contentSlideDistance,
-                                     "role": "outgoing",
-                                 })
-                                 opacity: paint.opacity
-                                 // One slot per kind, and only while a layer is
-                                 // actually leaving: a context intent must not be
-                                 // painted here as well as by the context slot.
-                                 visible: root._transitionOutgoingIntent !== null
-                                     && String(root._transitionOutgoingIntent.kind || "") !== "context"
-                                 enabled: false
-                                 x: paint.x
-                                 width: parent.width
-                                 height: implicitHeight
-                                 actionKind: root._transitionOutgoingIntent
-                                         && root._transitionOutgoingIntent.kind === "context" ? "context" : ""
-                                 widgetId: root._transitionOutgoingIntent
-                                         ? (root._transitionOutgoingIntent.widgetId || "") : ""
-                                 instanceKey: root._transitionOutgoingIntent
-                                         ? (root._transitionOutgoingIntent.instanceKey || "") : ""
-                                 section: root._transitionOutgoingIntent
-                                         ? (root._transitionOutgoingIntent.section || "center") : "center"
-                                 hasSettings: root._transitionOutgoingIntent
-                                         ? root._transitionOutgoingIntent.hasSettings === true : false
-                                 layoutMode: root._transitionOutgoingIntent
-                                         ? root._transitionOutgoingIntent.layoutMode === true : false
-                                 availableWidgets: root._transitionOutgoingIntent
-                                         ? (root._transitionOutgoingIntent.availableWidgets || []) : []
-                                 payload: root._transitionOutgoingIntent
-                                         ? root._transitionOutgoingIntent.payload : null
-                             }
+                            // THE EXCHANGE WINDOW. The one item that owns the
+                            // moving clip, and the reason the two faces read as one
+                            // panel: its width is the exchange frame (the union of
+                            // the two faces' intervals, interpolated on the slide
+                            // clock) while an exchange is mounted, and the resting
+                            // canvas otherwise. Both faces are children of it, so
+                            // neither can paint outside the frame and neither can be
+                            // clipped at a stale width.
+                            Item {
+                                objectName: "popupExchangeWindow"
+                                width: root.contentBodiesDisplaced
+                                        ? root.exchangeFaceWidth : root.popupContentWidth
+                                height: parent.height
+                                clip: root.contentBodiesDisplaced
+                                        || !root.traySubmenuPanelAttached
+
+                                // Settings section-block surfaces under the rows: one
+                                // per face, each travelling with its own face. A
+                                // single backdrop at x 0 stayed behind while the
+                                // rows slid off it, so the band showed through under
+                                // the arriving panel - a section colour with no rows
+                                // on it.
+                                Rectangle {
+                                    objectName: "popupContentSurface"
+                                    // The face, not the slot it sits in: the slot is
+                                    // the input canvas and is wider than the panel.
+                                    x: Number(root.exchangeGeometry.incomingX)
+                                    y: root.direction === "down" ? -1 : 0
+                                    width: root.incomingFaceWidth
+                                    height: parent.height + 1
+                                    color: LazerTheme.settingsSection
+                                }
+
+                                // The leaving face carries its own band out with it.
+                                Rectangle {
+                                    objectName: "popupContentSurfaceOutgoing"
+                                    x: Number(root.exchangeGeometry.outgoingX)
+                                    y: root.direction === "down" ? -1 : 0
+                                    width: root.outgoingFaceWidth
+                                    height: parent.height + 1
+                                    color: LazerTheme.settingsSection
+                                    visible: root.exchangeGeometry.committed
+                                }
+
+                                // The arriving hover body owns pointer and dismiss actions.
+                                BarPopupActions {
+                                    id: popupActions
+                                    objectName: "popupActions"
+                                    z: 1
+                                    visible: root.currentIntent !== null && !root.incomingContext
+                                    readonly property var paint: root.incomingPaint
+                                    opacity: paint.opacity
+                                    x: paint.x
+                                    // Keep the tray catcher inside its ancestors at rest.
+                                    // The tray paints its primary column at a fixed width.
+                                    width: actionKind === "tray" && !root.contentBodiesDisplaced
+                                        ? parent.width : paint.width
+                                    height: implicitHeight
+                                    y: root.direction === "up"
+                                        ? parent.height - height : 0
+                                    actionKind: root.incomingContext ? "context"
+                                           : (root.currentIntent ? (root.currentIntent.actionKind || "") : "")
+                                    payload: root.currentIntent ? root.currentIntent.payload : null
+                                    onDismissRequested: root.dismissAnimated()
+                                }
+
+                                // The leaving hover body is visual only.
+                                BarPopupActions {
+                                    id: popupActionsOutgoing
+                                    objectName: "popupActionsOutgoing"
+                                    z: 0
+                                    readonly property var paint: root.outgoingPaint
+                                    opacity: paint.opacity
+                                    visible: root.exchangeMounted && !root.outgoingContext
+                                    enabled: false
+                                    x: paint.x
+                                    width: paint.width
+                                    height: implicitHeight
+                                    y: root.direction === "up"
+                                        ? parent.height - height : 0
+                                    actionKind: root.outgoingContext ? "context"
+                                           : (root._transitionOutgoingIntent
+                                               ? (root._transitionOutgoingIntent.actionKind || "") : "")
+                                    payload: root._transitionOutgoingIntent
+                                           ? root._transitionOutgoingIntent.payload : null
+                                }
+
+                                // The arriving context menu owns its page controls.
+                                BarContextPopupActions {
+                                    id: contextPopupActions
+                                    objectName: "contextPopupActions"
+                                    z: 1
+                                    readonly property var paint: root.incomingPaint
+                                    opacity: paint.opacity
+                                    x: paint.x
+                                    width: paint.width
+                                    height: implicitHeight
+                                    y: root.direction === "up"
+                                        ? parent.height - height : 0
+                                    visible: root.incomingContext
+                                    actionKind: root.incomingContext ? "context" : ""
+                                    widgetId: root.currentIntent ? (root.currentIntent.widgetId || "") : ""
+                                    instanceKey: root.currentIntent ? (root.currentIntent.instanceKey || "") : ""
+                                    section: root.currentIntent ? (root.currentIntent.section || "center") : "center"
+                                    hasSettings: root.currentIntent ? root.currentIntent.hasSettings === true : false
+                                    layoutMode: root.currentIntent ? root.currentIntent.layoutMode === true : false
+                                    availableWidgets: root.currentIntent ? (root.currentIntent.availableWidgets || []) : []
+                                    payload: root.currentIntent ? root.currentIntent.payload : null
+                                    onActionRequested: action => {
+                                        if (action === "close" || action === "toggleLayoutMode")
+                                            root.requestAnimatedClose()
+                                    }
+                                }
+
+                                // A leaving context menu retains its own action rows.
+                                BarContextPopupActions {
+                                    objectName: "contextPopupActionsOutgoing"
+                                    z: 0
+                                    readonly property var paint: root.outgoingPaint
+                                    opacity: paint.opacity
+                                    visible: root.exchangeMounted && root.outgoingContext
+                                    enabled: false
+                                    x: paint.x
+                                    width: paint.width
+                                    height: implicitHeight
+                                    y: root.direction === "up"
+                                        ? parent.height - height : 0
+                                    actionKind: root.outgoingContext ? "context" : ""
+                                    widgetId: root._transitionOutgoingIntent
+                                           ? (root._transitionOutgoingIntent.widgetId || "") : ""
+                                    instanceKey: root._transitionOutgoingIntent
+                                           ? (root._transitionOutgoingIntent.instanceKey || "") : ""
+                                    section: root._transitionOutgoingIntent
+                                           ? (root._transitionOutgoingIntent.section || "center") : "center"
+                                    hasSettings: root._transitionOutgoingIntent
+                                           ? root._transitionOutgoingIntent.hasSettings === true : false
+                                    layoutMode: root._transitionOutgoingIntent
+                                           ? root._transitionOutgoingIntent.layoutMode === true : false
+                                    availableWidgets: root._transitionOutgoingIntent
+                                           ? (root._transitionOutgoingIntent.availableWidgets || []) : []
+                                    payload: root._transitionOutgoingIntent
+                                           ? root._transitionOutgoingIntent.payload : null
+                                }
+                            }
                         }
                     }
                 }
