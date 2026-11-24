@@ -70,9 +70,10 @@ function panelFaceWidth(kind, actionsWidth) {
 //
 // `role` picks the direction: the incoming layer slides in from the right while
 // fading up (`committed ? slide : 1`) and the outgoing one slides out to the
-// left while fading down (`committed ? 1 - slide : 1`). Both offsets are zero
-// until the exchange commits, which is what parks the outgoing body still and
-// opaque under the incoming one for the measure window.
+// left while fading down (`committed ? 1 - slide : 1`). The incoming offset is
+// zero until the exchange commits, which is what parks it still for the measure
+// window. The outgoing layer is NOT painted on that side of the commit - see
+// the suppression branch below.
 //
 // `outgoingDistance` exists because the two layers are not obliged to travel the
 // same distance forever - a media(420) -> tray(260) hop leaves a wider outgoing
@@ -98,13 +99,27 @@ function panelPaint(params) {
     if (!isFinite(outDistance))
         outDistance = distance
 
-    // Both layers paint at full opacity until the exchange commits; the offset
-    // is likewise zero on that side of the commit.
-    if (String(input.role) === "outgoing")
+    // The incoming layer paints at full opacity until the exchange commits; its
+    // offset is likewise zero on that side of the commit.
+    //
+    // The outgoing layer before commit belongs to a PREVIOUS exchange: it is the
+    // stale snapshot of the intent that exchange retired, still mounted only
+    // because `settleContentSlide()` has not cleared it yet, or because a third
+    // intent arrived mid-slide. The incoming layer already paints
+    // `currentIntent` at full opacity on that side of the commit, so an opaque
+    // outgoing layer paints a second face underneath it - that is exactly the
+    // frame where two panels are drawn at once. Suppress it: zero opacity, still
+    // parked at x 0 so nothing jumps when the commit lands. `tainted` is the
+    // suppression flag the host's diagnostic snapshot echoes; it carries no
+    // meaning for opacity or x.
+    if (String(input.role) === "outgoing") {
+        if (!committed)
+            return { "opacity": 0, "x": 0, "tainted": true }
         return {
-            "opacity": committed ? 1 - slide : 1,
-            "x": committed ? -sign * outDistance * slide : 0,
+            "opacity": 1 - slide,
+            "x": -sign * outDistance * slide,
         }
+    }
     return {
         "opacity": committed ? slide : 1,
         "x": committed ? sign * distance * (1 - slide) : 0,

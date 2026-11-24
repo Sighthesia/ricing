@@ -427,6 +427,12 @@ PanelWindow {
         // opacity stays 1 and reports nothing about the exchange.
         if (item.foregroundOpacity !== undefined)
             entry["foregroundOpacity"] = Number(item.foregroundOpacity)
+        // Every slot carries BOTH numbers: `opacity` is what the item rendered
+        // this frame, `paint` is the descriptor it read it from. A slot whose
+        // paint says 0 while it rendered 1 (or the reverse) is a binding that
+        // never took - and `paint.tainted` marks the outgoing layer the
+        // descriptor suppressed before commit, so "no second face painted" is
+        // visible in the snapshot instead of inferred from two opaque rows.
         if (item.paint !== undefined)
             entry["paint"] = item.paint
         return entry
@@ -1060,10 +1066,23 @@ PanelWindow {
         }
     }
 
+    // One departure layer, ever. A->B->C: when C arrives while B is still
+    // sliding (or while A->B's outgoing layer has not been settled yet), the
+    // existing outgoing layer is DISCARDED rather than stacked under the new
+    // one. Replacing it keeps `_transitionOutgoingIntent` a single slot whose
+    // contents are always "the intent the current exchange retired", which is
+    // what the paint descriptor assumes; stacking would have given the popup a
+    // third face to paint and no rule for which of the two leaves. The layer
+    // that leaves is re-derived at the commit point (`commitExchange()` is the
+    // only place that sets it), so nothing is lost by clearing it here.
     function beginIntentReplacement(intentObj) {
         root.pendingIntent = intentObj
         root.transitionSerial += 1
         root._exchangeCommitted = false
+        // Drop any layer still leaving from the previous exchange: the commit
+        // below the transition threshold will install the one that belongs to
+        // this exchange instead of adding a second.
+        root._transitionOutgoingIntent = null
         root._deferredRebaseSerial = -1
         if (MotionTokens.reducedMotion) {
             // Reduced motion: commit newest immediately, assign final geometry.
