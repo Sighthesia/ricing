@@ -115,13 +115,17 @@ function panelPaint(params) {
     if (String(input.role) === "outgoing") {
         if (!committed)
             return { "opacity": 0, "x": 0, "tainted": true }
+        // A committed exchange TRANSLATES the two panels; it does not fade
+        // them. Both faces stay fully opaque while one slides out and the other
+        // in, so the eye follows one surface moving rather than two films
+        // dissolving.
         return {
-            "opacity": 1 - slide,
+            "opacity": 1,
             "x": -sign * outDistance * slide,
         }
     }
     return {
-        "opacity": committed ? slide : 1,
+        "opacity": 1,
         "x": committed ? sign * distance * (1 - slide) : 0,
     }
 }

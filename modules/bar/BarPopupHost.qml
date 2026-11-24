@@ -1984,7 +1984,16 @@ PanelWindow {
         Item {
             id: popupContainer
             objectName: "popupContainer"
-            width: root.displayWidth
+            // The clip owner is the PANEL, and during an exchange the panel's
+            // edge is what cuts the leaving face. It travels on the same clock
+            // as the two panels' offsets (contentSlideProgress), not on the
+            // geometry glide, so width and translation can never disagree -
+            // a mismatch there is what let a 748-wide rail sit over 244-wide
+            // rows for the whole crossfade.
+            width: root._transitionOutgoingIntent !== null
+                ? root.outgoingFaceWidth
+                    + (root.incomingFaceWidth - root.outgoingFaceWidth) * root.contentSlideProgress
+                : root.displayWidth
             height: root.revealViewportHeight
             x: root.displayX
             y: root.displayY - popupViewport.y
