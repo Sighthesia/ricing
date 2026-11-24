@@ -28,7 +28,9 @@ rail < control/search < card < panel < section
 要比 row 卡片略亮（分类块读成一个表面），只有“卡片在区块之下”才符合它；反过来
 会让卡片读成比分类更重要的表面。浅色台阶之所以小，是因为从 rail 到纸白只有 16
 L\*，五层摊不开深色那种 10 L\* 的 header 台阶；`section − panel` 仅 2.0 L\*、
-`card − control` 仅 1.1 L\*，后者靠输入框自己的细边框承担，改这两处前先重跑审计。
+`card − control` 仅 1.1 L\*，后者靠输入框自己的细边框承担，改这两处前先重跑
+`scripts/check-theme-parity.py`（浅/深同构门禁：无违规退出 0、有违规 1、工具本身失败 2；
+`--quiet` 只打汇总行，`--json` 给机器读；新增任何表面/文字/状态/事件/强调/边框令牌都应先跑它）。
 
 ## Row 几何
 
