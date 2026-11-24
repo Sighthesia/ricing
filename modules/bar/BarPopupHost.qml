@@ -508,6 +508,7 @@ PanelWindow {
             + (root.identityHeight - root.exchangeRailFrom) * root.exchangeProgress
 
     function startReveal(target) {
+        root._openingPausedForLeave = false
         revealMotion.stop()
         var dist = Math.abs(target - popup.revealProgress)
         if (dist < 0.001) {
@@ -591,6 +592,54 @@ PanelWindow {
     // anyway. Bounded on purpose: the pointer really can leave, and a popup that
     // refuses to close is worse than one that closes a beat early.
     property int _regionLeaveBudget: 3
+
+    // A pre-reveal surface can already receive Wayland pointer events. It
+    // becomes a hover owner once the menu starts painting.
+    readonly property bool popupPainted: popup.revealProgress > 0
+    // The pointer's last unfiltered answer, kept apart from `popupHovered` so
+    // the two can be combined: `popupPainted` changes while the pointer stands
+    // still (the reveal starts above it, the retract finishes under it) and the
+    // compositor sends no new hover event for that.
+    property bool _pointerInPopup: false
+
+    function _syncPopupHovered() {
+        root.popupHovered = root._pointerInPopup && root.popupPainted
+    }
+
+    onPopupPaintedChanged: root._syncPopupHovered()
+
+    // Only the trigger can authorize new hover content. Hovering the popup
+    // itself keeps the already visible menu available for interaction.
+    function canPresentIntent(intentObj) {
+        return !!intentObj && (root.widgetHovered || String(intentObj.kind || "") === "context")
+    }
+    property bool _openingPausedForLeave: false
+
+    function resumeOpeningForHover() {
+        if (!root._openingPausedForLeave || !root.open)
+            return
+        root._openingPausedForLeave = false
+        root.startReveal(1)
+    }
+
+    // An abandoned opening can release its input region immediately.
+    function retireUnrevealed() {
+        if (!root.open || root.popupPainted || root.canPresentIntent(root.currentIntent))
+            return false
+        root.debugLog("retired-unrevealed", {
+            "face": root.popupFaceKind(root.currentIntent),
+            "widgetHovered": root.widgetHovered, "popupHovered": root.popupHovered,
+            "surfaceActive": root.surfaceActive })
+        // Nothing is painted, so there is no tray submenu to retract: one can
+        // only be opened from a pointer standing on a painted panel.
+        root.dismissImmediately()
+        // The bodies stay latched and may already have started their own work
+        // (the volume panel's route poll) before the first reveal;
+        // closeRequested is what stops it, and dismissImmediately() deliberately
+        // does not emit it.
+        root.closeRequested()
+        return true
+    }
 
     function noteLeave(source) {
         var tc = root._trayContent()
@@ -1030,7 +1079,8 @@ PanelWindow {
             "host": {
                 "phase": root.open ? "open" : (root.surfaceActive ? "revealing" : "closed"),
                 "surfaceActive": root.surfaceActive, "widgetHovered": root.widgetHovered,
-                "popupHovered": root.popupHovered, "direction": root.direction,
+                "popupHovered": root.popupHovered, "popupPainted": root.popupPainted,
+                "canPresentIntent": root.canPresentIntent(root.currentIntent), "direction": root.direction,
                 "windowVisible": root.visible, "windowRect": root._debugRect(root),
                 "layer": Number(root.WlrLayershell.layer),
                 "closeTimer": closeTimer.running, "clearTimer": clearIntentTimer.running,
@@ -1228,14 +1278,19 @@ PanelWindow {
             // close was a hand-off artefact and the debt is settled.
             root._regionLeaveBudget = 3
             root._departureInsideRegion = false
+            root.resumeOpeningForHover()
         }
         popupHoverWasActive = popupHovered
     }
 
     onWidgetHoveredChanged: {
-        if (root.widgetHoverWasSet && !root.widgetHovered && !root.popupHovered)
+        if (root.widgetHoverWasSet && !root.widgetHovered && !root.popupHovered) {
             root.noteLeave("widget")
+            root.retireUnrevealed()
+        }
         root.widgetHoverWasSet = true
+        if (root.widgetHovered)
+            root.resumeOpeningForHover()
     }
 
     function updateIntent(intentObj) {
@@ -1444,6 +1499,14 @@ PanelWindow {
             return
         if (root._exchangeCommitted)
             return
+        // The trigger can lose hover during the pre-commit hold.
+        if (!root.canPresentIntent(root.pendingIntent)) {
+            root.debugLog("commit-dropped", {
+                "face": root.popupFaceKind(root.pendingIntent),
+                "widgetHovered": root.widgetHovered, "popupHovered": root.popupHovered })
+            root.cancelPendingHover()
+            return
+        }
         // Latch the panel that is STILL on screen before anything moves: its
         // height and its rail height are the exchange's "from" dimensions. The
         // outgoing body cannot be measured through its intent - `measuredContentHeight()`
@@ -1552,7 +1615,7 @@ PanelWindow {
                 }
             }
         }
-        if (next && root.open)
+        if (root.open && root.canPresentIntent(next))
             root.beginIntentReplacement(next)
     }
 
@@ -2153,19 +2216,38 @@ PanelWindow {
         updateIntent(intentObj)
     }
 
+    function cancelPendingHover() {
+        if (!root.pendingIntent || root.canPresentIntent(root.pendingIntent))
+            return
+        root.pendingIntent = null
+        if (!root.exchangeMounted) {
+            transitionMotion.stop()
+            if (root._interruptHold) {
+                root._interruptHold = false
+                root._openingPausedForLeave = true
+                if (root.popupHovered)
+                    root.resumeOpeningForHover()
+            }
+        }
+    }
+
     function requestClose() {
+        if (!root.open)
+            return
+        root.cancelPendingHover()
+        if (root.retireUnrevealed())
+            return
+        // Keep the visible frame steady through the handoff grace. Entering an
+        // existing popup can resume it, otherwise it retracts from this frame.
+        if (root.open && !root.widgetHovered && !root.popupHovered
+                && !root.canPresentIntent(root.currentIntent)
+                && revealMotion.running && revealMotion.to === 1) {
+            revealMotion.stop()
+            root._openingPausedForLeave = true
+        }
         if (closeTimer.running)
             return
-        // Nothing is torn down here. The close is not decided until closeTimer
-        // fires, and a bar sweep delivers the next widget's enter inside that
-        // grace - at which point cancelClose() keeps the panel. Stopping the
-        // replacement glide or dropping its queued intent on the leave instead
-        // killed the NEXT widget's request whenever the enter/leave notifications
-        // arrived in that order: measured on the desktop, a requestClose() right
-        // after showIntent(clock) left the clock never becoming current. The
-        // teardown the close owns already happens in closeTimer.onTriggered (and
-        // in dismissAnimated/dismissImmediately for explicit dismissal), which is
-        // the point where the close is actually committed.
+        // The close timer gives the pointer time to enter a visible popup.
         root.debugLog("closePending", { "widgetHovered": root.widgetHovered, "popupHovered": root.popupHovered })
         closeTimer.start()
     }
@@ -2207,6 +2289,7 @@ PanelWindow {
     // Release the popup owner before another overlay claims the screen.
     function dismissImmediately() {
         root.debugLog("dismissed", { "open": root.open, "surfaceActive": root.surfaceActive })
+        root._openingPausedForLeave = false
         closeTimer.stop()
         clearIntentTimer.stop()
         revealMotion.stop()
@@ -2459,6 +2542,11 @@ PanelWindow {
             if (root._interruptHold)
                 return
             if (root.open && root.surfaceActive) {
+                // The tray's readiness wait can outlive its trigger hover.
+                if (!root.popupPainted && !root.canPresentIntent(root.currentIntent)) {
+                    root.retireUnrevealed()
+                    return
+                }
                 // The tray body only exists once an intent has armed the loader,
                 // and this timer can also fire on the very tick that armed it.
                 var trayContent = root.popupActions ? root.popupActions.trayMenuContent : null
@@ -2680,7 +2768,8 @@ PanelWindow {
                 id: popupHoverHandler
                 blocking: false
                 onHoveredChanged: {
-                    root.popupHovered = hovered
+                    root._pointerInPopup = hovered
+                    root._syncPopupHovered()
                     // The compositor's own view of the pointer, before any
                     // MouseArea filtering. When the panel is visibly under the
                     // cursor but nothing on it reacts, this is the only source
