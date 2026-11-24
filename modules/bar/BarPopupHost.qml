@@ -231,6 +231,158 @@ PanelWindow {
     property real _heightLag: 0
     property real _trayColumnHeight: -1
 
+    // THE INTERRUPTED EXCHANGE. A replacement that lands while the reveal is
+    // half way (a long tray menu being closed and taken over by a bar widget's
+    // hint, or one still opening) does not own a frame of its own: the reveal
+    // clock it inherits publishes a translate for a travel distance captured
+    // from a panel it is no longer painting. Measured on the desktop from the
+    // `closing-to-hint` run: pointer request at 293.6px of visible tray body,
+    // then 379.9px before the horizontal slide even started, then 332px - the
+    // outgoing was REVEALED by the revive, and the arriving face was still
+    // 300px above the viewport when the frame stopped shrinking, so it popped
+    // in at the end.
+    //
+    // So an interruption captures what the pointer is actually looking at - the
+    // visible intersection of the rail band and of the body window with the
+    // viewport, in viewport coordinates - freezes the reveal where it stood, and
+    // then runs the whole exchange off the slide's single progress:
+    //
+    //   * the frame converges from that visible contour to the incoming face's
+    //     own resting rect, so the arriving face is placed where it will rest
+    //     and revealed by the frame instead of inheriting a fraction and a
+    //     distance that belong to the panel it replaces;
+    //   * the outgoing keeps the rows it had already exposed, pinned, and is cut
+    //     by the same frame on its way out - it never reveals its hidden part.
+    //
+    // Both placements are expressed against the LIVE layer origins below, so a
+    // container that re-anchors itself (the bottom bar's) moves the frame with
+    // it instead of dragging the frozen panel along.
+    property bool _interruptHold: false
+    property real _interruptReveal: 0
+    property real _interruptBodyTop: 0
+    property real _interruptBodyHeight: 0
+    property real _interruptBandTop: 0
+    property real _interruptBandHeight: 0
+
+    // Where the two reveal-translated layers actually paint, in viewport
+    // coordinates. Read through TwoLayerPopup's own public contract
+    // (`offset * (1 - progress)`) rather than through mapToItem: a mapping is
+    // not a property read, so a binding on it never re-evaluates when an
+    // ancestor moves.
+    readonly property real _bodyLayerBaseY: popupContainer.y
+            + Number(popup.contentLayer.y)
+    readonly property real _bodyLayerOriginY: root._bodyLayerBaseY
+            + Number(popup.contentOffset) * (1 - Number(popup.contentRevealProgress))
+    readonly property real _bandLayerBaseY: popupContainer.y
+            + Number(popup.sidebarLayer.y)
+    readonly property real _bandLayerOriginY: root._bandLayerBaseY
+            + Number(popup.sidebarOffset) * (1 - Number(popup.sidebarRevealProgress))
+
+    // The incoming face's resting rects, in the same coordinates: the window it
+    // owns, the rail band above it. Derived from the same anchored layout the
+    // container uses, so "its own fully opened rest" is one answer and not a
+    // second copy of the layout.
+    readonly property real _restBodyHeight: root.popupHeightForIntent(root.currentIntent)
+    readonly property real _restContainerY: root.direction === "up"
+            ? Math.max(0, popupViewport.height - root.identityHeight
+                - root._restBodyHeight - 1)
+            : root.targetY - popupViewport.y
+    readonly property real _restSlotY: root.direction === "up" ? 0
+            : Math.max(0, root.identityHeight - 1)
+    readonly property real _restSidebarY: root.direction === "up"
+            ? Math.max(0, root._restBodyHeight - 1) : 0
+    readonly property real _restBodyTop: root._restContainerY + root._restSlotY
+    readonly property real _restBodyBottom: root._restBodyTop + root._restBodyHeight
+    readonly property real _restBandTop: root._restContainerY + root._restSidebarY
+    readonly property real _restBandBottom: root._restBandTop + root.identityHeight
+
+    // True while the exchange is painting the interrupted geometry: the capture
+    // exists AND the commit has landed (before it, the pre-commit hold is the
+    // captured frame itself, because nothing but the frozen reveal places it).
+    readonly property bool _interruptFraming: root._interruptHold && root.exchangeMounted
+    property real _interruptExitDistance: 0
+    readonly property real _interruptExitShift: root._interruptFraming && root._interruptReveal > 0
+            ? root.travelSign * root._interruptExitDistance
+                * Math.max(0, 1 - popup.revealProgress / root._interruptReveal) : 0
+    readonly property real _interruptProgress: Math.max(0,
+            Math.min(1, Number(root.contentSlideProgress)))
+    readonly property real _interruptFromBodyTop: Math.max(0, root._interruptBodyTop)
+    readonly property real _interruptFromBodyBottom: Math.min(popupViewport.height,
+            root._interruptBodyTop + root._interruptBodyHeight)
+    readonly property real _interruptRestBodyTop: Math.max(0, root._restBodyTop)
+    readonly property real _interruptRestBodyBottom: Math.min(popupViewport.height,
+            root._restBodyBottom)
+    readonly property real _interruptFrameTop: root._interruptFromBodyTop
+            + (root._interruptRestBodyTop - root._interruptFromBodyTop)
+                * root._interruptProgress
+            - (root.direction === "up" ? root._heightLag : 0)
+    readonly property real _interruptFrameBottom: root._interruptFromBodyBottom
+            + (root._interruptRestBodyBottom - root._interruptFromBodyBottom)
+                * root._interruptProgress
+            // A late row batch moves the arriving face's measured endpoint. The
+            // same residual the uninterrupted path keeps (see setHeightEndpoint)
+            // is carried here, so an arrival mid-interruption does not step the
+            // frame while its owner eases the offset away.
+            + (root.direction === "down" ? root._heightLag : 0)
+    readonly property real _interruptFrameHeight: Math.max(1,
+            root._interruptFrameBottom - root._interruptFrameTop)
+    readonly property real _interruptFromBandTop: Math.max(0, root._interruptBandTop)
+    readonly property real _interruptFromBandBottom: Math.min(popupViewport.height,
+            root._interruptBandTop + root._interruptBandHeight)
+    readonly property real _interruptRestBandTop: Math.max(0, root._restBandTop)
+    readonly property real _interruptRestBandBottom: Math.min(popupViewport.height,
+            root._restBandBottom)
+    readonly property real _interruptBandFrameTop: root._interruptFromBandTop
+            + (root._interruptRestBandTop - root._interruptFromBandTop)
+                * root._interruptProgress
+    readonly property real _interruptBandFrameBottom: root._interruptFromBandBottom
+            + (root._interruptRestBandBottom - root._interruptFromBandBottom)
+                * root._interruptProgress
+    readonly property real _interruptBandFrameHeight: Math.max(0,
+            root._interruptBandFrameBottom - root._interruptBandFrameTop)
+
+    // Capture the frame the pointer is looking at, and stop the reveal that
+    // owns it. Called from beginIntentReplacement(), i.e. before updateIntent()
+    // revives the surface (onOpenChanged) and before the old opening's timer can
+    // advance the reveal any further - both of those used to move the outgoing
+    // panel out from under the pointer in the very frame it was left.
+    function captureInterruptedExchange() {
+        if (root._interruptHold || MotionTokens.reducedMotion)
+            return false
+        var reveal = Number(popup.revealProgress)
+        // Zero reveal is the immediate-replacement path (nothing is painted to
+        // preserve) and full reveal has no reveal geometry to inherit.
+        if (!(reveal > 0.001 && reveal < 0.999))
+            return false
+        if (!root._contentSlot())
+            return false
+        // Read the frame BEFORE the hold is set. `exchangeWindowHeight` answers
+        // `_interruptBodyHeight` while the hold is up, so latching after the flag
+        // captured the PREVIOUS interruption's height: measured on the desktop,
+        // a short hint replaced by a tall tray started its exchange with a 624px
+        // body because the value it latched was the last tray's.
+        var bodyTop = root._bodyLayerOriginY
+        var bodyHeight = Math.max(1, Number(root._contentWindowHeight()))
+        var bandTop = root._bandLayerOriginY
+        var bandHeight = Math.max(0, Number(root.exchangeRailHeight))
+        revealMotion.stop()
+        root._interruptHold = true
+        root._interruptReveal = reveal
+        root._interruptExitDistance = 0
+        root._interruptBodyTop = bodyTop
+        root._interruptBodyHeight = bodyHeight
+        root._interruptBandTop = bandTop
+        root._interruptBandHeight = bandHeight
+        root.debugLog("interrupt", {
+            "reveal": Math.round(reveal * 1000) / 1000,
+            "bodyTop": Math.round(root._interruptBodyTop * 10) / 10,
+            "bodyH": Math.round(root._interruptBodyHeight * 10) / 10,
+            "bandTop": Math.round(root._interruptBandTop * 10) / 10,
+            "bandH": Math.round(root._interruptBandHeight * 10) / 10,
+        })
+        return true
+    }
+
     // True while the slide clock owns the rendered frame. Everything that used
     // to write display* from the geometry glide has to re-lerp instead of
     // rebasing or snapping: display* IS the exchange's output for those frames.
@@ -288,7 +440,14 @@ PanelWindow {
             ? root.exchangeProgress : 1
     readonly property real exchangeFromHeight: root.exchangeMounted
             ? root._exchangeFromHeight : root._heightEndpoint
-    readonly property real exchangeWindowHeight: root._heightEndpoint > 0
+    readonly property real exchangeWindowHeight: root._interruptHold
+            && root._interruptBodyHeight > 0 && !root.exchangeMounted
+            // PRE-COMMIT HOLD: the pre-commit glide buys the arriving body a
+            // few frames to lay out, and the endpoint is already free to move.
+            // Letting it through would shrink the frame while the old panel is
+            // still the one painted in it - the 379.9px -> 332px step below.
+            ? root._interruptBodyHeight
+            : root._heightEndpoint > 0
             ? Math.max(1, root.exchangeFromHeight
                 + (root._heightEndpoint - root.exchangeFromHeight) * root.heightProgress
                 + root._heightLag)
@@ -306,6 +465,8 @@ PanelWindow {
         var dist = Math.abs(target - popup.revealProgress)
         if (dist < 0.001) {
             popup.revealProgress = target
+            if (root.open && root._interruptFraming && root.contentSlideProgress >= 1)
+                root.settleContentSlide()
             return
         }
         // THE SETTINGS OVERLAY'S RECIPE, on both legs. One rhythm for the whole
@@ -326,7 +487,7 @@ PanelWindow {
         // proportional speed rather than jumping or lingering.
         var base = MotionTokens.reducedMotion ? MotionTokens.fast : MotionTokens.settingsSlide
         revealMotion.duration = Math.max(MotionTokens.fast, Math.round(base * dist))
-        revealMotion.easing.type = target >= 1 ? Easing.OutQuint : Easing.InQuad
+        revealMotion.easing.type = target >= popup.revealProgress ? Easing.OutQuint : Easing.InQuad
         revealMotion.to = target
         revealMotion.restart()
     }
@@ -890,6 +1051,38 @@ PanelWindow {
                     "incomingContext": root.incomingContext,
                     "outgoingContext": root.outgoingContext,
                 },
+                // The interrupted-exchange frame, when one is being painted. This
+                // is the block that answers the two questions the fix was
+                // measured against: does the exchange START on the bounds the
+                // pointer was looking at, and does the leaving face's visible
+                // bound ever move away from the bar edge. `captured` is the
+                // viewport intersection frozen at request time, `frame` the
+                // intersection at the slide's current progress - frame.capture
+                // equal to captured at progress 0 is the start equality.
+                "interrupt": root._interruptHold ? {
+                    "holding": root._interruptHold,
+                    "framing": root._interruptFraming,
+                    "reveal": Math.round(Number(root._interruptReveal) * 1000) / 1000,
+                    "progress": Math.round(Number(root._interruptProgress) * 1000) / 1000,
+                    "captured": {
+                        "bodyTop": Math.round(root._interruptFromBodyTop * 10) / 10,
+                        "bodyBottom": Math.round(root._interruptFromBodyBottom * 10) / 10,
+                        "bandTop": Math.round(root._interruptFromBandTop * 10) / 10,
+                        "bandBottom": Math.round(root._interruptFromBandBottom * 10) / 10,
+                    },
+                    "frame": {
+                        "top": Math.round(root._interruptFrameTop * 10) / 10,
+                        "bottom": Math.round(root._interruptFrameBottom * 10) / 10,
+                        "bandTop": Math.round(root._interruptBandFrameTop * 10) / 10,
+                        "bandBottom": Math.round(root._interruptBandFrameBottom * 10) / 10,
+                    },
+                    "rest": {
+                        "bodyTop": Math.round(root._interruptRestBodyTop * 10) / 10,
+                        "bodyBottom": Math.round(root._interruptRestBodyBottom * 10) / 10,
+                        "bandTop": Math.round(root._interruptRestBandTop * 10) / 10,
+                        "bandBottom": Math.round(root._interruptRestBandBottom * 10) / 10,
+                    },
+                } : null,
                 // The role rects as they are on screen: the four bodies and both
                 // rails, in the frame's coordinates. Reading them off the items
                 // (not off the descriptors) is what lets a wrong face width or a
@@ -1066,10 +1259,13 @@ PanelWindow {
         } else {
             // Payload refreshes for the arriving panel keep the slide in flight.
             root._reviving = isExiting
-            if (root.exchangeMounted && !isExiting)
+            var resumeReveal = root._interruptHold && !root.exchangeMounted
+            if (root.exchangeMounted && (!isExiting || root._interruptFraming))
                 root.pendingIntent = null
             else
                 root.invalidateContentTransition()
+            if (resumeReveal && !isExiting)
+                root.startReveal(1)
             root.currentIntent = intentObj
             root.applyIntentFields(intentObj)
             root.updateTargetGeometry(intentObj)
@@ -1116,6 +1312,11 @@ PanelWindow {
         root._exchangeCommitted = false
         root._transitionOutgoingIntent = null
         root._deferredRebaseSerial = -1
+        // An interrupted exchange owns per-role offsets and a frozen reveal; a
+        // teardown that leaves either behind paints a frame that never resolves
+        // (the held reveal never reaches 1) or clips a body to a frame nobody
+        // re-anchors.
+        root._interruptHold = false
     }
 
     // Displayed geometry is a pure function of the shared eased progress.
@@ -1195,7 +1396,11 @@ PanelWindow {
         // of this function - and re-deriving it would hand the exchange a number
         // the user never saw.
         root._exchangeFromHeight = root._contentWindowHeight()
-        root._exchangeFromRailHeight = root.identityHeight
+        // The band the exchange starts from is the one that is PAINTED, which an
+        // interrupted exchange measured off the rail rather than read from the
+        // arriving intent (the two differ for a body-only face).
+        root._exchangeFromRailHeight = root._interruptHold
+                ? root._interruptBandHeight : root.identityHeight
         // Any residual an outgoing batch left behind is part of that rect: it was
         // latched above, through the slot's rendered height, and must not be
         // added a second time from the incoming side.
@@ -1264,11 +1469,34 @@ PanelWindow {
 
     // Finish the visible handoff before starting the latest queued replacement.
     function settleContentSlide() {
-        if (!root.exchangeMounted)
+        if (!root.exchangeMounted || root._interruptFraming
+                && (!root.open || root._interruptExitShift !== 0))
             return
         var next = root.pendingIntent
         root._transitionOutgoingIntent = null
         root.pendingIntent = null
+        if (root._interruptHold) {
+            // Every placement above converges on the arriving face's own resting
+            // rect at progress 1, so the reveal can be handed back exactly as
+            // the compensations drop: one discrete write, same pixels. Without
+            // this the surface would keep a frozen fraction and every later
+            // reveal (the exit, the next open) would start from the wrong place.
+            root._interruptHold = false
+            if (root.open) {
+                revealMotion.stop()
+                popup.revealProgress = 1
+                root.debugLog("interrupt-settle", {
+                    "reveal": Number(popup.revealProgress),
+                    "next": next ? String(next.actionKind || "") : "" })
+                if (root._deferredRebaseSerial >= 0) {
+                    var deferred = root._deferredRebaseSerial
+                    root._deferredRebaseSerial = -1
+                    root.remeasureAndRebase(deferred)
+                } else {
+                    root.retargetGeometry(root.currentIntent)
+                }
+            }
+        }
         if (next && root.open)
             root.beginIntentReplacement(next)
     }
@@ -1346,6 +1574,9 @@ PanelWindow {
             }
             return
         }
+        // Freeze the half-revealed frame the replacement lands on before
+        // anything can advance or reverse it (see captureInterruptedExchange).
+        root.captureInterruptedExchange()
         root.transitionSerial += 1
         root._exchangeCommitted = false
         root._transitionOutgoingIntent = null
@@ -2065,6 +2296,10 @@ PanelWindow {
             // settles with one gentle motion after the reveal, not a bounce.
             // Flush a deferred post-exchange rebase first so B measures with
             // settled slots instead of reveal-held heights.
+            if (root.open && root._interruptFraming && root.contentSlideProgress >= 1) {
+                root.settleContentSlide()
+                return
+            }
             if (popup.revealProgress > 0.99 && root.open) {
                 if (root._deferredRebaseSerial >= 0) {
                     var serial = root._deferredRebaseSerial
@@ -2161,6 +2396,13 @@ PanelWindow {
             trayLastHeight = -1
         }
         onTriggered: {
+            // An interrupted exchange already owns the frame: the reveal is held
+            // at the fraction the pointer was looking at and the slide places it
+            // from there. Two lines below this timer assigns the frame and the
+            // travel distance outright, which is the snap this capture exists to
+            // prevent.
+            if (root._interruptHold)
+                return
             if (root.open && root.surfaceActive) {
                 // The tray body only exists once an intent has armed the loader,
                 // and this timer can also fire on the very tick that armed it.
@@ -2232,7 +2474,14 @@ PanelWindow {
             root._reviving = false
             if (revived) {
                 revealStartTimer.stop()
-                root.startReveal(1)
+                // An interrupted exchange owns the reveal: it was frozen on the
+                // frame the pointer left, and reversing it here is what made a
+                // closing tray menu expose more of itself after the pointer had
+                // already moved to the next widget.
+                if (root._interruptFraming)
+                    root.startReveal(root._interruptReveal)
+                else if (!root._interruptHold)
+                    root.startReveal(1)
                 return
             }
             // Fresh opens always slide from the start. Without this snap a
@@ -2252,6 +2501,14 @@ PanelWindow {
             }
         } else {
             revealStartTimer.stop()
+            // Retract an interrupted frame as a unit. Dropping its placement
+            // here would jump back to the old reveal transform on the first tick.
+            if (root._interruptFraming) {
+                root._interruptExitDistance = Math.max(root.revealDistance, root.targetHeight,
+                        root._interruptBodyHeight + root._interruptBandHeight)
+            } else {
+                root._interruptHold = false
+            }
             root.debugLog("reveal-exit-start", { "progress": Number(popup.revealProgress) })
             // Expand the exit travel only when the popup is fully revealed
             // (progress ~1) so the offset change is invisible (Y=0 at 1).
@@ -2411,6 +2668,20 @@ PanelWindow {
                 when: root.direction === "up"
                 value: Math.max(0, popup.contentLayer.height - 1)
             }
+            // An interrupted exchange resizes the rail band to reveal it from the
+            // bar edge, and BOTH slots derive their layout from that band:
+            // `contentSlot.y` (down) is `sidebarSlot.height - 1`, and the container
+            // of a bottom bar re-anchors on `sidebarSlot.height + contentSlot.height`.
+            // Letting the band's reveal drive those moved the layer origin mid-
+            // exchange - measured on the bottom run: the content layer rose 25.4px
+            // and the slot's own clip then cut the relocated frame's top. Hold the
+            // slot's LAYOUT height at the rail's for the duration instead.
+            Binding {
+                target: popup.sidebarLayer
+                property: "height"
+                when: root._interruptFraming
+                value: root.exchangeRailHeight
+            }
 
             // Two-layer surface; vertical orientation with direction driven by
             // the bar position (top -> Down, bottom -> Up).
@@ -2436,6 +2707,7 @@ PanelWindow {
                 animateLayerOpacity: false
                 // A readiness wait can remeasure the stack while fully hidden.
                 opacity: revealProgress > 0 ? 1 : 0
+                transform: Translate { y: root._interruptExitShift }
                 sidebarOffset: root.identityOffset
                 contentOffset: root.slideOffset
                 // Single source of truth: the reveal lives while the surface is
@@ -2483,10 +2755,22 @@ PanelWindow {
                             // band collapsing to 0 is what carries the incoming
                             // body up to its resting offset through
                             // TwoLayerPopup's own contentSlot.y.
-                            height: root.exchangeRailHeight
+                            height: root._interruptFraming
+                                    ? root._interruptBandFrameHeight : root.exchangeRailHeight
                             implicitHeight: root.exchangeRailHeight
-                            visible: root.exchangeRailHeight > 0.5
+                            visible: root._interruptFraming
+                                    ? root._interruptBandFrameHeight > 0.5
+                                    : root.exchangeRailHeight > 0.5
                             clip: true
+                            // The band is placed, not resized, when an exchange
+                            // was interrupted: a transform cannot re-enter
+                            // `sidebarSlot.height` (`childrenRect`), which is what
+                            // the body slot's own y is derived from - writing the
+                            // offset into `y` moved the rows with it.
+                            transform: Translate {
+                                y: root._interruptFraming
+                                        ? root._interruptBandFrameTop - root._bandLayerOriginY : 0
+                            }
 
                             // Incoming identity enters from the right and settles in
                             // the same slot as the outgoing header.
@@ -2516,8 +2800,13 @@ PanelWindow {
                                 // Down: the band's top edge is shared. Up: the bar
                                 // side is the shared edge, so the rail sits on the
                                 // band's bottom (the frame clips the overshoot as
-                                // the band collapses).
-                                y: root.direction === "up" ? root.exchangeRailHeight - height : 0
+                                // the band collapses). An interrupted exchange
+                                // pins the arriving rail to its own resting spot in
+                                // the band, so the band reveals it instead of a
+                                // frozen fraction carrying it up.
+                                y: root._interruptFraming
+                                        ? root._interruptRestBandTop - root._interruptBandFrameTop
+                                        : (root.direction === "up" ? root.exchangeRailHeight - height : 0)
                                 title: root.currentIntent ? (root.currentIntent.title || "") : ""
                                 iconSource: root.currentIntent ? (root.currentIntent.iconSource || "") : ""
                                 tintIcon: root.currentIntent ? root.currentIntent.tintIcon === true : false
@@ -2549,7 +2838,12 @@ PanelWindow {
                                 // and the rail only exists for a face that has one.
                                 visible: root.exchangeMounted && !root.outgoingIdentityHidden
                                 x: paint.x
-                                y: root.direction === "up" ? root.exchangeRailHeight - height : 0
+                                // The leaving rail keeps the pixels it had already
+                                // revealed: it is pinned to the band position it
+                                // was captured at and only travels horizontally.
+                                y: root._interruptFraming
+                                        ? root._interruptBandTop - root._interruptBandFrameTop
+                                        : (root.direction === "up" ? root.exchangeRailHeight - height : 0)
                                 title: root._transitionOutgoingIntent ? (root._transitionOutgoingIntent.title || "") : ""
                                 iconSource: root._transitionOutgoingIntent ? (root._transitionOutgoingIntent.iconSource || "") : ""
                                 tintIcon: root._transitionOutgoingIntent ? root._transitionOutgoingIntent.tintIcon === true : false
@@ -2600,7 +2894,9 @@ PanelWindow {
                             // Resting contract: clip at the canvas, since an open tray
                             // submenu is the only intentional overflow. During an
                             // exchange the window below clips at the moving frame.
-                            clip: root.contentBodiesDisplaced || !root.traySubmenuPanelAttached
+                            clip: root._interruptFraming ? false
+                                    : (root.contentBodiesDisplaced
+                                        || !root.traySubmenuPanelAttached)
                             enabled: root.contentInteractive
                             onImplicitHeightChanged: {
                                 // Record first: this handler is outside the implicitHeight
@@ -2644,7 +2940,19 @@ PanelWindow {
                                 objectName: "popupExchangeWindow"
                                 width: root.contentBodiesDisplaced
                                         ? root.exchangeFaceWidth : root.popupContentWidth
-                                height: parent.height
+                                // THE FRAME. Normally the slot's own height, which
+                                // the exchange morphs on the slide clock. An
+                                // interrupted exchange instead renders the VISIBLE
+                                // intersection: it converges from the contour the
+                                // pointer was looking at to the arriving face's own
+                                // resting rect, so the leaving panel is cut at the
+                                // edge that is actually moving and the arriving one
+                                // is revealed by it rather than by a reveal fraction
+                                // and a travel distance it inherited.
+                                height: root._interruptFraming
+                                        ? root._interruptFrameHeight : parent.height
+                                y: root._interruptFraming
+                                        ? root._interruptFrameTop - root._bodyLayerOriginY : 0
                                 clip: root.contentBodiesDisplaced
                                         || !root.traySubmenuPanelAttached
 
@@ -2659,7 +2967,15 @@ PanelWindow {
                                     // The face, not the slot it sits in: the slot is
                                     // the input canvas and is wider than the panel.
                                     x: Number(root.exchangeGeometry.incomingX)
-                                    y: root.direction === "down" ? -1 : 0
+                                    // Never above the arriving body's own resting
+                                    // top: for a short face replaced by a taller
+                                    // one the captured contour starts above it, and a
+                                    // skirt painted there would sit in front of the
+                                    // leaving rail.
+                                    y: root._interruptFraming
+                                            ? Math.max(0, root._interruptRestBodyTop
+                                                - root._interruptFrameTop) - 1
+                                            : (root.direction === "down" ? -1 : 0)
                                     width: root.incomingFaceWidth
                                     height: parent.height + 1
                                     color: LazerTheme.settingsSection
@@ -2669,9 +2985,15 @@ PanelWindow {
                                 Rectangle {
                                     objectName: "popupContentSurfaceOutgoing"
                                     x: Number(root.exchangeGeometry.outgoingX)
-                                    y: root.direction === "down" ? -1 : 0
+                                    // Pinned with the rows it sits under: a band that
+                                    // followed the frame's top would uncover the top
+                                    // of a body that is not moving vertically.
+                                    y: root._interruptFraming
+                                            ? root._interruptBodyTop - root._interruptFrameTop
+                                            : (root.direction === "down" ? -1 : 0)
                                     width: root.outgoingFaceWidth
-                                    height: parent.height + 1
+                                    height: root._interruptFraming
+                                            ? root._interruptBodyHeight + 1 : parent.height + 1
                                     color: LazerTheme.settingsSection
                                     visible: root.exchangeGeometry.committed
                                 }
@@ -2690,8 +3012,13 @@ PanelWindow {
                                     width: actionKind === "tray" && !root.contentBodiesDisplaced
                                         ? parent.width : paint.width
                                     height: implicitHeight
-                                    y: root.direction === "up"
-                                        ? parent.height - height : 0
+                                    // The arriving body is placed where it will
+                                    // REST - the frame reveals it - instead of
+                                    // riding a reveal translate that leaves it
+                                    // hundreds of pixels above the viewport.
+                                    y: root._interruptFraming
+                                            ? root._interruptRestBodyTop - root._interruptFrameTop
+                                            : (root.direction === "up" ? parent.height - height : 0)
                                     actionKind: root.incomingContext ? "context"
                                            : (root.currentIntent ? (root.currentIntent.actionKind || "") : "")
                                     payload: root.currentIntent ? root.currentIntent.payload : null
@@ -2710,8 +3037,13 @@ PanelWindow {
                                     x: paint.x
                                     width: paint.width
                                     height: implicitHeight
-                                    y: root.direction === "up"
-                                        ? parent.height - height : 0
+                                    // The leaving body keeps the rows it already
+                                    // exposed and nothing else: pinned against the
+                                    // frame, which is the only thing that cuts it
+                                    // on the way out.
+                                    y: root._interruptFraming
+                                            ? root._interruptBodyTop - root._interruptFrameTop
+                                            : (root.direction === "up" ? parent.height - height : 0)
                                     actionKind: root.outgoingContext ? "context"
                                            : (root._transitionOutgoingIntent
                                                ? (root._transitionOutgoingIntent.actionKind || "") : "")
@@ -2729,8 +3061,9 @@ PanelWindow {
                                     x: paint.x
                                     width: paint.width
                                     height: implicitHeight
-                                    y: root.direction === "up"
-                                        ? parent.height - height : 0
+                                    y: root._interruptFraming
+                                            ? root._interruptRestBodyTop - root._interruptFrameTop
+                                            : (root.direction === "up" ? parent.height - height : 0)
                                     visible: root.incomingContext
                                     actionKind: root.incomingContext ? "context" : ""
                                     widgetId: root.currentIntent ? (root.currentIntent.widgetId || "") : ""
@@ -2757,8 +3090,9 @@ PanelWindow {
                                     x: paint.x
                                     width: paint.width
                                     height: implicitHeight
-                                    y: root.direction === "up"
-                                        ? parent.height - height : 0
+                                    y: root._interruptFraming
+                                            ? root._interruptBodyTop - root._interruptFrameTop
+                                            : (root.direction === "up" ? parent.height - height : 0)
                                     actionKind: root.outgoingContext ? "context" : ""
                                     widgetId: root._transitionOutgoingIntent
                                            ? (root._transitionOutgoingIntent.widgetId || "") : ""
