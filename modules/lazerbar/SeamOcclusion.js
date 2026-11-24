@@ -44,7 +44,7 @@ function overlaps(ax0, ay0, ax1, ay1, bx0, by0, bx1, by1) {
         && Math.min(ay1, by1) > Math.max(ay0, by0)
 }
 
-// Whether a tiled window reaches vertically into the seam band.
+// Whether a tiled window's top edge sits where the seam has to give way.
 function tiledReachesBand(w, q, height) {
     // Tiled: the working area's full height minus the layout gaps, so the gaps
     // fall out of the tile height and the top edge follows. A fullscreen or
@@ -52,7 +52,22 @@ function tiledReachesBand(w, q, height) {
     // clamps to no gap at all and therefore starts above the band.
     var gap = Math.max(0, (Number(q.workingHeight) - height) / 2)
     var top = Number(q.workingTop) + gap
-    return top < Number(q.bandBottom) - touchTolerance
+    var bandTop = Number(q.bandTop)
+    if (!(top < Number(q.bandBottom) - touchTolerance))
+        return false
+    // A tile that fills the working area (an edge-maximized window, or a
+    // maximized column at full height) lands exactly on the bar's free edge:
+    // flush with the band's top, not inside it. That window does overlap the
+    // band, but it is the one case where the shoulder has to stay painted. The
+    // compositor clips the window to its own rounded geometry, so a window
+    // touching the bar keeps two transparent corner notches; the shoulder is
+    // what fills them with the bar's fill and closes the join. Dropping it
+    // there leaves those two notches showing the wallpaper, which reads as a
+    // nick at each end of the bar.
+    //
+    // A window whose top edge is *above* the band's top is not a join: it is a
+    // window passing behind a floating bar, and the seam does show through it.
+    return Math.abs(top - bandTop) > touchTolerance
 }
 
 // Whether a tiled window spans the bar width closely enough to cover both seam
