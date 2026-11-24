@@ -321,6 +321,9 @@ Item {
         anchors.fill: parent
         radius: root.markRadius
         color: LazerTheme.flashWash
+        // A selection change is a mark's event, not a click: on the light scheme the
+        // click tier cannot lift the strip enough to read (`markTickPeak`).
+        washPeak: LazerTheme.markTickPeak
         surfaceColor: root.flashSurface
         glowSpread: 6
 

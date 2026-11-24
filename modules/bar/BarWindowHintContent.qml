@@ -2346,6 +2346,7 @@ Item {
             anchors.fill: parent
             radius: parent.radius
             color: LazerTheme.flashWash
+            washPeak: LazerTheme.markTickPeak
             surfaceColor: LazerTheme.settingsSection
             // The crossing is the event: the light runs as long as the frame does,
             // on the crossing's own duration and curve, instead of outliving it on

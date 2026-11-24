@@ -123,25 +123,34 @@ QtObject {
                        : shade(colorService.mTertiary, 0x24 / 255))
         : "#2400FFA2"
     readonly property color focusRing: adapt && colorService ? colorService.mPrimary : "#FFF2F8"
-    // Beat/tick flash wash: the accent's luminous tint, so the hue survives the
-    // flash — pure white chalks fills.
+    // Beat/tick flash wash: the light a flash pushes its host's own colour with.
     //
-    // Dark keeps the accent at 2x, which is already near paper there. Light cannot
-    // take that route: `Qt.lighter` drives the value up and leaves the chroma of
-    // the result in proportion, so #c44422 at 2x lands on #ffc5b5, a flash whose
-    // hue is nearly spent. Blending toward paper keeps the hue's ratio while the
-    // value climbs, and the distance is set by the flash's own peak rather than by
-    // taste:
-    //   - the media tick reaches 0.54 alpha (beatPulse 1 x clickFlashOpacity 0.3 x
-    //     1.8), and there the fill it covers has to rise 20 dL to read as a beat;
-    //     pure paper manages 13.6 at that alpha and a 0.55 blend 13.5, while 0.78
-    //     measures 21.5 and still leaves the composite at chroma 0.43;
-    //   - the workspace mark's own blink stops at washPeak 0.30, and there 0.78
-    //     measures +9.8 dL over the osuGreen mark at chroma 0.54 - the hue is in
-    //     the composite at both tiers, which is the point of the blend.
+    // Both schemes answer with paper, and a mark's flash is one event in both: the
+    // strip is lifted toward white while its own hue stays in the result (a green
+    // mark goes pale lime, an accent fill goes pale salmon), so the wash and the
+    // halo around it are the same family - which is what makes a flash read as one
+    // gesture instead of two colours.
+    //
+    // The light scheme used to take the accent's tint here instead, on the theory
+    // that a hue-carrying wash would keep the colour a paper wash spends. Measured
+    // against the workspace mark it produced the opposite: the accent's pink over
+    // osuGreen lands on #a1ab50, a third hue (olive) that matches neither the mark
+    // it is flashing nor the accent the halo is built from, so the strip and its
+    // halo read as two unrelated colours, and the strip itself only rose 11 dL.
+    // Paper at the mark's own peak (see `markTickPeak`) lifts the same mark to
+    // #c4d09a - +34 dL over its resting value, brighter than the dark scheme's own
+    // mark flash in absolute terms - and leaves strip and halo one colour family.
     readonly property color flashWash: !adapt || !colorService ? textPrimary
-        : (lightScheme ? mix(colorService.mPrimary, paperWhite, 0.78)
-                       : Qt.lighter(colorService.mPrimary, 2.0))
+        : (lightScheme ? paperWhite : Qt.lighter(colorService.mPrimary, 2.0))
+    // Peak alpha a *selection mark*'s blink paints its wash at (the workspace
+    // indicator, the rails, the window-hint mark). The click tier is the wrong size
+    // for this event on paper: 0.30 of paper over the light scheme's osuGreen lifts
+    // it 11 dL, which is the "the strip does not visibly brighten" half of the
+    // problem. 0.55 lifts it 34 dL and still keeps it under the bar field, where a
+    // mark has to stay to remain visible at all - paper at 0.75 would put it level
+    // with the field and the strip would disappear at the peak of its own flash.
+    // Dark keeps the click tier it was tuned at.
+    readonly property real markTickPeak: lightScheme ? 0.55 : 0.3
     // Glow-pulse ring: the one mark in the pulse that has to out-read the
     // surface it crosses, so it gets its own token rather than riding on
     // flashWash. A wallpaper palette can be dark enough that a 2x lighten
