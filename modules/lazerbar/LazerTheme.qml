@@ -385,23 +385,36 @@ QtObject {
     // dedicated violet hierarchy when adaptation is on.
     readonly property color accentColor: adapt && colorService ? colorService.mPrimary : "#765BFF"
     readonly property color settingsAccent: accentColor
-    // Inline warning (row footer hints, invalid input): warm amber that
-    // holds contrast on both the dark card and the lifted light surface.
     // Inline warning (row footer hints, invalid input). Amber holds 8.6:1 on the
     // dark card but only 1.9:1 on the lifted light one, so the light scheme
     // darkens it 1.6x - 4.4:1 there, still amber.
     readonly property color settingsWarning: lightScheme ? Qt.darker("#E8A91C", 1.6) : "#E8A91C"
     readonly property color settingsControlSurface: adapt && colorService
-        ? (lightScheme ? mix(colorService.mSurfaceContainerLow, paperWhite, 0.35) : colorService.mSurfaceContainerLow)
+        ? (lightScheme ? mix(colorService.mSurfaceContainerLow, paperWhite, 0.06) : colorService.mSurfaceContainerLow)
         : "#25222E"
-    // Light scheme mirrors the dark anchor in reverse: dark presses the rail
-    // darker to converge, light lifts the panel toward paper and mutes the
-    // rail toward the surface instead of using the raw Highest peach.
+    // The settings ladder, one ordering for both schemes:
+    //
+    //   rail < control/search < card < panel < section
+    //
+    // It is the dark scheme's own order (rail 8.0 < card 8.0 < control 8.0 <
+    // panel 10.4 < section 17.6 L*), and the light scheme now reproduces it
+    // instead of mirroring it (rail 83.8 < control 92.1 < card 93.2 < panel 95.3
+    // < section 97.3). `LazerSettingsSection.qml` states the intent in words -
+    // "slightly lighter than the row cards, so the category block reads as one
+    // surface" - which only the dark scheme used to satisfy; a card floating
+    // above its block reads as the more important surface, i.e. as the wrong
+    // hierarchy.
+    //
+    // The light steps are small on purpose: the palette's whole upper range from
+    // the rail to paper is 16 L*, so five layers cannot have dark's 10 L* header
+    // step. Section-over-panel is the tightest at 2.0 L* and the block frame is
+    // therefore quiet; the card-to-control step (1.1 L*) is carried by the
+    // control's own border instead, which is why that field keeps one.
     readonly property color settingsPanel: adapt && colorService
         ? (lightScheme ? mix(colorService.mSurface, paperWhite, 0.55) : colorService.mSurface)
         : "#18161D"
     readonly property color settingsSection: adapt && colorService
-        ? (lightScheme ? mix(colorService.mSurfaceContainerHigh, paperWhite, 0.30) : colorService.mSurfaceContainerHigh)
+        ? (lightScheme ? mix(colorService.mSurfaceContainerHigh, paperWhite, 0.84) : colorService.mSurfaceContainerHigh)
         : "#282532"
     readonly property color settingsPanelBorder: "transparent"
     // Title/rail layers: dark scheme darkens the surface 15%; light scheme
@@ -414,7 +427,7 @@ QtObject {
         ? (lightScheme ? shade(colorService.mOnSurfaceVariant, 0.78) : shade(colorService.mOnSurfaceVariant, 0.62))
         : "#8A8795"
     readonly property color settingsSearchSurface: adapt && colorService
-        ? (lightScheme ? mix(colorService.mSurfaceContainerLow, paperWhite, 0.35) : colorService.mSurfaceContainerLow)
+        ? (lightScheme ? mix(colorService.mSurfaceContainerLow, paperWhite, 0.06) : colorService.mSurfaceContainerLow)
         : "#201E27"
     readonly property color settingsToggleOff: adapt && colorService
         ? (lightScheme ? settingsRail : colorService.mSurfaceContainerHighest)
@@ -430,7 +443,7 @@ QtObject {
     readonly property color settingsRowHover: lightScheme ? lightHoverWash
         : (adapt && colorService ? colorService.mSurfaceContainerHighest : "#FF363842")
     readonly property color settingsCard: adapt && colorService
-        ? (lightScheme ? mix(colorService.mSurfaceContainerLow, paperWhite, 0.60) : colorService.mSurfaceContainerLow)
+        ? (lightScheme ? mix(colorService.mSurfaceContainerLow, paperWhite, 0.20) : colorService.mSurfaceContainerLow)
         : "#221F2B"
     readonly property color settingsCardHover: adapt && colorService
         ? (lightScheme ? settingsRail : colorService.mSurfaceContainerHigh)
