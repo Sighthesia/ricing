@@ -415,6 +415,11 @@ PanelWindow {
             return null
         var entry = {
             "objectName": String(item.objectName || ""),
+            // `opacity` alone cannot answer "is this slot painting": a slot with
+            // `visible: false` still reads opacity 1, and so does a mounted
+            // outgoing layer whose paint suppressed it. Both numbers are needed
+            // before a frame can be judged.
+            "visible": item.visible === true,
             "opacity": Number(item.opacity),
             "x": Math.round(Number(item.x) * 10) / 10,
             "width": Math.round(Number(item.width) * 10) / 10,
@@ -751,7 +756,9 @@ PanelWindow {
                         root.currentIntent, popupActions)),
                     "outgoing": Number(root.popupWidthForIntent(
                         root._transitionOutgoingIntent, popupActionsOutgoing)),
-                    "incomingFace": Number(root.incomingFaceWidth),
+                    "kind": root.currentIntent ? String(root.currentIntent.kind || "") : "",
+                "actionKind": root.currentIntent ? String(root.currentIntent.actionKind || "") : "",
+                "incomingFace": Number(root.incomingFaceWidth),
                     "outgoingFace": Number(root.outgoingFaceWidth),
                     "canvas": Number(root.popupContentWidth),
                     "trayCanvas": Number(root.trayInputWidth),
