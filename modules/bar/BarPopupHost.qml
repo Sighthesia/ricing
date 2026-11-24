@@ -2293,8 +2293,6 @@ PanelWindow {
                                  // Same one-slot-per-kind rule as the incoming
                                  // body: a context intent must not be painted by
                                  // this slot as well as by the context one.
-                                 visible: !root._transitionOutgoingIntent
-                                     || String(root._transitionOutgoingIntent.kind || "") !== "context"
                                  readonly property var paint: BarPopupMotion.panelPaint({
                                      "committed": root._exchangeCommitted,
                                      "slide": root.contentSlideProgress,
@@ -2304,7 +2302,11 @@ PanelWindow {
                                      "role": "outgoing",
                                  })
                                  opacity: paint.opacity
+                                 // One slot per kind, and only while a layer is
+                                 // actually leaving: a context intent must not be
+                                 // painted here as well as by the context slot.
                                  visible: root._transitionOutgoingIntent !== null
+                                     && String(root._transitionOutgoingIntent.kind || "") !== "context"
                                  enabled: false
                                  x: paint.x
                                  width: parent.width
@@ -2377,7 +2379,11 @@ PanelWindow {
                                      "role": "outgoing",
                                  })
                                  opacity: paint.opacity
+                                 // One slot per kind, and only while a layer is
+                                 // actually leaving: a context intent must not be
+                                 // painted here as well as by the context slot.
                                  visible: root._transitionOutgoingIntent !== null
+                                     && String(root._transitionOutgoingIntent.kind || "") !== "context"
                                  enabled: false
                                  x: paint.x
                                  width: parent.width
