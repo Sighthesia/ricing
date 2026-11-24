@@ -52,7 +52,15 @@ QtObject {
     // value only serves the wallpaper-adaptation opt-out.
     readonly property color bgLight: adapt && colorService ? colorService.mSurface : "#F2F0F5"
     readonly property color modeContainer: adapt && colorService ? shade(colorService.mSurface, 0x24 / 255) : "#241F272B"
-    readonly property color modeContainerBorder: "#0FFFFFFF"
+    // Edge hairlines, one rule for all of them (popup, menu, tooltip, the mode
+    // container): dark draws a white wash because an ink field is the only place
+    // white has headroom; on paper the same white lands 1.5..3 dL above its host
+    // and the edge is gone (measured +3.2 dL on the light popup, against +14.9 on
+    // the dark one). The light scheme draws ink at the same nominal weight, which
+    // does the same job in the direction paper has room for.
+    readonly property color modeContainerBorder: lightScheme
+        ? shade(barIcon, 0x1A / 255)
+        : "#0FFFFFFF"
     readonly property color osuPink: adapt && colorService ? colorService.mPrimary : "#FF66AA"
     readonly property color osuGreen: adapt && colorService ? colorService.mTertiary : "#00FFA2"
     // Wave-curtain bands shared by the launcher wave panel and the lock
@@ -355,14 +363,19 @@ QtObject {
     readonly property color errorFlash: mix(paperWhite, errorColor, 0.5)
     readonly property color divider: adapt && colorService ? shade(colorService.mOutline, 0.28) : "#2E2C32"
     readonly property color popupBackground: adapt && colorService ? shade(colorService.mSurface, 0xF2 / 255) : "#F21D1C22"
-    readonly property color popupBorder: "#24FFFFFF"
+    readonly property color popupBorder: lightScheme ? shade(barIcon, 0x2E / 255) : "#24FFFFFF"
     readonly property color osuButtonActive: adapt && colorService ? colorService.mPrimary : "#EB1C60"
     readonly property color osuButtonHover: adapt && colorService ? colorService.mSurfaceContainerHigh : "#333744"
     readonly property color musicBackground: adapt && colorService ? shade(colorService.mSurface, 0xE6 / 255) : "#E612131A"
 
     // Music page keeps its signature gold as a deliberate second accent;
     // every other accent follows the wallpaper palette.
-    readonly property color musicGold: "#FFD000"
+    // The music page keeps its signature gold as a deliberate second accent; every
+    // other accent follows the wallpaper palette. The light scheme darkens it: the
+    // gold measures 12.1:1 on the dark music surface and 1.13:1 on the light one,
+    // where it reads as a hole in the card instead of as gold. Darkened 1.85x it
+    // holds 3.6:1 there and still reads as gold.
+    readonly property color musicGold: lightScheme ? Qt.darker("#FFD000", 1.85) : "#FFD000"
     readonly property color musicMuted: adapt && colorService ? shade(colorService.mOnSurfaceVariant, 0.72) : "#A0A0A0"
 
     // Warm-paper base for light-scheme blends; keeps the wallpaper hue at
@@ -374,7 +387,10 @@ QtObject {
     readonly property color settingsAccent: accentColor
     // Inline warning (row footer hints, invalid input): warm amber that
     // holds contrast on both the dark card and the lifted light surface.
-    readonly property color settingsWarning: "#E8A91C"
+    // Inline warning (row footer hints, invalid input). Amber holds 8.6:1 on the
+    // dark card but only 1.9:1 on the lifted light one, so the light scheme
+    // darkens it 1.6x - 4.4:1 there, still amber.
+    readonly property color settingsWarning: lightScheme ? Qt.darker("#E8A91C", 1.6) : "#E8A91C"
     readonly property color settingsControlSurface: adapt && colorService
         ? (lightScheme ? mix(colorService.mSurfaceContainerLow, paperWhite, 0.35) : colorService.mSurfaceContainerLow)
         : "#25222E"
@@ -515,16 +531,23 @@ QtObject {
     readonly property color settingsTrack: adapt && colorService
         ? (lightScheme ? settingsRail : colorService.mSurfaceContainerHighest)
         : "#2E2A3A"
-    readonly property color settingsSliderThumb: adapt && colorService ? Qt.lighter(colorService.mPrimary, 1.35) : "#EBE5FF"
+    // A thumb has to out-read the track it slides on. Dark lifts the accent 1.35x
+    // over its dark track (7.6:1); the light track is the lifted rail, so the same
+    // lift lands 2.0:1 and the thumb disappears into it. The light scheme darkens
+    // the accent instead, 1.15x, for 4.3:1.
+    readonly property color settingsSliderThumb: adapt && colorService
+        ? (lightScheme ? Qt.darker(colorService.mPrimary, 1.15)
+                       : Qt.lighter(colorService.mPrimary, 1.35))
+        : "#EBE5FF"
     readonly property color settingsSliderThumbLight: "#EBE5FF"
     readonly property color settingsResetSurface: adapt && colorService ? colorService.mPrimaryContainer : "#302A42"
     readonly property color settingsResetSurfaceHover: adapt && colorService ? Qt.lighter(colorService.mPrimaryContainer, 1.25) : "#403653"
     readonly property color settingsTrackFocus: adapt && colorService ? colorService.mOutline : "#4A4C59"
     readonly property color settingsMenuBackground: adapt && colorService ? shade(colorService.mSurface, 0xF5 / 255) : "#F51D1C22"
-    readonly property color settingsMenuBorder: "#28FFFFFF"
-    readonly property color settingsMenuHover: "#24FFFFFF"
+    readonly property color settingsMenuBorder: lightScheme ? shade(barIcon, 0x2E / 255) : "#28FFFFFF"
+    readonly property color settingsMenuHover: lightScheme ? shade(barIcon, 0x14 / 255) : "#24FFFFFF"
     readonly property color tooltipBackground: adapt && colorService ? shade(colorService.mSurface, 0xF0 / 255) : "#F01B1C22"
-    readonly property color tooltipBorder: "#28FFFFFF"
+    readonly property color tooltipBorder: lightScheme ? shade(barIcon, 0x2E / 255) : "#28FFFFFF"
     readonly property real settingsDisabledAlpha: 0.3
     readonly property int tooltipMaxWidth: 320
     readonly property int dropdownMaxHeight: 200
