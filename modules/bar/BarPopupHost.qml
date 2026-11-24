@@ -225,6 +225,11 @@ PanelWindow {
     property real _exchangeFromDisplayY: 0
     property real _exchangeFromDisplayW: 0
     property real _exchangeFromDisplayH: 0
+    // A new tray measurement can arrive as a batch. The height offset keeps
+    // the visible clip continuous while the measured endpoint changes.
+    property real _heightEndpoint: 0
+    property real _heightLag: 0
+    property real _trayColumnHeight: -1
 
     // True while the slide clock owns the rendered frame. Everything that used
     // to write display* from the geometry glide has to re-lerp instead of
@@ -277,16 +282,17 @@ PanelWindow {
     readonly property var outgoingPaint: BarPopupMotion.panelPaint(root.exchangeGeometry, true)
     readonly property real exchangeProgress: root.exchangeGeometry.progress
     readonly property real exchangeFaceWidth: Number(root.exchangeGeometry.width)
-    // Same interpolation for the visible height, on the same clock and between
-    // the same two panels: the latch taken at commit and the incoming content's
-    // own measured height. It is not a second height clock - `progress` is the
-    // slide's, and at 1 the expression is exactly `popupHeightForIntent()`, the
-    // resting slot height - so the terminal frame cannot differ from the rest.
+    // The height follows the exchange through to its measured endpoint. A late
+    // tray batch can carry a visual offset across settle until it reaches zero.
+    readonly property real heightProgress: root.exchangeMounted
+            ? root.exchangeProgress : 1
     readonly property real exchangeFromHeight: root.exchangeMounted
-            ? root._exchangeFromHeight : root.popupHeightForIntent(root.currentIntent)
-    readonly property real exchangeWindowHeight: root.exchangeFromHeight
-            + (root.popupHeightForIntent(root.currentIntent) - root.exchangeFromHeight)
-                * root.exchangeProgress
+            ? root._exchangeFromHeight : root._heightEndpoint
+    readonly property real exchangeWindowHeight: root._heightEndpoint > 0
+            ? Math.max(1, root.exchangeFromHeight
+                + (root._heightEndpoint - root.exchangeFromHeight) * root.heightProgress
+                + root._heightLag)
+            : root.popupHeightForIntent(root.currentIntent)
     // The identity band. A body-only incoming must not erase the rail that is
     // still leaving, so the band is the interpolation of the two faces' own rail
     // heights (48 or 0) rather than the incoming intent's answer alone.
@@ -877,6 +883,8 @@ PanelWindow {
                     "outgoingX": Math.round(Number(root.exchangeGeometry.outgoingX) * 10) / 10,
                     "height": Math.round(Number(root.exchangeWindowHeight) * 10) / 10,
                     "fromHeight": Math.round(Number(root.exchangeFromHeight) * 10) / 10,
+                    "endpoint": Math.round(Number(root._heightEndpoint) * 10) / 10,
+                    "heightLag": Math.round(Number(root._heightLag) * 10) / 10,
                     "railHeight": Math.round(Number(root.exchangeRailHeight) * 10) / 10,
                     "railFrom": Math.round(Number(root.exchangeRailFrom) * 10) / 10,
                     "incomingContext": root.incomingContext,
@@ -1188,6 +1196,10 @@ PanelWindow {
         // the user never saw.
         root._exchangeFromHeight = root._contentWindowHeight()
         root._exchangeFromRailHeight = root.identityHeight
+        // Any residual an outgoing batch left behind is part of that rect: it was
+        // latched above, through the slot's rendered height, and must not be
+        // added a second time from the incoming side.
+        root.settleHeightLag()
         // The rect that is on screen, latched before anything below mutates
         // `currentIntent`: the first rendered frame of the exchange has to be the
         // frame the user already had.
@@ -1286,6 +1298,28 @@ PanelWindow {
     }
 
     function beginIntentReplacement(intentObj) {
+        // At zero reveal the popup paints nothing. Hand readiness to the new
+        // intent immediately, before it can mount the hidden body as outgoing.
+        if (root.open && popup.revealProgress === 0) {
+            revealMotion.stop()
+            root.invalidateContentTransition()
+            root.currentIntent = intentObj
+            root.updateTargetGeometry(intentObj, true)
+            if (MotionTokens.reducedMotion) {
+                revealStartTimer.stop()
+                root.startReveal(1)
+            } else if (root.surfaceActive) {
+                // The wait belongs to the intent that is arriving now: a tray
+                // replacing a clock has to be counted, and a tray that was still
+                // waiting must not hand its count to its successor.
+                revealStartTimer.resetTrayWait()
+                revealStartTimer.restart()
+            }
+            root.debugLog("replace-hidden", { "face": root.popupFaceKind(intentObj),
+                "h": Math.round(root.targetHeight),
+                "progress": Number(popup.revealProgress) })
+            return
+        }
         root.pendingIntent = intentObj
         if (root.exchangeMounted && !MotionTokens.reducedMotion) {
             // A sweep across the bar delivers one intent per hover frame, and
@@ -1622,8 +1656,8 @@ PanelWindow {
         // Reads the animated rail height, not a 48 floor: a body-only intent has to
         // measure 0 here or the layer-shell surface would keep a 48px band the
         // content no longer paints into, clipping the panel's top.
-        var sidebarHeight = root.identityHeight
-        var height = sidebarHeight + popupHeightForIntent(displayedIntent) + 1
+        var bodyHeight = popupHeightForIntent(displayedIntent)
+        var height = root.identityHeight + bodyHeight + 1
         if (!isFinite(width) || width < 0)
             width = 240
         if (!isFinite(height) || height < 1)
@@ -1670,6 +1704,8 @@ PanelWindow {
             "width": geometry.width + root._submenuAllowance(displayedIntent, trayContent),
             "height": geometry.height,
         }
+        root.setHeightEndpoint(bodyHeight,
+                isTrayIntent && trayContent ? Number(trayContent.rawColumnHeight) : -1)
         root.commitRevealDistance()
     }
 
@@ -1713,6 +1749,50 @@ PanelWindow {
             root.revealDistance = Math.max(root.revealDistance, needed)
     }
 
+    // A tray row batch can change the measured endpoint mid-slide. Offset
+    // exactly the contribution of that change to the current frame, then ease
+    // the offset to zero. A submenu can resize without changing the row column
+    // and keeps its own timing.
+    function setHeightEndpoint(height, trayColumnHeight) {
+        var next = Number(height)
+        if (!isFinite(next) || next <= 0)
+            return
+        var previous = root._heightEndpoint
+        // Rows arriving in one batch: the tray column moved since the last height
+        // this host took up. A non-tray face reports none (-1) and is never
+        // smoothed - its owner animates it.
+        var batch = trayColumnHeight >= 0 && trayColumnHeight !== root._trayColumnHeight
+        root._heightEndpoint = next
+        if (previous <= 0) {
+            // Nothing to interpolate from yet: latch, and take this column as the
+            // batch baseline.
+            root._trayColumnHeight = trayColumnHeight
+            return
+        }
+        if (Math.abs(next - previous) < 0.5)
+            return
+        root._trayColumnHeight = trayColumnHeight
+        if (!batch || MotionTokens.reducedMotion || popup.revealProgress === 0)
+            return
+        heightLagMotion.stop()
+        root._heightLag -= (next - previous) * root.heightProgress
+        heightLagMotion.restart()
+    }
+
+    // Drop the residual: a path that assigns the frame outright (the reveal
+    // start, a reduced-motion swap, an exchange's own commit) must not leave the
+    // clip one motion behind the rect it was committed with.
+    function settleHeightLag() {
+        heightLagMotion.stop()
+        root._heightLag = 0
+    }
+
+    function clearHeightEndpoint() {
+        root.settleHeightLag()
+        root._heightEndpoint = 0
+        root._trayColumnHeight = -1
+    }
+
     function retargetGeometry(intentObj, immediate) {
         // Closed host owns no motion: targets may refresh, but starting or
         // resuming a glide while exiting would fight the exit reveal.
@@ -1735,6 +1815,9 @@ PanelWindow {
         }
         if (immediate || MotionTokens.reducedMotion) {
             transitionMotion.stop()
+            // This branch assigns the frame outright, so the clip has to follow
+            // the committed rect in the same frame.
+            root.settleHeightLag()
             root.displayX = root.targetX
             root.displayY = root.targetY
             root.displayWidth = root.targetWidth
@@ -1845,6 +1928,7 @@ PanelWindow {
         contentSlideMotion.stop()
         root.invalidateContentTransition()
         popup.revealProgress = 0
+        root.clearHeightEndpoint()
         root.open = false
         root.widgetHovered = false
         root.popupHovered = false
@@ -2030,6 +2114,16 @@ PanelWindow {
     // The exchange's own render pass, on the exchange's own clock.
     onContentSlideProgressChanged: root.applyExchangeProgress()
 
+    // Resume visible height motion from the frame held at batch arrival.
+    NumberAnimation {
+        id: heightLagMotion
+        target: root
+        property: "_heightLag"
+        to: 0
+        duration: MotionTokens.reducedMotion ? 0 : MotionTokens.medium
+        easing.type: Easing.InOutQuad
+    }
+
     // Clear the intent only after the exit reveal has finished so the
     // fading layers remain intact during the staggered fade.
     Timer {
@@ -2041,6 +2135,7 @@ PanelWindow {
                 root.intent = null
                 root.currentIntent = null
                 root.surfaceActive = false
+                root.clearHeightEndpoint()
             }
         }
     }
@@ -2098,6 +2193,16 @@ PanelWindow {
                         restart()
                         return
                     }
+                }
+                // An exchange owns the frame right now (a replacement landed
+                // while this reveal was still waiting for its content). The two
+                // lines below assign the frame and the travel distance outright,
+                // which mid-slide is a snap: wait for the slide, then reveal from
+                // the endpoint it lands on. The slide is bounded by its own token,
+                // so this defers rather than stalls.
+                if (root.exchangeSlideOwnsGeometry) {
+                    restart()
+                    return
                 }
                 var coldWaitedMs = revealStartTimer.trayAttempts * 16
                 revealStartTimer.resetTrayWait()
@@ -2299,6 +2404,13 @@ PanelWindow {
             // on screen for the whole flip engage/settle cycle.
             Binding { target: popup.sidebarLayer; property: "x"; value: root.contentShiftX }
             Binding { target: popup.contentLayer; property: "x"; value: root.contentShiftX }
+            // Keep a bottom rail attached to the live clip during a handoff.
+            Binding {
+                target: popup.sidebarLayer
+                property: "y"
+                when: root.direction === "up"
+                value: Math.max(0, popup.contentLayer.height - 1)
+            }
 
             // Two-layer surface; vertical orientation with direction driven by
             // the bar position (top -> Down, bottom -> Up).
@@ -2322,6 +2434,8 @@ PanelWindow {
                 // rail's live height instead of latching the previous one.
                 railCollapsible: root.identityHidden
                 animateLayerOpacity: false
+                // A readiness wait can remeasure the stack while fully hidden.
+                opacity: revealProgress > 0 ? 1 : 0
                 sidebarOffset: root.identityOffset
                 contentOffset: root.slideOffset
                 // Single source of truth: the reveal lives while the surface is
