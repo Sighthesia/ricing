@@ -8,7 +8,7 @@ active palette for the effective light/dark mode, then applies them:
 - gsettings org.gnome.desktop.interface color-scheme  -> system light/dark
 - kitty.conf include line + SIGUSR1 reload            -> live kitty colors
 - gtk-3.0/gtk-4.0 gtk.css @import                     -> GTK css pickup
-- gtk-3.0/settings.ini gtk-theme-name                 -> theme that reads them
+- gtk-3.0/gtk-4.0 settings.ini gtk-theme-name          -> theme that reads them
 - qt5ct/qt6ct [Appearance] color_scheme_path          -> ct-based Qt palettes
 
 Usage:
@@ -485,12 +485,20 @@ def _theme_exists(name: str) -> bool:
     return any((base / name).is_dir() for base in bases)
 
 
-# GTK3 resolves its theme name from ~/.config/gtk-3.0/settings.ini when no
+# GTK resolves its theme name from ~/.config/gtk-{3,4}.0/settings.ini when no
 # XSettings daemon is running (niri, like every non-GNOME session). It must be
 # a theme that consumes the libadwaita colour names rendered into
-# gtk-3.0/colors.css (window_bg_color, card_bg_color, ...): adw-gtk3 does,
+# gtk-*/colors.css (window_bg_color, card_bg_color, ...): adw-gtk3 does,
 # stock Adwaita does not, so the palette renders and nothing uses it.
-_GTK_SETTINGS_INI = ".config/gtk-3.0/settings.ini"
+#
+# Both majors are written: a stale gtk-4.0/settings.ini pins GTK4/libadwaita
+# apps (and Electron builds that link libgtk-4) to the last mode it saw, so
+# light/dark never reaches them even though gtk-3.0 and the portal agree.
+_GTK_SETTINGS_INIS = (
+    ".config/gtk-3.0/settings.ini",
+    ".config/gtk-4.0/settings.ini",
+)
+_GTK_SETTINGS_INI = _GTK_SETTINGS_INIS[0]
 _GTK_THEME_FALLBACK = "adw-gtk3"
 
 
@@ -555,6 +563,10 @@ def _sync_gtk_theme(mode: str) -> None:
     value that names no installed theme -- e.g. a gsettings error string that
     once got stored as the value -- is discarded instead of being suffixed
     into another missing name.
+
+    Every configured GTK major gets the pair: a gtk-4.0/settings.ini left at
+    the previous mode keeps GTK4/libadwaita surfaces (and Electron builds that
+    link libgtk-4) dark while the rest of the session is light.
     """
     ini = Path.home() / _GTK_SETTINGS_INI
     current = _ini_value(ini, "gtk-theme-name")
@@ -578,10 +590,13 @@ def _sync_gtk_theme(mode: str) -> None:
 
     # adw-gtk3 ships both variants through this flag; leaving it at a stale
     # true renders light mode with the dark palette.
-    changed = set_ini_value(ini, "gtk-theme-name", target)
-    changed |= set_ini_value(
-        ini, "gtk-application-prefer-dark-theme",
-        "true" if mode == "dark" else "false")
+    changed = False
+    for relative in _GTK_SETTINGS_INIS:
+        path = Path.home() / relative
+        changed |= set_ini_value(path, "gtk-theme-name", target)
+        changed |= set_ini_value(
+            path, "gtk-application-prefer-dark-theme",
+            "true" if mode == "dark" else "false")
     if changed:
         print(f"GTK theme: {target}")
 
