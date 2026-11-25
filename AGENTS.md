@@ -38,6 +38,14 @@ job.
 reports what went wrong since the last time you asked, grouped so the two lines
 that matter are not buried under the machine's own noise:
 
+For behavior that depends on mapped Wayland surfaces, pointer routing, layer-shell
+regions, or Niri's render order, use the isolated compositor profile first; the
+normal live-shell log remains the gate for every loaded QML change. Read
+`.agents/skills/isolated-niri-verify/SKILL.md` for the disposable Niri/Xvfb and
+private D-Bus workflow. Isolation cannot verify the host session's services or
+compositor configuration; report and request a live-session check if the symptom
+requires either.
+
 ```bash
 scripts/check-shell.sh                # since last time — this is the gate
 scripts/check-shell.sh --watch        # follow the live shell while you restart it
@@ -108,7 +116,7 @@ loads.
 
 ## Skills (`.agents/skills/`)
 
-七个域 skill，各带 `references/` 按症状拆分。先读 SKILL.md 的路由表，只再读命中的那一个文件。
+八个域 skill，各带 `references/` 按症状拆分。先读 SKILL.md 的路由表，只再读命中的那一个文件。
 
 - `lazer-ui-style` — 任何可见 UI 改动之前必读：形态层级/圆角规则、过渡要求、设置面板作为风格权威、MotionTokens 数值、点击闪烁与滚动契约、注释约定。设置面板与托盘子菜单细节在 references 里。
 - `osu-lazer-ui-reference` — 需要 lazer 原版精确配色/字号/时长基准时。
@@ -116,4 +124,5 @@ loads.
 - `lazer-motion-perf` — 动效与性能：动画掉帧、模糊层收缩溢出、内容被硬切、首次搜索卡顿、开机分几段卡、指示条拖尾被截断、标题残影。
 - `quickshell-platform-traps` — Quickshell 平台静默失败：`Process` 跑的是上一次的 argv / stderr handler 覆盖了好结果、`Variants` 劫持 delegate 导致 surface 完全没上屏、锁屏 surface 约束。
 - `lazer-data-sync` — 外部数据源到派生 UI 状态：Niri 窗口快照不跟随焦点、浏览器 MPRIS 封面/歌词闪烁或缺失。
+- `isolated-niri-verify` — Wayland surface、LayerShell 输入路由、合成器遮挡或 hover/弹层过渡依赖真实指针时：优先在不触碰 live session 的隔离 Niri/Xvfb 中加载实际 QML，并使用私有 D-Bus 夹具和帧采样；普通改动仍以 `check-shell.sh` 为默认 gate。
 - `regression-proof` — 声明"修好了"之前，或一个 fix "没生效"之后：什么才算证明了修复。
