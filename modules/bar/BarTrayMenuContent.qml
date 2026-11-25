@@ -17,8 +17,15 @@ Item {
     implicitHeight: {
         if (emptyStateVisible) return 32
         if (menuLoading) return Math.max(heldHeight, 72)
+        // Deliberately NOT the rendered submenu rect: this feeds the host's
+        // target height and input region, so a per-frame value would re-commit
+        // set_input_region on every frame of the surface's own motion. It
+        // carries the COMMITTED measurement instead - the live target (rows /
+        // anchor, which only change on data or hover events) widened by the
+        // envelope the running morph can reach (submenuExtentHold).
         return Math.max(heldHeight, menuFlick.height,
-            submenuNeedsHeight ? submenuSurface.height : 0)
+            submenuNeedsHeight
+                ? Math.max(submenuExtentHold, submenuSurfaceHeight) : 0)
     }
 
     // No Behavior here: batch arrivals settle while the host reveal is held
@@ -87,21 +94,44 @@ Item {
     readonly property var liveSubmenuSections: sectionize(stubEntriesActive
         ? submenuEntries
         : (submenuOpenerLoader.item ? submenuOpenerLoader.item.values : []))
-    // Last non-empty snapshot of those rows. A retract must not run on a list
-    // the activation just emptied: the panel would slide back as a bare title
-    // block, which reads as "it vanished" even though the surface is moving.
-    // Latched only while open - a menu that genuinely changes stays live.
-    property var heldSubmenuSections: []
-    onLiveSubmenuSectionsChanged: {
-        if (liveSubmenuSections.length > 0)
-            heldSubmenuSections = liveSubmenuSections
+    // Keep the painted rows, title and anchor together while the next entry loads.
+    property var submenuShownEntry: null
+    property var submenuSections: []
+    property bool submenuPaintInvalid: false
+    property real submenuShownTopY: 0
+    property real submenuShownBottomY: 0
+    readonly property bool submenuDataStale: submenuEntry !== null
+        && (submenuShownEntry !== submenuEntry || liveSubmenuSections.length === 0)
+
+    function publishSubmenuRows() {
+        if (!submenuEntry || submenuPhase === "closing")
+            return
+        if (liveSubmenuSections.length === 0) {
+            if (!submenuDataWait.running)
+                submenuDataWait.start()
+            return
+        }
+        if (!stubEntriesActive && submenuOpenerLoader.item?.menu !== submenuEntry)
+            return
+        submenuDataWait.stop()
+        if (submenuShownEntry !== submenuEntry)
+            submenuFlick.contentY = 0
+        submenuShownTopY = submenuAnchorTopY
+        submenuShownBottomY = submenuAnchorBottomY
+        submenuSections = liveSubmenuSections
+        submenuShownEntry = submenuEntry
     }
-    // Rows to paint: live while there are any, the held snapshot while the
-    // level retracts, nothing once it is closed.
-    readonly property var submenuSections:
-        liveSubmenuSections.length > 0 ? liveSubmenuSections
-        : (submenuPhase === "closing" ? heldSubmenuSections : [])
-    onSubmenuSectionsChanged: resolveSubHoverFromMemory()
+    onLiveSubmenuSectionsChanged: Qt.callLater(root.publishSubmenuRows)
+    onSubmenuSectionsChanged: {
+        highlightedSubmenuRow = null
+        resolveSubHoverFromMemory()
+    }
+    // Retract the held view if the requested entry never publishes a child list.
+    Timer {
+        id: submenuDataWait
+        interval: Lazer.MotionTokens.settingsSlide
+        onTriggered: if (root.submenuDataStale) root.closeSubmenu()
+    }
     readonly property bool menuLoading: resolvedMenuHandle != null && !stubEntriesActive
         && liveCount === 0
     readonly property bool emptyStateVisible: resolvedMenuHandle === null
@@ -112,7 +142,11 @@ Item {
     property real submenuProgress: 0
     // Rows take hover/taps only once fully revealed; while sliding under
     // the opaque face they must never highlight beneath the primary rows.
+    // Stale rows (a redirect whose data is still in flight) are excluded too:
+    // they belong to the entry the pointer has already left, so a tap there
+    // would activate a command the user is no longer aiming at.
     readonly property bool submenuInteractable: submenuPhase === "open"
+        && !submenuDataStale
     // Maps a content Y to its row within a section column, with strict row
     // bounds: gaps map to nothing. Returns { entry, row, offset } with the
     // offset measured from the row top for edge tolerance.
@@ -201,24 +235,107 @@ Item {
     // anything — the panel was visible and completely inert.
     property real submenuAnchorTopY: 0
     // Space below the anchor row inside the primary flick.
-    readonly property real submenuAvailHeight: Math.max(0, menuFlick.height - submenuAnchorBottomY)
-    // Full rows height (title/padding excluded), at least one row.
-    readonly property real submenuBodyFull: Math.max(32, submenuColumn.implicitHeight)
-    // Minimum surface: title + padding + one row + padding.
-    readonly property real submenuMinSurface: 48 + root.submenuPad + 32 + root.submenuPad
+    readonly property real submenuAvailHeight: Math.max(0, menuFlick.height - submenuShownBottomY)
+    readonly property real submenuRowHeight: 32
+    readonly property real submenuRowSpacing: 4
+    // Measure from the published rows so a delegate layout pass cannot give
+    // the moving panel a new anchor with the previous menu's height.
+    readonly property real submenuBodyFull: {
+        var rows = 0
+        for (var section of submenuSections)
+            rows += section.length
+        return Math.max(submenuRowHeight,
+            rows * submenuRowHeight + Math.max(0, rows - 1) * submenuRowSpacing)
+    }
     readonly property real submenuTitleHeight: 48
+    readonly property real submenuMinSurface: submenuTitleHeight + 2 * submenuPad + submenuRowHeight
     // Surface spans from the anchor down while it fits; otherwise it
     // shifts up to stay inside the primary flick (tiny primaries may
     // still exceed below by a bounded strip, keeping input alive).
     readonly property real submenuSurfaceHeight: submenuAvailHeight >= submenuMinSurface
-        ? Math.min(56 + submenuBodyFull + 8, submenuAvailHeight)
+        ? Math.min(submenuTitleHeight + submenuBodyFull + 2 * submenuPad, submenuAvailHeight)
         : submenuMinSurface
     // Position: the title occupies the strip ABOVE the trigger row so the rows
     // start on it. Two clamps keep it inside the menu — never above the top
     // row, never past the bottom of the flick.
     readonly property real submenuSurfaceY: Math.max(0, Math.min(
-        submenuAnchorTopY - submenuTitleHeight,
+        submenuShownTopY - submenuTitleHeight,
         menuFlick.height - submenuSurfaceHeight))
+    // One progress drives the submenu's position and height. A new target
+    // picks up the rectangle currently on screen.
+    property real submenuRenderedTargetY: 0
+    property real submenuRenderedTargetHeight: 0
+    property real submenuRenderedFromY: 0
+    property real submenuRenderedFromHeight: 0
+    property real submenuGeometryProgress: 1
+    // Armed once the component is complete: the target bindings are evaluated
+    // during construction, before the surface item (and its `visible`) exists.
+    property bool submenuGeometryArmed: false
+    readonly property real submenuRenderedY: submenuRenderedFromY
+        + (submenuRenderedTargetY - submenuRenderedFromY) * submenuGeometryProgress
+    readonly property real submenuRenderedHeight: submenuRenderedFromHeight
+        + (submenuRenderedTargetHeight - submenuRenderedFromHeight) * submenuGeometryProgress
+    // Committed extent for the host's measurement (see implicitHeight): the
+    // envelope BOTH endpoints of the running morph can reach. The popup then
+    // re-commits its height/input region once per retarget instead of on every
+    // frame of the surface's own motion, and never clips or hit-tests short of
+    // where the panel is painting.
+    property real submenuExtentHold: 0
+
+    // Ease to the current layout answer. `animated === false` is the terminal
+    // for reduced motion, for a level that is not painted yet, and for the
+    // reset after a close: position and size land together, immediately.
+    function retargetSubmenuGeometry(animated) {
+        var fromY = submenuRenderedY
+        var fromH = submenuRenderedHeight
+        var toY = submenuSurfaceY
+        var toH = submenuSurfaceHeight
+        submenuRenderedFromY = fromY
+        submenuRenderedFromHeight = fromH
+        submenuRenderedTargetY = toY
+        submenuRenderedTargetHeight = toH
+        if (!animated || Lazer.MotionTokens.reducedMotion) {
+            // Terminal: no morph runs, so the envelope is exactly the rect that
+            // ends up painted - one commit, nothing held open behind it.
+            submenuGeometryAnimation.stop()
+            submenuGeometryProgress = 1
+            submenuExtentHold = submenuNeedsHeight ? toY + toH : 0
+            return
+        }
+        // Both endpoints, so a shrink holds the popup open until the surface
+        // has actually shrunk (see implicitHeight) - the mask and the clip are
+        // never narrower than the panel is painting.
+        submenuExtentHold = submenuNeedsHeight
+            ? Math.max(submenuExtentHold, fromY + fromH, toY + toH) : 0
+        submenuGeometryProgress = 0
+        submenuGeometryAnimation.restart()
+    }
+
+    function maybeRetargetSubmenuGeometry() {
+        if (!submenuGeometryArmed)
+            return
+        if (Math.abs(submenuSurfaceY - submenuRenderedTargetY) < 0.5
+                && Math.abs(submenuSurfaceHeight - submenuRenderedTargetHeight) < 0.5)
+            return
+        // Ease only what is already painted: the first appearance belongs to
+        // the horizontal reveal, which snaps the rect into place beneath the
+        // opaque face before it slides out.
+        retargetSubmenuGeometry(submenuSurface.visible)
+    }
+    // The anchor and row layout can notify separately in the same turn.
+    onSubmenuSurfaceYChanged: Qt.callLater(root.maybeRetargetSubmenuGeometry)
+    onSubmenuSurfaceHeightChanged: Qt.callLater(root.maybeRetargetSubmenuGeometry)
+    Connections {
+        target: Lazer.MotionTokens
+        function onReducedMotionChanged() {
+            if (Lazer.MotionTokens.reducedMotion)
+                root.retargetSubmenuGeometry(false)
+        }
+    }
+    Component.onCompleted: {
+        retargetSubmenuGeometry(false)
+        submenuGeometryArmed = true
+    }
     // Stands in until the first real measurement, and is dropped on a handover
     // so the next icon's panel does not adopt this one's height.
     property real heldHeight: 420
@@ -285,13 +402,12 @@ Item {
         } catch (err) {}
         // Activating an item makes many apps republish (or destroy) the menu,
         // and the second level is the part that loses its data: its rows come
-        // from the app's child list, and `submenuSurface.visible` requires
-        // content OR a closing phase. With the phase still "open", a child list
-        // emptied by the click takes the panel off screen in one frame - which
-        // is what "the submenu just disappears" was. So a second-level leaf
-        // always retracts first, and the panel's `visible`/height gates keep its
-        // last frame for the length of that retract (`hasSubmenuContent ||
-        // phase === "closing"`, plus the held rows below).
+        // from the app's child list, and `submenuSurface.visible` requires a
+        // painted level. A child list emptied by the click would take the panel
+        // off screen in one frame - which is what "the submenu just disappears"
+        // was. So a second-level leaf always retracts first, and the painted
+        // latch below (`submenuSections` keeps the last level it was given)
+        // holds the frame for the length of that retract.
         var closesPopup = Logic.shouldDismissOnTrigger(entry)
         traceLeaf("activate", entry, "level=" + level + " closesPopup=" + closesPopup)
         if (level === 2 && (submenuEntry !== null || submenuProgress > 0)) {
@@ -318,6 +434,14 @@ Item {
         // level again in the frames that remain.
         if (leafDismissPending)
             return
+        // The primary menu was replaced since the latched rows were painted:
+        // they are another icon's level. Start clean (the reveal covers the
+        // wait for the new rows) rather than showing them under this anchor.
+        if (submenuPaintInvalid) {
+            submenuPaintInvalid = false
+            submenuShownEntry = null
+            submenuSections = []
+        }
         // Pin the panel to the anchor row; a gone row keeps the last pin.
         function pinAnchor(candidate) {
             if (candidate) {
@@ -330,18 +454,15 @@ Item {
                 submenuAnchorRow = candidate
             }
         }
-        // Redirect without replaying reveal when already visible.
-        if ((submenuPhase === "open" || submenuPhase === "opening") && submenuEntry === entry) {
-            pinAnchor(row)
-            return
-        }
-        if (submenuPhase === "open" || submenuPhase === "opening") {
+        // Redirect the painted level once its rows and anchor are ready.
+        if (submenuEntry !== entry) {
             submenuEntry = entry
-            pinAnchor(row)
-            return
+            submenuDataWait.restart()
         }
-        submenuEntry = entry
         pinAnchor(row)
+        Qt.callLater(root.publishSubmenuRows)
+        if (submenuPhase === "open" || submenuPhase === "opening")
+            return
         // A fresh summon from hover clears the leaf-dismiss guard; the bounce
         // path never reaches here (transitToSubmenu returns early instead).
         dismissingForLeaf = false
@@ -377,6 +498,7 @@ Item {
             submenuAnimation.restart()
             return
         }
+        submenuDataWait.stop()
         submenuPhase = "closing"
         submenuAnimation.restart()
         traceLeaf("close-start", submenuEntry)
@@ -394,6 +516,10 @@ Item {
     // instead of snapping mid-exchange.
     function releaseHeldHeight() {
         heldHeight = 0
+        // Anything latched for the second level belongs to the menu being
+        // replaced; it may finish its retract on its own rows, but it must not
+        // greet the next icon.
+        submenuPaintInvalid = true
         closeSubmenu()
     }
 
@@ -582,7 +708,8 @@ Item {
             + " phase=" + submenuPhase
             + " progress=" + Math.round(submenuProgress * 100) / 100
             + " live=" + liveSubmenuSections.length
-            + " held=" + heldSubmenuSections.length
+            + " shown=" + submenuSections.length
+            + " stale=" + submenuDataStale
             + " visible=" + submenuSurface.visible
             + " pending=" + leafDismissPending
             + (extra ? " " + extra : ""))
@@ -624,7 +751,7 @@ Item {
             var rootY = submenuColumnCatcher.y + columnY
             rememberCursor(rootX, rootY)
             highlightedSubmenuRow = null
-            if (!submenuSurface.visible)
+            if (!submenuSurface.visible || submenuDataStale)
                 return
             var sx = rootX - submenuSurface.x
             var sy = rootY - submenuSurface.y
@@ -677,6 +804,12 @@ Item {
         retry = retry || 0
         if (lastCursorX < 0)
             return
+        // The painted rows belong to an entry the pointer has already left;
+        // nothing under the cursor may be highlighted from them.
+        if (submenuDataStale) {
+            highlightedSubmenuRow = null
+            return
+        }
         var sx = lastCursorX - submenuSurface.x
         var sy = lastCursorY - submenuSurface.y
         var inX = submenuFlipped ? (sx >= 0 && sx <= submenuSurface.width + 12)
@@ -909,14 +1042,19 @@ Item {
         }
     }
 
-    // Second level only renders when it actually has rows. Hovering a row
-    // whose handle reports children but fetches none must not pop a blank
-    // panel; closing keeps its last frame until progress hits zero.
+    // Second level only renders when it actually has a painted level. Hovering
+    // a row whose handle reports children but fetches none must not pop a blank
+    // panel; closing keeps its last frame until progress hits zero. The gate
+    // reads the PAINTED rows, not the live child list, so a sibling redirect
+    // whose DBus answer is still in flight keeps the previous level on screen
+    // (and the surface does not blink out for the frames in between).
     readonly property bool hasSubmenuContent: stubEntriesActive
         ? Logic.entryList(submenuEntries).length > 0
         : (submenuOpenerLoader.item ? submenuOpenerLoader.item.count > 0 : false)
+    readonly property bool hasPaintedSubmenuContent: submenuSections.length > 0
+        && submenuShownEntry !== null
     readonly property bool submenuNeedsHeight: submenuProgress > 0.01
-        && (hasSubmenuContent || submenuPhase === "closing")
+        && (hasPaintedSubmenuContent || submenuPhase === "closing")
     // Preserve the second-level surface during its closing transition.
     // The panel hangs from the anchor row: title top flush with the
     // anchor bottom edge, content extending downward inside the primary
@@ -925,19 +1063,22 @@ Item {
         id: submenuSurface
         objectName: "traySubmenuSurface"
         z: 1
-        visible: submenuProgress > 0.01 && (hasSubmenuContent || submenuPhase === "closing")
+        visible: submenuNeedsHeight
         onVisibleChanged: root.traceLeaf(visible ? "surface-show" : "surface-hide", null)
         width: root.primaryMenuWidth
-        height: submenuNeedsHeight ? submenuSurfaceHeight : menuFlick.height
+        // Clip-morph: the panel keeps its own rows at their own geometry and
+        // the surface height follows the sibling's answer, so text and hit
+        // boxes do not scale with it - the panel grows/shrinks over them.
+        height: submenuNeedsHeight ? root.submenuRenderedHeight : menuFlick.height
         // Restore the visual 8px meeting gap. The input catcher deliberately
         // starts at the primary edge and spans this gap, so the visual spacing
         // does not recreate the old dead input seam.
         x: submenuFlipped
             ? -(width + root.submenuPad) : root.primaryMenuWidth + root.submenuPad
-        // Panel top tracks the anchor from the first frame (even before
-        // rows arrive) so cold-fetch cursor memory stays valid across
-        // the batch; hidden anyway until content lands.
-        y: submenuSurfaceY
+        // Rendered rect, not the layout target: the surface has to follow its
+        // own clock so a sibling switch displaces and resizes it in one motion.
+        y: root.submenuRenderedY
+        onYChanged: Qt.callLater(root.resolveSubHoverFromMemory)
         color: Lazer.LazerTheme.settingsSection
         clip: true
 
@@ -957,7 +1098,7 @@ Item {
                 anchors.left: parent.left
                 anchors.leftMargin: 12
                 anchors.verticalCenter: parent.verticalCenter
-                text: Logic.submenuTitle(submenuEntry)
+                text: Logic.submenuTitle(submenuShownEntry)
                 color: Lazer.LazerTheme.textPrimary
                 font.pixelSize: 13
                 font.bold: true
@@ -1001,16 +1142,20 @@ Item {
             anchors.right: parent.right
             anchors.rightMargin: root.submenuFlipped ? 0 : root.submenuPad
             anchors.top: parent.top
-            anchors.topMargin: 48 + root.submenuPad
+            anchors.topMargin: root.submenuTitleHeight + root.submenuPad
             anchors.bottom: parent.bottom
             anchors.bottomMargin: root.submenuPad
             contentHeight: submenuColumn.implicitHeight
             clip: true
             interactive: contentHeight > height
+            // The surface morphs its height; a stationary cursor must keep its
+            // highlight as the viewport grows/shrinks under it (no hover event
+            // is delivered for geometry the pointer did not cause).
+            onHeightChanged: Qt.callLater(root.resolveSubHoverFromMemory)
             Column {
                 id: submenuColumn
                 width: parent.width
-                spacing: 4
+                spacing: root.submenuRowSpacing
                 // Height settles once laid-out delegates are positioned;
                 // re-resolve then (existence alone leaves y unassigned).
                 onHeightChanged: Qt.callLater(root.resolveSubHoverFromMemory)
@@ -1031,7 +1176,7 @@ Item {
                             id: submenuSectionColumn
                             objectName: "traySubmenuSectionColumn"
                             width: parent.width
-                            spacing: 4
+                            spacing: root.submenuRowSpacing
                             Repeater {
                                 model: modelData
                                 delegate: Item {
@@ -1039,7 +1184,7 @@ Item {
                                     required property var modelData
                                     property int level: 2
                                     width: submenuSectionColumn.width
-                                    height: 32
+                                    height: root.submenuRowHeight
                                     objectName: "trayMenuRow"
                                     Rectangle {
                                         objectName: "trayMenuRowSurface"
@@ -1121,6 +1266,10 @@ Item {
                 submenuAnchorRow = null
                 submenuPhase = "closed"
                 dismissingForLeaf = false
+                submenuDataWait.stop()
+                submenuShownEntry = null
+                submenuSections = []
+                root.retargetSubmenuGeometry(false)
                 // Deferred leaf dismissal: the panel is away, now let the host
                 // close. Clearing the flag first keeps a re-entrant
                 // dismissRequested from being dropped as already-pending.
@@ -1133,6 +1282,30 @@ Item {
                 submenuPhase = "open"
                 root.resolveSubHoverFromMemory()
             }
+        }
+    }
+
+    // Sibling geometry: the ONE clock a level switch runs on. Position and size
+    // share it, so the panel cannot arrive at its new anchor while still the
+    // old size (or resize after it has arrived). Medium, per the motion tokens:
+    // this is a same-surface displacement, not a reveal - the 500ms reveal
+    // stays owned by submenuAnimation above.
+    NumberAnimation {
+        id: submenuGeometryAnimation
+        target: root
+        property: "submenuGeometryProgress"
+        from: 0
+        to: 1
+        duration: Lazer.MotionTokens.medium
+        easing.type: Easing.OutCubic
+        onFinished: {
+            if (root.submenuGeometryProgress < 1)
+                return
+            // The morph is home: the envelope can drop to the rect that is
+            // really painted, which is the one commit that shrinks the popup
+            // back after a smaller sibling.
+            root.submenuExtentHold = root.submenuRenderedTargetY
+                + root.submenuRenderedTargetHeight
         }
     }
 }
