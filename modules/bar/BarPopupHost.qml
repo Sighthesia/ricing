@@ -1394,7 +1394,14 @@ PanelWindow {
         if (!isLive) {
             root._reviving = false
             root.invalidateContentTransition()
-            root.currentIntent = intentObj
+            // Reopening onto the content already mounted: assigning a new object
+            // re-enters every binding rooted at `currentIntent` for 43-63ms to
+            // arrive at the values it already had (measured with a phase probe on an
+            // isolated session, and unchanged by reusing the object, by keeping the
+            // hint's rows mounted, and by keeping the body's inputs sticky - the
+            // transition itself is the cost, not any one child).
+            if (!root._sameContent(root.currentIntent, intentObj))
+                root.currentIntent = intentObj
             root.applyIntentFields(intentObj)
             root.updateTargetGeometry(intentObj)
             // First reveal after the surface has been torn down, or the very
@@ -1845,6 +1852,19 @@ PanelWindow {
             // Tray delegates share the widget identity; the per-icon key
             // decides whether the popup glides or stays live in place.
             && String(left.delegateKey || "") === String(right.delegateKey || "")
+    }
+
+    // Same identity AND the same published content version. The hint's own service
+    // bumps `hintVersion` only when the snapshot actually changed, so this compares
+    // two numbers instead of the snapshot.
+    function _sameContent(left, right) {
+        if (!root.sameIntent(left, right))
+            return false
+        var a = left && left.payload ? left.payload.hintVersion : undefined
+        var b = right && right.payload ? right.payload.hintVersion : undefined
+        if (a === undefined || b === undefined)
+            return false
+        return Number(a) === Number(b)
     }
 
     function _intentNumber(intentObj, fieldName, fallback, minimum) {
@@ -2361,7 +2381,12 @@ PanelWindow {
         root.widgetHovered = false
         root.popupHovered = false
         root.intent = null
-        root.currentIntent = null
+        // Retained on purpose; see the guard in updateIntent. Every reader that
+        // treats `currentIntent` as "nothing shown" also requires `open` or
+        // `surfaceActive` (retireUnrevealed returns early when closed,
+        // retractPartialReveal and remeasureAndRebase only run during an open,
+        // isExiting needs surfaceActive), and the input region is null whenever
+        // surfaceActive is false, so a retained intent while closed is unobservable.
         root.pendingIntent = null
         root._transitionOutgoingIntent = null
         root._reviving = false
@@ -2571,7 +2596,12 @@ PanelWindow {
             if (!root.open) {
                 root.invalidateContentTransition()
                 root.intent = null
-                root.currentIntent = null
+                // Retained on purpose; see the guard in updateIntent. Every reader that
+        // treats `currentIntent` as "nothing shown" also requires `open` or
+        // `surfaceActive` (retireUnrevealed returns early when closed,
+        // retractPartialReveal and remeasureAndRebase only run during an open,
+        // isExiting needs surfaceActive), and the input region is null whenever
+        // surfaceActive is false, so a retained intent while closed is unobservable.
                 root.surfaceActive = false
                 root.clearHeightEndpoint()
             }
