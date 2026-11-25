@@ -65,9 +65,11 @@ PanelWindow {
     // Shared replacement glide progress: 0→1 per replacement, 1 = settled.
     // intent = newest accepted (diagnostics); currentIntent = rendered.
     property real transitionProgress: 1
-    // How long the next geometry glide runs. Replacements start with a HOLD (fast
-    // token) that only reaches the commit threshold; every real glide resets it
-    // to medium, so a hold can never leave a later retarget hurried.
+    // How long the next geometry glide runs. An INTERRUPTED replacement (one that
+    // lands while the reveal is still in flight) starts with a HOLD (fast token)
+    // that only reaches the commit threshold; a settled replacement has no clock
+    // at all any more (see scheduleExchangeCommit), and every real glide resets
+    // this to medium, so a hold can never leave a later retarget hurried.
     property int glideDuration: MotionTokens.reducedMotion ? 0 : MotionTokens.medium
     readonly property real exchangeThreshold: 0.45
     property real _startX: 0
@@ -211,6 +213,16 @@ PanelWindow {
     // about the phase of the replacement.
     property real contentSlideProgress: 0
     property int contentSlideSign: 1
+    // A third intent arriving mid-slide shortens the leaving leg
+    // (BarPopupMotion.shortenedSlide). `_slideShortened` makes that terminal for
+    // the leg: the same slide is never accelerated twice, so a sweep across
+    // several icons cannot produce repeated speed changes inside one leg.
+    property bool _slideShortened: false
+    // Bezier control-point y of the shortened leg: its initial slope is 3x this.
+    property real _slideShortRatio: 1
+    // The shortened leg's continuation curve, as the same 3-point form
+    // MotionTokens' easing presets use: (1/3, ratio), (2/3, 1), (1, 1).
+    readonly property var _slideShortCurve: [1 / 3, root._slideShortRatio, 2 / 3, 1, 1, 1]
     // Heights latched at the commit point, from the panel that is still on
     // screen. The outgoing body cannot be measured through its intent (the
     // intent only names a face, and its body slot is now the incoming one), and
@@ -1454,6 +1466,7 @@ PanelWindow {
 
     function invalidateContentTransition() {
         contentSlideMotion.stop()
+        root._slideShortened = false
         root.transitionSerial += 1
         root.pendingIntent = null
         root._exchangeCommitted = false
@@ -1609,7 +1622,8 @@ PanelWindow {
         root._targetSnapH = root.displayHeight
         root.transitionProgress = 1
         // A queued retarget may have shortened this animation; the exchange's
-        // own slide always runs the full token.
+        // own slide always runs the full token, and the new leg starts unshortened.
+        root._slideShortened = false
         contentSlideMotion.duration = MotionTokens.reducedMotion ? 0 : MotionTokens.slow
         if (MotionTokens.reducedMotion) {
             root.contentSlideProgress = 1
@@ -1705,27 +1719,30 @@ PanelWindow {
         }
         root.pendingIntent = intentObj
         if (root.exchangeMounted && !MotionTokens.reducedMotion) {
-            // A sweep across the bar delivers one intent per hover frame, and
-            // queueing each of them behind the full slow slide is what made
-            // switching menus by sweeping impossible: the newest target only
-            // started once the previous exchange had COMPLETELY settled. Finish
-            // the face that is already leaving within the fast token instead -
-            // from where the slide actually is, so the frames stay continuous -
-            // and the newest intent starts as the NEXT exchange. Still two faces
-            // on screen, never three: the queue never mounts a third body.
+            // Keep two faces mounted and finish this leg before using the latest target.
             var remaining = Math.max(0, 1 - Number(root.contentSlideProgress))
             if (remaining <= 0.001) {
                 contentSlideMotion.stop()
                 root.contentSlideProgress = 1
                 root.settleContentSlide()
-            } else if (contentSlideMotion.duration === MotionTokens.slow) {
+            } else if (!root._slideShortened) {
+                // Shorten the leaving leg ONCE, as a continuation of the curve it
+                // interrupts (see BarPopupMotion.shortenedSlide): the leg keeps
+                // the outgoing slope at the retarget frame and ends at rest.
+                var atSlide = Number(root.contentSlideProgress)
+                var shortened = BarPopupMotion.shortenedSlide(atSlide,
+                    MotionTokens.slow, MotionTokens.fast)
                 contentSlideMotion.stop()
-                contentSlideMotion.duration = Math.max(1,
-                        Math.round(MotionTokens.fast * remaining))
+                root._slideShortened = true
+                root._slideShortRatio = shortened.ratio
+                contentSlideMotion.duration = shortened.duration
                 // From the current value (the animation has no fixed `from`),
                 // so the retarget continues the visible frame instead of
                 // restarting the seam at the old panel's edge.
                 contentSlideMotion.restart()
+                root.debugLog("slide-shortened", {
+                    "slide": Math.round(atSlide * 1000) / 1000,
+                    "duration": shortened.duration })
             }
             return
         }
@@ -1755,14 +1772,7 @@ PanelWindow {
             root.transitionProgress = 1
             return
         }
-        // HOLD the visible frame while the arriving face lays out. This used to
-        // be a glide toward the NEW anchor at the OLD width, which is exactly the
-        // reported motion: a 748px window hint slid ~140px sideways before it had
-        // begun to shrink. Geometry now moves on the slide clock, from the rect
-        // on screen to the arriving intent's own clamped rect (see
-        // applyExchangeProgress), so this pass only advances transitionProgress
-        // to the commit threshold - and it does that on the fast token rather
-        // than the medium glide. currentIntent stays on A.
+        // Hold the current rectangle until the next face takes over.
         root._startX = root.displayX
         root._startY = root.displayY
         root._startW = root.displayWidth
@@ -1772,11 +1782,29 @@ PanelWindow {
         root._targetSnapW = root.displayWidth
         root._targetSnapH = root.displayHeight
         root.commitRevealDistance()
+        if (!root._interruptHold && popup.revealProgress >= 0.999) {
+            transitionMotion.stop()
+            root.scheduleExchangeCommit()
+            return
+        }
+        // A partial reveal keeps its captured frame through the pre-commit hold.
         root.glideDuration = MotionTokens.reducedMotion ? 0 : MotionTokens.fast
         transitionMotion.stop()
         root.transitionProgress = 0
         root._applyProgress()
         transitionMotion.restart()
+    }
+
+    function scheduleExchangeCommit() {
+        var serial = root.transitionSerial
+        Qt.callLater(function() {
+            if (serial !== root.transitionSerial)
+                return
+            if (root.pendingIntent && root.open)
+                root.commitExchange(serial)
+            else if (!transitionMotion.running)
+                root.transitionProgress = 1
+        })
     }
 
     function applyPendingIntent(serial) {
@@ -2493,8 +2521,10 @@ PanelWindow {
         property: "transitionProgress"
         from: 0
         to: 1
-        // Assigned by startGlide() (medium) and by beginIntentReplacement()'s
-        // pre-commit hold (fast).
+        // Assigned by startGlide() (medium) and by an interrupted
+        // replacement's pre-commit hold (fast). A settled replacement runs no
+        // clock at all - it is committed one event-loop turn later (see
+        // scheduleExchangeCommit).
         duration: root.glideDuration
         easing.type: Easing.OutQuint
     }
@@ -2513,7 +2543,9 @@ PanelWindow {
         // frame instead of snapping the seam back to the old panel's edge.
         to: 1
         duration: MotionTokens.reducedMotion ? 0 : MotionTokens.slow
-        easing.type: Easing.OutCubic
+        // The shortened tail starts at the current OutCubic velocity.
+        easing.type: root._slideShortened ? Easing.BezierSpline : Easing.OutCubic
+        easing.bezierCurve: root._slideShortCurve
         onFinished: root.settleContentSlide()
     }
 

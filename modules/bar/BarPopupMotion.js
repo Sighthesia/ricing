@@ -184,6 +184,19 @@ function panelPaint(geometry, outgoing) {
     }
 }
 
+// Shorten an OutCubic leg while keeping its current slope. Its remaining time
+// is fullDuration * cbrt(1 - slide). For the shorter interval, the Bezier
+// (1/3, ratio), (2/3, 1), (1, 1) starts at slope 3 * ratio and ends at rest.
+function shortenedSlide(slide, fullDuration, fastDuration) {
+    var remaining = 1 - _clamp01(slide)
+    var outgoing = fullDuration * Math.pow(remaining, 1 / 3)
+    var duration = Math.max(1, Math.round(Math.min(outgoing, fastDuration * remaining)))
+    return {
+        "duration": duration,
+        "ratio": outgoing > 0 ? Math.min(1, duration / outgoing) : 1,
+    }
+}
+
 // Whether the exchange must clip at the moving frame instead of at the resting
 // input canvas.
 //
