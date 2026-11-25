@@ -2921,11 +2921,10 @@ PanelWindow {
                             BarPopupIdentity {
                                 objectName: "popupIdentity"
                                 z: 1
-                                // The bar side is where the rail's light comes from.
-                                // The rail is exactly as tall as the band that clips
-                                // it, so its halo has no outside; the flash paints the
-                                // light inside the band instead.
-                                lightFrom: root.direction === "up" ? 2 : 1
+                                // The rail's light lands on the layer above the band's
+                                // clip, because a halo is painted outside its host and
+                                // the band is exactly as tall as the rail.
+                                haloHost: identityHaloLayer
                                 // Paint comes from the shared descriptor, not from a
                                 // local ternary: every layer of an exchange reads its
                                 // opacity and offset off the same pure function.
@@ -2999,6 +2998,12 @@ PanelWindow {
                                 summary: root._transitionOutgoingIntent ? (root._transitionOutgoingIntent.summary || "") : ""
                                 hostWidth: root.outgoingFaceWidth
                                 showClose: false
+                                // Where the light lands is a property of the rail, not
+                                // of which face it is, so the leaving rail names the
+                                // same layer. It announces nothing today (its intent is
+                                // not wired to a flash), and this keeps that from being
+                                // the reason a future one would have nowhere to glow.
+                                haloHost: identityHaloLayer
                             }
                         }
                     }
@@ -3279,6 +3284,28 @@ PanelWindow {
                     }
                 }
             }
+        }
+
+        // The identity rail's halo, on the far side of the band's clip.
+        //
+        // A flash's halo is painted OUTSIDE its host, and `BarPopupIdentity` has
+        // nowhere outside to paint: the rail is exactly as tall as the band
+        // (`popupIdentityTransition`) that clips it, so every side of the halo was
+        // cut away. This layer is the outside it was missing - a sibling of the
+        // popup, above the band, still under the viewport's own clip, so the light
+        // can spill over the header's edge into the body underneath without
+        // reaching any part of the screen the popup does not own.
+        //
+        // Safe for the layout: `TwoLayerPopup` sizes its slots from THEIR
+        // `childrenRect`, and nothing here is a child of either. The hosted halo is
+        // positioned in this layer's coordinates (see `ClickFlash.haloOrigin`), so
+        // an overlay that fills the viewport adds no geometry to any measurement.
+        Item {
+            id: identityHaloLayer
+            objectName: "popupIdentityHaloLayer"
+            anchors.fill: parent
+            // Above `popupContainer`, which is where the whole popup is painted.
+            z: 1
         }
     }
 }

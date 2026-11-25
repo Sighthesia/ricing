@@ -22,27 +22,6 @@ Rectangle {
     // scheme: a light surface takes the theme colour so the blink reads as colour
     // instead of as the control dimming.
     color: LazerTheme.clickFlashWash
-    // A flat colour unless the host asked for a directional wash: with `lightFrom`
-    // at 0 both stops carry the wash's full alpha, so the gradient paints exactly
-    // what the flat fill did. With an edge named, the near stop keeps that alpha and
-    // the far stop drops to zero, so the ramp spans the host the way the halo's own
-    // ramp would have spanned the space outside it. Always a Gradient rather than a
-    // ternary, because QML only accepts the inline `Gradient { }` form as a direct
-    // property value.
-    gradient: Gradient {
-        orientation: (root.lightFrom === 3 || root.lightFrom === 4)
-            ? Gradient.Horizontal : Gradient.Vertical
-        GradientStop {
-            position: 0
-            color: LazerTheme.shade(root.color,
-                (root.lightFrom === 2 || root.lightFrom === 4) ? 0 : 1)
-        }
-        GradientStop {
-            position: 1
-            color: LazerTheme.shade(root.color,
-                (root.lightFrom === 1 || root.lightFrom === 3) ? 0 : 1)
-        }
-    }
     // A wash that confirms a discrete value change follows the part of the
     // control that carries it (a slider's travelled fill), not the whole
     // control. Those callers leave `followItem` set and keep their own
@@ -80,17 +59,34 @@ Rectangle {
     // can never be two different colours.
     property color glowColor: LazerTheme.glowFor(root.color, root.surfaceColor)
     property real glowSpread: 8
-    // Which edge the wash's light comes FROM, for a host that is boxed in by a
-    // clipping ancestor and therefore has nowhere outside itself to glow into: the
-    // identity rail of a bar popup is exactly as tall as the band that clips it, so
-    // its halo (which lives outside its own box) is cut away on every side and the
-    // flash reads as a flat wash with no light at all. 0 keeps that flat wash, which
-    // is what every other host wants; 1..4 paint the same wash as a gradient away
-    // from that edge instead, so the light is inside the host where the clip cannot
-    // take it. The host decides the edge because only it knows where the bar is.
+    // Where this layer's halo is painted, when the host's own parent cannot show
+    // it. A halo lives OUTSIDE its host's box, so it needs a parent that is not
+    // clipped to the host's own extent - normally `root.parent`, the layer above
+    // the control. A host boxed in by a clip that matches its own size has no such
+    // outside: the popup's identity rail is exactly as tall as the band that clips
+    // it, so its halo was cut away on all four sides however the wash was painted.
+    // Such a host passes the layer that IS outside that clip - the popup's overlay -
+    // and the light is drawn there, in that layer's coordinates, while the wash
+    // stays in the host.
     //
-    //  0 none · 1 from the top · 2 from the bottom · 3 from the left · 4 from the right
-    property int lightFrom: 0
+    // null keeps the sibling contract exactly as every other host has it.
+    property Item haloHost: null
+
+    // Bumped when a wash starts and once per painted frame; see `haloOrigin`.
+    property int _haloFrame: 0
+    // Where the halo's top-left lands, in `haloHost` coordinates. Not a plain
+    // binding on this layer's x/y, because the hosted halo is not this layer's
+    // sibling and the band between them can be transformed. `mapToItem` is a
+    // function call and therefore not something a binding can track, so the origin
+    // is re-read on `_haloFrame` - once when a wash starts, then once per frame the
+    // halo paints, since the popup's own reveal glide moves the rail further than a
+    // soft glow can hide.
+    readonly property point haloOrigin: {
+        root._haloFrame
+        if (root.haloHost === null || root.parent === null)
+            return Qt.point(0, 0)
+        return root.mapToItem(root.haloHost, 0, 0)
+    }
     // Follows this layer's own radius, so a caller that set one gets a halo that
     // wraps its corners without having to pass the radius a second time.
     property real glowRadius: root.radius
@@ -108,6 +104,9 @@ Rectangle {
             cancel()
             return
         }
+        // The frame the wash starts on must already show the light where the host
+        // is, not where it was when the last wash ran.
+        root._haloFrame = (root._haloFrame + 1) % 256
         flashAnimation.restart()
         haloAnimation.restart()
     }
@@ -134,9 +133,11 @@ Rectangle {
     GlowBleed {
         id: halo
 
-        parent: root.parent
-        x: root.x
-        y: root.y
+        // A sibling of this layer, or - for a host that has no unclipped parent to
+        // be a sibling of - a child of the layer the host supplied instead.
+        parent: root.haloHost !== null ? root.haloHost : root.parent
+        x: root.haloHost !== null ? root.haloOrigin.x : root.x
+        y: root.haloHost !== null ? root.haloOrigin.y : root.y
         width: root.width
         height: root.height
         // Above its siblings, so the corner patches wrap this control's own
@@ -159,6 +160,15 @@ Rectangle {
             easing.type: root.flashEasing
             running: false
         }
+    }
+
+    // Keeps a hosted halo on its host while the halo paints: the map above is a
+    // function, so nothing in it re-evaluates when the band or the container it
+    // sits in moves. Unhosted halos need none of this - their x/y already follow
+    // the wash.
+    FrameAnimation {
+        running: root.haloHost !== null && haloAnimation.running
+        onTriggered: root._haloFrame = (root._haloFrame + 1) % 256
     }
 
     NumberAnimation {

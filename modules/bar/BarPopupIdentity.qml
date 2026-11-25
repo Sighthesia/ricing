@@ -35,10 +35,11 @@ Rectangle {
     // `changeFlash` washes the rail with the shared click-flash recipe so the
     // change is noticed from the corner of an eye that is not reading the text.
     property bool changeFlash: false
-    // Which edge the change flash's light enters from, forwarded to ClickFlash. The
-    // host passes it because the rail does not know where the bar is; see the note on
-    // `ClickFlash.lightFrom` for why this rail needs a directional wash at all.
-    property int lightFrom: 0
+    // Where the change flash's halo is painted, forwarded to ClickFlash. The rail is
+    // exactly as tall as the band that clips it, so the halo - which is painted
+    // outside its host's box - has no outside of its own to land in; the host passes
+    // the popup's overlay, which sits above that clip. See `ClickFlash.haloHost`.
+    property Item haloHost: null
     // What the announcement is keyed on: a counter the host bumps once per fired
     // shortcut. Only meaningful together with `animatedText` / `changeFlash`.
     property int announceToken: 0
@@ -64,6 +65,11 @@ Rectangle {
     // carried both tiers. The colour is `flashWash` (the scheme's own light) and
     // the surface it lands on is the rail, so the halo is pulled toward that
     // tone instead of reading as a white ring floating over it.
+    //
+    // The halo itself is hosted outside the rail: see `haloHost`. The reach is the
+    // shared tier rather than the narrow one the rail used to take, because the
+    // light now has somewhere to go - it lands on the body's top rows, and the
+    // rail's edge reads as lit instead of as the edge of a cut.
     ClickFlash {
         id: changeFlashSurface
         objectName: "identityChangeFlash"
@@ -71,8 +77,8 @@ Rectangle {
         radius: 0
         color: LazerTheme.flashWash
         surfaceColor: LazerTheme.settingsRail
-        glowSpread: 6
-        lightFrom: root.lightFrom
+        glowSpread: 8
+        haloHost: root.haloHost
     }
 
     // Left-aligned row: optional 16px icon plus title/summary column.
