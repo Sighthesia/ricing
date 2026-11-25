@@ -413,6 +413,9 @@ PanelWindow {
         var bandTop = root._bandLayerOriginY
         var bandHeight = Math.max(0, Number(root.exchangeRailHeight))
         revealMotion.stop()
+        // This exchange now owns the reveal: a partial-leave retract that was
+        // running is superseded (the hold freezes the frame it had reached).
+        root._partialRetract = false
         root._interruptHold = true
         root._interruptReveal = reveal
         root._interruptExitDistance = 0
@@ -508,6 +511,12 @@ PanelWindow {
             + (root.identityHeight - root.exchangeRailFrom) * root.exchangeProgress
 
     function startReveal(target) {
+        // A confirmed close continues the retract that began on leave.
+        if (target <= 0.001 && root._retractingReveal) {
+            root._openingPausedForLeave = false
+            return
+        }
+        root._partialRetract = false
         root._openingPausedForLeave = false
         revealMotion.stop()
         var dist = Math.abs(target - popup.revealProgress)
@@ -614,6 +623,10 @@ PanelWindow {
         return !!intentObj && (root.widgetHovered || String(intentObj.kind || "") === "context")
     }
     property bool _openingPausedForLeave: false
+    // The reveal can retract while the hover handoff is still pending.
+    property bool _partialRetract: false
+    readonly property bool _retractingReveal: root._partialRetract
+        && revealMotion.running && revealMotion.to <= 0.001
 
     function resumeOpeningForHover() {
         if (!root._openingPausedForLeave || !root.open)
@@ -639,6 +652,28 @@ PanelWindow {
         // does not emit it.
         root.closeRequested()
         return true
+    }
+
+    // Start retracting a partially opened menu during the handoff grace.
+    // An active exchange still owns its own frame and exit placement.
+    function retractPartialReveal() {
+        if (root.exchangeMounted || root.popupHovered || root.canPresentIntent(root.currentIntent))
+            return
+        var progress = Number(popup.revealProgress)
+        if (progress <= 0 || progress >= 1 || root._retractingReveal)
+            return
+        var base = MotionTokens.reducedMotion ? MotionTokens.fast : MotionTokens.settingsSlide
+        revealMotion.stop()
+        revealMotion.duration = Math.max(MotionTokens.fast, Math.round(base * progress))
+        revealMotion.easing.type = Easing.OutCubic
+        revealMotion.to = 0
+        root._partialRetract = true
+        root._openingPausedForLeave = true
+        revealMotion.restart()
+        root.debugLog("partial-retract", {
+            "progress": Math.round(progress * 1000) / 1000,
+            "duration": revealMotion.duration,
+            "face": root.popupFaceKind(root.currentIntent) })
     }
 
     function noteLeave(source) {
@@ -1080,6 +1115,8 @@ PanelWindow {
                 "phase": root.open ? "open" : (root.surfaceActive ? "revealing" : "closed"),
                 "surfaceActive": root.surfaceActive, "widgetHovered": root.widgetHovered,
                 "popupHovered": root.popupHovered, "popupPainted": root.popupPainted,
+                "partialRetract": root._retractingReveal,
+                "revealProgress": Math.round(Number(popup.revealProgress) * 1000) / 1000,
                 "canPresentIntent": root.canPresentIntent(root.currentIntent), "direction": root.direction,
                 "windowVisible": root.visible, "windowRect": root._debugRect(root),
                 "layer": Number(root.WlrLayershell.layer),
@@ -2237,14 +2274,7 @@ PanelWindow {
         root.cancelPendingHover()
         if (root.retireUnrevealed())
             return
-        // Keep the visible frame steady through the handoff grace. Entering an
-        // existing popup can resume it, otherwise it retracts from this frame.
-        if (root.open && !root.widgetHovered && !root.popupHovered
-                && !root.canPresentIntent(root.currentIntent)
-                && revealMotion.running && revealMotion.to === 1) {
-            revealMotion.stop()
-            root._openingPausedForLeave = true
-        }
+        root.retractPartialReveal()
         if (closeTimer.running)
             return
         // The close timer gives the pointer time to enter a visible popup.
@@ -2290,6 +2320,7 @@ PanelWindow {
     function dismissImmediately() {
         root.debugLog("dismissed", { "open": root.open, "surfaceActive": root.surfaceActive })
         root._openingPausedForLeave = false
+        root._partialRetract = false
         closeTimer.stop()
         clearIntentTimer.stop()
         revealMotion.stop()
@@ -2430,6 +2461,8 @@ PanelWindow {
         // ever stops happening.
         duration: MotionTokens.reducedMotion ? MotionTokens.fast : MotionTokens.settingsSlide
         onFinished: {
+            if (root._partialRetract)
+                root._partialRetract = false
             // Pick up any geometry deferred mid-slide so the final size
             // settles with one gentle motion after the reveal, not a bounce.
             // Flush a deferred post-exchange rebase first so B measures with
