@@ -75,6 +75,36 @@ Singleton {
         // Release: stop refresh timer. Do NOT clear activeHint —
         // the UI exit animation still needs the data.
         _hintRefreshCoalesceTimer.stop()
+        // Resolve every live window's icon now, while nothing is waiting on it, so
+        // the next hold's snapshot build finds the memo warm instead of paying for
+        // it between the key press and the popup.
+        _iconPrewarm.restart()
+    }
+
+    // The release-side prewarm, and a second one at startup so the very first hold
+    // of a session is warm too.
+    function _prewarmIcons() {
+        const windows = Services.NiriService.windows
+        if (!windows)
+            return
+        for (let i = 0; i < windows.count; i++) {
+            const window = windows.get(i)
+            root._iconPathForApp(window && window.appId ? window.appId : "")
+        }
+    }
+
+    Timer {
+        id: _iconPrewarm
+        interval: 250
+        repeat: false
+        onTriggered: root._prewarmIcons()
+    }
+
+    Timer {
+        interval: 4000
+        repeat: false
+        running: true
+        onTriggered: root._prewarmIcons()
     }
 
     function _scheduleHintRefresh(immediate) {
@@ -216,7 +246,32 @@ Singleton {
         return { all: all, preferred: preferred }
     }
 
+    // Resolved icon paths, per app id.
+    //
+    // Every hold walks every window in the active workspace through
+    // `desktopEntries.byId()` and `iconPath()`. Measured on the press path, that
+    // walk is the only part of the snapshot build whose cost depends on how long
+    // the shell has been idle (held -> snapshot committed: 22ms warm, 34ms after a
+    // few minutes, 54ms after five), i.e. it pays for a cold cache exactly when the
+    // user is waiting. The mapping (app id -> theme icon -> image URL) cannot change
+    // while the desktop entries and the icon theme do not, so it is remembered and
+    // the second hold onwards is a lookup.
+    //
+    // Only hits are stored: a miss keeps returning the live fallback, so a desktop
+    // entry that appears later is still picked up and a wrong fallback is never
+    // pinned. `clearIconCache()` exists for a theme switch.
+    property var _iconPathCache: ({})
+
+    function clearIconCache() {
+        root._iconPathCache = ({})
+    }
+
     function _iconPathForApp(appId) {
+        const key = String(appId || "")
+        const cached = root._iconPathCache[key]
+        if (cached !== undefined)
+            return cached
+
         const fallback = Quickshell.iconPath("application-x-executable")
         const groups = root._iconAliasCandidates(appId)
         const all = groups.all || []
@@ -228,12 +283,23 @@ Singleton {
         for (let i = 0; i < all.length; i++) {
             const id = all[i]
             const entry = entries ? entries.byId(id) : null
-            if (entry && entry.icon)
-                return Quickshell.iconPath(String(entry.icon), "application-x-executable")
+            if (entry && entry.icon) {
+                const resolved = Quickshell.iconPath(String(entry.icon), "application-x-executable")
+                root._rememberIcon(key, resolved)
+                return resolved
+            }
         }
         // iconPath() returns an image://icon URL even when missing; using
         // preferred order lets known aliases (lceda-pro/qq) win over raw ids.
         return Quickshell.iconPath(preferred[0] || all[0], "application-x-executable")
+    }
+
+    function _rememberIcon(key, path) {
+        if (key === "")
+            return
+        var next = Object.assign({}, root._iconPathCache)
+        next[key] = path
+        root._iconPathCache = next
     }
 
     function _activeWorkspace() {
