@@ -42,7 +42,6 @@ cleanup() {
     local pid
     for pid in "$helper_pid" "$niri_pid" "$xvfb_pid"; do
         if [[ -n $pid ]]; then
-            pkill -TERM -P "$pid" 2>/dev/null || true
             kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
             wait "$pid" 2>/dev/null || true
         fi
