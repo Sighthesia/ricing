@@ -26,6 +26,16 @@
 
 诊断口诀：比较「leave 帧的 `revealProgress`」与「enter 帧的 `revealProgress`」，出现下降即为倒退，与退场曲线无关。
 
+## 托盘二级菜单：挂载成本落在动画帧上
+
+「展开途中鼠标扫到带二级菜单的行会卡」实测证据（`scripts/afloat-ipc settings debugHover true`，见下方探针）：4.4 秒内 GUI 线程被阻塞 14 次，其中 6 次正是 `reveal 0.78–0.95` 且 `submenuPhase=opening` 时，单帧阻塞 38/46/59/59/106/122ms。原因是二级菜单首次挂载（另一棵 DBusMenu 子树、行、裁剪、输入区域）是冷路径，被放在了展开动画的帧里。修法是**宿主展开未落地前挂起二级菜单请求**（`BarTrayMenuContent.hostRevealInFlight`），落地后立刻补开。
+
+同一日志里另有 8 次 `reveal=0` 的 78–95ms 阻塞，是主菜单体首次挂载（发生在「等行数据稳定」阶段）——只推迟出现、不卡动画，属另一层可优化项（预热挂载）。
+
+### 判定手法：先证明"到底卡不卡"
+
+录屏不能作为判据：OBS 恒定 60fps 封装，会把重复帧写成正常帧，整帧重复既可能是合成器没出帧，也可能是采集复制，文件里无法区分。可靠做法是在 QML 里加一个**只在 `debugHover` 打开时运行**的 8ms 定时器，仅当它迟到 ≥24ms（说明 GUI 线程被占）才写一行，并带上当时的 `reveal/slide/submenu 进度`、`regionCommits`、`mapChurn`、`heightEndpoint/lag`、`target vs display 尺寸`。该探针用「故意阻塞 GUI 线程 150ms」验证过会记录 `gapMs: 154`。实现见 `modules/bar/BarPopupHost.qml` 的 `frameStall` 探针（临时诊断代码）。
+
 ## 已排除的死路
 
 - **只调退场曲线或时长**（把退场改成 `page` 320ms OutCubic）：破坏全壳 `settingsSlide` 600ms InQuad 节奏，观感过快，且治标不治本。
