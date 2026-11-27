@@ -655,6 +655,19 @@ PanelWindow {
 
     onPopupPaintedChanged: root._syncPopupHovered()
 
+    // Tell the tray content whether our arrival is still travelling, so it holds
+    // a second level back instead of mounting it inside the reveal (see
+    // BarTrayMenuContent.hostRevealInFlight).
+    Connections {
+        target: popup
+        function onRevealProgressChanged() {
+            var tc = popupActions ? popupActions.trayMenuContent : null
+            if (tc)
+                tc.hostRevealInFlight = root.open
+                        && popup.revealProgress > 0.001 && popup.revealProgress < 0.999
+        }
+    }
+
     // Only the trigger can authorize new hover content. Hovering the popup
     // itself keeps the already visible menu available for interaction.
     function canPresentIntent(intentObj) {

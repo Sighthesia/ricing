@@ -426,9 +426,29 @@ Item {
             dismissRequested()
     }
 
+    // The host tells us when its arrival is still travelling. Mounting a second
+    // level is cold work - another DBusMenu subtree, its rows, its clip and its
+    // input region - and it measured 106-122ms of GUI-thread block on the
+    // desktop while the reveal sat at 0.78-0.95, which is exactly the stutter of
+    // "sweeping onto a row that opens a second level" during the expansion.
+    // Hold the request and fire it once the arrival has landed.
+    property bool hostRevealInFlight: false
+    property var _deferredSubmenu: null
+    onHostRevealInFlightChanged: {
+        if (hostRevealInFlight || _deferredSubmenu === null)
+            return
+        var d = _deferredSubmenu
+        _deferredSubmenu = null
+        openSubmenu(d.entry, d.row)
+    }
+
     function openSubmenu(entry, row) {
         if (!Logic.shouldOpenSubmenu(entry))
             return
+        if (root.hostRevealInFlight) {
+            root._deferredSubmenu = { "entry": entry, "row": row || null }
+            return
+        }
         // A leaf has already been activated through this panel: the host is
         // waiting on the retract to finish, so hover must not summon the second
         // level again in the frames that remain.
@@ -482,6 +502,7 @@ Item {
 
     function closeSubmenu() {
         hoverMappedEntry = null
+        root._deferredSubmenu = null
         if (submenuEntry === null && submenuProgress === 0)
             return
         // Already retracting: restarting per row would stall the animation
