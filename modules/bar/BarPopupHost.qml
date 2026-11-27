@@ -2357,6 +2357,29 @@ PanelWindow {
         if (!root.pendingIntent || root.canPresentIntent(root.pendingIntent))
             return
         root.pendingIntent = null
+        if (root.exchangeMounted && root._slideShortened
+                && contentSlideMotion.running && !MotionTokens.reducedMotion) {
+            // The queued intent that shortened this leg is gone, so nothing
+            // follows it. Keeping the shortened 90ms clock would slam this
+            // final menu into place while closeTimer (100ms) has not even
+            // started the exit yet, turning the smooth diagonal handoff-into-
+            // exit arc into a sudden snap + dead stop. Restore the remaining
+            // OutCubic tail of the full `handoffDuration` from the current
+            // progress (exact remaining time on OutCubic is T * cbrt(1 - s)).
+            var remaining = Math.max(0, 1 - Number(root.contentSlideProgress))
+            if (remaining > 0.001) {
+                var fullRemaining = Math.max(1, Math.round(
+                    root.handoffDuration * Math.pow(remaining, 1 / 3)))
+                contentSlideMotion.stop()
+                root._slideShortened = false
+                root._slideShortRatio = 1
+                contentSlideMotion.duration = fullRemaining
+                contentSlideMotion.restart()
+                root.debugLog("slide-unshortened", {
+                    "slide": Math.round(Number(root.contentSlideProgress) * 1000) / 1000,
+                    "duration": fullRemaining })
+            }
+        }
         if (!root.exchangeMounted) {
             transitionMotion.stop()
             if (root._interruptHold) {
