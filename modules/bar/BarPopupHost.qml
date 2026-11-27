@@ -1346,6 +1346,43 @@ PanelWindow {
         onTriggered: root.emitDebugSnapshot()
     }
 
+    // TEMPORARY stall probe (diagnosing the tray-submenu stutter; remove once the
+    // cause is settled). A QML timer that asks for 8ms can only be late if the
+    // GUI thread was busy, so a gap well above one vsync is a measured stall -
+    // and the state printed beside it says what was on screen at that moment.
+    property real _stallProbeLast: 0
+    property int _stallCount: 0
+    Timer {
+        interval: 8
+        repeat: true
+        running: root.debugEnabled
+        onTriggered: {
+            var now = Date.now()
+            if (root._stallProbeLast > 0) {
+                var gap = now - root._stallProbeLast
+                if (gap >= 24) {
+                    root._stallCount += 1
+                    var tc = root._trayContent()
+                    root.debugLog("frameStall", {
+                        "gapMs": Math.round(gap), "n": root._stallCount,
+                        "reveal": Math.round(Number(popup.revealProgress) * 1000) / 1000,
+                        "slide": Math.round(Number(root.contentSlideProgress) * 1000) / 1000,
+                        "submenu": tc ? Math.round(Number(tc.submenuProgress) * 1000) / 1000 : -1,
+                        "submenuPhase": tc ? String(tc.submenuPhase) : "none",
+                        "regionCommits": root._regionCommits,
+                        "mapChurn": root._mapChurn,
+                        "endpoint": Math.round(Number(root._heightEndpoint)),
+                        "lag": Math.round(Number(root._heightLag) * 10) / 10,
+                        "target": Math.round(root.targetWidth) + "x" + Math.round(root.targetHeight),
+                        "display": Math.round(root.displayWidth) + "x" + Math.round(root.displayHeight),
+                        "exchange": root.exchangeMounted,
+                    })
+                }
+            }
+            root._stallProbeLast = now
+        }
+    }
+
     onPopupHoveredChanged: {
         if (popupHoverWasActive && !popupHovered) {
             root.noteLeave("popup-surface")
