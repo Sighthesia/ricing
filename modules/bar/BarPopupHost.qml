@@ -551,39 +551,38 @@ PanelWindow {
                 root.settleContentSlide()
             return
         }
-        // THE SETTINGS OVERLAY'S RECIPE, for the ARRIVAL. One rhythm for the whole
-        // shell: the bar's popups and the settings panel are opened from the same
-        // bar by the same hand, and two surfaces that arrive at different speeds
-        // read as two shells: `settingsSlide` as the base, `OutQuint` opening -
-        // the pair `LazerSettingsOverlay` runs for `panelEnterDuration`.
+        // THE SETTINGS OVERLAY'S RECIPE, on both legs - `settingsSlide` as the
+        // base, `OutQuint` opening and `InQuad` closing, the pair
+        // `LazerSettingsOverlay` runs (`panelEnterDuration` / `panelExitDuration`).
+        // One rhythm for the whole shell: the bar's popups and the settings panel
+        // are opened from the same bar by the same hand, and two surfaces that
+        // arrive at different speeds read as two shells.
         //
-        // The one popup-specific term on this leg is the DISTANCE scaling below,
-        // which the settings overlay does not need: its panel always travels the
-        // same road, while a popup reveal can be interrupted half-open and has to
-        // resume at proportional speed rather than jumping or lingering.
+        // The one popup-specific term is the DISTANCE scaling below, which the
+        // settings overlay does not need: its panel always travels the same road,
+        // while a popup reveal can be interrupted half-open and has to resume at
+        // proportional speed rather than jumping or lingering.
         //
-        // THE LEAVE IS NOT THE ARRIVAL PLAYED BACKWARDS. It used to borrow the
-        // overlay's `panelExitDuration` numbers wholesale (settingsSlide 600ms,
-        // InQuad), which is a curve that spends its first fifth almost still: on
-        // a 250px bar popup that is 16px of travel in the first 100ms. Measured
-        // off a 60fps screen recording of a tray menu leave, the card's lower
-        // edge covered 2.1% of its travel in 50ms and 8.5% in 100ms - to the eye
-        // the menu sat at full size and only then left, which is exactly the
-        // 'frozen, then it plays the exit' reading this leg is here to fix.
-        // A 900px settings panel can afford that head (2.8% of it is 25px); a
-        // bar popup cannot.
+        // WHY THE LEAVE KEEPS THE SLOW `InQuad`. A `page`/`OutCubic` retract was
+        // tried here (320ms, first 2% at 3ms) and read as TOO FAST against the
+        // rest of the popup: it left before the eye had followed the arrival. The
+        // 'frozen at full size, then it plays the exit' complaint that motivated
+        // it was measured off a 60fps recording and turned out to be the ARRIVAL,
+        // not the exit - the card's lower edge was still growing on the frame the
+        // exit armed, because the close timer started the reveal on top of a
+        // handoff that was still travelling. That is fixed where it belongs (the
+        // close timer now holds the exit until the slide lands, see
+        // holdExitForSlide), so this leg can stay on the shell's own exit rhythm.
         //
-        // So the retract runs `page` (320ms) with `OutCubic`: motion is visible
-        // in the first frames (2% at 3ms instead of 85ms), half the travel is
-        // covered at 67ms, and it lands in half the wall time. `OutCubic` is also
-        // what the handoff's own clock and `retractPartialReveal` already run,
-        // so a leave during a handoff and a leave from a settled popup are now
-        // the same motion rather than two.
-        var closing = target < popup.revealProgress
-        var base = MotionTokens.reducedMotion ? MotionTokens.fast
-                : (closing ? MotionTokens.page : MotionTokens.settingsSlide)
+        // The dead head is real but it is its own dial: `InQuad` covers 2% in 85ms
+        // of 600, which is what a pull-away should read like next to an arrival
+        // that lands in `page`. If a future pass wants motion in the first frames
+        // anyway, `OutCubic` at the same 600ms covers 5ms/42%/70% at 0/100/200ms -
+        // same total time, only the head moves. Do not shorten the duration for
+        // it: that is the change that made it feel abrupt.
+        var base = MotionTokens.reducedMotion ? MotionTokens.fast : MotionTokens.settingsSlide
         revealMotion.duration = Math.max(MotionTokens.fast, Math.round(base * dist))
-        revealMotion.easing.type = closing ? Easing.OutCubic : Easing.OutQuint
+        revealMotion.easing.type = target >= popup.revealProgress ? Easing.OutQuint : Easing.InQuad
         revealMotion.to = target
         revealMotion.restart()
     }
@@ -710,10 +709,9 @@ PanelWindow {
         var progress = Number(popup.revealProgress)
         if (progress <= 0 || progress >= 1 || root._retractingReveal)
             return
-        // Same law as the full retract in `startReveal`: `page` per full reveal,
-        // scaled by how much of it is actually standing. One retract contract,
-        // so an abandoned opening and a confirmed leave leave at one speed.
-        var base = MotionTokens.reducedMotion ? MotionTokens.fast : MotionTokens.page
+        // Same base as the full retract in `startReveal`: an abandoned opening
+        // leaves at the shell's exit pace, scaled by how much of it is standing.
+        var base = MotionTokens.reducedMotion ? MotionTokens.fast : MotionTokens.settingsSlide
         revealMotion.stop()
         revealMotion.duration = Math.max(MotionTokens.fast, Math.round(base * progress))
         revealMotion.easing.type = Easing.OutCubic
