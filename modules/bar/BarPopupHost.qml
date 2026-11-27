@@ -2234,17 +2234,6 @@ PanelWindow {
         // this host took up. A non-tray face reports none (-1) and is never
         // smoothed - its owner animates it.
         var batch = trayColumnHeight >= 0 && trayColumnHeight !== root._trayColumnHeight
-        // A tray submenu can change the popup's required height WITHOUT moving
-        // the row column: hovering a row whose second level is taller raises
-        // `implicitHeight`, and the column measurement that gates `batch` stays
-        // put. Measured on a 60fps recording of a 订阅 hover: the box's lower
-        // edge froze at y 814 for 133ms and then grew 145px in ONE frame, which
-        // is the stutter of "sweeping onto a row that opens a second level".
-        // While the popup is standing (arrival landed, nothing mounted over it,
-        // no interrupted frame) such a change is a resize, not a measurement:
-        // ease it exactly like a row batch so the edge keeps moving.
-        var standing = trayColumnHeight >= 0 && popup.revealProgress >= 0.999
-                && !root.exchangeMounted && !root._interruptHold
         root._heightEndpoint = next
         if (previous <= 0) {
             // Nothing to interpolate from yet: latch, and take this column as the
@@ -2255,8 +2244,7 @@ PanelWindow {
         if (Math.abs(next - previous) < 0.5)
             return
         root._trayColumnHeight = trayColumnHeight
-        if ((!batch && !standing) || MotionTokens.reducedMotion
-                || popup.revealProgress === 0)
+        if (!batch || MotionTokens.reducedMotion || popup.revealProgress === 0)
             return
         heightLagMotion.stop()
         root._heightLag -= (next - previous) * root.heightProgress
