@@ -2145,7 +2145,17 @@ PanelWindow {
 
     function updateTargetGeometry(intentObj, immediate) {
         root.computeAndCommitTargets(intentObj)
-        root.retargetGeometry(intentObj, immediate === true || !root.open)
+        // A closed host with nothing on screen homes the display onto its target
+        // (`updateIntent` relies on it before the first map). A closed host that
+        // is still painting its EXIT is the opposite case: `open` is already
+        // false while the reveal, and possibly an exchange slide, still own the
+        // pixels, and the forced `immediate` assigned displayX/Y/W/H = the final
+        // rect for one frame - a late row measurement or a tray submenu
+        // retracting its extraWidth then flicked the panel to the geometry it was
+        // animating towards and back on the next slide frame. `surfaceActive` is
+        // what tells the two apart.
+        root.retargetGeometry(intentObj,
+            immediate === true || (!root.open && !root.surfaceActive))
     }
 
     // A width that changed on its own is retargeted one event-loop turn later.
