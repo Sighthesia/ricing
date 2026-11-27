@@ -2406,56 +2406,32 @@ PanelWindow {
         exitHoldTimer.restart()
     }
 
-    // The single decision point for a leave. All three reasons to wait are checked
-    // here so a leave that satisfies none cannot be delayed twice:
-    //   1. a committed handoff that is still travelling owns the frame;
-    //   2. a late tray row batch is still easing its height residual (`_heightLag`);
-    //   3. the popup has not stood still for `exitDwell` yet.
-    // The panel is still the pointer's while the pointer is on it, so every call
-    // re-checks the hover owners - coming back cancels the whole thing.
+    // The single decision point for a leave: start the exit right away without
+    // forcing a menu the pointer already abandoned to finish sliding, crawling
+    // its late row batch, and standing still before retracting. Leaving mid-
+    // handoff simply plays the exit reveal over whatever frame is on screen;
+    // the slide (if still running) is stopped cleanly in `beginExit` so the
+    // card retracts in place rather than slamming sideways, creeping downward,
+    // pausing, and then leaving.
     function tryClose() {
         if (!root.open || !BarHoverLogic.shouldClose(root.widgetHovered,
                 root.popupHovered, true))
             return
-        if (root.exchangeSlideOwnsGeometry
-                && Number(root.contentSlideProgress) < 0.999) {
-            root.debugLog("closeHeld", {
-                "why": "handoff",
-                "slide": Math.round(Number(root.contentSlideProgress) * 1000) / 1000,
-                "face": root.popupFaceKind(root.currentIntent) })
-            root.holdExit(root.handoffDuration + MotionTokens.fast)
-            return
-        }
-        if (heightLagMotion.running && Math.abs(Number(root._heightLag)) > 0.5) {
-            root.debugLog("closeHeld", {
-                "why": "heightLag",
-                "lag": Math.round(Number(root._heightLag) * 10) / 10,
-                "face": root.popupFaceKind(root.currentIntent) })
-            root.holdExit(root.handoffDuration + MotionTokens.fast)
-            return
-        }
-        var restedFor = Date.now() - Number(root._restedAt)
-        if (restedFor < root.exitDwell) {
-            root.debugLog("closeHeld", {
-                "why": "dwell", "restedFor": Math.round(restedFor),
-                "dwell": root.exitDwell })
-            root.holdExit(root.exitDwell - restedFor)
-            return
-        }
         root.beginExit()
     }
 
     // Every path that ends this popup's life goes through here: freeze the geometry
-    // glide, retract the tray's second level with it, flip `open` (the exit reveal
-    // starts from that edge) and arm the cleanup for the exit's own length. One
-    // function because the leave arrives in two steps: the close timer decides, and
-    // a handoff that is still travelling asks it to wait.
+    // glide, any in-flight exchange slide and late-batch height lag, retract the
+    // tray's second level with it, flip `open` (the exit reveal starts from that
+    // edge) and arm the cleanup for the exit's own length.
     function beginExit() {
         root._exitHeld = false
         exitHoldTimer.stop()
-        // Freeze geometry; the caller has already let an in-flight handoff finish
-        // on its own clock.
+        // Freeze geometry and in-flight content transitions on the visible frame
+        // so the exit reveal retracts cleanly from where the menu is right now.
         transitionMotion.stop()
+        contentSlideMotion.stop()
+        heightLagMotion.stop()
         root.transitionSerial += 1
         root.pendingIntent = null
         root._deferredRebaseSerial = -1
