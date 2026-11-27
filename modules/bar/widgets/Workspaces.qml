@@ -127,17 +127,10 @@ Item {
         return String(left.winId).localeCompare(String(right.winId))
     }
 
+    // App-icon resolution is one shared resolver in WindowHintService (freedesktop
+    // `Icon=`, lowercase/alias handling, theme checks, cache); no second copy.
     function iconPathForApp(appId) {
-        const fallback = Quickshell.iconPath("application-x-executable")
-        const normalizedAppId = String(appId || "")
-        if (!normalizedAppId)
-            return fallback
-
-        const entry = Quickshell.desktopEntries
-            ? Quickshell.desktopEntries.byId(normalizedAppId)
-            : null
-        const iconName = entry && entry.icon ? String(entry.icon) : normalizedAppId
-        return Quickshell.iconPath(iconName, "application-x-executable") || fallback
+        return Services.WindowHintService.iconPathForApp(appId)
     }
 
     // Plain-array snapshots so the wheel resolver stays testable without

@@ -279,19 +279,69 @@ Singleton {
         if (all.length === 0)
             return fallback
 
-        const entries = Quickshell.desktopEntries
-        for (let i = 0; i < all.length; i++) {
-            const id = all[i]
-            const entry = entries ? entries.byId(id) : null
-            if (entry && entry.icon) {
-                const resolved = Quickshell.iconPath(String(entry.icon), "application-x-executable")
-                root._rememberIcon(key, resolved)
-                return resolved
+        // `Quickshell.desktopEntries` is not a real property; the desktop-entry
+        // singleton is `DesktopEntries`. Guarding a nonexistent property silently
+        // disabled every `.desktop` `Icon=` lookup.
+        const entries = (typeof DesktopEntries !== "undefined") ? DesktopEntries : null
+
+        // Ordered icon-name candidates. `.desktop` `Icon=` (from any matching
+        // desktop-entry id, case-insensitive) first, then app-id variants
+        // preferred (lowercase/alias) first with raw kept too. One shared
+        // resolver so every app-icon consumer resolves identically.
+        const names = []
+        const seenNames = {}
+        function pushName(value) {
+            const s = String(value || "")
+            if (!s || seenNames[s])
+                return
+            seenNames[s] = true
+            names.push(s)
+        }
+
+        if (entries) {
+            for (let i = 0; i < all.length; i++) {
+                const entry = entries.byId(all[i])
+                if (entry && entry.icon)
+                    pushName(entry.icon)
             }
         }
-        // iconPath() returns an image://icon URL even when missing; using
-        // preferred order lets known aliases (lceda-pro/qq) win over raw ids.
+        for (let i = 0; i < preferred.length; i++)
+            pushName(preferred[i])
+        for (let i = 0; i < all.length; i++)
+            pushName(all[i])
+
+        for (let i = 0; i < names.length; i++) {
+            if (!root._isUsableIconName(names[i]))
+                continue
+            const resolved = root._iconOutput(names[i])
+            root._rememberIcon(key, resolved)
+            return resolved
+        }
+
+        // Nothing verifiable; keep iconPath()'s image://icon URL plus provider
+        // fallback. Preferred order lets known aliases (lceda-pro/qq) win.
         return Quickshell.iconPath(preferred[0] || all[0], "application-x-executable")
+    }
+
+    // A name renders a real icon if it is a theme name the icon theme knows
+    // (`iconPath(..., true)` / `hasThemeIcon`, NOT `iconPath(..., fallback)`
+    // which never checks existence) or a direct path / URL.
+    function _isUsableIconName(name) {
+        const s = String(name || "")
+        if (s === "")
+            return false
+        if (s.charAt(0) === "/" || s.indexOf(":") >= 0)
+            return true
+        return Quickshell.iconPath(s, true) !== "" || Quickshell.hasThemeIcon(s)
+    }
+
+    function _iconOutput(name) {
+        const s = String(name || "")
+        // Direct URLs go straight to the renderer; `image://icon/...` wrapping
+        // would hide a `file:` / `image://` source behind the icon provider.
+        if (s.indexOf("file:") === 0 || s.indexOf("image://") === 0 || s.indexOf("data:") === 0)
+            return s
+        return Quickshell.iconPath(s, "application-x-executable")
     }
 
     function _rememberIcon(key, path) {
@@ -492,6 +542,16 @@ Singleton {
         if (!service || service.liveBind === null)
             return ""
         return String(service.bindLabel || "")
+    }
+
+    // Drop cached icon resolutions when the desktop-entry set changes (apps
+    // installed/removed, icon theme rescan); `DesktopEntries` rescans async.
+    Connections {
+        target: (typeof DesktopEntries !== "undefined") ? DesktopEntries : null
+
+        function onApplicationsChanged() {
+            root.clearIconCache()
+        }
     }
 
     Connections {
