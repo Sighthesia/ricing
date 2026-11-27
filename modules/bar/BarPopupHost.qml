@@ -211,6 +211,19 @@ PanelWindow {
     // glide's eased tail is too abrupt). ONE clock drives the seam, the frame
     // size and the rail band, so width, height and translation cannot disagree
     // about the phase of the replacement.
+    // One clock for the whole handoff: the seam, the frame width, the geometry
+    // and the height all ride `contentSlideProgress`. `page` (320ms) rather than
+    // `slow` (240ms), because the switch has to be readable as a slide at all.
+    // Measured on the seam's own travel (260px, the widget column): at 240ms,
+    // 80% of the travel was already spent in the first 100ms and 96% by 160ms,
+    // which is why a fast hover between two widgets read as "the content simply
+    // swapped". OutCubic at 320ms covers 68% in the same 100ms and keeps 80ms of
+    // visible settle; the popup's own reveal (OutQuint, settingsSlide 600ms)
+    // covers 60% in that 100ms, so this is the same rate, one step quicker. The
+    // shortened leg (a third intent arriving mid-slide) continues this curve, so
+    // BarPopupMotion.shortenedSlide keeps receiving the full duration.
+    readonly property int handoffDuration: MotionTokens.reducedMotion
+            ? 0 : MotionTokens.page
     property real contentSlideProgress: 0
     property int contentSlideSign: 1
     // A third intent arriving mid-slide shortens the leaving leg
@@ -1631,7 +1644,7 @@ PanelWindow {
         // A queued retarget may have shortened this animation; the exchange's
         // own slide always runs the full token, and the new leg starts unshortened.
         root._slideShortened = false
-        contentSlideMotion.duration = MotionTokens.reducedMotion ? 0 : MotionTokens.slow
+        contentSlideMotion.duration = root.handoffDuration
         if (MotionTokens.reducedMotion) {
             root.contentSlideProgress = 1
             root.settleContentSlide()
@@ -1738,7 +1751,7 @@ PanelWindow {
                 // the outgoing slope at the retarget frame and ends at rest.
                 var atSlide = Number(root.contentSlideProgress)
                 var shortened = BarPopupMotion.shortenedSlide(atSlide,
-                    MotionTokens.slow, MotionTokens.fast)
+                    root.handoffDuration, MotionTokens.fast)
                 contentSlideMotion.stop()
                 root._slideShortened = true
                 root._slideShortRatio = shortened.ratio
@@ -2577,7 +2590,7 @@ PanelWindow {
         // retargets the exchange), so accelerating it continues the visible
         // frame instead of snapping the seam back to the old panel's edge.
         to: 1
-        duration: MotionTokens.reducedMotion ? 0 : MotionTokens.slow
+        duration: root.handoffDuration
         // The shortened tail starts at the current OutCubic velocity.
         easing.type: root._slideShortened ? Easing.BezierSpline : Easing.OutCubic
         easing.bezierCurve: root._slideShortCurve
