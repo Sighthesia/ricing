@@ -2691,13 +2691,26 @@ PanelWindow {
     }
 
     // Resume visible height motion from the frame held at batch arrival.
+    //
+    // This is the ONLY size channel that is not already the handoff's own clock
+    // (`exchangeWindowHeight` and the frame width both read `contentSlideProgress`
+    // directly: audited per frame, `displayWidth/Height` equal
+    // `from + (to - from) * contentSlideProgress` to the pixel, with
+    // `exchangeProgress === contentSlideProgress`). A tray row batch that lands
+    // mid-slide moves the MEASURED endpoint, and the residual is eased here - so
+    // it used to resolve on `medium` + InOutQuad, i.e. a second, slower rhythm for
+    // the height alone: the rows arrived on the slide's curve while the frame's
+    // height trailed them by up to 160ms.
+    //
+    // It now runs the same token and the same curve as the slide, so the height
+    // cannot be on a different rhythm from the content it frames.
     NumberAnimation {
         id: heightLagMotion
         target: root
         property: "_heightLag"
         to: 0
-        duration: MotionTokens.reducedMotion ? 0 : MotionTokens.medium
-        easing.type: Easing.InOutQuad
+        duration: MotionTokens.reducedMotion ? 0 : root.handoffDuration
+        easing.type: Easing.OutCubic
     }
 
     // Clear the intent only after the exit reveal has finished so the
