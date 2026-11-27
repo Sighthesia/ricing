@@ -18,6 +18,14 @@
 
 代码位置：`modules/bar/BarPopupHost.qml`（`tryClose()`、`beginExit()`、`cancelPendingHover()`）。
 
+## 同一个弹窗的第二个入口：指针在展开途中移进面板
+
+顶栏 widget 与它下方的悬停面板是两个表面。指针从 widget 向下移进面板时，**widget 的 leave 比面板的 enter 早 1–3 帧**，所以「离开」并不等于「放弃」。若在 leave 时就启动收回，展开会先倒退再重新开始：隔离实测离开时 `revealProgress` 0.353，16ms 后进入面板时已跌到 0.157（约 20% 的可见倒退），50ms 后进入则跌到 0.003（面板几乎消失并重播整段展开）。
+
+正确做法：中止的展开**原地暂停**而不是倒放——`revealProgress` 冻结在当前值，`_openingPausedForLeave` 置位，由 `closeTimer`（100ms）决定后续：指针落进面板则 `resumeOpeningForHover()` 从冻结帧继续（观感是展开继续），真正离开则 `beginExit()` 从该帧按距离比例收回。closeTimer 的 inside-region 延后分支也要顺带恢复展开，否则指针明明在面板上却会冻住。
+
+诊断口诀：比较「leave 帧的 `revealProgress`」与「enter 帧的 `revealProgress`」，出现下降即为倒退，与退场曲线无关。
+
 ## 已排除的死路
 
 - **只调退场曲线或时长**（把退场改成 `page` 320ms OutCubic）：破坏全壳 `settingsSlide` 600ms InQuad 节奏，观感过快，且治标不治本。
