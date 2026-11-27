@@ -2282,6 +2282,37 @@ PanelWindow {
         if (!immediate && !MotionTokens.reducedMotion
                 && popup.revealProgress > 0.01 && popup.revealProgress < 0.99
                 && !root.pendingIntent && root.transitionProgress >= 0.999) {
+            // The reveal is painting the frame right now, so a target that moved
+            // while it travels has to ARRIVE, not be assigned. `rebaseGlide()` at
+            // a settled progress 1 writes display* = the new target outright -
+            // "nothing else is travelling", except the reveal is: a tray submenu
+            // stepping `extraWidth` from 0 to its surface width mid-expansion
+            // measured as a single-frame 224px jump of the whole frame (260 ->
+            // 484 at reveal 0.525), which is the stutter seen when the pointer
+            // sweeps a row that opens a second level. (Once the arrival has
+            // landed, `rp >= 0.99` falls through to `startGlide()` below, so the
+            // settled submenu keeps its existing `medium` widening.)
+            if (!root._interruptHold
+                    && (Math.abs(root.displayWidth - root.targetWidth) > 0.5
+                    || Math.abs(root.displayHeight - root.targetHeight) > 0.5
+                    || Math.abs(root.displayX - root.targetX) > 0.5
+                    || Math.abs(root.displayY - root.targetY) > 0.5)) {
+                // Spread the correction over the arrival's own span, not
+                // `medium`: 160ms OutQuint puts 41% of a 224px step into its
+                // first frame (92px), which is only a smaller pop. At
+                // `settingsSlide` the first frame is 13% (30px, measured) and the
+                // widening still finishes while the panel is still growing, so
+                // the two read as one gesture.
+                transitionMotion.stop()
+                root._snapshotStart()
+                root._snapshotTarget()
+                root.glideDuration = MotionTokens.reducedMotion
+                        ? 0 : MotionTokens.settingsSlide
+                root.transitionProgress = 0
+                root._applyProgress()
+                transitionMotion.restart()
+                return
+            }
             root.rebaseGlide()
             return
         }
