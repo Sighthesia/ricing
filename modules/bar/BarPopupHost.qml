@@ -438,9 +438,7 @@ PanelWindow {
         var bandTop = root._bandLayerOriginY
         var bandHeight = Math.max(0, Number(root.exchangeRailHeight))
         revealMotion.stop()
-        // This exchange now owns the reveal: a partial-leave retract that was
-        // running is superseded (the hold freezes the frame it had reached).
-        root._partialRetract = false
+        // This exchange now owns the reveal.
         root._interruptHold = true
         root._interruptReveal = reveal
         root._interruptExitDistance = 0
@@ -536,12 +534,6 @@ PanelWindow {
             + (root.identityHeight - root.exchangeRailFrom) * root.exchangeProgress
 
     function startReveal(target) {
-        // A confirmed close continues the retract that began on leave.
-        if (target <= 0.001 && root._retractingReveal) {
-            root._openingPausedForLeave = false
-            return
-        }
-        root._partialRetract = false
         root._openingPausedForLeave = false
         revealMotion.stop()
         var dist = Math.abs(target - popup.revealProgress)
@@ -661,10 +653,6 @@ PanelWindow {
         return !!intentObj && (root.widgetHovered || String(intentObj.kind || "") === "context")
     }
     property bool _openingPausedForLeave: false
-    // The reveal can retract while the hover handoff is still pending.
-    property bool _partialRetract: false
-    readonly property bool _retractingReveal: root._partialRetract
-        && revealMotion.running && revealMotion.to <= 0.001
 
     function resumeOpeningForHover() {
         if (!root._openingPausedForLeave || !root.open)
@@ -692,27 +680,30 @@ PanelWindow {
         return true
     }
 
-    // Start retracting a partially opened menu during the handoff grace.
-    // An active exchange still owns its own frame and exit placement.
-    function retractPartialReveal() {
+    // A hover panel can be entered from the widget that opened it: the pointer
+    // crosses out of the bar a frame or two BEFORE it reaches the panel, so the
+    // widget's leave and the popup's own enter are not the same event. Starting
+    // a retract on the leave therefore reversed the arrival for 1-3 frames and
+    // restarted it - measured on an isolated run: leaving at reveal 0.353 and
+    // entering 16ms later dipped the panel to 0.157 before it grew again, a 20%
+    // backward jump mid-expansion. Entering 50ms later let it fall to 0.003, i.e.
+    // the panel nearly vanished and replayed its whole arrival.
+    //
+    // So an abandoned opening PAUSES where it is: the frame stops, nothing moves
+    // backwards, and the close timer decides 100ms later. Entering the panel
+    // resumes from the held frame (`resumeOpeningForHover`), which reads as the
+    // arrival simply continuing; a pointer that really left gets the retract from
+    // `beginExit` on that same frame, distance-scaled by `startReveal`.
+    function pausePartialReveal() {
         if (root.exchangeMounted || root.popupHovered || root.canPresentIntent(root.currentIntent))
             return
         var progress = Number(popup.revealProgress)
-        if (progress <= 0 || progress >= 1 || root._retractingReveal)
+        if (progress <= 0.001 || progress >= 0.999 || !revealMotion.running)
             return
-        // Same base as the full retract in `startReveal`: an abandoned opening
-        // leaves at the shell's exit pace, scaled by how much of it is standing.
-        var base = MotionTokens.reducedMotion ? MotionTokens.fast : MotionTokens.settingsSlide
         revealMotion.stop()
-        revealMotion.duration = Math.max(MotionTokens.fast, Math.round(base * progress))
-        revealMotion.easing.type = Easing.OutCubic
-        revealMotion.to = 0
-        root._partialRetract = true
         root._openingPausedForLeave = true
-        revealMotion.restart()
-        root.debugLog("partial-retract", {
+        root.debugLog("partial-pause", {
             "progress": Math.round(progress * 1000) / 1000,
-            "duration": revealMotion.duration,
             "face": root.popupFaceKind(root.currentIntent) })
     }
 
@@ -1155,7 +1146,7 @@ PanelWindow {
                 "phase": root.open ? "open" : (root.surfaceActive ? "revealing" : "closed"),
                 "surfaceActive": root.surfaceActive, "widgetHovered": root.widgetHovered,
                 "popupHovered": root.popupHovered, "popupPainted": root.popupPainted,
-                "partialRetract": root._retractingReveal,
+                "openingPaused": root._openingPausedForLeave,
                 "revealProgress": Math.round(Number(popup.revealProgress) * 1000) / 1000,
                 "canPresentIntent": root.canPresentIntent(root.currentIntent), "direction": root.direction,
                 "windowVisible": root.visible, "windowRect": root._debugRect(root),
@@ -2383,7 +2374,7 @@ PanelWindow {
         root.cancelPendingHover()
         if (root.retireUnrevealed())
             return
-        root.retractPartialReveal()
+        root.pausePartialReveal()
         if (closeTimer.running)
             return
         // The close timer gives the pointer time to enter a visible popup.
@@ -2464,7 +2455,6 @@ PanelWindow {
     function dismissImmediately() {
         root.debugLog("dismissed", { "open": root.open, "surfaceActive": root.surfaceActive })
         root._openingPausedForLeave = false
-        root._partialRetract = false
         closeTimer.stop()
         clearIntentTimer.stop()
         revealMotion.stop()
@@ -2480,7 +2470,7 @@ PanelWindow {
         // Retained on purpose; see the guard in updateIntent. Every reader that
         // treats `currentIntent` as "nothing shown" also requires `open` or
         // `surfaceActive` (retireUnrevealed returns early when closed,
-        // retractPartialReveal and remeasureAndRebase only run during an open,
+        // pausePartialReveal and remeasureAndRebase only run during an open,
         // isExiting needs surfaceActive), and the input region is null whenever
         // surfaceActive is false, so a retained intent while closed is unobservable.
         root.pendingIntent = null
@@ -2576,6 +2566,10 @@ PanelWindow {
                     "departure": String(root._lastDeparture),
                     "budget": root._regionLeaveBudget,
                 })
+                // The pointer is inside the committed region, i.e. it is on its
+                // way onto this panel: continue the arrival that
+                // `pausePartialReveal` stopped instead of leaving it frozen.
+                root.resumeOpeningForHover()
                 closeTimer.restart()
                 return
             }
@@ -2594,8 +2588,6 @@ PanelWindow {
         // ever stops happening.
         duration: MotionTokens.reducedMotion ? MotionTokens.fast : MotionTokens.settingsSlide
         onFinished: {
-            if (root._partialRetract)
-                root._partialRetract = false
             // Pick up any geometry deferred mid-slide so the final size
             // settles with one gentle motion after the reveal, not a bounce.
             // Flush a deferred post-exchange rebase first so B measures with
@@ -2698,7 +2690,7 @@ PanelWindow {
                 // Retained on purpose; see the guard in updateIntent. Every reader that
         // treats `currentIntent` as "nothing shown" also requires `open` or
         // `surfaceActive` (retireUnrevealed returns early when closed,
-        // retractPartialReveal and remeasureAndRebase only run during an open,
+        // pausePartialReveal and remeasureAndRebase only run during an open,
         // isExiting needs surfaceActive), and the input region is null whenever
         // surfaceActive is false, so a retained intent while closed is unobservable.
                 root.surfaceActive = false
