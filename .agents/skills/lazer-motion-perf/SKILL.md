@@ -28,6 +28,7 @@ description: Use when 动效或观感出现非预期表现：展开收起动画�
 | 开机分几段卡、wallpaper reveal 或 bar 展开被打断，而不是一次到位 | 启动阶段调度 | `references/startup-reveal.md` | 先埋点看 event-loop gap，用真实完成信号（不是猜测延时、不是 `Timer`）做 gate。 |
 | 指示条拖尾被截断、冻结、跳变，或被逐帧重设的 `Behavior` 吞掉 | 跟随器与采样 | `references/trail-wake.md` | 目标在动就换 16ms 跟随器按比例收口；别用每帧 reset 的 `Behavior`，也别用阶梯时钟量它的运动。 |
 | 长标题切换时旧字消失而不是下落（标题残影）；桌面标题在 workspace 间切换时闪一下 | 退出帧状态 | `references/marquee-exit.md` | 按可见区而不是前缀切 ghost，未揭示的字直接消失；桌面插入用 120ms hold 合并掉。 |
+| 快速划过多个顶栏悬停弹窗后离开，最后一个菜单猛撞停死再抽走，或有时顺滑有时突兀 | 交接与退场并发 | `references/popup-handoff-exit.md` | 离开后退场与在途滑入并行（不停接缝、不加串行 dwell）；取消排队意图时把被压短的 `contentSlideMotion` 还原回完整 OutCubic 剩余时长。 |
 | 频谱 wave 高光被从中间掐断、柱子闪烁忽然快一下/慢一下，或只在部分段落乱（与 BPM 数字变动同时发生） | 拍点时钟 | `references/beat-clock.md` | 视觉用自己由拍间距众数得出的定时器时钟，拍只用来估周期；不要逐拍纠相，也不要从 bpm 派生动画时长。 |
 
 ## 通用法则

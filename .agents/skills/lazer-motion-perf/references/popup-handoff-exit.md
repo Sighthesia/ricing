@@ -1,0 +1,31 @@
+# 悬停交接与退场并行：别串行等待，也别丢弃后续意图后保留加速时钟
+
+## 症状
+
+指针快速划过多个顶部栏悬停弹窗后离开 bar：前面连续切换的菜单都很流畅，唯独最后一个菜单显得很突兀——表现为猛撞到位、静止发呆、再突然抽走，或有时顺滑、有时突兀（取决于离开前是否短暂擦过下一个图标）。
+
+## 根因
+
+两个独立的时钟状态在「快速扫过 → 离开」这一瞬间叠在一起：
+
+1. **串行等待把退场拆成多段割裂动作**：如果关闭路径在 `closeTimer` 之后还依次等待 `contentSlideMotion` 落地、托盘异步 D-Bus 行批量触发的 `heightLagMotion` 收敛、以及额外的静止 dwell，就会在指针早已离开后串出「水平滑入 → 底边慢爬 → 原地发呆 → 向上抽走」四段不同节奏。反之，如果在 `beginExit()` 里强行 `contentSlideMotion.stop()`，又会把两个菜单的接缝冻在卡片中间一起退场。
+2. **被丢弃的后续意图把上一跳留在了加速时钟上**：快速扫过时，下一个图标的到达会触发 `BarPopupMotion.shortenedSlide()` 把当前滑入从 `handoffDuration`（320ms OutCubic）压短到 ~90ms。如果指针几毫秒后离开 bar，`cancelPendingHover()` 丢弃了 `pendingIntent`（后面不再有菜单接力），却没有把 `contentSlideMotion` 还原回正常速率——导致最后一跳在 90ms 内猛撞到位，此时 `closeTimer`（100ms）还没到点，形成硬停顿再退场。
+
+## 正确做法
+
+- **滑入与退场并行，不串行等待、也不截停接缝**：`closeTimer` 确认双方 hover 归属都已离开后，直接 `beginExit()` 启动退场 `revealMotion`（600ms InQuad），并**保持 `contentSlideMotion` 和 `heightLagMotion` 继续跑完**。InQuad 退场前 ~120ms 几乎不动，刚好与滑入尾段减速自然衔接成一条弧线，既不卡接缝也不发呆。
+- **取消排队意图时还原完整 OutCubic 尾段**：当 `cancelPendingHover()` 丢弃 `pendingIntent` 且 `_slideShortened` 为真、滑入仍在运行时，按 OutCubic 的精确剩余时长 `handoffDuration × ∛(1 - contentSlideProgress)` 恢复 `contentSlideMotion` 并清除 `_slideShortened`。
+
+代码位置：`modules/bar/BarPopupHost.qml`（`tryClose()`、`beginExit()`、`cancelPendingHover()`）。
+
+## 已排除的死路
+
+- **只调退场曲线或时长**（把退场改成 `page` 320ms OutCubic）：破坏全壳 `settingsSlide` 600ms InQuad 节奏，观感过快，且治标不治本。
+- **增加 `exitDwell` / 等待 `heightLagMotion` 落地再退**：反而拉长离开后的滞留时间，让最后一张卡片在鼠标离开后经历猛撞 → 爬底 → 发呆 → 抽走，观感更突兀。
+- **离开时立刻 `contentSlideMotion.stop()` 原地退场**：接缝卡死在卡片中间一起收走，出现半截旧菜单与半截新菜单冻结退场。
+- **把孤立的「宽高不同步」当主因**：逐帧审计证实 `displayWidth/Height` 在 handoff 内本就严格等于 `from + (to - from) * contentSlideProgress`（0.0px 偏差）；唯一不同步的只是迟到行批量 `heightLagMotion`，统一其 token/曲线到 `handoffDuration` + OutCubic 是合理清理，但本身不是「最后一张突兀」的根因。
+
+## 验证口径
+
+- 用 60fps 录屏逐帧比对「顺滑样本」与「突兀样本」，并配合 `scripts/afloat-ipc settings debugHover true` 抓真实时间戳（隔离环境的动画时钟比真实墙钟快约 3.4 倍，只能验证状态流转和零跳变，不能替代真机手感时长判断）。
+- 隔离验证覆盖两条链路：1）滑入中途离开 → 退场立即并行启动且 `contentSlideProgress` 自然走到 1；2）擦过第三个图标触发 `_slideShortened` 后立即离开 → `_slideShortened` 立刻复位为 `false`，滑入在退场启动后继续平滑落地，表面正常卸载。
