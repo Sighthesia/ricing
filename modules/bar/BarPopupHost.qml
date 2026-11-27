@@ -572,7 +572,7 @@ PanelWindow {
         // exit armed, because the close timer started the reveal on top of a
         // handoff that was still travelling. That is fixed where it belongs (the
         // close timer now holds the exit until the slide lands, see
-        // holdExitForSlide), so this leg can stay on the shell's own exit rhythm.
+        // tryClose), so this leg can stay on the shell's own exit rhythm.
         //
         // The dead head is real but it is its own dial: `InQuad` covers 2% in 85ms
         // of 600, which is what a pull-away should read like next to an arrival
@@ -663,15 +663,20 @@ PanelWindow {
     property bool _openingPausedForLeave: false
     // The reveal can retract while the hover handoff is still pending.
     property bool _partialRetract: false
-    // A close that has been decided but not started: the handoff still owns the
-    // frame. Leaving during a replacement used to start the exit reveal on top of
-    // the leg that was still travelling, so the arriving panel's last pixels
-    // (its height morph especially - a taller menu still growing) were cut by a
-    // clip that was already retracting, and what the eye saw was "it stopped at
-    // full size, then it left". Measured off a 60fps recording of the leave: the
-    // card's lower edge was still growing on the frame the exit armed. The slide
-    // is bounded by its own token, so this defers rather than stalls.
-    property bool _exitHeldForSlide: false
+    // A close that has been decided but not started, for one of two reasons: the
+    // handoff is still travelling, or the popup has not been at rest long enough
+    // to read as "it is here" before it is taken away.
+    property bool _exitHeld: false
+    // When the popup last came to rest: reveal at 1 and no handoff mounted. A menu
+    // that lands and begins retracting on the next frame never reads as present -
+    // measured off a 60fps recording of a tray menu leave, the card's lower edge
+    // reached its resting height on one frame and the exit armed on the next, so
+    // the eye only ever saw it grow and shrink. `exitDwell` is the minimum time it
+    // must stand still first; it costs nothing in the common case (a pointer that
+    // already rested on the menu leaves immediately) and only delays a leave that
+    // lands within one token of the arrival.
+    property real _restedAt: 0
+    readonly property int exitDwell: MotionTokens.reducedMotion ? 0 : MotionTokens.medium
     readonly property bool _retractingReveal: root._partialRetract
         && revealMotion.running && revealMotion.to <= 0.001
 
@@ -2381,31 +2386,53 @@ PanelWindow {
         closeTimer.stop()
         // A close that is waiting for the handoff is cancelled the same way: the
         // pointer came back before the panel finished arriving.
-        root._exitHeldForSlide = false
+        root._exitHeld = false
         exitHoldTimer.stop()
     }
 
     // Hold the exit until the handoff's clock lands on its endpoint. Bounded by a
     // timer of one handoff token, so a stopped or replaced leg defers the close
     // rather than swallowing it.
-    function holdExitForSlide() {
-        root._exitHeldForSlide = true
-        exitHoldTimer.restart()
-        root.debugLog("closeHeld", {
-            "slide": Math.round(Number(root.contentSlideProgress) * 1000) / 1000,
-            "face": root.popupFaceKind(root.currentIntent) })
+    // The popup reached rest (arrival landed, nothing mounted over it). Only the
+    // LAST rest counts: anything that starts moving again invalidates it, because
+    // the dwell is about what the pointer was looking at when it left.
+    function noteRest() {
+        root._restedAt = Date.now()
     }
 
-    function releaseHeldExit() {
-        if (!root._exitHeldForSlide)
-            return
-        root._exitHeldForSlide = false
-        exitHoldTimer.stop()
-        // The panel is still the pointer's while the pointer is on it: entering it
-        // during the wait has to keep it.
+    function holdExit(ms) {
+        root._exitHeld = true
+        exitHoldTimer.interval = Math.max(1, Math.round(Number(ms) || 1))
+        exitHoldTimer.restart()
+    }
+
+    // The single decision point for a leave. Both reasons to wait are checked
+    // here so a leave that satisfies neither cannot be delayed twice:
+    //   1. a committed handoff that is still travelling owns the frame;
+    //   2. the popup has not stood still for `exitDwell` yet.
+    // The panel is still the pointer's while the pointer is on it, so every call
+    // re-checks the hover owners - coming back cancels the whole thing.
+    function tryClose() {
         if (!root.open || !BarHoverLogic.shouldClose(root.widgetHovered,
                 root.popupHovered, true))
             return
+        if (root.exchangeSlideOwnsGeometry
+                && Number(root.contentSlideProgress) < 0.999) {
+            root.debugLog("closeHeld", {
+                "why": "handoff",
+                "slide": Math.round(Number(root.contentSlideProgress) * 1000) / 1000,
+                "face": root.popupFaceKind(root.currentIntent) })
+            root.holdExit(root.handoffDuration + MotionTokens.fast)
+            return
+        }
+        var restedFor = Date.now() - Number(root._restedAt)
+        if (restedFor < root.exitDwell) {
+            root.debugLog("closeHeld", {
+                "why": "dwell", "restedFor": Math.round(restedFor),
+                "dwell": root.exitDwell })
+            root.holdExit(root.exitDwell - restedFor)
+            return
+        }
         root.beginExit()
     }
 
@@ -2415,7 +2442,7 @@ PanelWindow {
     // function because the leave arrives in two steps: the close timer decides, and
     // a handoff that is still travelling asks it to wait.
     function beginExit() {
-        root._exitHeldForSlide = false
+        root._exitHeld = false
         exitHoldTimer.stop()
         // Freeze geometry; the caller has already let an in-flight handoff finish
         // on its own clock.
@@ -2471,7 +2498,7 @@ PanelWindow {
         root._partialRetract = false
         // A close that was waiting for the handoff is over: the whole surface is
         // being torn down in one frame.
-        root._exitHeldForSlide = false
+        root._exitHeld = false
         exitHoldTimer.stop()
         closeTimer.stop()
         clearIntentTimer.stop()
@@ -2588,27 +2615,18 @@ PanelWindow {
                 return
             }
             root.debugLog("closed", { "revealProgress": Number(popup.revealProgress) })
-            // A handoff that is still travelling owns the frame. Let it land
-            // first: the exit reveal used to start on top of the remaining leg,
-            // which cropped the arrival to "frozen at full size, then it left".
-            // Only a committed leg is waited for - a pre-commit hold has painted
-            // nothing of the arriving face yet, so there is no leg to finish.
-            if (root.exchangeSlideOwnsGeometry
-                    && Number(root.contentSlideProgress) < 0.999) {
-                root.holdExitForSlide()
-                return
-            }
-            root.beginExit()
+            // Let the arrival land and stand still first (see tryClose).
+            root.tryClose()
         }
     }
 
-    // The held close's own clock. The handoff is bounded by `handoffDuration`, so
-    // this only fires for a leg that never reports its endpoint (a stopped or
-    // replaced clock, reduced motion flipping on mid-leg).
+    // The held close's own clock: it covers the whole wait, whether that is the
+    // rest of a handoff token or the rest of a dwell. `tryClose` re-decides on
+    // every fire, so the two waits cannot stack.
     Timer {
         id: exitHoldTimer
         interval: root.handoffDuration + MotionTokens.fast
-        onTriggered: root.releaseHeldExit()
+        onTriggered: root.tryClose()
     }
 
     // Slide the stacked layers together; geometry is the only reveal channel.
@@ -2623,6 +2641,8 @@ PanelWindow {
         onFinished: {
             if (root._partialRetract)
                 root._partialRetract = false
+            if (popup.revealProgress > 0.99 && !root.exchangeMounted)
+                root.noteRest()
             // Pick up any geometry deferred mid-slide so the final size
             // settles with one gentle motion after the reveal, not a bounce.
             // Flush a deferred post-exchange rebase first so B measures with
@@ -2684,10 +2704,13 @@ PanelWindow {
     // The exchange's own render pass, on the exchange's own clock.
     onContentSlideProgressChanged: {
         root.applyExchangeProgress()
-        // The deferred close fires on the frame the leg lands, not one tick after
-        // it: the arrival and the exit have to meet on the same pixels.
-        if (root._exitHeldForSlide && Number(root.contentSlideProgress) >= 0.999)
-            root.releaseHeldExit()
+        if (Number(root.contentSlideProgress) < 0.999)
+            return
+        root.noteRest()
+        // A close waiting for this leg re-decides on the frame it lands, not one
+        // tick after it: the dwell starts from the pixels the pointer left on.
+        if (root._exitHeld)
+            root.tryClose()
     }
 
     // Resume visible height motion from the frame held at batch arrival.
