@@ -45,3 +45,12 @@ surface 已证明存在，但 hover / 点击 / 焦点 / 尺寸不对 —— 那�
 2. **静态检查通过不能证明 surface 存在。** 只读组件文件的检查可以在一整个 surface 已经死掉时保持绿色；`instances.length` 为 1 也不代表那个实例是正确类型。要证明，就必须拿出合成器侧或像素侧的证据。
 3. **"注释声称的框架行为"不可信。** 那句"Variants 会丢掉所有非 Scope 的子项"正是让 bug 看起来安全的注释，而它与上游事实相反。凡是要依赖框架语义，就对照上游源码（`Q_CLASSINFO("DefaultProperty", …)` 这类声明）或写一个 offscreen 探针验证，不要相信注释。
 4. **时序类修复，一次干净运行不算数。** 重启 shell 后至少读十次日志再相信结论，并用一个独立的交叉校验 Process 复读同一数据源做对比 —— 这正是暴露 stderr 覆盖问题的方式。判断证据够不够，按 `regression-proof` 的标准来。
+
+## `Quickshell.desktopEntries` 不存在，图标存在性 ≠ `iconPath(..., fallback)`
+
+- **信号**:app 图标静默回退 `application-x-executable`，无报错；`.desktop` 的 `Icon=` 看起来被忽略；`cache` 永远为空。（本 bug：workspace 与当前窗口两套独立解析 + `Quickshell.desktopEntries` 死分支 + 只缓存死分支。）
+- **根因(已验证)**:`Quickshell` 单例（`QuickshellGlobal`）**没有 `desktopEntries` 属性**，`typeof Quickshell.desktopEntries === "undefined"`；桌面条目单例是独立的 **`DesktopEntries`**（`import Quickshell`，`applications`,`byId`,`heuristicLookup`,`applicationsChanged`）。`entries ? entries.byId(...) : null` 因 `entries` 恒 `undefined` 永远走 `null`。Quickshell 0.3.2 实测 + `quickshell-core.qmltypes`。
+- **`iconPath` 语义(已验证)**:`Quickshell.iconPath(name, "application-x-executable")`（**fallback 重载**）**不检查 name 是否存在**，恒返回非空 `image://icon/<name>?fallback=application-x-executable`；真正回退发生在 `IconImage`/`image://icon` **渲染期**。**存在性查询**是 `Quickshell.iconPath(name, true) === ""`（check=true→缺失返回 `""`；已存在返回 `image://icon/<name>`；**绝对文件路径返回 `image://icon//abs`**，`hasThemeIcon` 仍 `false`；**`file://` 绝对路径 check=true 返回 `""`**）或 `Quickshell.hasThemeIcon(name)`。Qt 图标主题名**大小写敏感**，而 `DesktopEntries.byId` **大小写不敏感**（lowercased id + `.desktop`）。
+- **正解**:`.desktop` `Icon=` 用 **`DesktopEntries.byId(id)`**；判断可渲染用 `iconPath(name,true)!=="" || hasThemeIcon(name) || name 以 / 或 scheme: 开头`；`file:`/`image://`/`data:`/绝对路径**直传渲染器，不要再套 `image://icon/...`**；只缓存**已验证命中**，miss 不缓存；`DesktopEntries.applicationsChanged` 清缓存。**多个 widget 不要各自实现 appId→图标名解析，复用一个 resolver**（本仓 `Services.WindowHintService.iconPathForApp`）。
+- **已排除**:`Quickshell.desktopEntries` 运行时晚绑定→否（始终 undefined）；`|| fallback` 在 `iconPath(...,fallback)` 后能触发→否（恒非空）；`hasThemeIcon`==`iconPath(...,true)`→否（绝对路径/`file:` 不同）；两个 widget 读不同 appId→否（同 `NiriService.windows.appId`，差在解析+`hasWindow`/`hasAppIcon`/延迟同步/渲染回退）。
+- **验证**:`typeof Quickshell.desktopEntries` / `typeof DesktopEntries` / `hasThemeIcon` / `iconPath` 三重载输出，用 `scripts/isolated-niri-run.sh` offscreen 探针；`scripts/check-shell.sh` 无 QML error。
