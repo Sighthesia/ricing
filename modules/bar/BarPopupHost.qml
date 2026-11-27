@@ -2406,10 +2406,11 @@ PanelWindow {
         exitHoldTimer.restart()
     }
 
-    // The single decision point for a leave. Both reasons to wait are checked
-    // here so a leave that satisfies neither cannot be delayed twice:
+    // The single decision point for a leave. All three reasons to wait are checked
+    // here so a leave that satisfies none cannot be delayed twice:
     //   1. a committed handoff that is still travelling owns the frame;
-    //   2. the popup has not stood still for `exitDwell` yet.
+    //   2. a late tray row batch is still easing its height residual (`_heightLag`);
+    //   3. the popup has not stood still for `exitDwell` yet.
     // The panel is still the pointer's while the pointer is on it, so every call
     // re-checks the hover owners - coming back cancels the whole thing.
     function tryClose() {
@@ -2421,6 +2422,14 @@ PanelWindow {
             root.debugLog("closeHeld", {
                 "why": "handoff",
                 "slide": Math.round(Number(root.contentSlideProgress) * 1000) / 1000,
+                "face": root.popupFaceKind(root.currentIntent) })
+            root.holdExit(root.handoffDuration + MotionTokens.fast)
+            return
+        }
+        if (heightLagMotion.running && Math.abs(Number(root._heightLag)) > 0.5) {
+            root.debugLog("closeHeld", {
+                "why": "heightLag",
+                "lag": Math.round(Number(root._heightLag) * 10) / 10,
                 "face": root.popupFaceKind(root.currentIntent) })
             root.holdExit(root.handoffDuration + MotionTokens.fast)
             return
@@ -2706,7 +2715,13 @@ PanelWindow {
         root.applyExchangeProgress()
         if (Number(root.contentSlideProgress) < 0.999)
             return
-        root.noteRest()
+        // Only latch rest once the height's late-batch residual has also landed:
+        // a tray menu whose rows arrived mid-slide is still growing its lower
+        // edge until `heightLagMotion` finishes, and starting the dwell clock
+        // early lets `tryClose` retract the card on the exact frame the bottom
+        // stops moving.
+        if (!heightLagMotion.running)
+            root.noteRest()
         // A close waiting for this leg re-decides on the frame it lands, not one
         // tick after it: the dwell starts from the pixels the pointer left on.
         if (root._exitHeld)
@@ -2734,6 +2749,14 @@ PanelWindow {
         to: 0
         duration: MotionTokens.reducedMotion ? 0 : root.handoffDuration
         easing.type: Easing.OutCubic
+        onFinished: {
+            if (root.open && (!root.exchangeSlideOwnsGeometry
+                    || Number(root.contentSlideProgress) >= 0.999)) {
+                root.noteRest()
+                if (root._exitHeld)
+                    root.tryClose()
+            }
+        }
     }
 
     // Clear the intent only after the exit reveal has finished so the
