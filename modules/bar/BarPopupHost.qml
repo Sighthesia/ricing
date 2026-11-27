@@ -637,13 +637,6 @@ PanelWindow {
     property bool _openingPausedForLeave: false
     // The reveal can retract while the hover handoff is still pending.
     property bool _partialRetract: false
-    // A close that has been decided but not started: a replacement's slide was
-    // still travelling, and the exit reveal used to start on top of it. The
-    // remaining leg then played inside a panel that was already retracting - the
-    // two faces stopped sliding past each other and the frame read as a jump to
-    // its finished size followed by the collapse. The slide owns the frame until
-    // it lands, exactly as the reveal start already waits for an exchange.
-    property bool _exitHeldForSlide: false
     readonly property bool _retractingReveal: root._partialRetract
         && revealMotion.running && revealMotion.to <= 0.001
 
@@ -2152,17 +2145,7 @@ PanelWindow {
 
     function updateTargetGeometry(intentObj, immediate) {
         root.computeAndCommitTargets(intentObj)
-        // A closed host with nothing on screen homes the display onto its target
-        // (`updateIntent` relies on it before the first map). A closed host that
-        // is still painting its EXIT is the opposite case: `open` is already
-        // false while the reveal, and possibly an exchange slide, still own the
-        // pixels, and the forced `immediate` below assigned displayX/Y/W/H = the
-        // final rect for one frame - a late row measurement or a tray submenu
-        // retracting its extraWidth then flicked the panel to the geometry it
-        // was animating towards and back on the next slide frame. `surfaceActive`
-        // is what tells the two apart.
-        root.retargetGeometry(intentObj,
-            immediate === true || (!root.open && !root.surfaceActive))
+        root.retargetGeometry(intentObj, immediate === true || !root.open)
     }
 
     // A width that changed on its own is retargeted one event-loop turn later.
@@ -2349,60 +2332,6 @@ PanelWindow {
 
     function cancelClose() {
         closeTimer.stop()
-        // A close that is waiting for the exchange's slide is cancelled the same
-        // way: the pointer came back before the panel finished arriving.
-        root._exitHeldForSlide = false
-        exitHoldTimer.stop()
-    }
-
-    // Hold the exit until the exchange's slide lands on its endpoint. Bounded by
-    // a timer of the slide's own token, so a stopped or replaced clock defers the
-    // close rather than swallowing it.
-    function holdExitForSlide() {
-        root._exitHeldForSlide = true
-        exitHoldTimer.restart()
-        root.debugLog("closeHeld", {
-            "slide": Math.round(Number(root.contentSlideProgress) * 1000) / 1000,
-            "face": root.popupFaceKind(root.currentIntent) })
-    }
-
-    function releaseHeldExit() {
-        if (!root._exitHeldForSlide)
-            return
-        root._exitHeldForSlide = false
-        exitHoldTimer.stop()
-        // The panel is still the pointer's while the pointer is on it: entering
-        // it during the wait has to keep it.
-        if (!root.open || !BarHoverLogic.shouldClose(root.widgetHovered,
-                root.popupHovered, true))
-            return
-        root.beginExit()
-    }
-
-    // Every path that ends this popup's life goes through here: freeze the
-    // geometry glide, retract the tray's second level with it, flip `open` (the
-    // exit reveal starts from that edge) and let the cleanup timer retire the
-    // surface. One function because the leave now arrives in two steps: the close
-    // timer decides, and a slide that is still travelling asks it to wait.
-    function beginExit() {
-        root._exitHeldForSlide = false
-        exitHoldTimer.stop()
-        // Freeze geometry; the caller has already let any in-flight content
-        // slide finish on its own clock.
-        transitionMotion.stop()
-        root.transitionSerial += 1
-        root.pendingIntent = null
-        root._deferredRebaseSerial = -1
-        // Retract any open tray submenu with the popup; otherwise it
-        // stays open and greets the user stale on the next reveal.
-        var tc = popupActions ? popupActions.trayMenuContent : null
-        if (tc) {
-            tc.closeSubmenu()
-            tc.forgetCursor()
-        }
-        root.open = false
-        root.closeRequested()
-        clearIntentTimer.restart()
     }
 
     // Explicit user close with the shared exit reveal. Clears both hover
@@ -2421,7 +2350,18 @@ PanelWindow {
     // same-frame revive still wins over the exit.
     function dismissAnimated() {
         closeTimer.stop()
-        root.beginExit()
+        transitionMotion.stop()
+        root.transitionSerial += 1
+        root.pendingIntent = null
+        root._deferredRebaseSerial = -1
+        var tc = popupActions ? popupActions.trayMenuContent : null
+        if (tc) {
+            tc.closeSubmenu()
+            tc.forgetCursor()
+        }
+        root.open = false
+        root.closeRequested()
+        clearIntentTimer.restart()
     }
 
     // Release the popup owner before another overlay claims the screen.
@@ -2429,10 +2369,6 @@ PanelWindow {
         root.debugLog("dismissed", { "open": root.open, "surfaceActive": root.surfaceActive })
         root._openingPausedForLeave = false
         root._partialRetract = false
-        // A close that was waiting for a slide is over: the whole surface is
-        // being torn down in one frame.
-        root._exitHeldForSlide = false
-        exitHoldTimer.stop()
         closeTimer.stop()
         clearIntentTimer.stop()
         revealMotion.stop()
@@ -2548,28 +2484,24 @@ PanelWindow {
                 return
             }
             root.debugLog("closed", { "revealProgress": Number(popup.revealProgress) })
-            // A replacement that is still sliding owns the frame. Let it land
-            // first: the exit reveal used to start on top of the remaining leg,
-            // which cropped the handoff to "the panel jumped to its finished
-            // size and collapsed". Only a committed slide is waited for - a
-            // pre-commit hold has painted nothing of the arriving face yet, so
-            // there is no leg to finish.
-            if (root.exchangeSlideOwnsGeometry
-                    && Number(root.contentSlideProgress) < 0.999) {
-                root.holdExitForSlide()
-                return
+            // Freeze geometry but keep an in-flight content slide/height
+            // alive under the exit reveal; retain both intents until the
+            // exit reveal cleanup has completed.
+            transitionMotion.stop()
+            root.transitionSerial += 1
+            root.pendingIntent = null
+            root._deferredRebaseSerial = -1
+            // Retract any open tray submenu with the popup; otherwise it
+            // stays open and greets the user stale on the next reveal.
+            var tc = popupActions ? popupActions.trayMenuContent : null
+            if (tc) {
+                tc.closeSubmenu()
+                tc.forgetCursor()
             }
-            root.beginExit()
+            root.open = false
+            root.closeRequested()
+            clearIntentTimer.restart()
         }
-    }
-
-    // The held close's own clock. The slide is bounded by MotionTokens.slow, so
-    // this only fires for a leg that never reports its endpoint (a stopped or
-    // replaced clock, reduced motion flipping on mid-leg).
-    Timer {
-        id: exitHoldTimer
-        interval: MotionTokens.slow + MotionTokens.fast
-        onTriggered: root.releaseHeldExit()
     }
 
     // Slide the stacked layers together; geometry is the only reveal channel.
@@ -2643,13 +2575,7 @@ PanelWindow {
     }
 
     // The exchange's own render pass, on the exchange's own clock.
-    onContentSlideProgressChanged: {
-        root.applyExchangeProgress()
-        // The deferred close fires on the frame the leg lands, not one tick
-        // after it: the handoff and the exit have to meet on the same pixels.
-        if (root._exitHeldForSlide && Number(root.contentSlideProgress) >= 0.999)
-            root.releaseHeldExit()
-    }
+    onContentSlideProgressChanged: root.applyExchangeProgress()
 
     // Resume visible height motion from the frame held at batch arrival.
     NumberAnimation {
