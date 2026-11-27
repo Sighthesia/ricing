@@ -406,6 +406,8 @@ Item {
             HoverHandler {
                 id: foldHover
                 objectName: "trayFoldHoverHandler"
+                // Reach the bar's gutter strips above and below the strip.
+                margin: LazerTheme.barWidgetGutter
             }
 
             TapHandler {
@@ -665,6 +667,10 @@ Item {
                         HoverHandler {
                             id: iconHover
                             objectName: "trayHoverHandler"
+                            // The tray strip is `barWidgetHeight` tall inside a
+                            // taller bar; the gutter strips are still the bar,
+                            // and leaving the icon into one closed its menu.
+                            margin: LazerTheme.barWidgetGutter
                             onHoveredChanged: {
                                 if (hovered) {
                                     if (!trayIcon.liveItem) return

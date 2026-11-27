@@ -82,6 +82,12 @@ Item {
         id: hoverHandler
         objectName: "pillHoverHandler"
         enabled: root.hoverable
+        // The bar keeps a `barWidgetGutter` (3px) strip above and below every
+        // pill: still visually the bar, but outside the pill, so moving into it
+        // dropped the hover and retracted the open popup. Extend the hover area
+        // to the bar's own edge (3px up, 3px down; half the 6px widget spacing
+        // sideways, which makes a sweep between two pills continuous too).
+        margin: LazerTheme.barWidgetGutter
     }
 
     // Left click is the primary activation path for every pill.

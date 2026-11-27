@@ -926,6 +926,8 @@ Item {
 
                 HoverHandler {
                     id: hoverHandler
+                    // Include the bar's gutter strips above and below the chip.
+                    margin: LazerTheme.barWidgetGutter
                 }
 
                 TapHandler {

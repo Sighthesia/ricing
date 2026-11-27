@@ -215,6 +215,9 @@ Item {
     // Passive hover observation; HoverHandler never consumes pointer input.
     HoverHandler {
         id: clockHover
+        // Cover the bar's `barWidgetGutter` strips above and below the widget;
+        // hovering them is hovering the bar, and used to close the popup.
+        margin: LazerTheme.barWidgetGutter
         onHoveredChanged: {
             if (hovered) popupRequested(buildHoverIntent())
             else popupCloseRequested()
