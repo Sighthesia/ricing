@@ -551,25 +551,39 @@ PanelWindow {
                 root.settleContentSlide()
             return
         }
-        // THE SETTINGS OVERLAY'S RECIPE, on both legs. One rhythm for the whole
+        // THE SETTINGS OVERLAY'S RECIPE, for the ARRIVAL. One rhythm for the whole
         // shell: the bar's popups and the settings panel are opened from the same
         // bar by the same hand, and two surfaces that arrive at different speeds
-        // read as two shells.
+        // read as two shells: `settingsSlide` as the base, `OutQuint` opening -
+        // the pair `LazerSettingsOverlay` runs for `panelEnterDuration`.
         //
-        // That means `settingsSlide` as the base, `OutQuint` opening and `InQuad`
-        // closing - the exact pair `LazerSettingsOverlay` runs (`panelEnterDuration`
-        // / `panelExitDuration`, `beginOpen` / `close`). It used to be
-        // `settingsSidebarFade + settingsContentDelay` (700ms) with OutCubic /
-        // InOutQuad, i.e. 100ms slower than the settings panel on both legs with a
-        // softer start and a two-phase exit.
+        // The one popup-specific term on this leg is the DISTANCE scaling below,
+        // which the settings overlay does not need: its panel always travels the
+        // same road, while a popup reveal can be interrupted half-open and has to
+        // resume at proportional speed rather than jumping or lingering.
         //
-        // The one popup-specific term is the DISTANCE scaling below, which the
-        // settings overlay does not need: its panel always travels the same road,
-        // while a popup reveal can be interrupted half-open and has to resume at
-        // proportional speed rather than jumping or lingering.
-        var base = MotionTokens.reducedMotion ? MotionTokens.fast : MotionTokens.settingsSlide
+        // THE LEAVE IS NOT THE ARRIVAL PLAYED BACKWARDS. It used to borrow the
+        // overlay's `panelExitDuration` numbers wholesale (settingsSlide 600ms,
+        // InQuad), which is a curve that spends its first fifth almost still: on
+        // a 250px bar popup that is 16px of travel in the first 100ms. Measured
+        // off a 60fps screen recording of a tray menu leave, the card's lower
+        // edge covered 2.1% of its travel in 50ms and 8.5% in 100ms - to the eye
+        // the menu sat at full size and only then left, which is exactly the
+        // 'frozen, then it plays the exit' reading this leg is here to fix.
+        // A 900px settings panel can afford that head (2.8% of it is 25px); a
+        // bar popup cannot.
+        //
+        // So the retract runs `page` (320ms) with `OutCubic`: motion is visible
+        // in the first frames (2% at 3ms instead of 85ms), half the travel is
+        // covered at 67ms, and it lands in half the wall time. `OutCubic` is also
+        // what the handoff's own clock and `retractPartialReveal` already run,
+        // so a leave during a handoff and a leave from a settled popup are now
+        // the same motion rather than two.
+        var closing = target < popup.revealProgress
+        var base = MotionTokens.reducedMotion ? MotionTokens.fast
+                : (closing ? MotionTokens.page : MotionTokens.settingsSlide)
         revealMotion.duration = Math.max(MotionTokens.fast, Math.round(base * dist))
-        revealMotion.easing.type = target >= popup.revealProgress ? Easing.OutQuint : Easing.InQuad
+        revealMotion.easing.type = closing ? Easing.OutCubic : Easing.OutQuint
         revealMotion.to = target
         revealMotion.restart()
     }
@@ -650,6 +664,15 @@ PanelWindow {
     property bool _openingPausedForLeave: false
     // The reveal can retract while the hover handoff is still pending.
     property bool _partialRetract: false
+    // A close that has been decided but not started: the handoff still owns the
+    // frame. Leaving during a replacement used to start the exit reveal on top of
+    // the leg that was still travelling, so the arriving panel's last pixels
+    // (its height morph especially - a taller menu still growing) were cut by a
+    // clip that was already retracting, and what the eye saw was "it stopped at
+    // full size, then it left". Measured off a 60fps recording of the leave: the
+    // card's lower edge was still growing on the frame the exit armed. The slide
+    // is bounded by its own token, so this defers rather than stalls.
+    property bool _exitHeldForSlide: false
     readonly property bool _retractingReveal: root._partialRetract
         && revealMotion.running && revealMotion.to <= 0.001
 
@@ -687,7 +710,10 @@ PanelWindow {
         var progress = Number(popup.revealProgress)
         if (progress <= 0 || progress >= 1 || root._retractingReveal)
             return
-        var base = MotionTokens.reducedMotion ? MotionTokens.fast : MotionTokens.settingsSlide
+        // Same law as the full retract in `startReveal`: `page` per full reveal,
+        // scaled by how much of it is actually standing. One retract contract,
+        // so an abandoned opening and a confirmed leave leave at one speed.
+        var base = MotionTokens.reducedMotion ? MotionTokens.fast : MotionTokens.page
         revealMotion.stop()
         revealMotion.duration = Math.max(MotionTokens.fast, Math.round(base * progress))
         revealMotion.easing.type = Easing.OutCubic
@@ -2355,6 +2381,60 @@ PanelWindow {
 
     function cancelClose() {
         closeTimer.stop()
+        // A close that is waiting for the handoff is cancelled the same way: the
+        // pointer came back before the panel finished arriving.
+        root._exitHeldForSlide = false
+        exitHoldTimer.stop()
+    }
+
+    // Hold the exit until the handoff's clock lands on its endpoint. Bounded by a
+    // timer of one handoff token, so a stopped or replaced leg defers the close
+    // rather than swallowing it.
+    function holdExitForSlide() {
+        root._exitHeldForSlide = true
+        exitHoldTimer.restart()
+        root.debugLog("closeHeld", {
+            "slide": Math.round(Number(root.contentSlideProgress) * 1000) / 1000,
+            "face": root.popupFaceKind(root.currentIntent) })
+    }
+
+    function releaseHeldExit() {
+        if (!root._exitHeldForSlide)
+            return
+        root._exitHeldForSlide = false
+        exitHoldTimer.stop()
+        // The panel is still the pointer's while the pointer is on it: entering it
+        // during the wait has to keep it.
+        if (!root.open || !BarHoverLogic.shouldClose(root.widgetHovered,
+                root.popupHovered, true))
+            return
+        root.beginExit()
+    }
+
+    // Every path that ends this popup's life goes through here: freeze the geometry
+    // glide, retract the tray's second level with it, flip `open` (the exit reveal
+    // starts from that edge) and arm the cleanup for the exit's own length. One
+    // function because the leave arrives in two steps: the close timer decides, and
+    // a handoff that is still travelling asks it to wait.
+    function beginExit() {
+        root._exitHeldForSlide = false
+        exitHoldTimer.stop()
+        // Freeze geometry; the caller has already let an in-flight handoff finish
+        // on its own clock.
+        transitionMotion.stop()
+        root.transitionSerial += 1
+        root.pendingIntent = null
+        root._deferredRebaseSerial = -1
+        // Retract any open tray submenu with the popup; otherwise it
+        // stays open and greets the user stale on the next reveal.
+        var tc = popupActions ? popupActions.trayMenuContent : null
+        if (tc) {
+            tc.closeSubmenu()
+            tc.forgetCursor()
+        }
+        root.open = false
+        root.closeRequested()
+        root.armExitCleanup()
     }
 
     // Explicit user close with the shared exit reveal. Clears both hover
@@ -2373,17 +2453,16 @@ PanelWindow {
     // same-frame revive still wins over the exit.
     function dismissAnimated() {
         closeTimer.stop()
-        transitionMotion.stop()
-        root.transitionSerial += 1
-        root.pendingIntent = null
-        root._deferredRebaseSerial = -1
-        var tc = popupActions ? popupActions.trayMenuContent : null
-        if (tc) {
-            tc.closeSubmenu()
-            tc.forgetCursor()
-        }
-        root.open = false
-        root.closeRequested()
+        root.beginExit()
+    }
+
+    // Retire the surface after the exit its OWN length, not the arrival's. Reads
+    // the motion `onOpenChanged` has just armed (open=false runs `startReveal(0)`
+    // synchronously, before this is called), so a partial leave that retracts
+    // shorter also cleans up sooner.
+    function armExitCleanup() {
+        clearIntentTimer.interval = Math.max(MotionTokens.fast,
+                Number(revealMotion.duration) || MotionTokens.fast) + 40
         clearIntentTimer.restart()
     }
 
@@ -2392,6 +2471,10 @@ PanelWindow {
         root.debugLog("dismissed", { "open": root.open, "surfaceActive": root.surfaceActive })
         root._openingPausedForLeave = false
         root._partialRetract = false
+        // A close that was waiting for the handoff is over: the whole surface is
+        // being torn down in one frame.
+        root._exitHeldForSlide = false
+        exitHoldTimer.stop()
         closeTimer.stop()
         clearIntentTimer.stop()
         revealMotion.stop()
@@ -2507,24 +2590,27 @@ PanelWindow {
                 return
             }
             root.debugLog("closed", { "revealProgress": Number(popup.revealProgress) })
-            // Freeze geometry but keep an in-flight content slide/height
-            // alive under the exit reveal; retain both intents until the
-            // exit reveal cleanup has completed.
-            transitionMotion.stop()
-            root.transitionSerial += 1
-            root.pendingIntent = null
-            root._deferredRebaseSerial = -1
-            // Retract any open tray submenu with the popup; otherwise it
-            // stays open and greets the user stale on the next reveal.
-            var tc = popupActions ? popupActions.trayMenuContent : null
-            if (tc) {
-                tc.closeSubmenu()
-                tc.forgetCursor()
+            // A handoff that is still travelling owns the frame. Let it land
+            // first: the exit reveal used to start on top of the remaining leg,
+            // which cropped the arrival to "frozen at full size, then it left".
+            // Only a committed leg is waited for - a pre-commit hold has painted
+            // nothing of the arriving face yet, so there is no leg to finish.
+            if (root.exchangeSlideOwnsGeometry
+                    && Number(root.contentSlideProgress) < 0.999) {
+                root.holdExitForSlide()
+                return
             }
-            root.open = false
-            root.closeRequested()
-            clearIntentTimer.restart()
+            root.beginExit()
         }
+    }
+
+    // The held close's own clock. The handoff is bounded by `handoffDuration`, so
+    // this only fires for a leg that never reports its endpoint (a stopped or
+    // replaced clock, reduced motion flipping on mid-leg).
+    Timer {
+        id: exitHoldTimer
+        interval: root.handoffDuration + MotionTokens.fast
+        onTriggered: root.releaseHeldExit()
     }
 
     // Slide the stacked layers together; geometry is the only reveal channel.
@@ -2598,7 +2684,13 @@ PanelWindow {
     }
 
     // The exchange's own render pass, on the exchange's own clock.
-    onContentSlideProgressChanged: root.applyExchangeProgress()
+    onContentSlideProgressChanged: {
+        root.applyExchangeProgress()
+        // The deferred close fires on the frame the leg lands, not one tick after
+        // it: the arrival and the exit have to meet on the same pixels.
+        if (root._exitHeldForSlide && Number(root.contentSlideProgress) >= 0.999)
+            root.releaseHeldExit()
+    }
 
     // Resume visible height motion from the frame held at batch arrival.
     NumberAnimation {
@@ -2612,6 +2704,12 @@ PanelWindow {
 
     // Clear the intent only after the exit reveal has finished so the
     // fading layers remain intact during the staggered fade.
+    //
+    // The interval is ARMED per exit (see armExitCleanup) instead of being a fixed
+    // `popup.revealDuration + 40`: that constant is the arrival's 600ms, while the
+    // retract now runs `page`. A fixed longer wait would keep this full-screen
+    // layer-shell surface mapped - and its input region carved out of the desktop -
+    // for a third of a second after the last pixel was painted.
     Timer {
         id: clearIntentTimer
         interval: popup.revealDuration + 40
