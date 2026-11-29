@@ -506,6 +506,14 @@ Item {
 
         spacing: BarLayoutSections.widgetSpacing
         anchors.verticalCenter: parent.verticalCenter
+        // The row is the BAR's height, not the widgets': every handler here
+        // carries a 3px hover margin to reach the gutter strips above and below
+        // a widget (the bar is `barLiveHeight`, a widget `barWidgetHeight`), and
+        // Qt Quick clips pointer hit-testing to a clipping ancestor as well as
+        // its pixels. At a 42px row the clip silently ate that margin - verified
+        // with a pointer test under Xvfb: same handler, same margin, hover lost
+        // 2px above the widget with a 42px clipping row, kept with a 48px one.
+        height: LazerTheme.barLiveHeight
         // Clip the row so a shrinking widget's falling ghosts do not spill
         // into inter-section gaps; the row's own background (if any) and
         // neighboring rows at higher declaration order will then cover.
@@ -543,6 +551,10 @@ Item {
                     root.attachPopupForwarding(item, widgetLoader)
                 }
 
+                // Centred in the taller row: the row spans the bar, the widget
+                // keeps its own height and therefore a gutter strip above and
+                // below that the hover margin can reach.
+                anchors.verticalCenter: parent.verticalCenter
                 // The dragged widget recedes so the caret carries the intent.
                 opacity: Services.BarLayoutService.draggedInstanceKey === modelData.instanceKey
                          ? 0.3 : 1

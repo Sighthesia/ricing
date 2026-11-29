@@ -423,7 +423,10 @@ Item {
             id: trayRevealHost
 
             width: root.trayStripWidth * root.trayReveal
-            height: LazerTheme.barWidgetHeight
+            // Full bar height, for the same reason as BarContent's SectionRow:
+            // this is a clipping ancestor, and a 42px clip cut off the 3px hover
+            // margin each slot uses to reach the gutter strips above and below.
+            height: LazerTheme.barLiveHeight
             clip: true
             visible: width > 0.5
 
