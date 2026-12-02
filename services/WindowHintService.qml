@@ -263,7 +263,11 @@ Singleton {
     property var _iconPathCache: ({})
 
     function clearIconCache() {
-        root._iconPathCache = ({})
+        // Clear in place: replacing the object notifies every binding that
+        // resolves an icon, and those bindings call back into this service.
+        const cache = root._iconPathCache
+        for (const key in cache)
+            delete cache[key]
     }
 
     function _iconPathForApp(appId) {
@@ -347,9 +351,11 @@ Singleton {
     function _rememberIcon(key, path) {
         if (key === "")
             return
-        var next = Object.assign({}, root._iconPathCache)
-        next[key] = path
-        root._iconPathCache = next
+        // Mutate the memo instead of assigning a copy. Icon consumers call
+        // `iconPathForApp` from property bindings; writing the property they
+        // just read re-enters that binding and Qt reports it as a binding loop
+        // (ActiveWindow.iconSource and the Workspaces icon delegates).
+        root._iconPathCache[key] = path
     }
 
     function _activeWorkspace() {
