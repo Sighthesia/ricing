@@ -340,6 +340,8 @@ var strings = {
     "popup.battery.dischargeRate": { zh: "放电速率", en: "Discharge rate" },
     "popup.battery.timeToFull": { zh: "充满还需", en: "Time to full" },
     "popup.battery.remaining": { zh: "剩余时间", en: "Remaining" },
+    "popup.battery.lidScreenOff": { zh: "合盖仅熄屏", en: "Lid only blanks the screen" },
+    "popup.battery.keepAwake": { zh: "保持系统唤醒", en: "Keep system awake" },
     "popup.bluetooth.unknownDevice": { zh: "未知设备", en: "Unknown device" },
     "popup.bluetooth.paired": { zh: "已配对", en: "Paired" },
     "popup.bluetooth.noDevices": { zh: "未找到设备", en: "No devices found" },

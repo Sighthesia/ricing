@@ -401,6 +401,9 @@ ShellRoot {
         LazerBar.LazerTheme.settingsService = Services.SettingsService
         LazerBar.LazerTheme.colorService = Services.Color
         Services.RipplePulseService.duration = LazerBar.MotionTokens.glowSweep
+        // The lid policy must run from session start, not from the first time the
+        // battery popup is opened (a QML singleton is only built on first use).
+        Services.LidService.ensureInstalled()
         // Mute the shared screen pulse for the whole staging window. A bar widget
         // moving from its default to the service's real value here would otherwise
         // sweep the display while the wallpaper reveal and the lock wave are

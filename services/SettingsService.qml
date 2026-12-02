@@ -19,6 +19,8 @@ QtObject {
     // the user left it collapsed, so reopening (or restarting) does not silently
     // re-expand a rail they put away.
     readonly property alias ui: adapter.ui
+    // Device power policy: edited from the battery popup, read by LidService.
+    readonly property alias power: adapter.power
     readonly property alias widgetSettings: adapter.widgetSettings
     readonly property alias widgetInstanceSettings: adapter.widgetInstanceSettings
     // Keep the settings-panel defaults beside the persisted category schemas.
@@ -87,6 +89,12 @@ QtObject {
         timeout: 5000,
         position: "top-right",
         dnd: false,
+    })
+    readonly property var powerDefaults: ({
+        // Closing the lid darkens the panel instead of suspending. On is the
+        // shipping default because that is what the switch replaces: the
+        // distro's own logind policy suspends on the same event.
+        lidScreenOff: true,
     })
     property int widgetSettingsRevision: 0
     // True once the persisted settings adapter has either loaded or reached a
@@ -312,10 +320,12 @@ QtObject {
     function resetCategorySetting(category, key, value) {
         var defaults = category === "appearance" ? appearanceDefaults
                 : category === "bar" ? barDefaults
-                : category === "notifications" ? notificationDefaults : null
+                : category === "notifications" ? notificationDefaults
+                : category === "power" ? powerDefaults : null
         var target = category === "appearance" ? adapter.appearance
                 : category === "bar" ? adapter.bar
-                : category === "notifications" ? adapter.notifications : null
+                : category === "notifications" ? adapter.notifications
+                : category === "power" ? adapter.power : null
         if (!defaults || !target || !key || !(key in defaults) || value !== defaults[key])
             return false
 
@@ -599,6 +609,12 @@ QtObject {
             property JsonObject controls: JsonObject {
                 property real volumeStep: 0.05
                 property real brightnessStep: 0.05
+            }
+
+            property JsonObject power: JsonObject {
+                // Lid policy (see LidService): closing the lid darkens the
+                // panel and holds logind's lid suspend off while it is on.
+                property bool lidScreenOff: true
             }
 
             // Persisted panel chrome. Defaults match the shipped look, and a
