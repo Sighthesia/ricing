@@ -6,7 +6,7 @@ Afloat is a Wayland desktop shell built with **Quickshell** (QML), targeting the
 
 ## Architecture
 
-- `shell.qml` — entrypoint. Mounts wallpaper, top bar, notification host, session lock. Must run from repo root: `qs -p /path/to/afloat`.
+- `shell.qml` — entrypoint. Mounts wallpaper, top bar, notification host, session lock. Must run from repo root: `qs -p /path/to/afloat`. The desktop session runs the same checkout as the registered config `qs -c afloat` (via `~/.config/quickshell/afloat` → repo); Quickshell keys `settings.json`/`layout.json` by entry-point path, so the named form keeps them stable when the checkout moves, and every IPC path must use `-c afloat` rather than the checkout path.
 - `services/` — QML **singletons** (registered in `services/qmldir`, imported as `Services.*`). Pure logic lives in sibling `.js` files (e.g. `barlayout/`, `launcher/`) so it can be read and reasoned about without instantiating QML.
 - `modules/bar/` — layout-driven top bar (`TopBar`, `BarContent`, `widgets/`). `modules/lazerbar/` — lazer surfaces (settings panel, launcher, notifications, overlays; singletons `LazerTheme`, `MotionTokens`, `SettingsOverlayBridge` via its own `qmldir`). `modules/lock/` — session lock. `modules/shared/glsl/` — shaders.
 - `scripts/` — `afloat-ipc <target> <function> [args...]` wraps `qs ipc`; `check-shell.sh` is the verification gate. `docs/superpowers/` — dated design-intent plans.
@@ -57,7 +57,7 @@ It exits non-zero when there is a QML diagnostic naming a file in this repo, or
 one of our services reporting a failure, so it gates a commit. It never starts a
 second shell over a live one — restart your own, then read.
 
-Launch: `qs -p /path/to/afloat`. IPC: `scripts/afloat-ipc <target> <function> [args...]`.
+Launch: `qs -p /path/to/afloat` for development; the session launches `qs -c afloat`. IPC: `scripts/afloat-ipc <target> <function> [args...]` (wraps `qs ipc -c afloat`).
 `lock-test.qml` is a product self-test, not part of any framework: with
 `AFLOAT_LOCK_SELFTEST=1` it mounts `Lock` for real, grabs the session lock and
 blacks out the screen for 5s. Manual only — ask the user first, and never run it

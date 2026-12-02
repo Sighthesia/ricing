@@ -7,7 +7,8 @@ if [ "$#" -lt 2 ]; then
     exit 64
 fi
 
-SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-CONFIG_DIR=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
-
-exec qs ipc -p "$CONFIG_DIR" call "$@"
+# Address the instance by its registered config name, not by this checkout's
+# path: the session launches `qs -c afloat` through the stable
+# ~/.config/quickshell/afloat link, so `-p "$(dirname $0)/.."` would miss the
+# live instance whenever the repository moves.
+exec qs ipc -c afloat call "$@"

@@ -65,9 +65,32 @@ OFFSET_FILE="$GIT_COMMON/afloat-shell-check.offset"
 # The live shell's log is found through its own open file descriptors: the by-id
 # directory name is random and other projects' shells log there too, so picking
 # by mtime would report someone else's warnings as ours.
+#
+# Two launch forms are live in practice: `qs -p <checkout>` for a developer
+# start, and `qs -c <name>` for the session, where <name> is a config directory
+# (usually a symlink to this checkout) under an XDG config home. The second form
+# is what keeps the shell's state bucket stable when the checkout moves, so both
+# must resolve to the same log.
+registered_config_names() {
+    local base name
+    for base in "${XDG_CONFIG_HOME:-$HOME/.config}" /etc/xdg; do
+        [ -d "$base/quickshell" ] || continue
+        for name in "$base"/quickshell/*/; do
+            name=$(basename "$name")
+            [ "$(readlink -f "$base/quickshell/$name")" = "$REPO_ROOT" ] && printf '%s\n' "$name"
+        done
+    done
+}
+
 find_live_shell() {
-    local pid
-    for pid in $(pgrep -f "qs .*-p .*$(basename "$REPO_ROOT")" 2>/dev/null); do
+    local pid name
+    for name in $(registered_config_names); do
+        for pid in $(pgrep -f "qs .*(-c|--config) $name( |$)" 2>/dev/null); do
+            [ "$pid" = "$$" ] && continue
+            ls -l "/proc/$pid/fd" 2>/dev/null | grep -oE "/run/user/[^ ]*qslog" | head -1
+        done
+    done
+    for pid in $(pgrep -f "qs .*(-p|--path) .*$(basename "$REPO_ROOT")(/| |$)" 2>/dev/null); do
         [ "$pid" = "$$" ] && continue
         ls -l "/proc/$pid/fd" 2>/dev/null | grep -oE "/run/user/[^ ]*qslog" | head -1
     done | head -1
@@ -243,8 +266,14 @@ EOF
         exit 2
     fi
     out=$(mktemp)
-    printf 'launching the shell for %ss — its surfaces will appear, that is the point\n' "$LAUNCH_SECONDS"
-    timeout --kill-after=5 "$LAUNCH_SECONDS" qs -p "$REPO_ROOT" --no-color --log-times >"$out" 2>&1
+    # Prefer the registered name so the probe exercises the same entry point (and
+    # the same state bucket) as the session; fall back to the path for a worktree
+    # nobody has linked into an XDG config home.
+    launch_args=(-p "$REPO_ROOT")
+    name=$(registered_config_names | head -1)
+    [ -n "$name" ] && launch_args=(-c "$name")
+    printf 'launching the shell (%s) for %ss — its surfaces will appear, that is the point\n' "${launch_args[*]}" "$LAUNCH_SECONDS"
+    timeout --kill-after=5 "$LAUNCH_SECONDS" qs "${launch_args[@]}" --no-color --log-times >"$out" 2>&1
     report "$out" 1 "" "fresh start, ${LAUNCH_SECONDS}s of shell output"
     rc=$?
     rm -f "$out"
