@@ -16,6 +16,11 @@ Item {
     property real screenX: 0
     property real screenY: 0
     readonly property int sidePadding: 12
+    // Room the side sections keep clear of the centre section. The centre is
+    // painted on the bar's midpoint and never moves, so this gap is the whole
+    // negotiation between them: a side section that no longer fits the budget
+    // below gives widgets back instead of reaching across.
+    readonly property int sectionGap: 16
 
     // Hover intent publication for BarPopupHost.
     signal popupRequested(var intent)
@@ -375,6 +380,59 @@ Item {
         return Qt.resolvedUrl(String(source || ""))
     }
 
+    // Width one side section may occupy before it would reach the centre.
+    // Counted from the bar's outer edge, so what a side loses is always the
+    // inner end of its own run.
+    //
+    // Lifted while the layout is being edited: a widget that is not painted
+    // cannot be dragged, and the overlap the user has to fix is exactly what
+    // this budget hides, so layout mode has to show the true width.
+    readonly property real sideWidthBudget: {
+        if (Services.BarLayoutService.settingsMode)
+            return Infinity
+        if (!(root.width > 0))
+            return 0
+        return root.width / 2 - centerRow.implicitWidth / 2 - root.sectionGap - root.sidePadding
+    }
+
+    // One boolean per entry of a section, in model order: the widgets it may
+    // keep once the centre has taken its width. Widths are measured from the
+    // live items, so a widget that grows (a wider clock, a title appearing)
+    // pushes its own section's inner neighbours out instead of over the
+    // centre.
+    function sectionFit(row) {
+        var entries = []
+        var index
+        // The centre is the anchor the budget protects, never its subject: it
+        // keeps every widget it has, however wide that makes it.
+        var unbounded = row.section === "center"
+        for (index = 0; index < row.children.length; index++) {
+            var loader = row.children[index]
+            // The Repeater itself is a child too, and has no `item`.
+            if (!loader || loader.item === undefined)
+                continue
+            var item = loader.item
+            entries.push({
+                width: item ? (Number(item.implicitWidth) || Number(item.width) || 0) : 0,
+                divider: item ? String(item.widgetId || "") === "divider" : false,
+            })
+        }
+        if (row.section !== "right")
+            return BarLayoutSections.fitFromOuter(entries,
+                    unbounded ? Infinity : root.sideWidthBudget)
+
+        // The right row runs inner -> outer while the budget is applied from
+        // the bar's edge inward: measure it backwards, map the result back.
+        var outerFirst = []
+        for (var back = entries.length - 1; back >= 0; back--)
+            outerFirst.push(entries[back])
+        var fitted = BarLayoutSections.fitFromOuter(outerFirst, root.sideWidthBudget)
+        var inModelOrder = []
+        for (var front = 0; front < fitted.length; front++)
+            inModelOrder.push(fitted[fitted.length - 1 - front])
+        return inModelOrder
+    }
+
     // Pixel bounds of one section as a {left, width} pair; zero width while
     // geometry has not been published yet.
     function sectionBound(sectionName) {
@@ -417,7 +475,9 @@ Item {
             var row = rows[index].row
             for (var childIndex = 0; childIndex < row.children.length; childIndex++) {
                 var loader = row.children[childIndex]
-                if (!loader || !loader.item)
+                // A widget the budget has withdrawn is not on screen, so it
+                // cannot be under the pointer either.
+                if (!loader || !loader.item || !loader.visible)
                     continue
                 var pos = loader.mapToItem(root, 0, 0)
                 if (x >= pos.x && x <= pos.x + loader.width
@@ -452,7 +512,9 @@ Item {
             var centers = []
             for (var childIndex = 0; childIndex < row.children.length; childIndex++) {
                 var loader = row.children[childIndex]
-                if (!loader || !loader.item)
+                // A withdrawn widget keeps the x it had when it left, which
+                // would place a drop target where nothing is drawn.
+                if (!loader || !loader.item || !loader.visible)
                     continue
                 centers.push({
                     instanceKey: loader.item.instanceKey || "",
@@ -504,6 +566,10 @@ Item {
 
         property string section
 
+        // One boolean per entry, in model order: what this section keeps once
+        // the centre has taken its width. See root.sideWidthBudget.
+        readonly property var fitMap: root.sectionFit(sectionRow)
+
         spacing: BarLayoutSections.widgetSpacing
         anchors.verticalCenter: parent.verticalCenter
         // The row is the BAR's height, not the widgets': every handler here
@@ -528,6 +594,7 @@ Item {
                 id: widgetLoader
 
                 required property var modelData
+                required property int index
 
                 active: root.widgetsReady
                         && (!root._stagingActive
@@ -549,6 +616,26 @@ Item {
                         item.glowScreenY = root.screenY
                     }
                     root.attachPopupForwarding(item, widgetLoader)
+                }
+
+                // A widget that does not fit gives its slot back whole: half
+                // an icon at the section's inner edge reads as a rendering
+                // bug, and a clipped widget would still occupy the space it
+                // was denied. Whole entries leave, inner-most first, and they
+                // leave at once - a fading widget would keep holding its slot
+                // for as long as the fade lasted, which is the space that ran
+                // out.
+                visible: sectionRow.fitMap[index] !== false
+
+                // Nothing hidden can be hovered, so a popup anchored to this
+                // widget has to be retired rather than left floating over a
+                // slot that is no longer drawn.
+                onVisibleChanged: {
+                    if (widgetLoader.visible || root._activeHoverLoader !== widgetLoader)
+                        return
+                    root._activeHoverIntent = null
+                    root._activeHoverLoader = null
+                    root.popupCloseRequested()
                 }
 
                 // Centred in the taller row: the row spans the bar, the widget
