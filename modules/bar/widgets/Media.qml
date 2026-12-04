@@ -151,7 +151,10 @@ BarPill {
         (LazerTheme.barWidgetHeight - (2 * subLineHeight + lineGap)) / 2
         + subLineHeight + lineGap
 
-    implicitWidth: visible ? Math.max(root.minPillWidth, contentRow.implicitWidth + 12) : 0
+    // Measure the pill's slots even while the bar withholds it: a widget whose
+    // width reads zero once hidden would look like it fits, and the fit would
+    // put it back on the next frame - a section that never settles.
+    implicitWidth: hasMedia ? Math.max(root.minPillWidth, contentRow.implicitWidth + 12) : 0
     // Clip the pill to its own box. The exemption that used to be here (off
     // while a line was retiring) let the pill's own text and surface paint over
     // its neighbours, which is a worse artefact than a shortened drop.
