@@ -16,10 +16,10 @@ Item {
     property real screenX: 0
     property real screenY: 0
     readonly property int sidePadding: 12
-    // Room the side sections keep clear of the centre section. The centre is
-    // painted on the bar's midpoint and never moves, so this gap is the whole
-    // negotiation between them: a side section that no longer fits the budget
-    // below gives widgets back instead of reaching across.
+    // Room the side sections keep clear of the centre. The centre is painted on
+    // the bar's midpoint and never moves, so this gap is the whole negotiation
+    // between them: a side section that no longer fits its budget gives width
+    // back instead of reaching across.
     readonly property int sectionGap: 16
 
     // Hover intent publication for BarPopupHost.
@@ -380,57 +380,56 @@ Item {
         return Qt.resolvedUrl(String(source || ""))
     }
 
-    // Width one side section may occupy before it would reach the centre.
-    // Counted from the bar's outer edge, so what a side loses is always the
-    // inner end of its own run.
+    // The three widths the bar negotiates with, in the order it must yield:
     //
-    // Lifted while the layout is being edited: a widget that is not painted
-    // cannot be dragged, and the overlap the user has to fix is exactly what
-    // this budget hides, so layout mode has to show the true width.
-    readonly property real sideWidthBudget: {
-        if (Services.BarLayoutService.settingsMode)
-            return Infinity
-        if (!(root.width > 0))
-            return 0
-        return root.width / 2 - centerRow.implicitWidth / 2 - root.sectionGap - root.sidePadding
-    }
+    //  1. A side section over `softSideBudget` folds what can fold (the tray's
+    //     icon strip). It is the cheap rung: the icons stay one tap away.
+    //  2. Still over it, the side keeps its widgets and the *centre* gives way
+    //     instead - it withdraws whole widgets and marks the cut, down to
+    //     `centerMin` (the mark alone).
+    //  3. Only over `hardSideBudget`, when even that mark would not fit, does
+    //     the side withdraw widgets of its own.
+    //
+    // `centerNatural` is measured while the centre still holds everything, so
+    // the sides' budget never depends on what the centre ended up rendering:
+    // the two decisions cannot feed each other. Editing the layout lifts every
+    // budget, since a widget that is not painted cannot be dragged.
+    readonly property bool layoutEditing: Services.BarLayoutService.settingsMode
+    readonly property real centerNatural: BarLayoutSections.measuredWidth(centerRow.entries)
+    readonly property real centerMin: centerRow.markWidth
+    readonly property real softSideBudget: layoutEditing ? Infinity
+            : width / 2 - centerNatural / 2 - sectionGap - sidePadding
+    readonly property real hardSideBudget: layoutEditing ? Infinity
+            : width / 2 - centerMin / 2 - sectionGap - sidePadding
+    readonly property real centerBudget: layoutEditing ? Infinity
+            : Math.max(centerMin, width - 2 * (Math.max(leftRow.width, rightRow.width) + sectionGap + sidePadding))
 
-    // One boolean per entry of a section, in model order: the widgets it may
-    // keep once the centre has taken its width. Widths are measured from the
-    // live items, so a widget that grows (a wider clock, a title appearing)
-    // pushes its own section's inner neighbours out instead of over the
-    // centre.
-    function sectionFit(row) {
+    // Read widget sizes independently of the fit map and of the tray's reveal:
+    // the tray reports the width it would take unfolded, so folding it is an
+    // output of the fit and never an input to it.
+    function sectionEntries(row) {
         var entries = []
-        var index
-        // The centre is the anchor the budget protects, never its subject: it
-        // keeps every widget it has, however wide that makes it.
-        var unbounded = row.section === "center"
-        for (index = 0; index < row.children.length; index++) {
-            var loader = row.children[index]
-            // The Repeater itself is a child too, and has no `item`.
-            if (!loader || loader.item === undefined)
+        for (var child of row.children) {
+            if (child.item === undefined)
                 continue
-            var item = loader.item
-            entries.push({
-                width: item ? (Number(item.implicitWidth) || Number(item.width) || 0) : 0,
-                divider: item ? String(item.widgetId || "") === "divider" : false,
-            })
+            var item = child.item
+            var id = child.modelData.id
+            var tray = item && id === "tray" && row.section !== "center"
+            entries[child.index] = {
+                width: tray ? item.fitWidth : (item ? Number(item.implicitWidth) || 0 : 0),
+                divider: id === "divider",
+                tray: !!tray,
+                compactWidth: tray ? item.compactWidth : 0,
+                expandedWidth: tray ? item.expandedWidth : 0,
+                userExpanded: tray && item.userExpanded,
+            }
         }
-        if (row.section !== "right")
-            return BarLayoutSections.fitFromOuter(entries,
-                    unbounded ? Infinity : root.sideWidthBudget)
-
-        // The right row runs inner -> outer while the budget is applied from
-        // the bar's edge inward: measure it backwards, map the result back.
-        var outerFirst = []
-        for (var back = entries.length - 1; back >= 0; back--)
-            outerFirst.push(entries[back])
-        var fitted = BarLayoutSections.fitFromOuter(outerFirst, root.sideWidthBudget)
-        var inModelOrder = []
-        for (var front = 0; front < fitted.length; front++)
-            inModelOrder.push(fitted[fitted.length - 1 - front])
-        return inModelOrder
+        // Repeaters can expose later indices while earlier loaders are being rebuilt.
+        for (var index = 0; index < entries.length; index++) {
+            if (!entries[index])
+                entries[index] = { width: 0 }
+        }
+        return entries
     }
 
     // Pixel bounds of one section as a {left, width} pair; zero width while
@@ -566,9 +565,12 @@ Item {
 
         property string section
 
-        // One boolean per entry, in model order: what this section keeps once
-        // the centre has taken its width. See root.sideWidthBudget.
-        readonly property var fitMap: root.sectionFit(sectionRow)
+        readonly property var entries: root.sectionEntries(sectionRow)
+        readonly property real markWidth: overflowMark.implicitWidth
+        readonly property var fit: section === "center"
+            ? BarLayoutSections.fitCenter(entries, root.centerBudget, markWidth)
+            : BarLayoutSections.fitSide(entries, root.softSideBudget, root.hardSideBudget, section === "right")
+        readonly property var fitMap: fit.visible
 
         spacing: BarLayoutSections.widgetSpacing
         anchors.verticalCenter: parent.verticalCenter
@@ -585,6 +587,9 @@ Item {
         // neighboring rows at higher declaration order will then cover.
         clip: true
         onWidthChanged: root.schedulePublish()
+        // A row that re-anchors (the centre re-centres as it withdraws
+        // widgets) has published bounds that no longer name where it is.
+        onXChanged: root.schedulePublish()
 
         Repeater {
             model: root.loadableWidgets(sectionRow.section)
@@ -609,6 +614,11 @@ Item {
                     item.instanceKey = modelData.instanceKey || ""
                     item.section = sectionRow.section
                     item.screenName = root.screenName
+                    if (modelData.id === "tray" && sectionRow.section !== "center") {
+                        item.compacted = Qt.binding(() => sectionRow.fit.compacted[index] === true)
+                        item.layoutWidthLimit = Qt.binding(() => sectionRow.fit.widthLimits[index] ?? Infinity)
+                        item.clipForcedExpansion = Qt.binding(() => sectionRow.fit.clipForcedExpansion)
+                    }
                     // Only the widgets that host a pulse need these, and only
                     // BarPill descendants declare them.
                     if (item.glowScreenX !== undefined) {
@@ -618,19 +628,18 @@ Item {
                     root.attachPopupForwarding(item, widgetLoader)
                 }
 
-                // A widget that does not fit gives its slot back whole: half
-                // an icon at the section's inner edge reads as a rendering
-                // bug, and a clipped widget would still occupy the space it
-                // was denied. Whole entries leave, inner-most first, and they
-                // leave at once - a fading widget would keep holding its slot
-                // for as long as the fade lasted, which is the space that ran
-                // out.
-                visible: sectionRow.fitMap[index] !== false
+                // A widget that does not fit gives its slot back whole: half an
+                // icon at a section's inner edge reads as a rendering bug, and
+                // a clipped widget would still occupy the space it was denied.
+                // Whole entries leave, inner-most first.
+                readonly property bool fits: sectionRow.fitMap[index] !== false
+                visible: fits
 
                 // Nothing hidden can be hovered, so a popup anchored to this
                 // widget has to be retired rather than left floating over a
                 // slot that is no longer drawn.
                 onVisibleChanged: {
+                    root.schedulePublish()
                     if (widgetLoader.visible || root._activeHoverLoader !== widgetLoader)
                         return
                     root._activeHoverIntent = null
@@ -646,8 +655,16 @@ Item {
                 opacity: Services.BarLayoutService.draggedInstanceKey === modelData.instanceKey
                          ? 0.3 : 1
                 Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
-
             }
+        }
+
+        // Marks where the centre withdrew widgets. Without it the centre would
+        // simply look emptier, which reads as "nothing to show" rather than
+        // "there was no room".
+        BarOverflowMark {
+            id: overflowMark
+            anchors.verticalCenter: parent.verticalCenter
+            shown: sectionRow.fit.overflow === true
         }
     }
 

@@ -12,6 +12,7 @@ QtObject {
     readonly property int slow: 240
     readonly property int page: 320
     readonly property int backdropEnter: 120
+    readonly property int trayFoldEasing: Easing.OutCubic
 
     // osu!lazer WaveContainer APPEAR/DISAPPEAR durations: body and backdrop
     // waves share one duration; their easings differ at the call site

@@ -46,6 +46,7 @@ var strings = {
     "widget.media": { zh: "媒体", en: "Media" },
     "widget.volume": { zh: "音量", en: "Volume" },
     "widget.bar": { zh: "顶部栏", en: "Bar" },
+    "widget.barOverflow": { zh: "部分顶部栏小组件已省略", en: "Some bar widgets are hidden" },
     "widget.widget": { zh: "小组件", en: "Widget" },
 
     // ── Bar right-click menu (BarContextPopupActions) ────────────────────

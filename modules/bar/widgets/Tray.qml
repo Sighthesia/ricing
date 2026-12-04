@@ -5,7 +5,7 @@ import Quickshell.Services.SystemTray
 import ".."
 import "../../lazerbar"
 import "TraySlotLogic.js" as SlotLogic
-import "../../services" as Services
+import "../../../services" as Services
 
 // StatusNotifier tray icons with activate and secondary actions.
 //
@@ -23,9 +23,24 @@ Item {
     property string section: ""
     property string screenName: ""
 
-    // Whether the icon strip is revealed. The toggle button stays visible so the
-    // tray can always be folded back out.
-    property bool trayExpanded: true
+    // A manual fold survives changes in the bar's automatic folding request.
+    property bool compacted: false
+    property bool userExpanded: false
+    property bool _manuallyFolded: false
+    readonly property bool trayExpanded: root.compacted ? root.userExpanded : !root._manuallyFolded
+
+    // Widths for the bar's fit are independent of the reveal animation.
+    readonly property real compactWidth: root.liveCount > 0 ? LazerTheme.barWidgetHeight : 0
+    readonly property real expandedWidth: root.compactWidth > 0 ? root.compactWidth + root.trayStripWidth : 0
+    readonly property real fitWidth: root._manuallyFolded ? root.compactWidth : root.expandedWidth
+    property real layoutWidthLimit: Infinity
+    property bool clipForcedExpansion: false
+
+    function toggleTray() {
+        const expand = !root.trayExpanded
+        root._manuallyFolded = !expand
+        root.userExpanded = root.compacted && expand
+    }
 
     // Gap between slots. It lives *inside* each slot rather than in
     // Row.spacing so a slot collapsing to zero takes its gap with it; with
@@ -47,14 +62,13 @@ Item {
     readonly property real trayStripWidth: Math.max(0,
             trayRow.implicitWidth - root.slotGap)
 
-    implicitWidth: root.liveCount > 0
-            ? (LazerTheme.barWidgetHeight + root.trayStripWidth * root.trayReveal)
-            : 0
+    implicitWidth: Math.min(root.layoutWidthLimit, root.compactWidth > 0
+            ? root.compactWidth + root.trayStripWidth * root.trayReveal : 0)
     implicitHeight: LazerTheme.barWidgetHeight
 
     Behavior on trayReveal {
         enabled: !MotionTokens.reducedMotion
-        NumberAnimation { duration: MotionTokens.medium; easing.type: Easing.OutCubic }
+        NumberAnimation { duration: MotionTokens.medium; easing.type: MotionTokens.trayFoldEasing }
     }
 
     // Opt-in hover intent publication for BarPopupHost (per-delegate).
@@ -93,6 +107,15 @@ Item {
     readonly property bool primed: root._primed
 
     onLiveValuesChanged: Qt.callLater(root.syncSlots)
+    onCompactedChanged: {
+        if (!root.compacted && root.userExpanded) {
+            // Reset after the fit binding has finished publishing its new result.
+            Qt.callLater(() => {
+                if (!root.compacted)
+                    root.userExpanded = false
+            })
+        }
+    }
     onTrayExpandedChanged: {
         if (!root.trayExpanded) {
             root.hoveredTrayModel = null
@@ -369,11 +392,8 @@ Item {
             height: LazerTheme.barWidgetHeight
             visible: root.liveCount > 0
             Accessible.role: Accessible.Button
-            Accessible.name: root.trayExpanded
-                    ? (Services.Tr && typeof Services.Tr.q === "function"
-                            ? Services.Tr.q("tray.collapse") : "Collapse tray")
-                    : (Services.Tr && typeof Services.Tr.q === "function"
-                            ? Services.Tr.q("tray.expand") : "Expand tray")
+            Accessible.name: Services.Tr.q(root.trayExpanded ? "tray.collapse" : "tray.expand")
+            Accessible.onPressAction: root.toggleTray()
 
             readonly property bool hovered: foldHover.hovered
 
@@ -399,7 +419,7 @@ Item {
                 Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
                 Behavior on rotation {
                     enabled: !MotionTokens.reducedMotion
-                    NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutCubic }
+                    NumberAnimation { duration: MotionTokens.fast; easing.type: MotionTokens.trayFoldEasing }
                 }
             }
 
@@ -414,7 +434,7 @@ Item {
                 objectName: "trayFoldTap"
                 acceptedButtons: Qt.LeftButton
                 gesturePolicy: TapHandler.ReleaseWithinBounds
-                onTapped: root.trayExpanded = !root.trayExpanded
+                onTapped: root.toggleTray()
             }
         }
 
@@ -422,7 +442,7 @@ Item {
         Item {
             id: trayRevealHost
 
-            width: root.trayStripWidth * root.trayReveal
+            width: Math.max(0, root.implicitWidth - root.compactWidth)
             // Full bar height, for the same reason as BarContent's SectionRow:
             // this is a clipping ancestor, and a 42px clip cut off the 3px hover
             // margin each slot uses to reach the gutter strips above and below.
@@ -436,7 +456,9 @@ Item {
                 // The gap rides inside each slot, so this stays 0 (see root.slotGap).
                 spacing: 0
                 anchors.verticalCenter: parent.verticalCenter
-                x: root.slotGap / 2
+                // Keep the outermost icons when a right-side strip hits the hard edge.
+                x: root.slotGap / 2 - (root.clipForcedExpansion && root.section === "right"
+                    ? Math.max(0, root.trayStripWidth - parent.width) : 0)
 
                 Repeater {
                     model: slotModel
