@@ -2,29 +2,34 @@ import QtQuick
 import "../lazerbar"
 import "../../services" as Services
 
-// Mark where the center section has omitted whole widgets.
+// Mark omitted widgets or an omitted run inside a widget.
 Rectangle {
     id: root
 
     property bool shown: false
+    property bool inline: false
 
-    implicitWidth: LazerTheme.barWidgetHeight
+    implicitWidth: inline ? 24 : LazerTheme.barWidgetHeight
     implicitHeight: LazerTheme.barWidgetHeight
+    // Release the inline slot immediately while its ink fades at the old position.
+    width: inline && !shown ? 0 : implicitWidth
     radius: 0
     color: "transparent"
-    visible: shown
+    visible: shown || (inline && opacity > 0)
     opacity: shown ? 1 : 0
     Accessible.role: Accessible.StaticText
     Accessible.name: Services.Tr.q("widget.barOverflow")
+    Accessible.ignored: !shown
 
     Behavior on opacity {
-        enabled: root.shown && !MotionTokens.reducedMotion
-        NumberAnimation { duration: MotionTokens.fast }
+        enabled: (root.inline || root.shown) && !MotionTokens.reducedMotion
+        NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }
     }
 
     // Use the bar's glyph scale so the mark reads alongside widget icons.
     Text {
-        anchors.centerIn: parent
+        anchors.verticalCenter: parent.verticalCenter
+        x: (root.implicitWidth - width) / 2
         text: "…"
         color: LazerTheme.barIcon
         font.family: Services.SettingsService.uiFontFamily

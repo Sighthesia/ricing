@@ -382,31 +382,28 @@ Item {
 
     // The three widths the bar negotiates with, in the order it must yield:
     //
-    //  1. A side section over `softSideBudget` folds what can fold (the tray's
-    //     icon strip). It is the cheap rung: the icons stay one tap away.
-    //  2. Still over it, the side keeps its widgets and the *centre* gives way
-    //     instead - it withdraws whole widgets and marks the cut, down to
-    //     `centerMin` (the mark alone).
-    //  3. Only over `hardSideBudget`, when even that mark would not fit, does
-    //     the side withdraw widgets of its own.
+    //  1. A side section over `softSideBudget` elides icons or cells first.
+    //  2. Still over it, the side keeps its widgets and the centre gives way:
+    //     first inside its widgets, then in whole slots down to `centerMin`.
+    //  3. Only over `hardSideBudget`, when even the centre's floored content
+    //     would not fit, does the side withdraw widgets of its own.
     //
-    // `centerNatural` is measured while the centre still holds everything, so
-    // the sides' budget never depends on what the centre ended up rendering:
-    // the two decisions cannot feed each other. Editing the layout lifts every
-    // budget, since a widget that is not painted cannot be dragged.
+    // `centerNatural` and `centerFloor` are measured from the widgets' own
+    // reports, which never depend on the budget they are handed, so the two
+    // decisions cannot feed each other. Editing the layout lifts every budget,
+    // since a widget that is not painted cannot be dragged.
     readonly property bool layoutEditing: Services.BarLayoutService.settingsMode
     readonly property real centerNatural: BarLayoutSections.measuredWidth(centerRow.entries)
+    readonly property real centerFloor: BarLayoutSections.floorWidth(centerRow.entries)
     readonly property real centerMin: centerRow.markWidth
     readonly property real softSideBudget: layoutEditing ? Infinity
             : width / 2 - centerNatural / 2 - sectionGap - sidePadding
     readonly property real hardSideBudget: layoutEditing ? Infinity
-            : width / 2 - centerMin / 2 - sectionGap - sidePadding
+            : width / 2 - Math.min(centerFloor, centerNatural) / 2 - sectionGap - sidePadding
     readonly property real centerBudget: layoutEditing ? Infinity
             : Math.max(centerMin, width - 2 * (Math.max(leftRow.width, rightRow.width) + sectionGap + sidePadding))
 
-    // Read widget sizes independently of the fit map and of the tray's reveal:
-    // the tray reports the width it would take unfolded, so folding it is an
-    // output of the fit and never an input to it.
+    // Read the natural width independently of each widget's fitted width.
     function sectionEntries(row) {
         var entries = []
         for (var child of row.children) {
@@ -414,14 +411,16 @@ Item {
                 continue
             var item = child.item
             var id = child.modelData.id
+            var elides = item && item.barElides === true
             var tray = item && id === "tray" && row.section !== "center"
             entries[child.index] = {
-                width: tray ? item.fitWidth : (item ? Number(item.implicitWidth) || 0 : 0),
+                width: elides ? item.barNaturalWidth : (item ? Number(item.implicitWidth) || 0 : 0),
+                floor: elides ? item.barFloorWidth : Infinity,
                 divider: id === "divider",
                 tray: !!tray,
-                compactWidth: tray ? item.compactWidth : 0,
-                expandedWidth: tray ? item.expandedWidth : 0,
                 userExpanded: tray && item.userExpanded,
+                // Forced expansion can still be clipped down to the chevron.
+                clipFloor: tray ? item.compactWidth : undefined,
             }
         }
         // Repeaters can expose later indices while earlier loaders are being rebuilt.
@@ -567,6 +566,9 @@ Item {
 
         readonly property var entries: root.sectionEntries(sectionRow)
         readonly property real markWidth: overflowMark.implicitWidth
+        readonly property bool fitsNaturally: !root.layoutEditing
+            && BarLayoutSections.measuredWidth(entries) <= (section === "center"
+                ? root.centerBudget : root.softSideBudget)
         readonly property var fit: section === "center"
             ? BarLayoutSections.fitCenter(entries, root.centerBudget, markWidth)
             : BarLayoutSections.fitSide(entries, root.softSideBudget, root.hardSideBudget, section === "right")
@@ -614,10 +616,14 @@ Item {
                     item.instanceKey = modelData.instanceKey || ""
                     item.section = sectionRow.section
                     item.screenName = root.screenName
-                    if (modelData.id === "tray" && sectionRow.section !== "center") {
-                        item.compacted = Qt.binding(() => sectionRow.fit.compacted[index] === true)
-                        item.layoutWidthLimit = Qt.binding(() => sectionRow.fit.widthLimits[index] ?? Infinity)
-                        item.clipForcedExpansion = Qt.binding(() => sectionRow.fit.clipForcedExpansion)
+                    if (item.barElides === true)
+                        item.barElideBudget = Qt.binding(() => sectionRow.fit.budgets[index] ?? Infinity)
+                    if (item.layoutFitsNaturally !== undefined) {
+                        item.layoutFitsNaturally = Qt.binding(() => sectionRow.fitsNaturally)
+                        if (sectionRow.section !== "center") {
+                            item.layoutWidthLimit = Qt.binding(() => sectionRow.fit.widthLimits[index] ?? Infinity)
+                            item.clipForcedExpansion = Qt.binding(() => sectionRow.fit.clipForcedExpansion)
+                        }
                     }
                     // Only the widgets that host a pulse need these, and only
                     // BarPill descendants declare them.

@@ -86,6 +86,13 @@ function diff(previous, next) {
     return { added: added, removed: removed }
 }
 
+// Keep only complete slots and reserve room for a trailing mark when eliding.
+function fittedIconCount(count, budget, slotWidth, gap, markWidth) {
+    if (count === 0 || budget >= count * slotWidth - gap)
+        return count
+    return Math.max(0, Math.floor((budget - markWidth) / slotWidth))
+}
+
 // Cascade delay for slot `index` of a batch of `count`, paced as one
 // wavefront: arrivals sweep left to right like the text scan line, departures
 // sweep right to left like the delete ghosts. A single slot is never delayed.

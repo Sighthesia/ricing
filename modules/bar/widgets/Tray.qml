@@ -23,24 +23,39 @@ Item {
     property string section: ""
     property string screenName: ""
 
-    // A manual fold survives changes in the bar's automatic folding request.
-    property bool compacted: false
     property bool userExpanded: false
     property bool _manuallyFolded: false
-    readonly property bool trayExpanded: root.compacted ? root.userExpanded : !root._manuallyFolded
-
-    // Widths for the bar's fit are independent of the reveal animation.
-    readonly property real compactWidth: root.liveCount > 0 ? LazerTheme.barWidgetHeight : 0
-    readonly property real expandedWidth: root.compactWidth > 0 ? root.compactWidth + root.trayStripWidth : 0
-    readonly property real fitWidth: root._manuallyFolded ? root.compactWidth : root.expandedWidth
+    readonly property bool trayExpanded: !root._manuallyFolded
+    // An automatically elided strip offers expansion on the chevron.
+    readonly property bool canExpand: !root.trayExpanded || root.barElided
+    property bool layoutFitsNaturally: true
     property real layoutWidthLimit: Infinity
     property bool clipForcedExpansion: false
 
+    readonly property bool barElides: true
+    readonly property real compactWidth: root.liveCount > 0 ? LazerTheme.barWidgetHeight : 0
+    readonly property real barNaturalWidth: root.trayExpanded ? root.compactWidth + root.trayStripWidth : root.compactWidth
+    readonly property real barFloorWidth: root.userExpanded ? root.barNaturalWidth : root.compactWidth
+    property real barElideBudget: Infinity
+    readonly property bool barElided: root.trayExpanded && root.fittedIconCount < root.liveCount
+
     function toggleTray() {
-        const expand = !root.trayExpanded
-        root._manuallyFolded = !expand
-        root.userExpanded = root.compacted && expand
+        if (root.canExpand) {
+            root.userExpanded = true
+            root._manuallyFolded = false
+        } else {
+            root.userExpanded = false
+            root._manuallyFolded = true
+        }
+        Qt.callLater(root.resetExpansionOverride)
     }
+
+    function resetExpansionOverride() {
+        if (root.layoutFitsNaturally)
+            root.userExpanded = false
+    }
+
+    onLayoutFitsNaturallyChanged: Qt.callLater(root.resetExpansionOverride)
 
     // Gap between slots. It lives *inside* each slot rather than in
     // Row.spacing so a slot collapsing to zero takes its gap with it; with
@@ -48,22 +63,29 @@ Item {
     // row is finally dropped.
     readonly property int slotGap: 2
 
-    // Read off `_liveKeys`, which syncSlots reassigns: a binding cannot see a
-// nested field of a JS object being mutated in place, so `_registry.keys`
-// would freeze at whatever it held when the binding first evaluated.
-    readonly property int liveCount: root._liveKeys.length
+    readonly property int liveCount: root._slotOrder.length
+    readonly property real slotWidth: LazerTheme.barWidgetHeight + root.slotGap
     // Downward travel of a leaving icon, sized so the bar never slices it.
     readonly property real fallDistance: SlotLogic.fallDistance(LazerTheme.barWidgetHeight, LazerTheme.barGlyphSize)
 
-    // 0 while the icon strip is folded away, 1 while revealed.
-    property real trayReveal: root.trayExpanded ? 1 : 0
-    // The strip owns only its icons: separation from the next bar group is the
-    // layout's job, not a rule drawn inside the tray.
-    readonly property real trayStripWidth: Math.max(0,
-            trayRow.implicitWidth - root.slotGap)
+    // Measure the open live slots independently of the visible row and motion.
+    readonly property real trayStripWidth: Math.max(0, root.liveCount * root.slotWidth - root.slotGap)
+    readonly property int fittedIconCount: SlotLogic.fittedIconCount(root.liveCount,
+        root.barElideBudget - root.compactWidth, root.slotWidth, root.slotGap, trayMark.implicitWidth)
+    // Folding by hand hides the whole strip; elision only shortens the run.
+    readonly property int visibleIconCount: root.trayExpanded ? root.fittedIconCount : 0
+    readonly property bool showElisionMark: root.barElided && root.fittedIconCount > 0
+    // What the strip actually occupies: the kept slots, their last gap traded
+    // for the mark when one is drawn, and never more than the bar granted.
+    readonly property real stripContent: root.visibleIconCount * root.slotWidth
+            - (root.showElisionMark ? 0 : root.slotGap)
+            + (root.showElisionMark ? trayMark.implicitWidth : 0)
+    readonly property real stripTarget: root.compactWidth === 0 ? 0
+            : Math.max(0, Math.min(root.stripContent, root.barElideBudget - root.compactWidth))
 
-    implicitWidth: Math.min(root.layoutWidthLimit, root.compactWidth > 0
-            ? root.compactWidth + root.trayStripWidth * root.trayReveal : 0)
+    // The reveal host follows the animated slots, within the granted width.
+    property real trayReveal: root.trayExpanded ? 1 : 0
+    implicitWidth: Math.min(root.layoutWidthLimit, root.compactWidth + root.stripTarget * root.trayReveal)
     implicitHeight: LazerTheme.barWidgetHeight
 
     Behavior on trayReveal {
@@ -95,6 +117,8 @@ Item {
             : ((SystemTray.items && SystemTray.items.values)
                     ? SystemTray.items.values : [])
     property var _liveKeys: []
+    // Live keys in display order, excluding the retiring slots between them.
+    property var _slotOrder: []
     property var _liveItems: ({})
     // Registered object -> slot key, kept for as long as the object stays
     // registered. See TraySlotLogic: a string derived from the item is not
@@ -107,15 +131,6 @@ Item {
     readonly property bool primed: root._primed
 
     onLiveValuesChanged: Qt.callLater(root.syncSlots)
-    onCompactedChanged: {
-        if (!root.compacted && root.userExpanded) {
-            // Reset after the fit binding has finished publishing its new result.
-            Qt.callLater(() => {
-                if (!root.compacted)
-                    root.userExpanded = false
-            })
-        }
-    }
     onTrayExpandedChanged: {
         if (!root.trayExpanded) {
             root.hoveredTrayModel = null
@@ -261,6 +276,18 @@ Item {
             slotModel.setProperty(goneIndex, "retiring", true)
         }
 
+        var order = []
+        for (var index = 0; index < slotModel.count; index++) {
+            var key = slotModel.get(index).slotKey
+            if (items[key])
+                order.push(key)
+        }
+        for (var key of change.added) {
+            if (rows[key] === undefined)
+                order.push(key)
+        }
+        root._slotOrder = order
+
         for (var a = 0; a < change.added.length; a++) {
             var added = change.added[a]
             if (rows[added] !== undefined) continue
@@ -392,7 +419,7 @@ Item {
             height: LazerTheme.barWidgetHeight
             visible: root.liveCount > 0
             Accessible.role: Accessible.Button
-            Accessible.name: Services.Tr.q(root.trayExpanded ? "tray.collapse" : "tray.expand")
+            Accessible.name: Services.Tr.q(root.canExpand ? "tray.expand" : "tray.collapse")
             Accessible.onPressAction: root.toggleTray()
 
             readonly property bool hovered: foldHover.hovered
@@ -413,7 +440,7 @@ Item {
                 width: LazerTheme.barStrokeGlyphSize
                 height: LazerTheme.barStrokeGlyphSize
                 source: Qt.resolvedUrl("../../lazerbar/icons/chevron-left.svg")
-                rotation: root.trayExpanded ? 180 : 0
+                rotation: root.canExpand ? 0 : 180
                 opacity: foldButton.hovered ? 1 : 0.85
 
                 Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
@@ -442,13 +469,14 @@ Item {
         Item {
             id: trayRevealHost
 
-            width: Math.max(0, root.implicitWidth - root.compactWidth)
+            width: Math.max(0, root.width - root.compactWidth)
             // Full bar height, for the same reason as BarContent's SectionRow:
             // this is a clipping ancestor, and a 42px clip cut off the 3px hover
             // margin each slot uses to reach the gutter strips above and below.
             height: LazerTheme.barLiveHeight
             clip: true
-            visible: width > 0.5
+            // A zero-width host still lets the Row measure its slots on expansion.
+            enabled: width > 0.5
 
             Row {
                 id: trayRow
@@ -458,7 +486,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 // Keep the outermost icons when a right-side strip hits the hard edge.
                 x: root.slotGap / 2 - (root.clipForcedExpansion && root.section === "right"
-                    ? Math.max(0, root.trayStripWidth - parent.width) : 0)
+                    ? Math.max(0, trayRow.implicitWidth - root.slotGap - parent.width) : 0)
 
                 Repeater {
                     model: slotModel
@@ -482,6 +510,10 @@ Item {
                         // the slot starts leaving.
                         readonly property var liveItem: trayIcon.retiring
                                 ? null : root.liveItemFor(trayIcon.slotKey)
+                        readonly property int liveIndex: root._slotOrder.indexOf(trayIcon.slotKey)
+                        property bool wasShownAtRetirement: false
+                        readonly property bool insideElision: trayIcon.liveIndex >= 0
+                            && trayIcon.liveIndex < root.fittedIconCount
 
                         // 0 while the slot is closed, 1 while it is open. Drives the
                         // box width only, so the falling icon keeps the position it had.
@@ -492,10 +524,12 @@ Item {
                         // Downward travel of a leaving icon.
                         property real fall: 0
 
-                        width: (LazerTheme.barWidgetHeight + root.slotGap) * trayIcon.presence
+                        width: root.slotWidth * trayIcon.presence
                         height: LazerTheme.barWidgetHeight
-                        // Off while invisible: a slot mid-flight takes no hover, no tap.
-                        enabled: !trayIcon.retiring && trayIcon.ink > 0.99
+                        visible: trayIcon.retiring ? trayIcon.wasShownAtRetirement : trayIcon.insideElision
+                        // Off while folded or mid-flight: these slots take no hover or tap.
+                        enabled: root.trayExpanded && trayIcon.insideElision
+                            && !trayIcon.retiring && trayIcon.ink > 0.99
                         // Nothing clips here — the icon has to be able to leave the
                         // shrinking box, the same contract the marquee ghosts ride.
                         Accessible.role: Accessible.Button
@@ -641,7 +675,7 @@ Item {
                             retireTimer.stop()
                             exitAnim.stop()
                             enterDelay.stop()
-                            if (MotionTokens.reducedMotion || !root.primed) {
+                            if (MotionTokens.reducedMotion || !root.primed || !trayIcon.insideElision) {
                                 trayIcon.presence = 1
                                 trayIcon.ink = 1
                                 trayIcon.fall = 0
@@ -670,7 +704,14 @@ Item {
                             retireTimer.restart()
                         }
 
-                        onRetiringChanged: trayIcon.retiring ? trayIcon.startExit() : trayIcon.startEnter()
+                        onRetiringChanged: {
+                            if (trayIcon.retiring) {
+                                trayIcon.wasShownAtRetirement = trayIcon.insideElision
+                                trayIcon.startExit()
+                            } else {
+                                trayIcon.startEnter()
+                            }
+                        }
                         Component.onCompleted: trayIcon.startEnter()
 
                         Component.onDestruction: {
@@ -747,6 +788,13 @@ Item {
                             }
                         }
                     }
+                }
+
+                // Mark the icons beyond the kept prefix at the outer edge.
+                BarOverflowMark {
+                    id: trayMark
+                    inline: true
+                    shown: root.showElisionMark
                 }
             }
         }

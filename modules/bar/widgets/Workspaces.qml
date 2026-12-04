@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
 import Quickshell.Widgets
+import ".." as Bar
 import "../../lazerbar"
 import "../../../services" as Services
 import "WorkspacesWheel.js" as WheelLogic
@@ -500,6 +501,9 @@ Item {
         // mark until that exact window exists rather than aiming at a workspace center.
         if (root.focusedWinId !== "" && focusedIndex < 0)
             return
+        // Focus can briefly refer to a workspace outside the visible run.
+        if (focusedIndex < root.elidedRun.start || focusedIndex > root.elidedRun.end)
+            focusedIndex = -1
         const targetIndex = focusedIndex >= 0 ? focusedIndex : activeIndex
         if (targetIndex < 0 || targetIndex >= workspaceRepeater.count) {
             root.indicatorVisible = false
@@ -555,7 +559,41 @@ Item {
         Qt.callLater(root.updateHighlight)
     }
 
-    implicitWidth: workspaceRow.implicitWidth
+    // Measure every cell, including those the positioner currently skips.
+    property int _workspaceDelegatesRevision: 0
+    readonly property var workspaceGeometry: {
+        root._workspaceDelegatesRevision
+        const widths = Array(workspaceRepeater.count).fill(LazerTheme.barWidgetHeight)
+        let activeIndex = 0
+        for (let i = 0; i < widths.length; i++) {
+            const square = workspaceRepeater.itemAt(i)
+            if (!square)
+                continue
+            widths[square.index] = square.width
+            if (square.isActive)
+                activeIndex = Math.max(activeIndex, square.index)
+        }
+        return { widths: widths, activeIndex: activeIndex }
+    }
+    readonly property bool barElides: true
+    readonly property real barNaturalWidth: Bar.WorkspacesElide.elideRun(
+        workspaceGeometry.widths, workspaceGeometry.activeIndex, Infinity,
+        leftMark.implicitWidth, workspaceRow.spacing).width
+    readonly property real barFloorWidth: {
+        const widths = workspaceGeometry.widths
+        const active = workspaceGeometry.activeIndex
+        if (!widths.length)
+            return 0
+        const marks = (active > 0 ? 1 : 0) + (active < widths.length - 1 ? 1 : 0)
+        return widths[active] + marks * (leftMark.implicitWidth + workspaceRow.spacing)
+    }
+    property real barElideBudget: Infinity
+    readonly property var elidedRun: Bar.WorkspacesElide.elideRun(
+        workspaceGeometry.widths, workspaceGeometry.activeIndex,
+        Math.max(barFloorWidth, barElideBudget), leftMark.implicitWidth, workspaceRow.spacing)
+    readonly property bool barElided: elidedRun.markLeft || elidedRun.markRight
+
+    implicitWidth: Math.max(barFloorWidth, Math.min(barElideBudget, barNaturalWidth))
     implicitHeight: LazerTheme.barWidgetHeight
 
     // Wheel-to-focus: vertical scroll steps windows first, neighbor
@@ -574,24 +612,38 @@ Item {
         }
     }
 
+    // Center the fitted run and its overflow marks in the allotted width.
     Row {
         id: workspaceRow
 
         anchors.centerIn: parent
         spacing: LazerTheme.inlineGap
 
-        onXChanged: Qt.callLater(root.updateIndicator)
+        onXChanged: {
+            Qt.callLater(root.updateIndicator)
+            Qt.callLater(root.updateHighlight)
+        }
         onWidthChanged: Qt.callLater(root.updateIndicator)
+
+        // Mark the workspaces preceding the first visible cell.
+        Bar.BarOverflowMark {
+            id: leftMark
+            inline: true
+            shown: root.elidedRun.markLeft
+        }
 
         Repeater {
             id: workspaceRepeater
             model: Services.NiriService.workspaces
+            onItemAdded: root._workspaceDelegatesRevision++
+            onItemRemoved: root._workspaceDelegatesRevision++
 
             // One sharp square per workspace; occupied ones widen into an
             // app-icon strip while the active one keeps its accent fill.
             delegate: Item {
                 id: workspaceSquare
 
+                required property int index
                 required property string wsId
                 required property int idx
                 required property bool isActive
@@ -604,6 +656,7 @@ Item {
                 width: Math.max(LazerTheme.barWidgetHeight,
                     contentRow.implicitWidth + root.cellPadding * 2)
                 height: LazerTheme.barWidgetHeight
+                visible: index >= root.elidedRun.start && index <= root.elidedRun.end
 
                 onXChanged: {
                     Qt.callLater(root.updateIndicator)
@@ -836,6 +889,10 @@ Item {
                             // Reference: MarqueeLabel ghost drop and scan-character reveal.
                             IconImage {
                                 parent: windowIcon.ghostActive ? windowIcon.ghostHost : windowIcon
+                                // A ghost is reparented outside the cell, so it has to
+                                // follow the cell's own elision by hand.
+                                visible: workspaceSquare.index >= root.elidedRun.start
+                                    && workspaceSquare.index <= root.elidedRun.end
                                 enabled: !windowIcon.ghostActive
                                 x: windowIcon.ghostActive ? windowIcon.ghostX : root.iconSpacing
                                 y: windowIcon.ghostActive ? windowIcon.ghostY : 0
@@ -938,6 +995,12 @@ Item {
                     ])
                 }
             }
+        }
+
+        // Mark the workspaces following the last visible cell.
+        Bar.BarOverflowMark {
+            inline: true
+            shown: root.elidedRun.markRight
         }
     }
 

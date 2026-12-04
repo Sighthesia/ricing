@@ -68,41 +68,59 @@ function fitFromOuter(entries, budget) {
     return visible
 }
 
+// The width a section still needs once every widget that can elide is at its
+// floor. This is what the centre must be able to keep, so it is also the point
+// past which a side may not reach.
+function floorWidth(entries) {
+    if (!entries || !entries.length)
+        return 0
+    return measuredWidth(entries.map(function(entry) {
+        return { width: isFinite(entry.floor) ? entry.floor : entry.width }
+    }))
+}
+
+// Spend the available reductions in priority order, leaving untouched budgets unlimited.
+function elideToBudget(entries, budget, order) {
+    var fitted = entries.map(function(entry) { return { width: entry.width, divider: entry.divider } })
+    var budgets = entries.map(function() { return Infinity })
+    var width = measuredWidth(fitted)
+    for (var index of order) {
+        if (width <= budget)
+            break
+        var entry = entries[index]
+        if (!(entry.floor < entry.width))
+            continue
+        var reduction = Math.min(width - budget, entry.width - entry.floor)
+        fitted[index].width -= reduction
+        budgets[index] = fitted[index].width
+        width = measuredWidth(fitted)
+    }
+    return { fitted: fitted, budgets: budgets, width: width }
+}
+
 // A centre cut reserves a slot for the mark and the gap before it, if any.
 function fitCenter(entries, budget, markWidth) {
-    var overflow = measuredWidth(entries) > budget
+    var fromEnd = entries.map(function(entry, index) { return index }).reverse()
+    var elision = elideToBudget(entries, budget, fromEnd)
+    var overflow = elision.width > budget
     return {
-        visible: fitFromOuter(entries, overflow ? budget - markWidth - widgetSpacing : Infinity),
+        visible: fitFromOuter(elision.fitted, overflow ? budget - markWidth - widgetSpacing : Infinity),
+        budgets: elision.budgets,
         overflow: overflow,
     }
 }
 
-// Fold from the inner edge against the soft budget, then give up whole
+// Elide from the inner edge against the soft budget, then give up whole
 // widgets against the hard budget. Both passes preserve the model order.
 function fitSide(entries, soft, hard, rightSide) {
-    var fitted = entries.map(function(entry) { return { width: entry.width } })
     var visible = entries.map(function() { return true })
-    var compacted = entries.map(function() { return false })
     var innerFirst = entries.map(function(entry, index) { return index })
     if (!rightSide)
         innerFirst.reverse()
 
-    var width = measuredWidth(fitted, visible)
-    for (var index of innerFirst) {
-        var entry = entries[index]
-        if (!entry.tray || entry.expandedWidth <= entry.compactWidth)
-            continue
-        // A manually folded tray still needs an override when reopening it
-        // would immediately put this side over the soft budget.
-        if (width + entry.expandedWidth - entry.width <= soft)
-            continue
-        compacted[index] = true
-        if (!entry.userExpanded && entry.width > entry.compactWidth) {
-            fitted[index].width = entry.compactWidth
-            width = measuredWidth(fitted, visible)
-        }
-    }
-
+    var elision = elideToBudget(entries, soft, innerFirst)
+    var fitted = elision.fitted
+    var width = elision.width
     var hideOrder = innerFirst.filter(function(index) { return !entries[index].tray })
         .concat(innerFirst.filter(function(index) { return entries[index].tray && !entries[index].userExpanded }))
     for (var index of hideOrder) {
@@ -130,7 +148,7 @@ function fitSide(entries, soft, hard, rightSide) {
             return visible[index] && entries[index].userExpanded && entries[index].width > 0
         })
         var minimum = fitted.map(function(entry, index) {
-            return { width: entries[index].compactWidth }
+            return { width: entries[index].clipFloor ?? entry.width }
         })
         var minimumWidth = measuredWidth(minimum, visible)
         for (var index of expanded) {
@@ -150,12 +168,17 @@ function fitSide(entries, soft, hard, rightSide) {
         }
     } else {
         var folding = innerFirst.filter(function(index) {
-            return visible[index] && entries[index].tray && fitted[index].width < entries[index].expandedWidth
+            return visible[index] && entries[index].tray && !entries[index].userExpanded
         })
-        // Keep an in-flight fold within the same hard boundary as its target.
+        // Keep in-flight manual folds and retiring icons inside the hard budget.
         for (var index of folding)
             widthLimits[index] = fitted[index].width + (hard - width) / folding.length
     }
 
-    return { visible: visible, compacted: compacted, widthLimits: widthLimits, clipForcedExpansion: clipForcedExpansion }
+    return {
+        visible: visible,
+        budgets: elision.budgets,
+        widthLimits: widthLimits,
+        clipForcedExpansion: clipForcedExpansion,
+    }
 }
