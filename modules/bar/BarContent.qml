@@ -400,8 +400,12 @@ Item {
             : width / 2 - centerNatural / 2 - sectionGap - sidePadding
     readonly property real hardSideBudget: layoutEditing ? Infinity
             : width / 2 - Math.min(centerFloor, centerNatural) / 2 - sectionGap - sidePadding
+    // The centre's share of the bar follows the wider of what the sides were
+    // allocated and what they are still painting: a tray folding icons back is
+    // allowed to travel, and the centre waits for that travel instead of pulling
+    // a cell in under a run that is still on its way out.
     readonly property real centerBudget: layoutEditing ? Infinity
-            : Math.max(centerMin, width - 2 * (Math.max(leftRow.width, rightRow.width) + sectionGap + sidePadding))
+            : Math.max(centerMin, width - 2 * (Math.max(leftRow.rowWidth, rightRow.rowWidth) + sectionGap + sidePadding))
 
     // Read the natural width independently of each widget's fitted width.
     function sectionEntries(row) {
@@ -573,6 +577,11 @@ Item {
             ? BarLayoutSections.fitCenter(entries, root.centerBudget, markWidth)
             : BarLayoutSections.fitSide(entries, root.softSideBudget, root.hardSideBudget, section === "right")
         readonly property var fitMap: fit.visible
+        // The width the fit accounted for, not the one being painted: an icon
+        // closing its slot briefly makes the row wider than its allocation, and
+        // the centre must wait for it (see root.centerBudget).
+        readonly property real fittedWidth: fit.width
+        readonly property real rowWidth: Math.max(fittedWidth, width)
 
         spacing: BarLayoutSections.widgetSpacing
         anchors.verticalCenter: parent.verticalCenter

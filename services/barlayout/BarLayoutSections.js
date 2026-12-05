@@ -106,6 +106,7 @@ function fitCenter(entries, budget, markWidth) {
     return {
         visible: fitFromOuter(elision.fitted, overflow ? budget - markWidth - widgetSpacing : Infinity),
         budgets: elision.budgets,
+        width: overflow ? budget : elision.width,
         overflow: overflow,
     }
 }
@@ -166,18 +167,16 @@ function fitSide(entries, soft, hard, rightSide) {
             widthLimits[index] = minimum[index].width + extra
             remaining -= extra
         }
-    } else {
-        var folding = innerFirst.filter(function(index) {
-            return visible[index] && entries[index].tray && !entries[index].userExpanded
-        })
-        // Keep in-flight manual folds and retiring icons inside the hard budget.
-        for (var index of folding)
-            widthLimits[index] = fitted[index].width + (hard - width) / folding.length
     }
+    // A tray folding icons back is not capped: it has to be able to travel from
+    // the width it had to the width it keeps, and the centre waits for that
+    // travel (it reads the wider of the fitted and painted row widths) instead
+    // of the fold being cut off at the target.
 
     return {
         visible: visible,
         budgets: elision.budgets,
+        width: width,
         widthLimits: widthLimits,
         clipForcedExpansion: clipForcedExpansion,
     }

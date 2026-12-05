@@ -77,15 +77,20 @@ Item {
     readonly property bool showElisionMark: root.barElided && root.fittedIconCount > 0
     // What the strip actually occupies: the kept slots, their last gap traded
     // for the mark when one is drawn, and never more than the bar granted.
-    readonly property real stripContent: root.visibleIconCount * root.slotWidth
-            - (root.showElisionMark ? 0 : root.slotGap)
-            + (root.showElisionMark ? trayMark.implicitWidth : 0)
-    readonly property real stripTarget: root.compactWidth === 0 ? 0
-            : Math.max(0, Math.min(root.stripContent, root.barElideBudget - root.compactWidth))
+    //
+    // Read off the row, not off the count: an icon leaving the run closes its own
+    // box over `MotionTokens.slow`, and the strip has to shrink with it instead
+    // of snapping shut the frame the count changes.
+    readonly property real stripContent: Math.max(0,
+            trayRow.implicitWidth - (root.showElisionMark ? 0 : root.slotGap))
 
     // The reveal host follows the animated slots, within the granted width.
     property real trayReveal: root.trayExpanded ? 1 : 0
-    implicitWidth: Math.min(root.layoutWidthLimit, root.compactWidth + root.stripTarget * root.trayReveal)
+    // No budget clamp here: a slot that gives its place back closes over
+    // `MotionTokens.slow`, and the strip has to be allowed to travel that whole
+    // distance. `layoutWidthLimit` is what keeps the in-flight width inside the
+    // section's own edge.
+    implicitWidth: Math.min(root.layoutWidthLimit, root.compactWidth + root.stripContent * root.trayReveal)
     implicitHeight: LazerTheme.barWidgetHeight
 
     Behavior on trayReveal {
@@ -526,7 +531,10 @@ Item {
 
                         width: root.slotWidth * trayIcon.presence
                         height: LazerTheme.barWidgetHeight
-                        visible: trayIcon.retiring ? trayIcon.wasShownAtRetirement : trayIcon.insideElision
+                        // A slot that is folding away stays mounted until its box
+                        // has closed, so the departure is seen rather than cut.
+                        visible: trayIcon.retiring ? trayIcon.wasShownAtRetirement
+                                : (trayIcon.insideElision || trayIcon.presence > 0)
                         // Off while folded or mid-flight: these slots take no hover or tap.
                         enabled: root.trayExpanded && trayIcon.insideElision
                             && !trayIcon.retiring && trayIcon.ink > 0.99
@@ -626,6 +634,33 @@ Item {
 
                             animations: [exitInkAnim, fallAnim, closeAnim]
                         }
+
+                        // Elision is not a departure: the item stays registered, so
+                        // its slot only closes and dissolves - the fall belongs to an
+                        // icon that actually left the tray.
+                        ParallelAnimation {
+                            id: foldAnim
+
+                            animations: [foldInkAnim, foldCloseAnim]
+                        }
+                        NumberAnimation {
+                            id: foldInkAnim
+
+                            target: trayIcon
+                            property: "ink"
+                            to: 0
+                            duration: MotionTokens.trayIconExit
+                            easing.type: Easing.OutQuad
+                        }
+                        NumberAnimation {
+                            id: foldCloseAnim
+
+                            target: trayIcon
+                            property: "presence"
+                            to: 0
+                            duration: MotionTokens.slow
+                            easing.type: Easing.InQuad
+                        }
                         Timer {
                             id: exitDelay
 
@@ -674,10 +709,19 @@ Item {
                             exitDelay.stop()
                             retireTimer.stop()
                             exitAnim.stop()
+                            foldAnim.stop()
                             enterDelay.stop()
-                            if (MotionTokens.reducedMotion || !root.primed || !trayIcon.insideElision) {
+                            if (MotionTokens.reducedMotion || !root.primed) {
                                 trayIcon.presence = 1
                                 trayIcon.ink = 1
+                                trayIcon.fall = 0
+                                return
+                            }
+                            // Outside the run the slot holds nothing open, so that
+                            // entering it later has something to animate from.
+                            if (!trayIcon.insideElision) {
+                                trayIcon.presence = 0
+                                trayIcon.ink = 0
                                 trayIcon.fall = 0
                                 return
                             }
@@ -688,6 +732,21 @@ Item {
                             openAnim.from = trayIcon.presence
                             enterInkAnim.from = trayIcon.ink
                             enterDelay.restart()
+                        }
+
+                        // Give the slot back to the run without dropping the row.
+                        function foldOut() {
+                            enterDelay.stop()
+                            enterAnim.stop()
+                            if (MotionTokens.reducedMotion) {
+                                trayIcon.presence = 0
+                                trayIcon.ink = 0
+                                trayIcon.fall = 0
+                                return
+                            }
+                            foldInkAnim.from = trayIcon.ink
+                            foldCloseAnim.from = trayIcon.presence
+                            foldAnim.restart()
                         }
 
                         function startExit() {
@@ -707,11 +766,16 @@ Item {
                         onRetiringChanged: {
                             if (trayIcon.retiring) {
                                 trayIcon.wasShownAtRetirement = trayIcon.insideElision
+                                    && trayIcon.presence > 0
                                 trayIcon.startExit()
                             } else {
                                 trayIcon.startEnter()
                             }
                         }
+                        // The run the bar grants changed: open or close this slot,
+                        // with the same motion a fold and a fresh arrival already use.
+                        onInsideElisionChanged: trayIcon.insideElision
+                                ? trayIcon.startEnter() : trayIcon.foldOut()
                         Component.onCompleted: trayIcon.startEnter()
 
                         Component.onDestruction: {

@@ -11,8 +11,13 @@ Rectangle {
 
     implicitWidth: inline ? 24 : LazerTheme.barWidgetHeight
     implicitHeight: LazerTheme.barWidgetHeight
-    // Release the inline slot immediately while its ink fades at the old position.
+    // Release the inline slot only once its ink has faded, and ease the width so
+    // the run beside it closes instead of jumping a mark's width.
     width: inline && !shown ? 0 : implicitWidth
+    Behavior on width {
+        enabled: !MotionTokens.reducedMotion
+        NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }
+    }
     radius: 0
     color: "transparent"
     visible: shown || (inline && opacity > 0)
