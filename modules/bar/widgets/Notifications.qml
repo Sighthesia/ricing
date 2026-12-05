@@ -21,7 +21,7 @@ BarPill {
 
     onClicked: Services.NotificationService.dndEnabled = !root.dnd
 
-    implicitWidth: LazerTheme.barWidgetHeight
+    implicitWidth: Math.max(30, LazerTheme.barWidgetHeight - 8)
 
     // Build hover intent payload for the two-layer popup.
     function buildHoverIntent() {
@@ -64,34 +64,34 @@ BarPill {
     onXChanged: if (hovered) popupAnchorUpdate(buildHoverIntent())
     onWidthChanged: if (hovered) popupAnchorUpdate(buildHoverIntent())
 
-    Item {
+    Row {
         id: bellHost
 
         anchors.centerIn: parent
-        width: LazerTheme.barWidgetHeight
-        height: LazerTheme.barWidgetHeight
+        spacing: 4
 
         // Scheme-aware bell (dark in light mode, white in dark mode).
         BarIcon {
-            anchors.centerIn: parent
-            width: LazerTheme.barStrokeGlyphSize
-            height: LazerTheme.barStrokeGlyphSize
+            anchors.verticalCenter: parent.verticalCenter
+            width: Math.max(15, LazerTheme.barStrokeGlyphSize - 4)
+            height: Math.max(15, LazerTheme.barStrokeGlyphSize - 4)
             source: Qt.resolvedUrl("../../lazerbar/icons/bell.svg")
-            opacity: root.dnd ? 0.4 : 0.9
+            opacity: root.dnd ? 0.4 : 0.92
 
             Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
         }
 
-        // Unread state uses a sharp accent diamond, never a rounded badge.
+        // Unread state uses a sharp accent diamond tucked neatly beside the bell.
         Rectangle {
-            anchors.top: parent.top
-            anchors.right: parent.right
-            width: 7
-            height: 7
+            anchors.verticalCenter: parent.verticalCenter
+            width: 5.5
+            height: 5.5
             radius: 0
             rotation: 45
-            color: LazerTheme.osuPink
+            color: LazerTheme.accentColor
             visible: root.unread > 0 && !root.dnd
+
+            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
         }
     }
 

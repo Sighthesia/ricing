@@ -168,7 +168,7 @@ Item {
         (LazerTheme.barWidgetHeight - (2 * subLineHeight + lineGap)) / 2
         + subLineHeight + lineGap
 
-    implicitWidth: Math.min(contentRow.implicitWidth + 8, root.maxWidth)
+    implicitWidth: Math.min(contentRow.implicitWidth + 12, root.maxWidth)
     implicitHeight: LazerTheme.barWidgetHeight
     // Clip the widget to its own box. The exemption that used to be here (off
     // while a line was retiring) let the widget's own text and surface paint
@@ -324,11 +324,12 @@ Item {
 
         anchors.verticalCenter: parent.verticalCenter
         anchors.left: parent.left
+        anchors.leftMargin: 4
         // The icon follows `hasIcon` on the frame it changes, so the title
         // slides left into place as the switch starts rather than after the
         // scan retires. The falling glyphs are ghosts outside the layout, so
         // this reflow does not disturb them.
-        spacing: root.hasIcon ? 6 : 0
+        spacing: 8
 
         move: Transition { NumberAnimation { properties: "x"; duration: MotionTokens.medium; easing.type: Easing.OutQuad } }
         Behavior on spacing { NumberAnimation { duration: MotionTokens.medium; easing.type: Easing.OutQuad } }
@@ -339,8 +340,8 @@ Item {
             id: iconContainer
 
             anchors.verticalCenter: parent.verticalCenter
-            width: root.hasIcon ? LazerTheme.barGlyphSize : 0
-            height: LazerTheme.barGlyphSize
+            width: root.hasIcon ? LazerTheme.barStrokeGlyphSize : 0
+            height: LazerTheme.barStrokeGlyphSize
             opacity: root.hasIcon ? 1 : 0
 
             Behavior on width { NumberAnimation { duration: MotionTokens.medium; easing.type: Easing.OutQuad } }
@@ -434,6 +435,27 @@ Item {
                 }
                 onFinished: root.outgoingIconSource = ""
             }
+        }
+
+        // Slanted vertical accent bar matching Media, Battery, and Network.
+        Rectangle {
+            id: accentSlash
+
+            anchors.verticalCenter: parent.verticalCenter
+            width: LazerTheme.barIndicatorHeight
+            height: Math.max(20, LazerTheme.barGlyphSize + 2)
+            radius: LazerTheme.barIndicatorRadius
+            antialiasing: true
+            color: LazerTheme.accentColor
+            transform: Matrix4x4 {
+                matrix: Qt.matrix4x4(
+                    1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * accentSlash.height / 2,
+                    0, 1, 0, 0,
+                    0, 0, 1, 0,
+                    0, 0, 0, 1)
+            }
+
+            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
         }
 
         // Two absolutely positioned lines, NOT a Column.

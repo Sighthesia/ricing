@@ -50,6 +50,8 @@ Item {
     property real markThickness: 4
     property int markRadius: 2
     property color markColor: "transparent"
+    // Optional horizontal shear matching osu!lazer slanted bar geometry.
+    property real slantShear: 0
     // The surface the switch blink's light lands on; a host that knows its own
     // field passes it so the halo reads as that field brightening.
     property color flashSurface: "transparent"
@@ -310,7 +312,17 @@ Item {
         id: strip
         anchors.fill: parent
         radius: root.markRadius
+        antialiasing: root.slantShear !== 0
         color: root.markColor
+        transform: Matrix4x4 {
+            matrix: Qt.matrix4x4(
+                1, root.slantShear, 0, -root.slantShear * strip.height / 2,
+                0, 1, 0, 0,
+                0, 0, 1, 0,
+                0, 0, 0, 1)
+        }
+
+        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
     }
 
     // Switch blink, drawn above the mark without changing its geometry — the

@@ -28,9 +28,25 @@ BarPill {
     readonly property bool low: Services.BatteryService.low
     readonly property bool critical: Services.BatteryService.critical
     readonly property string iconFile: BatteryLevel.iconFileFor(root.percentage, root.ready && root.available)
-    // Charging reads green, low/critical read pink, otherwise the accent fill.
-    readonly property color stateColor: root.charging || root.pluggedIn ? LazerTheme.osuGreen
+    // Charging reads warm amber, low/critical read pink, otherwise the accent fill.
+    readonly property color stateColor: root.charging || root.pluggedIn ? LazerTheme.barPowerAccent
         : (root.low || root.critical ? LazerTheme.osuPink : LazerTheme.accentColor)
+    readonly property string monoFamily: Services.SettingsService.monoFontFamily
+    readonly property real monoScale: Services.SettingsService.monoFontScale
+    readonly property string primaryPowerText: root.ready ? (root.percentage + "%") : "--%"
+    readonly property string secondaryPowerText: {
+        if (!root.ready) return "--"
+        var cRate = Number(Services.BatteryService.chargeRate) || 0
+        var dRate = Number(Services.BatteryService.dischargeRate) || 0
+        if (root.charging)
+            return cRate > 0.1 ? ("+" + Math.round(cRate) + "W") : "CHG"
+        if (root.pluggedIn)
+            return "FULL"
+        if (dRate > 0.1)
+            return "-" + Math.round(dRate) + "W"
+        var tte = String(Services.BatteryService.timeToEmpty || "").trim()
+        return tte !== "" ? tte : "BAT"
+    }
     readonly property string stateLabel: {
         if (!root.ready) return ""
         if (root.charging) return Services.Tr.q("widget.battery.charging")
@@ -43,8 +59,13 @@ BarPill {
     // Opt-in hover intent for BarPopupHost.
     hoverIntentEnabled: true
 
-    implicitWidth: LazerTheme.barWidgetHeight
+    implicitWidth: contentRow.implicitWidth + 12
     implicitHeight: LazerTheme.barWidgetHeight
+
+    Behavior on implicitWidth {
+        enabled: !MotionTokens.reducedMotion
+        NumberAnimation { duration: MotionTokens.medium; easing.type: Easing.OutQuad }
+    }
 
     Component.onCompleted: {
         if (root.instanceKey !== "")
@@ -124,79 +145,99 @@ BarPill {
         }
     }
 
-    // Single level icon centered on the pill.
-    // Scheme-aware glyph (dark in light mode, white in dark mode).
-    BarIcon {
-        id: batteryIcon
+    // Power telemetry instrument: icon, 14-degree slanted charge bar, and two-line readout.
+    Row {
+        id: contentRow
 
         anchors.centerIn: parent
-        width: LazerTheme.barStrokeGlyphSize
-        height: LazerTheme.barStrokeGlyphSize
-        source: Qt.resolvedUrl(root.iconFile)
-        opacity: !root.available || !root.ready ? 0.35 : 0.9
+        spacing: 7
 
-        Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
-    }
+        BarIcon {
+            id: batteryIcon
 
-    // Rounded horizontal charge bar below the icon, mirroring volume.
-    Rectangle {
-        id: batteryTrack
+            anchors.verticalCenter: parent.verticalCenter
+            width: Math.max(15, LazerTheme.barStrokeGlyphSize - 4)
+            height: Math.max(15, LazerTheme.barStrokeGlyphSize - 4)
+            source: Qt.resolvedUrl(root.iconFile)
+            opacity: !root.available || !root.ready ? 0.35 : 0.92
 
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.top: batteryIcon.bottom
-        anchors.topMargin: LazerTheme.barLevelGap
-        width: LazerTheme.barWidgetHeight - 16
-        height: LazerTheme.barIndicatorHeight
-        radius: LazerTheme.barIndicatorRadius
-        color: LazerTheme.shade(LazerTheme.barIcon, 0.14)
-        // Open, so the fill's halo can leave the track; the fill
-        // never exceeds it, so nothing else spills.
-        clip: false
+            Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
+        }
 
+        // Slanted vertical charge bar matching Media and Network.
         Rectangle {
-            id: batteryFill
-            anchors.left: parent.left
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            width: parent.width * root.level
-            radius: LazerTheme.barIndicatorRadius
-            color: root.ready ? root.stateColor : "transparent"
+            id: batteryTrack
 
-            Behavior on width {
-                enabled: !MotionTokens.reducedMotion
-                NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuad }
+            anchors.verticalCenter: parent.verticalCenter
+            width: 3
+            height: 24
+            radius: 1.5
+            antialiasing: true
+            color: LazerTheme.shade(LazerTheme.barIcon, 0.16)
+            clip: false
+            transform: Matrix4x4 {
+                matrix: Qt.matrix4x4(
+                    1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * batteryTrack.height / 2,
+                    0, 1, 0, 0,
+                    0, 0, 1, 0,
+                    0, 0, 0, 1)
             }
-            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+
+            Rectangle {
+                id: batteryFill
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: parent.height * root.level
+                radius: 1.5
+                color: root.ready ? root.stateColor : "transparent"
+
+                Behavior on height {
+                    enabled: !MotionTokens.reducedMotion
+                    NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuad }
+                }
+                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+            }
+
+            // Tick wash follows the travelled fill; non-interactive visual layer.
+            ClickFlash {
+                id: levelFlash
+                followItem: batteryFill
+                radius: 1.5
+                glowSpread: 7
+                surfaceColor: LazerTheme.barSurface
+                color: LazerTheme.barTickWash
+                washPeak: LazerTheme.barTickPeak
+
+                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+            }
         }
 
-        // Tick wash follows the travelled fill; non-interactive visual layer.
-        ClickFlash {
-            id: levelFlash
-            followItem: batteryFill
-            radius: LazerTheme.barIndicatorRadius
-            // A 3px bar reads as a blob under the default reach; this keeps the
-            // light a rim on the bar while still giving it width - on a light
-            // field the area is what makes a faint light perceptible.
-            glowSpread: 7
-            surfaceColor: LazerTheme.barSurface
-            color: LazerTheme.barTickWash
-            washPeak: LazerTheme.barTickPeak
+        Column {
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 1
 
-            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+            Text {
+                text: root.primaryPowerText
+                color: (root.charging || root.pluggedIn) ? LazerTheme.barPowerAccent
+                    : (root.low || root.critical ? LazerTheme.osuPink : LazerTheme.textPrimary)
+                font.family: root.monoFamily
+                font.pixelSize: Math.round(11 * root.monoScale)
+                font.bold: true
+
+                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+            }
+
+            Text {
+                text: root.secondaryPowerText
+                color: LazerTheme.barSubtitle
+                style: Text.Outline
+                styleColor: LazerTheme.barSubtitleOutline
+                font.family: root.monoFamily
+                font.pixelSize: Math.round(9.5 * root.monoScale)
+
+                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+            }
         }
-    }
-
-    // State diamond: green while charging/full, pink while low/critical.
-    Rectangle {
-        anchors.top: parent.top
-        anchors.topMargin: 5
-        anchors.right: parent.right
-        anchors.rightMargin: 5
-        width: 7
-        height: 7
-        radius: 0
-        rotation: 45
-        color: (root.charging || root.pluggedIn) ? LazerTheme.osuGreen : LazerTheme.osuPink
-        visible: root.showStateLabel && root.ready && (root.charging || root.pluggedIn || root.low || root.critical)
     }
 }

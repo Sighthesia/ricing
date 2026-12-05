@@ -120,6 +120,25 @@ Item {
         onTriggered: root.now = new Date()
     }
 
+    // Slanted hover surface matching the rest of the bar pills.
+    Rectangle {
+        id: clockHoverSurface
+        anchors.fill: parent
+        z: -1
+        radius: 0
+        antialiasing: true
+        color: root.hovered ? LazerTheme.hoverFill : LazerTheme.shade(LazerTheme.hoverFill, 0)
+        transform: Matrix4x4 {
+            matrix: Qt.matrix4x4(
+                1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * clockHoverSurface.height / 2,
+                0, 1, 0, 0,
+                0, 0, 1, 0,
+                0, 0, 0, 1)
+        }
+
+        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+    }
+
     Column {
         id: clockColumn
 

@@ -434,11 +434,20 @@ Item {
 
             readonly property bool hovered: foldHover.hovered
 
-            // Sharp hover surface matching bar icon buttons.
+            // Slanted hover surface matching bar icon buttons.
             Rectangle {
+                id: foldHoverSurface
                 anchors.fill: parent
                 radius: 0
+                antialiasing: true
                 color: foldButton.hovered ? LazerTheme.hoverFill : LazerTheme.shade(LazerTheme.hoverFill, 0)
+                transform: Matrix4x4 {
+                    matrix: Qt.matrix4x4(
+                        1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * foldHoverSurface.height / 2,
+                        0, 1, 0, 0,
+                        0, 0, 1, 0,
+                        0, 0, 0, 1)
+                }
 
                 Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
             }
@@ -559,12 +568,21 @@ Item {
                         readonly property Animation fallAnimationItem: fallAnim
                         readonly property Animation closeAnimationItem: closeAnim
 
-                        // One hover square per tray item; icons stay theme-provided.
+                        // One slanted hover surface per tray item; icons stay theme-provided.
                         // It fills the open slot, so it tracks the box as it collapses.
                         Rectangle {
+                            id: slotHoverSurface
                             anchors.fill: parent
                             radius: 0
+                            antialiasing: true
                             color: trayIcon.hovered ? LazerTheme.hoverFill : LazerTheme.shade(LazerTheme.hoverFill, 0)
+                            transform: Matrix4x4 {
+                                matrix: Qt.matrix4x4(
+                                    1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * slotHoverSurface.height / 2,
+                                    0, 1, 0, 0,
+                                    0, 0, 1, 0,
+                                    0, 0, 0, 1)
+                            }
 
                             Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
                         }
@@ -577,12 +595,15 @@ Item {
 
                             readonly property string requestedSource: trayIcon.iconSource
                             readonly property string fallbackSource: Quickshell.iconPath("application-x-executable")
+                            readonly property int glyphSize: Math.max(16, LazerTheme.barStrokeGlyphSize - 4)
+                            property real hoverOpacity: trayIcon.hovered ? 1 : 0.90
+                            Behavior on hoverOpacity { NumberAnimation { duration: MotionTokens.fast } }
                             property bool useFallback: false
                             readonly property bool showFallback: useFallback || requestedSource === ""
-                            x: (LazerTheme.barWidgetHeight - LazerTheme.barGlyphSize) / 2
-                            y: (LazerTheme.barWidgetHeight - LazerTheme.barGlyphSize) / 2 + trayIcon.fall
-                            width: LazerTheme.barGlyphSize
-                            height: LazerTheme.barGlyphSize
+                            x: (LazerTheme.barWidgetHeight - glyphSize) / 2
+                            y: (LazerTheme.barWidgetHeight - glyphSize) / 2 + trayIcon.fall
+                            width: glyphSize
+                            height: glyphSize
                             asynchronous: true
                             backer.fillMode: Image.PreserveAspectFit
                             source: showFallback ? fallbackSource : requestedSource
@@ -593,7 +614,7 @@ Item {
                             }
                             // Fall back to the default theme icon on load failure
                             // or missing source instead of leaving a blank slot.
-                            opacity: trayIcon.ink * (status === Image.Ready ? 1 : 0)
+                            opacity: trayIcon.ink * (status === Image.Ready ? hoverOpacity : 0)
                         }
 
                         // --- Arrival: open the box, then fade the ink in. ---
@@ -834,7 +855,14 @@ Item {
                         ClickFlash {
                             id: trayIconFlash
                             anchors.fill: parent
-                            radius: 4
+                            radius: 0
+                            transform: Matrix4x4 {
+                                matrix: Qt.matrix4x4(
+                                    1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * trayIconFlash.height / 2,
+                                    0, 1, 0, 0,
+                                    0, 0, 1, 0,
+                                    0, 0, 0, 1)
+                            }
                         }
 
                         TapHandler {

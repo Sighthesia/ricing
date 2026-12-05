@@ -57,14 +57,23 @@ Item {
 
     implicitHeight: LazerTheme.barWidgetHeight
 
-    // Paint the sharp interactive surface without rounding the pill body.
+    // Paint the slanted interactive surface without rounding the pill body.
     Rectangle {
+        id: hoverSurface
         anchors.fill: parent
         radius: 0
+        antialiasing: true
         // Base on the wash itself at zero alpha, not the literal `transparent`:
         // that literal is transparent BLACK, so a colour animation from it passes
         // through a grey tint on its way to a light-scheme wash.
         color: root.hovered ? root.hoverColor : LazerTheme.shade(root.hoverColor, 0)
+        transform: Matrix4x4 {
+            matrix: Qt.matrix4x4(
+                1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * hoverSurface.height / 2,
+                0, 1, 0, 0,
+                0, 0, 1, 0,
+                0, 0, 0, 1)
+        }
 
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
     }
@@ -76,6 +85,13 @@ Item {
         z: 1
         anchors.fill: parent
         radius: 0
+        transform: Matrix4x4 {
+            matrix: Qt.matrix4x4(
+                1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * pillFlash.height / 2,
+                0, 1, 0, 0,
+                0, 0, 1, 0,
+                0, 0, 0, 1)
+        }
     }
 
     HoverHandler {

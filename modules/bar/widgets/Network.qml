@@ -76,8 +76,7 @@ BarPill {
     // the rates take the right-hand column.
     implicitWidth: root.showTraffic ? contentRow.implicitWidth + 12 : LazerTheme.barWidgetHeight
     implicitHeight: LazerTheme.barWidgetHeight
-    // A rate wider than the reserved column must not paint over its neighbour.
-    clip: root.showTraffic
+    clip: false
 
     Behavior on implicitWidth {
         enabled: !MotionTokens.reducedMotion
@@ -332,32 +331,39 @@ BarPill {
         spacing: 8
         visible: root.showTraffic
 
-        // Glyph on the leading edge, matching the media pill's cover slot.
+        // Glyph on the leading edge, matching Battery and quick controls.
         BarIcon {
             id: trafficIcon
 
             anchors.verticalCenter: parent.verticalCenter
-            width: LazerTheme.barStrokeGlyphSize
-            height: LazerTheme.barStrokeGlyphSize
+            width: Math.max(15, LazerTheme.barStrokeGlyphSize - 4)
+            height: Math.max(15, LazerTheme.barStrokeGlyphSize - 4)
             source: Qt.resolvedUrl(root.iconFile)
-            opacity: !root.wifiEnabled && !root.ethernetConnected ? 0.35 : (root.linkUp ? 0.9 : 0.6)
+            opacity: !root.wifiEnabled && !root.ethernetConnected ? 0.35 : (root.linkUp ? 0.92 : 0.6)
 
             Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
         }
 
-        // The horizontal signal bar, turned on its side exactly like media's
-        // progress track: a 3px column filled from the bottom.
+        // Slanted vertical signal bar matching Media and Battery.
         Rectangle {
             id: trafficTrack
 
             anchors.verticalCenter: parent.verticalCenter
             width: 3
-            height: trafficIcon.height + 8
+            height: 24
             radius: 1.5
-            color: LazerTheme.shade(LazerTheme.barIcon, 0.14)
+            antialiasing: true
+            color: LazerTheme.shade(LazerTheme.barIcon, 0.16)
             // Open, so the fill's halo can leave the track; the fill never exceeds
             // it, so nothing else spills.
             clip: false
+            transform: Matrix4x4 {
+                matrix: Qt.matrix4x4(
+                    1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * trafficTrack.height / 2,
+                    0, 1, 0, 0,
+                    0, 0, 1, 0,
+                    0, 0, 0, 1)
+            }
 
             Rectangle {
                 id: trafficFill
@@ -416,6 +422,7 @@ BarPill {
                 arrow: "up"
                 rate: root.upText
                 ink: root.upSpeed > 0 ? LazerTheme.barSubtitle : LazerTheme.textMuted
+                arrowColor: root.upSpeed > 0 ? LazerTheme.accentColor : LazerTheme.textMuted
             }
 
             RateRow {
@@ -423,6 +430,7 @@ BarPill {
                 arrow: "down"
                 rate: root.downText
                 ink: root.downSpeed > 0 ? LazerTheme.barSubtitle : LazerTheme.textMuted
+                arrowColor: root.downSpeed > 0 ? LazerTheme.barPowerAccent : LazerTheme.textMuted
             }
         }
     }
@@ -440,6 +448,7 @@ BarPill {
         property string arrow: "up"
         property string rate: "0"
         property color ink: LazerTheme.barSubtitle
+        property color arrowColor: LazerTheme.barIcon
 
         implicitWidth: root.rateColumnWidth
         implicitHeight: root.subtitleLineHeight
@@ -454,7 +463,7 @@ BarPill {
             fillMode: Image.PreserveAspectFit
             asynchronous: false
             cache: false
-            source: root.arrowSourceFor(rateRow.arrow)
+            source: root.arrowSourceFor(rateRow.arrow, rateRow.arrowColor)
 
             Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
         }
@@ -503,11 +512,12 @@ BarPill {
     // mode, near-black in light mode) so the arrow reads as part of the bar's
     // icon set instead of as a character from the digit font. QML has no
     // primitive triangle, and an inline SVG antialiases cleanly at this size.
-    function arrowSourceFor(direction) {
+    function arrowSourceFor(direction, tintColor) {
         var points = direction === "down" ? "10,15 2,4 18,4" : "10,3 2,14 18,14"
+        var fillHex = hexOf(tintColor || LazerTheme.barIcon)
         return "data:image/svg+xml;utf8," + encodeURIComponent(
             '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="18" viewBox="0 0 20 18">'
-            + '<polygon points="' + points + '" fill="' + hexOf(LazerTheme.barIcon) + '"/></svg>')
+            + '<polygon points="' + points + '" fill="' + fillHex + '"/></svg>')
     }
 
     // QML colour → "#rrggbb": the SVG carries the fill as text, so the token has

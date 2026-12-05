@@ -46,8 +46,18 @@ BarPill {
     }
     // Width cap where dynamic growth stops and the title starts scrolling.
     readonly property int maxTextWidth: 300
-    // Square cover region centered on the music glyph, translucent over text.
-    readonly property int coverSize: LazerTheme.barGlyphSize + 10
+    // Full-pill-height slanted parallelogram album cover (S1 osu!lazer wedge).
+    readonly property int coverSize: LazerTheme.barWidgetHeight
+    readonly property int coverWidth: LazerTheme.barWidgetHeight + 4
+    readonly property string slantedCoverMaskUrl: {
+        var w = Math.max(16, root.coverWidth)
+        var h = Math.max(16, root.coverSize)
+        var dx = Math.round(h * Math.abs(LazerTheme.barSlantShear))
+        var pts = dx + ",0 " + w + ",0 " + (w - dx) + "," + h + " 0," + h
+        return "data:image/svg+xml;utf8," + encodeURIComponent(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h
+            + '" viewBox="0 0 ' + w + ' ' + h + '"><polygon points="' + pts + '" fill="#ffffff"/></svg>')
+    }
     // Avoid inheriting previous cover when current track reports empty art.
     readonly property bool hasCoverArt: {
         if (Services.MediaControlService.artUrl === "")
@@ -334,23 +344,25 @@ BarPill {
         anchors.verticalCenter: parent.verticalCenter
         spacing: 8
 
-        // Cover region: rounded via OpacityMask (Rectangle clip is rectangular,
-        // not rounded), translucent artwork; the music glyph only shows when no
-        // cover art is available so it can never bleed through the artwork.
+        // Cover region: 14-degree parallelogram masked via inline SVG OpacityMask
+        // for crisp QPainter-antialiased diagonal edges across the full pill height.
         Rectangle {
             id: coverContainer
 
             anchors.verticalCenter: parent.verticalCenter
-            width: root.coverSize
+            width: root.coverWidth
             height: root.coverSize
-            radius: 4
+            radius: 0
             color: "transparent"
             layer.enabled: root.hasCoverArt && coverImage.status === Image.Ready
             layer.effect: OpacityMask {
-                maskSource: Rectangle {
+                maskSource: Image {
                     width: coverContainer.width
                     height: coverContainer.height
-                    radius: coverContainer.radius
+                    sourceSize.width: coverContainer.width
+                    sourceSize.height: coverContainer.height
+                    source: root.slantedCoverMaskUrl
+                    asynchronous: false
                 }
             }
 
@@ -399,18 +411,26 @@ BarPill {
             }
         }
 
-        // Rounded vertical playback progress to the right of the cover glyph.
+        // Slanted vertical playback progress to the right of the cover wedge.
         Rectangle {
             id: mediaProgressTrack
 
             anchors.verticalCenter: parent.verticalCenter
             width: 3
-            height: root.coverSize
+            height: Math.max(24, LazerTheme.barWidgetHeight - 10)
             radius: 1.5
+            antialiasing: true
             color: LazerTheme.shade(LazerTheme.barIcon, 0.14)
             // Open, so the fill's halo can leave the 3px track. The fill is
             // never wider or taller than the track, so nothing else spills.
             clip: false
+            transform: Matrix4x4 {
+                matrix: Qt.matrix4x4(
+                    1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * mediaProgressTrack.height / 2,
+                    0, 1, 0, 0,
+                    0, 0, 1, 0,
+                    0, 0, 0, 1)
+            }
 
             // Beat flash across the whole track (reads mostly on the
             // unplayed remainder); sits under the played fill overlay.
@@ -464,7 +484,7 @@ BarPill {
                     // and down: a 3px column reads as a band under a wide bloom, and
                     // anything past the pill's own margin would be cut square.
                     spreadX: LazerTheme.glowReachNarrow
-                    spreadY: Math.max(0, (LazerTheme.barWidgetHeight - root.coverSize) / 2)
+                    spreadY: Math.max(0, (LazerTheme.barWidgetHeight - mediaProgressTrack.height) / 2)
                     surfaceRadius: 1.5
                     edgeAlpha: LazerTheme.flashGlowEdge
                     opacity: MotionTokens.reducedMotion
@@ -614,11 +634,10 @@ BarPill {
 
             anchors.fill: parent
             values: Services.SpectrumService.values
-            // Dark spectrum shares the progress fill token so the two can
-            // never drift apart; light keeps the translucent variant.
+            // Soften bar opacity slightly so artist/subtitle text stays legible over live bars.
             barColor: LazerTheme.lightScheme
-                ? Qt.rgba(LazerTheme.accentColor.r, LazerTheme.accentColor.g, LazerTheme.accentColor.b, 0.58)
-                : LazerTheme.accentColor
+                ? Qt.rgba(LazerTheme.accentColor.r, LazerTheme.accentColor.g, LazerTheme.accentColor.b, 0.54)
+                : Qt.rgba(LazerTheme.accentColor.r, LazerTheme.accentColor.g, LazerTheme.accentColor.b, 0.72)
             // The wavefront mixes bars toward the flash wash in both schemes;
             // dark softens the sweep so the 2x glow core doesn't blow out.
             waveColor: LazerTheme.flashWash

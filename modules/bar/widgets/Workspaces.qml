@@ -71,8 +71,10 @@ Item {
     property bool indicatorVisible: false
 
     readonly property int iconSize: 16
-    readonly property int iconSpacing: 4
-    readonly property int cellPadding: 8
+    readonly property int iconSpacing: 5
+    readonly property int cellPadding: 9
+    readonly property int cradlePad: 14
+    readonly property real cradleInsetWidth: workspaceRepeater.count > 0 ? root.cradlePad * 2 : 0
     // Wheel throttle: one focus step per 120ms so a single flick never
     // floods niri with a burst of focus-window/focus-workspace calls.
     property double _lastWheelTimeMs: 0
@@ -578,23 +580,48 @@ Item {
     readonly property bool barElides: true
     readonly property real barNaturalWidth: Bar.WorkspacesElide.elideRun(
         workspaceGeometry.widths, workspaceGeometry.activeIndex, Infinity,
-        leftMark.implicitWidth, workspaceRow.spacing).width
+        leftMark.implicitWidth, workspaceRow.spacing).width + root.cradleInsetWidth
     readonly property real barFloorWidth: {
         const widths = workspaceGeometry.widths
         const active = workspaceGeometry.activeIndex
         if (!widths.length)
             return 0
         const marks = (active > 0 ? 1 : 0) + (active < widths.length - 1 ? 1 : 0)
-        return widths[active] + marks * (leftMark.implicitWidth + workspaceRow.spacing)
+        return widths[active] + marks * (leftMark.implicitWidth + workspaceRow.spacing) + root.cradleInsetWidth
     }
     property real barElideBudget: Infinity
     readonly property var elidedRun: Bar.WorkspacesElide.elideRun(
         workspaceGeometry.widths, workspaceGeometry.activeIndex,
-        Math.max(barFloorWidth, barElideBudget), leftMark.implicitWidth, workspaceRow.spacing)
+        Math.max(0, Math.max(barFloorWidth, barElideBudget) - root.cradleInsetWidth),
+        leftMark.implicitWidth, workspaceRow.spacing)
     readonly property bool barElided: elidedRun.markLeft || elidedRun.markRight
 
     implicitWidth: Math.max(barFloorWidth, Math.min(barElideBudget, barNaturalWidth))
     implicitHeight: LazerTheme.barWidgetHeight
+
+    // Double-slanted osu!lazer cradle anchoring the center workspace strip.
+    Rectangle {
+        id: centerCradle
+
+        z: -2
+        x: 6
+        width: Math.max(0, parent.width - 12)
+        anchors.verticalCenter: parent.verticalCenter
+        height: Math.max(26, LazerTheme.barWidgetHeight - 4)
+        visible: workspaceRepeater.count > 0 && width > 0.5
+        radius: 0
+        antialiasing: true
+        color: LazerTheme.barWedgeCradle
+        transform: Matrix4x4 {
+            matrix: Qt.matrix4x4(
+                1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * centerCradle.height / 2,
+                0, 1, 0, 0,
+                0, 0, 1, 0,
+                0, 0, 0, 1)
+        }
+
+        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+    }
 
     // Wheel-to-focus: vertical scroll steps windows first, neighbor
     // workspace only at the edge; horizontal scroll falls back the same way.
@@ -683,7 +710,7 @@ Item {
                 }
 
                 function iconSlotX(index) {
-                    let x = workspaceNumber.width
+                    let x = numberSlot.width
                     for (let i = 0; i < index; i++) {
                         const item = windowRepeater.itemAt(i)
                         if (item)
@@ -717,7 +744,7 @@ Item {
                 }
 
                 function iconsWidth() {
-                    let width = workspaceNumber.width
+                    let width = numberSlot.width
                     for (let i = 0; i < windowRepeater.count; i++) {
                         const item = windowRepeater.itemAt(i)
                         if (item)
@@ -744,12 +771,23 @@ Item {
 
 
                 Rectangle {
+                    id: squareHover
                     anchors.fill: parent
+                    anchors.topMargin: 2
+                    anchors.bottomMargin: 2
                     radius: 0
+                    antialiasing: true
                     // The active arm moved to the sliding activeHighlight
-                    // surface; squares keep only instant hover feedback.
+                    // surface; squares keep only instant slanted hover feedback.
                     color: !workspaceSquare.isActive && workspaceSquare.hovered
-                           ? LazerTheme.hoverFill : "transparent"
+                           ? LazerTheme.hoverFill : LazerTheme.shade(LazerTheme.hoverFill, 0)
+                    transform: Matrix4x4 {
+                        matrix: Qt.matrix4x4(
+                            1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * squareHover.height / 2,
+                            0, 1, 0, 0,
+                            0, 0, 1, 0,
+                            0, 0, 0, 1)
+                    }
 
                     Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
                 }
@@ -758,17 +796,56 @@ Item {
                     id: contentRow
                     anchors.centerIn: parent
                     implicitWidth: workspaceSquare.iconsWidth()
-                    implicitHeight: root.iconSize
+                    implicitHeight: Math.max(root.iconSize, 22)
 
-                    Text {
-                        id: workspaceNumber
+                    // Active workspace numeral wears a solid slanted accent badge
+                    // echoing the active kitty tab underneath.
+                    Item {
+                        id: numberSlot
+
                         anchors.verticalCenter: parent.verticalCenter
-                        text: workspaceSquare.idx
-                        color: workspaceSquare.isActive
-                               ? LazerTheme.textPrimary
-                               : workspaceSquare.hovered ? LazerTheme.hoverForeground : LazerTheme.iconInactive
-                        font.pixelSize: 13
-                        font.bold: workspaceSquare.isActive
+                        width: workspaceSquare.isActive
+                            ? Math.max(22, workspaceNumber.implicitWidth + 12)
+                            : Math.max(12, workspaceNumber.implicitWidth + 2)
+                        height: 22
+
+                        onWidthChanged: {
+                            contentRow.implicitWidth = workspaceSquare.iconsWidth()
+                            workspaceSquare.placeIcons(true)
+                        }
+
+                        Rectangle {
+                            id: activeNumBadge
+                            anchors.fill: parent
+                            radius: 0
+                            antialiasing: true
+                            color: LazerTheme.accentColor
+                            opacity: workspaceSquare.isActive ? 1 : 0
+                            visible: opacity > 0.01
+                            transform: Matrix4x4 {
+                                matrix: Qt.matrix4x4(
+                                    1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * activeNumBadge.height / 2,
+                                    0, 1, 0, 0,
+                                    0, 0, 1, 0,
+                                    0, 0, 0, 1)
+                            }
+
+                            Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
+                            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                        }
+
+                        Text {
+                            id: workspaceNumber
+                            anchors.centerIn: parent
+                            text: workspaceSquare.idx
+                            color: workspaceSquare.isActive
+                                   ? LazerTheme.barInvertedText
+                                   : workspaceSquare.hovered ? LazerTheme.hoverForeground : LazerTheme.barWorkspaceInactive
+                            font.pixelSize: 12
+                            font.bold: true
+
+                            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                        }
                     }
 
                     // One icon per window on this workspace; the focused
@@ -817,7 +894,7 @@ Item {
                             readonly property alias widthMotion: slotWidthMotion
                             readonly property alias positionMotion: iconPositionMotion
                             x: windowIcon.slotTargetX
-                            y: 0
+                            y: (contentRow.implicitHeight - root.iconSize) / 2
                             property bool ghostActive: false
                             property bool closeSlot: false
                             property point ghostSceneOrigin: Qt.point(0, 0)
@@ -951,7 +1028,7 @@ Item {
                                 opacity: windowIcon.entering || windowIcon.retiring ? 0
                                          : windowIcon.isFocused
                                            ? 1
-                                           : windowIcon.hovered ? 0.85 : 0.55
+                                           : windowIcon.hovered ? 0.92 : 0.72
 
                                 Behavior on opacity {
                                     enabled: windowIcon.motionEnabled
@@ -1025,8 +1102,9 @@ Item {
         axis: "x"
         markLength: root.indicatorBarWidth
         markThickness: LazerTheme.barIndicatorHeight
-        markRadius: LazerTheme.barIndicatorRadius
-        markColor: LazerTheme.osuGreen
+        markRadius: 0
+        markColor: LazerTheme.accentColor
+        slantShear: LazerTheme.barSlantShear
         flashSurface: LazerTheme.barSurface
         targetCenter: root.indicatorCenterX
         targetKey: root.indicatorTargetKey
@@ -1035,20 +1113,30 @@ Item {
         // also what keeps the first one a placement rather than a switch.
         targetValid: root.indicatorVisible
         visible: root.indicatorVisible
-        crossAxis: Math.round(root.height / 2 + (LazerTheme.barGlyphSize - 4) / 2 + 4)
+        crossAxis: Math.min(LazerTheme.barLevelTop, root.height - 5)
     }
 
-    // Sliding active highlight behind the squares (z below the row).
+    // Sliding slanted active highlight behind the squares (z below the row).
     Rectangle {
         id: activeHighlight
 
         z: -1
         x: root._highlightX
-        y: workspaceRow.y
+        y: 2
         width: root._highlightWidth
-        height: LazerTheme.barWidgetHeight
+        height: Math.max(24, LazerTheme.barWidgetHeight - 4)
         visible: root._highlightOn
-        color: LazerTheme.activeFill
+        antialiasing: true
+        color: LazerTheme.shade(LazerTheme.accentColor, LazerTheme.lightScheme ? 0.14 : 0.11)
+        transform: Matrix4x4 {
+            matrix: Qt.matrix4x4(
+                1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * activeHighlight.height / 2,
+                0, 1, 0, 0,
+                0, 0, 1, 0,
+                0, 0, 0, 1)
+        }
+
+        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
 
         Behavior on x {
             enabled: root._highlightPlaced && !MotionTokens.reducedMotion

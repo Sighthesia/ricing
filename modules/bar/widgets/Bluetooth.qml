@@ -35,7 +35,7 @@ BarPill {
         if (root.available) Services.BluetoothService.setBluetoothEnabled(!root.adapterEnabled)
     }
 
-    implicitWidth: LazerTheme.barWidgetHeight
+    implicitWidth: Math.max(34, LazerTheme.barWidgetHeight - 4)
     implicitHeight: LazerTheme.barWidgetHeight
 
     // Build hover intent payload for the two-layer popup.
@@ -100,18 +100,70 @@ BarPill {
         }
     }
 
-    // Icon stays vertically centered; status sits directly below it.
-    // Scheme-aware glyph (dark in light mode, white in dark mode).
-    BarIcon {
-        id: bluetoothIcon
-
+    // Compact icon paired with a 14-degree slanted vertical power bar.
+    Row {
         anchors.centerIn: parent
-        width: LazerTheme.barStrokeGlyphSize
-        height: LazerTheme.barStrokeGlyphSize
-        source: Qt.resolvedUrl("../icons/bluetooth.svg")
-        opacity: !root.available ? 0.3 : (root.adapterEnabled ? 0.9 : 0.45)
+        spacing: 5
 
-        Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
+        BarIcon {
+            id: bluetoothIcon
+
+            anchors.verticalCenter: parent.verticalCenter
+            width: Math.max(14, LazerTheme.barStrokeGlyphSize - 5)
+            height: Math.max(14, LazerTheme.barStrokeGlyphSize - 5)
+            source: Qt.resolvedUrl("../icons/bluetooth.svg")
+            opacity: !root.available ? 0.3 : (root.adapterEnabled ? 0.92 : 0.42)
+
+            Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
+        }
+
+        Rectangle {
+            id: bluetoothTrack
+
+            anchors.verticalCenter: parent.verticalCenter
+            width: 2.5
+            height: 20
+            radius: 1.25
+            antialiasing: true
+            color: LazerTheme.shade(LazerTheme.barIcon, 0.16)
+            clip: false
+            transform: Matrix4x4 {
+                matrix: Qt.matrix4x4(
+                    1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * bluetoothTrack.height / 2,
+                    0, 1, 0, 0,
+                    0, 0, 1, 0,
+                    0, 0, 0, 1)
+            }
+
+            Rectangle {
+                id: bluetoothFill
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: root.adapterEnabled ? parent.height : 0
+                radius: 1.25
+                color: LazerTheme.accentColor
+
+                Behavior on height {
+                    enabled: !MotionTokens.reducedMotion
+                    NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuad }
+                }
+                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+            }
+
+            // Tick wash follows the travelled fill; non-interactive visual layer.
+            ClickFlash {
+                id: levelFlash
+                followItem: bluetoothFill
+                radius: 1.25
+                glowSpread: 7
+                surfaceColor: LazerTheme.barSurface
+                color: LazerTheme.barTickWash
+                washPeak: LazerTheme.barTickPeak
+
+                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+            }
+        }
     }
 
     // Connected devices read as a sharp accent diamond, never a rounded badge.
@@ -119,59 +171,14 @@ BarPill {
         anchors.top: parent.top
         anchors.topMargin: 5
         anchors.right: parent.right
-        anchors.rightMargin: 5
-        width: 7
-        height: 7
+        anchors.rightMargin: 4
+        width: 5
+        height: 5
         radius: 0
         rotation: 45
-        color: LazerTheme.osuGreen
+        color: LazerTheme.accentColor
         visible: root.adapterEnabled && root.connectedCount > 0
-    }
 
-    // Rounded power bar below the icon: full when on, empty when off.
-    Rectangle {
-        id: bluetoothTrack
-
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.top: bluetoothIcon.bottom
-        anchors.topMargin: LazerTheme.barLevelGap
-        width: LazerTheme.barWidgetHeight - 16
-        height: LazerTheme.barIndicatorHeight
-        radius: LazerTheme.barIndicatorRadius
-        color: LazerTheme.shade(LazerTheme.barIcon, 0.14)
-        // Open, so the fill's halo can leave the track; the fill
-        // never exceeds it, so nothing else spills.
-        clip: false
-
-        Rectangle {
-            id: bluetoothFill
-            anchors.left: parent.left
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            width: root.adapterEnabled ? parent.width : 0
-            radius: LazerTheme.barIndicatorRadius
-            color: root.connectedCount > 0 ? LazerTheme.osuGreen : LazerTheme.accentColor
-
-            Behavior on width {
-                enabled: !MotionTokens.reducedMotion
-                NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuad }
-            }
-            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-        }
-
-        // Tick wash follows the travelled fill; non-interactive visual layer.
-        ClickFlash {
-            id: levelFlash
-            followItem: bluetoothFill
-            radius: LazerTheme.barIndicatorRadius
-            // A 3px bar reads as a blob under the default reach; this keeps the
-            // light a rim on the bar while still giving it width.
-            glowSpread: 7
-            surfaceColor: LazerTheme.barSurface
-            color: LazerTheme.barTickWash
-            washPeak: LazerTheme.barTickPeak
-
-            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-        }
+        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
     }
 }

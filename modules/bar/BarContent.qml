@@ -15,7 +15,7 @@ Item {
     // own. See BarPill.barGlowOrigin.
     property real screenX: 0
     property real screenY: 0
-    readonly property int sidePadding: 12
+    readonly property int sidePadding: 18
     // Room the side sections keep clear of the centre. The centre is painted on
     // the bar's midpoint and never moves, so this gap is the whole negotiation
     // between them: a side section that no longer fits its budget gives width
@@ -597,10 +597,16 @@ Item {
         // into inter-section gaps; the row's own background (if any) and
         // neighboring rows at higher declaration order will then cover.
         clip: true
-        onWidthChanged: root.schedulePublish()
+        onWidthChanged: {
+            root.schedulePublish()
+            root.scheduleWedges()
+        }
         // A row that re-anchors (the centre re-centres as it withdraws
         // widgets) has published bounds that no longer name where it is.
-        onXChanged: root.schedulePublish()
+        onXChanged: {
+            root.schedulePublish()
+            root.scheduleWedges()
+        }
 
         Repeater {
             model: root.loadableWidgets(sectionRow.section)
@@ -641,7 +647,11 @@ Item {
                         item.glowScreenY = root.screenY
                     }
                     root.attachPopupForwarding(item, widgetLoader)
+                    root.scheduleWedges()
                 }
+
+                onXChanged: root.scheduleWedges()
+                onWidthChanged: root.scheduleWedges()
 
                 // A widget that does not fit gives its slot back whole: half an
                 // icon at a section's inner edge reads as a rendering bug, and
@@ -655,6 +665,7 @@ Item {
                 // slot that is no longer drawn.
                 onVisibleChanged: {
                     root.schedulePublish()
+                    root.scheduleWedges()
                     if (widgetLoader.visible || root._activeHoverLoader !== widgetLoader)
                         return
                     root._activeHoverIntent = null
@@ -680,6 +691,268 @@ Item {
             id: overflowMark
             anchors.verticalCenter: parent.verticalCenter
             shown: sectionRow.fit.overflow === true
+        }
+    }
+
+    // Coalesce stepped-wedge geometry updates after section reflows.
+    property int _wedgeRevision: 0
+    property bool _wedgeQueued: false
+    function scheduleWedges() {
+        if (root._wedgeQueued)
+            return
+        root._wedgeQueued = true
+        Qt.callLater(function() {
+            root._wedgeQueued = false
+            root._wedgeRevision++
+        })
+    }
+
+    // Collect visible widget loaders in visual order for one section row.
+    function visibleSectionLoaders(sectionRow) {
+        const list = []
+        if (!sectionRow)
+            return list
+        const children = sectionRow.children
+        for (let i = 0; i < children.length; i++) {
+            const child = children[i]
+            if (!child || !child.visible || !child.modelData || child.width <= 0.5)
+                continue
+            list.push(child)
+        }
+        return list
+    }
+
+    // Left stepped cascade boundaries: active-window anchors tier 3 (deepest),
+    // remaining left widgets (e.g. media) step to tier 2.
+    readonly property var leftWedgeGeometry: {
+        root._wedgeRevision
+        const visible = root.visibleSectionLoaders(leftRow)
+        if (!visible.length || leftRow.width <= 1)
+            return { hasLeft: false, tier3End: 0, tier2End: 0 }
+        const last = visible[visible.length - 1]
+        const totalEnd = leftRow.x + last.x + last.width + 14
+        let splitX = totalEnd
+        for (let i = 0; i < visible.length; i++) {
+            const id = String(visible[i].modelData.id || "")
+            if (id === "active-window") {
+                if (i + 1 < visible.length) {
+                    const next = visible[i + 1]
+                    if (String(next.modelData.id || "") === "divider")
+                        splitX = leftRow.x + next.x + next.width / 2
+                    else
+                        splitX = leftRow.x + (visible[i].x + visible[i].width + next.x) / 2
+                }
+                break
+            }
+        }
+        return {
+            hasLeft: true,
+            tier3End: Math.max(0, Math.min(totalEnd, splitX)),
+            tier2End: Math.max(0, totalEnd)
+        }
+    }
+
+    // Right stepped cascade boundaries: controls sit on tier 1 (lightest),
+    // battery/network telemetry step to tier 2, clock anchors tier 3 (deepest).
+    readonly property var rightWedgeGeometry: {
+        root._wedgeRevision
+        const visible = root.visibleSectionLoaders(rightRow)
+        if (!visible.length || rightRow.width <= 1)
+            return { hasRight: false, startX: root.width, telemetryX: root.width, clockX: root.width }
+        const first = visible[0]
+        const startX = Math.max(0, rightRow.x + first.x - 14)
+        let telemetryX = -1
+        let clockX = -1
+        for (let i = 0; i < visible.length; i++) {
+            const id = String(visible[i].modelData.id || "")
+            if (telemetryX < 0 && (id === "battery" || id === "network")) {
+                if (i > 0 && String(visible[i - 1].modelData.id || "") === "divider")
+                    telemetryX = rightRow.x + visible[i - 1].x + visible[i - 1].width / 2
+                else
+                    telemetryX = rightRow.x + visible[i].x - 3
+            }
+            if (clockX < 0 && id === "clock") {
+                if (i > 0 && String(visible[i - 1].modelData.id || "") === "divider")
+                    clockX = rightRow.x + visible[i - 1].x + visible[i - 1].width / 2
+                else
+                    clockX = rightRow.x + visible[i].x - 3
+            }
+        }
+        if (clockX < 0)
+            clockX = root.width
+        if (telemetryX < 0)
+            telemetryX = clockX
+        const clampedClock = Math.max(startX, Math.min(root.width, clockX))
+        const clampedTelem = Math.max(startX, Math.min(clampedClock, telemetryX))
+        return {
+            hasRight: true,
+            startX: startX,
+            telemetryX: clampedTelem,
+            clockX: clampedClock
+        }
+    }
+
+    // Continuous stepped osu!lazer diagonal wedges behind left and right rows.
+    Item {
+        id: wedgeBackdrop
+
+        anchors.fill: parent
+        z: -1
+        clip: true
+        enabled: false
+
+        readonly property real overhang: Math.ceil(Math.abs(LazerTheme.barSlantShear) * height) + 4
+
+        // Left Tier 3 (deepest anchor: flush screen left edge -> active-window split).
+        Rectangle {
+            id: leftTier3
+            x: -wedgeBackdrop.overhang
+            y: 0
+            width: root.leftWedgeGeometry.hasLeft
+                ? Math.max(0, root.leftWedgeGeometry.tier3End + wedgeBackdrop.overhang) : 0
+            height: parent.height
+            visible: width > 0.5
+            antialiasing: true
+            color: LazerTheme.barWedgeTier3
+            transform: Matrix4x4 {
+                matrix: Qt.matrix4x4(
+                    1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * leftTier3.height / 2,
+                    0, 1, 0, 0,
+                    0, 0, 1, 0,
+                    0, 0, 0, 1)
+            }
+
+            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+        }
+
+        // Left Tier 2 (mid step: active-window split -> end of left section).
+        Rectangle {
+            id: leftTier2
+            x: root.leftWedgeGeometry.tier3End
+            y: 0
+            width: root.leftWedgeGeometry.hasLeft
+                ? Math.max(0, root.leftWedgeGeometry.tier2End - root.leftWedgeGeometry.tier3End) : 0
+            height: parent.height
+            visible: width > 0.5
+            antialiasing: true
+            color: LazerTheme.barWedgeTier2
+            transform: Matrix4x4 {
+                matrix: Qt.matrix4x4(
+                    1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * leftTier2.height / 2,
+                    0, 1, 0, 0,
+                    0, 0, 1, 0,
+                    0, 0, 0, 1)
+            }
+
+            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+        }
+
+        // Left-edge slanted coral anchor slash.
+        Rectangle {
+            id: leftEdgeSlash
+            x: 7
+            anchors.verticalCenter: parent.verticalCenter
+            width: 3.5
+            height: Math.max(18, LazerTheme.barWidgetHeight - 8)
+            visible: root.leftWedgeGeometry.hasLeft
+            antialiasing: true
+            color: LazerTheme.accentColor
+            transform: Matrix4x4 {
+                matrix: Qt.matrix4x4(
+                    1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * leftEdgeSlash.height / 2,
+                    0, 1, 0, 0,
+                    0, 0, 1, 0,
+                    0, 0, 0, 1)
+            }
+
+            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+        }
+
+        // Right Tier 1 (lightest step: leading edge -> telemetry split).
+        Rectangle {
+            id: rightTier1
+            x: root.rightWedgeGeometry.startX
+            y: 0
+            width: root.rightWedgeGeometry.hasRight
+                ? Math.max(0, root.rightWedgeGeometry.telemetryX - root.rightWedgeGeometry.startX) : 0
+            height: parent.height
+            visible: width > 0.5
+            antialiasing: true
+            color: LazerTheme.barWedgeTier1
+            transform: Matrix4x4 {
+                matrix: Qt.matrix4x4(
+                    1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * rightTier1.height / 2,
+                    0, 1, 0, 0,
+                    0, 0, 1, 0,
+                    0, 0, 0, 1)
+            }
+
+            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+        }
+
+        // Right Tier 2 (mid step: telemetry split -> clock split).
+        Rectangle {
+            id: rightTier2
+            x: root.rightWedgeGeometry.telemetryX
+            y: 0
+            width: root.rightWedgeGeometry.hasRight
+                ? Math.max(0, root.rightWedgeGeometry.clockX - root.rightWedgeGeometry.telemetryX) : 0
+            height: parent.height
+            visible: width > 0.5
+            antialiasing: true
+            color: LazerTheme.barWedgeTier2
+            transform: Matrix4x4 {
+                matrix: Qt.matrix4x4(
+                    1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * rightTier2.height / 2,
+                    0, 1, 0, 0,
+                    0, 0, 1, 0,
+                    0, 0, 0, 1)
+            }
+
+            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+        }
+
+        // Right Tier 3 (deepest anchor: clock split -> flush screen right edge).
+        Rectangle {
+            id: rightTier3
+            x: root.rightWedgeGeometry.clockX
+            y: 0
+            width: root.rightWedgeGeometry.hasRight
+                ? Math.max(0, root.width - root.rightWedgeGeometry.clockX + wedgeBackdrop.overhang) : 0
+            height: parent.height
+            visible: width > 0.5
+            antialiasing: true
+            color: LazerTheme.barWedgeTier3
+            transform: Matrix4x4 {
+                matrix: Qt.matrix4x4(
+                    1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * rightTier3.height / 2,
+                    0, 1, 0, 0,
+                    0, 0, 1, 0,
+                    0, 0, 0, 1)
+            }
+
+            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+        }
+
+        // Right-edge slanted coral anchor slash.
+        Rectangle {
+            id: rightEdgeSlash
+            x: root.width - 10.5
+            anchors.verticalCenter: parent.verticalCenter
+            width: 3.5
+            height: Math.max(18, LazerTheme.barWidgetHeight - 8)
+            visible: root.rightWedgeGeometry.hasRight
+            antialiasing: true
+            color: LazerTheme.accentColor
+            transform: Matrix4x4 {
+                matrix: Qt.matrix4x4(
+                    1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * rightEdgeSlash.height / 2,
+                    0, 1, 0, 0,
+                    0, 0, 1, 0,
+                    0, 0, 0, 1)
+            }
+
+            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
         }
     }
 

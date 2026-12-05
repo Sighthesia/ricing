@@ -20,7 +20,7 @@ BarPill {
     // Opt-in hover intent for BarPopupHost.
     hoverIntentEnabled: true
 
-    implicitWidth: LazerTheme.barWidgetHeight
+    implicitWidth: Math.max(34, LazerTheme.barWidgetHeight - 4)
     implicitHeight: LazerTheme.barWidgetHeight
 
     // Build hover intent payload for the two-layer popup.
@@ -94,61 +94,67 @@ BarPill {
         }
     }
 
-    // Icon stays vertically centered; progress sits directly below it.
-    // Scheme-aware glyph (dark in light mode, white in dark mode).
-    BarIcon {
-        id: brightnessIcon
-
+    // Compact icon paired with a 14-degree slanted vertical brightness bar.
+    Row {
         anchors.centerIn: parent
-        width: LazerTheme.barStrokeGlyphSize
-        height: LazerTheme.barStrokeGlyphSize
-        source: Qt.resolvedUrl("../icons/brightness.svg")
-        opacity: 0.9
-    }
+        spacing: 5
 
-    // Rounded horizontal level bar below the icon, replacing the percentage text.
-    Rectangle {
-        id: brightnessTrack
+        BarIcon {
+            id: brightnessIcon
 
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.top: brightnessIcon.bottom
-        anchors.topMargin: LazerTheme.barLevelGap
-        width: LazerTheme.barWidgetHeight - 16
-        height: LazerTheme.barIndicatorHeight
-        radius: LazerTheme.barIndicatorRadius
-        color: LazerTheme.shade(LazerTheme.barIcon, 0.14)
-        // Open, so the fill's halo can leave the track; the fill
-        // never exceeds it, so nothing else spills.
-        clip: false
-
-        Rectangle {
-            id: brightnessFill
-            anchors.left: parent.left
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            width: parent.width * root.level
-            radius: LazerTheme.barIndicatorRadius
-            color: LazerTheme.accentColor
-
-            Behavior on width {
-                enabled: !MotionTokens.reducedMotion
-                NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }
-            }
+            anchors.verticalCenter: parent.verticalCenter
+            width: Math.max(15, LazerTheme.barStrokeGlyphSize - 4)
+            height: Math.max(15, LazerTheme.barStrokeGlyphSize - 4)
+            source: Qt.resolvedUrl("../icons/brightness.svg")
+            opacity: 0.92
         }
 
-        // Tick wash follows the travelled fill; non-interactive visual layer.
-        ClickFlash {
-            id: levelFlash
-            followItem: brightnessFill
-            radius: LazerTheme.barIndicatorRadius
-            // A 3px bar reads as a blob under the default reach; this keeps the
-            // light a rim on the bar while still giving it width.
-            glowSpread: 7
-            surfaceColor: LazerTheme.barSurface
-            color: LazerTheme.barTickWash
-            washPeak: LazerTheme.barTickPeak
+        Rectangle {
+            id: brightnessTrack
 
-            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+            anchors.verticalCenter: parent.verticalCenter
+            width: 2.5
+            height: 20
+            radius: 1.25
+            antialiasing: true
+            color: LazerTheme.shade(LazerTheme.barIcon, 0.16)
+            clip: false
+            transform: Matrix4x4 {
+                matrix: Qt.matrix4x4(
+                    1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * brightnessTrack.height / 2,
+                    0, 1, 0, 0,
+                    0, 0, 1, 0,
+                    0, 0, 0, 1)
+            }
+
+            Rectangle {
+                id: brightnessFill
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: parent.height * root.level
+                radius: 1.25
+                color: LazerTheme.barSecondaryLevel
+
+                Behavior on height {
+                    enabled: !MotionTokens.reducedMotion
+                    NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }
+                }
+                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+            }
+
+            // Tick wash follows the travelled fill; non-interactive visual layer.
+            ClickFlash {
+                id: levelFlash
+                followItem: brightnessFill
+                radius: 1.25
+                glowSpread: 7
+                surfaceColor: LazerTheme.barSurface
+                color: LazerTheme.barTickWash
+                washPeak: LazerTheme.barTickPeak
+
+                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+            }
         }
     }
 }
