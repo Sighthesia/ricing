@@ -422,6 +422,11 @@ Item {
 
             width: LazerTheme.barWidgetHeight
             height: LazerTheme.barWidgetHeight
+            // The strip's clipping host is a full bar tall so the icons' hover
+            // margins survive, which makes this row taller than a widget; a Row
+            // lays its children out from the top, so without this the button (and
+            // its hover square) would ride the gutter while the icons are out.
+            y: (parent.height - height) / 2
             visible: root.liveCount > 0
             Accessible.role: Accessible.Button
             Accessible.name: Services.Tr.q(root.canExpand ? "tray.expand" : "tray.collapse")
