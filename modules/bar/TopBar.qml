@@ -1049,13 +1049,11 @@ Variants {
                 height: parent.height
 
                 // Paint the continuous sharp bar silhouette behind every widget.
-                // Follows `LazerTheme.barFieldEnabled`: with the field off this is
-                // transparent and the bar hangs as glyphs over the wallpaper.
                 Rectangle {
                     anchors.fill: parent
                     radius: 0
-                    color: LazerTheme.barFieldColor
-                    opacity: LazerTheme.barFieldOpacity
+                    color: Services.SettingsService.effectiveColorScheme === "light" ? LazerTheme.bgLight : LazerTheme.bgDark
+                    opacity: Math.max(0.35, Math.min(1, Services.SettingsService.panelSurfaceOpacity))
 
                     Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
                     Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
@@ -1161,17 +1159,16 @@ Variants {
                 y: screenScope.atTop ? 0 : barSlide.height - height
             }
 
-            // Painted hint that a collapsed bar is still here. It continues the
-            // bar's field while that field is on; with the field off there is no
-            // fill to continue, so it becomes the accent hairline that says the
-            // same thing without painting a band over the wallpaper.
+            // Painted hint that a collapsed bar is still here. A sharp
+            // rectangular bar, like the bar itself — no rounding on a major
+            // surface.
             Rectangle {
                 width: barSlide.width
                 height: RevealLogic.revealStripHeight
                 y: screenScope.atTop ? 0 : barSlide.height - height
                 radius: 0
-                color: LazerTheme.barFieldEnabled ? LazerTheme.barFieldColor
-                                                  : LazerTheme.accentColor
+                color: Services.SettingsService.effectiveColorScheme === "light"
+                        ? LazerTheme.bgLight : LazerTheme.bgDark
                 // Faded out with the arrival rather than switched off with it: a
                 // stand-down has to take this hint with it — the lock photographs
                 // the desktop, and a bar that is not in the picture must not leave
@@ -1180,7 +1177,7 @@ Variants {
                 opacity: (1 - screenScope.revealProgress)
                         * screenScope.arrivalProgress
                         * screenScope.coverProgress
-                        * (LazerTheme.barFieldEnabled ? LazerTheme.barFieldOpacity : 0.5) * 0.7
+                        * Math.max(0.35, Math.min(1, Services.SettingsService.panelSurfaceOpacity)) * 0.7
 
                 Behavior on opacity { NumberAnimation { duration: MotionTokens.medium } }
             }

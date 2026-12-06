@@ -809,8 +809,9 @@ Variants {
                 atTop: seamFillets.barAtTop
                 showLeft: !seamFillets.occluded.left
                 showRight: !seamFillets.occluded.right
-                fillColor: LazerTheme.barFieldColor
-                fillOpacity: LazerTheme.barFieldOpacity
+                fillColor: Services.SettingsService.effectiveColorScheme === "light"
+                        ? LazerTheme.bgLight : LazerTheme.bgDark
+                fillOpacity: Math.max(0.35, Math.min(1, Services.SettingsService.panelSurfaceOpacity))
             }
         }
 

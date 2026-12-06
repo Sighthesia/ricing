@@ -139,18 +139,15 @@ QtObject {
     readonly property color _barWedgeHue: lightScheme
         ? mix(barIcon, accentColor, 0.28)
         : mix(Qt.darker(bgDark, 1.8), accentColor, 0.14)
-    // Stepped cascade tier tints behind the bar's widget groups. They are steps
-    // of the bar's field, so they follow `barFieldEnabled`: with the field off
-    // there is no fill for them to be steps of.
-    readonly property color barWedgeTier1: barFieldEnabled ? (lightScheme
+    readonly property color barWedgeTier1: lightScheme
         ? shade(_barWedgeHue, 0.06)
-        : shade(_barWedgeHue, 0.22)) : "transparent"
-    readonly property color barWedgeTier2: barFieldEnabled ? (lightScheme
+        : shade(_barWedgeHue, 0.22)
+    readonly property color barWedgeTier2: lightScheme
         ? shade(_barWedgeHue, 0.11)
-        : shade(_barWedgeHue, 0.40)) : "transparent"
-    readonly property color barWedgeTier3: barFieldEnabled ? (lightScheme
+        : shade(_barWedgeHue, 0.40)
+    readonly property color barWedgeTier3: lightScheme
         ? shade(_barWedgeHue, 0.16)
-        : shade(_barWedgeHue, 0.56)) : "transparent"
+        : shade(_barWedgeHue, 0.56)
     readonly property color barWedgeCradle: lightScheme
         ? shade(_barWedgeHue, 0.09)
         : shade(_barWedgeHue, 0.36)
@@ -293,18 +290,6 @@ QtObject {
     readonly property real glowReachNarrow: 5
     readonly property real glowReach: 8
     readonly property real glowReachWide: 12
-    // The bar's painted field: its fill, the stepped tier cascade behind the
-    // widgets, the free-edge seam fillets and the collapsed-bar strip all follow
-    // this one switch, because each of them exists only to continue that fill.
-    // Off: the bar reads as glyphs, rules and level meters floating over the
-    // wallpaper. Widgets keep their own hover/selected tints.
-    readonly property bool barFieldEnabled: false
-    readonly property color barFieldColor: barFieldEnabled
-        ? (lightScheme ? bgLight : bgDark)
-        : "transparent"
-    readonly property real barFieldOpacity: barFieldEnabled
-        ? Math.max(0.35, Math.min(1, settingsService ? settingsService.panelSurfaceOpacity : 1))
-        : 0
     // The surface a bar widget's light lands on: the bar's own field, which is
     // the wallpaper-extracted surface rather than paper.
     readonly property color barSurface: lightScheme ? bgLight : bgDark
