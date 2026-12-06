@@ -21,7 +21,7 @@ BarPill {
 
     onClicked: Services.NotificationService.dndEnabled = !root.dnd
 
-    implicitWidth: Math.max(30, LazerTheme.barWidgetHeight - 8)
+    implicitWidth: Math.max(38, LazerTheme.barWidgetHeight)
 
     // Build hover intent payload for the two-layer popup.
     function buildHoverIntent() {

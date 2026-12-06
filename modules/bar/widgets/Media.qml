@@ -164,7 +164,7 @@ BarPill {
     // Measure the pill's slots even while the bar withholds it: a widget whose
     // width reads zero once hidden would look like it fits, and the fit would
     // put it back on the next frame - a section that never settles.
-    implicitWidth: hasMedia ? Math.max(root.minPillWidth, contentRow.implicitWidth + 12) : 0
+    implicitWidth: hasMedia ? Math.max(root.minPillWidth, contentRow.implicitWidth + 20) : 0
     // Clip the pill to its own box. The exemption that used to be here (off
     // while a line was retiring) let the pill's own text and surface paint over
     // its neighbours, which is a worse artefact than a shortened drop.
@@ -340,7 +340,7 @@ BarPill {
         id: contentRow
 
         anchors.left: parent.left
-        anchors.leftMargin: 6
+        anchors.leftMargin: 8
         anchors.verticalCenter: parent.verticalCenter
         spacing: 8
 

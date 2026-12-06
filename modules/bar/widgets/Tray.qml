@@ -433,11 +433,16 @@ Item {
             Accessible.onPressAction: root.toggleTray()
 
             readonly property bool hovered: foldHover.hovered
+            readonly property real slantInset: Math.ceil(Math.abs(LazerTheme.barSlantShear) * height / 2)
 
-            // Slanted hover surface matching bar icon buttons.
+            // Slanted hover surface inset by shear overhang so clipping ancestors never truncate it.
             Rectangle {
                 id: foldHoverSurface
-                anchors.fill: parent
+                x: foldButton.slantInset
+                y: 0
+                width: Math.max(0, parent.width - foldButton.slantInset * 2)
+                height: parent.height
+                visible: width > 0.5
                 radius: 0
                 antialiasing: true
                 color: foldButton.hovered ? LazerTheme.hoverFill : LazerTheme.shade(LazerTheme.hoverFill, 0)
@@ -558,6 +563,7 @@ Item {
                         Accessible.name: trayIcon.label
 
                         readonly property bool hovered: iconHover.hovered
+                        readonly property real slantInset: Math.ceil(Math.abs(LazerTheme.barSlantShear) * height / 2)
 
                         // Test seam: the enter/exit recipes, exposed the way
                         // OsuTopBarButton exposes its flash animation so a harness can
@@ -572,7 +578,11 @@ Item {
                         // It fills the open slot, so it tracks the box as it collapses.
                         Rectangle {
                             id: slotHoverSurface
-                            anchors.fill: parent
+                            x: trayIcon.slantInset
+                            y: 0
+                            width: Math.max(0, parent.width - trayIcon.slantInset * 2)
+                            height: parent.height
+                            visible: width > 0.5
                             radius: 0
                             antialiasing: true
                             color: trayIcon.hovered ? LazerTheme.hoverFill : LazerTheme.shade(LazerTheme.hoverFill, 0)
@@ -854,7 +864,11 @@ Item {
                         // Confirm an accepted tray action over the slot.
                         ClickFlash {
                             id: trayIconFlash
-                            anchors.fill: parent
+                            x: trayIcon.slantInset
+                            y: 0
+                            width: Math.max(0, parent.width - trayIcon.slantInset * 2)
+                            height: parent.height
+                            visible: width > 0.5
                             radius: 0
                             transform: Matrix4x4 {
                                 matrix: Qt.matrix4x4(

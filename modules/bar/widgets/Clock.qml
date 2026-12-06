@@ -106,7 +106,8 @@ Item {
         }
     }
 
-    implicitWidth: Math.max(timeSlotWidth, showDate ? dateTextWidth : 0) + 8
+    readonly property real slantInset: Math.ceil(Math.abs(LazerTheme.barSlantShear) * height / 2)
+    implicitWidth: Math.max(timeSlotWidth, showDate ? dateTextWidth : 0) + 16
     implicitHeight: LazerTheme.barWidgetHeight
     readonly property real timeSlotWidth: useRollingDigits ? rollingTime.implicitWidth : timeLabel.implicitWidth
     readonly property real dateTextWidth: dateLabel.implicitWidth
@@ -120,10 +121,14 @@ Item {
         onTriggered: root.now = new Date()
     }
 
-    // Slanted hover surface matching the rest of the bar pills.
+    // Slanted hover surface inset by shear overhang so SectionRow never clips it.
     Rectangle {
         id: clockHoverSurface
-        anchors.fill: parent
+        x: root.slantInset
+        y: 0
+        width: Math.max(0, parent.width - root.slantInset * 2)
+        height: parent.height
+        visible: width > 0.5
         z: -1
         radius: 0
         antialiasing: true

@@ -56,11 +56,18 @@ Item {
     }
 
     implicitHeight: LazerTheme.barWidgetHeight
+    // Horizontal shear overhang on each side so the slanted parallelogram stays
+    // strictly inside [0, width] and is never vertically clipped by ancestors.
+    readonly property real slantInset: Math.ceil(Math.abs(LazerTheme.barSlantShear) * height / 2)
 
     // Paint the slanted interactive surface without rounding the pill body.
     Rectangle {
         id: hoverSurface
-        anchors.fill: parent
+        x: root.slantInset
+        y: 0
+        width: Math.max(0, parent.width - root.slantInset * 2)
+        height: parent.height
+        visible: width > 0.5
         radius: 0
         antialiasing: true
         // Base on the wash itself at zero alpha, not the literal `transparent`:
@@ -83,7 +90,11 @@ Item {
     ClickFlash {
         id: pillFlash
         z: 1
-        anchors.fill: parent
+        x: root.slantInset
+        y: 0
+        width: Math.max(0, parent.width - root.slantInset * 2)
+        height: parent.height
+        visible: width > 0.5
         radius: 0
         transform: Matrix4x4 {
             matrix: Qt.matrix4x4(

@@ -59,7 +59,7 @@ BarPill {
     // Opt-in hover intent for BarPopupHost.
     hoverIntentEnabled: true
 
-    implicitWidth: contentRow.implicitWidth + 12
+    implicitWidth: contentRow.implicitWidth + 20
     implicitHeight: LazerTheme.barWidgetHeight
 
     Behavior on implicitWidth {

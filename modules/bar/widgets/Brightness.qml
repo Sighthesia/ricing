@@ -20,7 +20,7 @@ BarPill {
     // Opt-in hover intent for BarPopupHost.
     hoverIntentEnabled: true
 
-    implicitWidth: Math.max(34, LazerTheme.barWidgetHeight - 4)
+    implicitWidth: Math.max(40, LazerTheme.barWidgetHeight)
     implicitHeight: LazerTheme.barWidgetHeight
 
     // Build hover intent payload for the two-layer popup.
