@@ -130,20 +130,24 @@ QtObject {
         ? (lightScheme ? shade(colorService.mPrimaryContainer, 0x99 / 255)
                        : shade(colorService.mTertiary, 0x24 / 255))
         : "#2400FFA2"
-    // S1 osu!lazer stepped diagonal cascade tokens (14-degree forward slash).
+    // S1 osu!lazer stepped diagonal cascade tokens (14-degree forward slash),
+    // tinted with the active theme hue rather than neutral black/grey.
     readonly property real barSlantShear: -0.25
+    readonly property color _barWedgeHue: lightScheme
+        ? mix(barIcon, accentColor, 0.28)
+        : mix(Qt.darker(bgDark, 1.8), accentColor, 0.14)
     readonly property color barWedgeTier1: lightScheme
-        ? shade(barIcon, 0.04)
-        : Qt.rgba(0, 0, 0, 0.14)
+        ? shade(_barWedgeHue, 0.06)
+        : shade(_barWedgeHue, 0.22)
     readonly property color barWedgeTier2: lightScheme
-        ? shade(barIcon, 0.08)
-        : Qt.rgba(0, 0, 0, 0.28)
+        ? shade(_barWedgeHue, 0.11)
+        : shade(_barWedgeHue, 0.40)
     readonly property color barWedgeTier3: lightScheme
-        ? shade(barIcon, 0.12)
-        : Qt.rgba(0, 0, 0, 0.42)
+        ? shade(_barWedgeHue, 0.16)
+        : shade(_barWedgeHue, 0.56)
     readonly property color barWedgeCradle: lightScheme
-        ? shade(barIcon, 0.07)
-        : Qt.rgba(0, 0, 0, 0.26)
+        ? shade(_barWedgeHue, 0.09)
+        : shade(_barWedgeHue, 0.36)
     readonly property color barInvertedText: adapt && colorService
         ? colorService.mOnPrimary
         : (lightScheme ? paperWhite : "#1A1210")
