@@ -934,10 +934,10 @@ Item {
             Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
         }
 
-        // Right-edge slanted coral anchor slash.
+        // Right-edge slanted coral anchor slash hugged closely by the right section.
         Rectangle {
             id: rightEdgeSlash
-            x: root.width - 10.5
+            x: root.width - 9.5
             anchors.verticalCenter: parent.verticalCenter
             width: 3.5
             height: Math.max(18, LazerTheme.barWidgetHeight - 8)
@@ -971,12 +971,12 @@ Item {
         anchors.horizontalCenter: parent.horizontalCenter
     }
 
-    // Right section trails the trailing edge of the bar.
+    // Right section trails the trailing edge of the bar, hugging the right slash.
     SectionRow {
         id: rightRow
         section: "right"
         anchors.right: parent.right
-        anchors.rightMargin: root.sidePadding
+        anchors.rightMargin: 13
     }
 
     // Dockzone outlines: reveal each section frame while arranging widgets.

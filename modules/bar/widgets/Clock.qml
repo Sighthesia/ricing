@@ -106,7 +106,17 @@ Item {
         }
     }
 
-    implicitWidth: Math.max(timeSlotWidth, showDate ? dateTextWidth : 0) + 8
+    readonly property real slantLineShift: Math.round(
+        (root.dateLineHeight + root.clockLineGap + root.timePixelSize * 0.25)
+        * Math.abs(LazerTheme.barSlantShear))
+    readonly property bool hugRight: root.section === "right"
+    readonly property int leftPad: root.hugRight ? 6 : 4
+    readonly property int rightPad: root.hugRight ? 0 : 4
+
+    implicitWidth: Math.max(
+        timeSlotWidth,
+        showDate ? (dateTextWidth + (root.hugRight ? root.slantLineShift : 0)) : 0)
+        + root.leftPad + root.rightPad
     implicitHeight: LazerTheme.barWidgetHeight
     readonly property real timeSlotWidth: useRollingDigits ? rollingTime.implicitWidth : timeLabel.implicitWidth
     readonly property real dateTextWidth: dateLabel.implicitWidth
@@ -139,19 +149,19 @@ Item {
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
     }
 
-    Column {
+    Item {
         id: clockColumn
 
         // The two line BOXES centre on the widget (the same geometry the media
         // pill and the network rates use: two line boxes + the shared gap,
         // centred), so the date line's box lands exactly on the neighbours'
-        // second-line band and their inks line up row for row. The spacing then
-        // only has to place the date box on that band; the rolling strip's
-        // overscan and the date's font metrics are absorbed by the strip box,
-        // which is taller than the time glyphs it shows.
-        x: (parent.width - width) / 2
-        y: (parent.height - rollingTime.height - dateLabel.height) / 2
-        spacing: root.secondLineBoxTop - y - rollingTime.height
+        // second-line band and their inks line up row for row. When sitting on
+        // the right section, both lines hug the right-edge 14-degree slash
+        // parallel to its contour.
+        readonly property real timeY: (parent.height - rollingTime.height - dateLabel.height) / 2
+        readonly property real dateY: root.secondLineBoxTop
+
+        anchors.fill: parent
 
         // Time line: rolling digit strips with the flip transition, paced by
         // the ported clock flip tokens (old 300ms x 8/4/1, OutCubic).
@@ -162,7 +172,10 @@ Item {
         RollingClockTime {
             id: rollingTime
 
-            anchors.horizontalCenter: parent.horizontalCenter
+            x: root.hugRight
+                ? Math.max(root.leftPad, parent.width - root.rightPad - implicitWidth)
+                : (parent.width - implicitWidth) / 2
+            y: clockColumn.timeY
             visible: root.useRollingDigits
             currentTime: root.now
             showSeconds: root.showSeconds
@@ -181,7 +194,10 @@ Item {
         Text {
             id: timeLabel
 
-            anchors.horizontalCenter: parent.horizontalCenter
+            x: root.hugRight
+                ? Math.max(root.leftPad, parent.width - root.rightPad - implicitWidth)
+                : (parent.width - implicitWidth) / 2
+            y: clockColumn.timeY
             visible: !root.useRollingDigits
             text: root.timeText
             color: LazerTheme.textPrimary
@@ -202,7 +218,10 @@ Item {
         Text {
             id: dateLabel
 
-            anchors.horizontalCenter: parent.horizontalCenter
+            x: root.hugRight
+                ? Math.max(root.leftPad, parent.width - root.rightPad - root.slantLineShift - implicitWidth)
+                : (parent.width - implicitWidth) / 2
+            y: clockColumn.dateY
             visible: root.showDate
             text: root.dateText
             color: LazerTheme.barSubtitle
