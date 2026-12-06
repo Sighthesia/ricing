@@ -81,6 +81,29 @@ Rectangle {
         haloHost: root.haloHost
     }
 
+    // Slanted 14-degree leading accent slash echoing the top bar's S1 ribbon.
+    Rectangle {
+        id: identitySlash
+
+        x: 7
+        anchors.verticalCenter: parent.verticalCenter
+        width: 3.5
+        height: 22
+        radius: 0
+        antialiasing: true
+        opacity: root.foregroundOpacity
+        color: LazerTheme.accentColor
+        transform: Matrix4x4 {
+            matrix: Qt.matrix4x4(
+                1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * identitySlash.height / 2,
+                0, 1, 0, 0,
+                0, 0, 1, 0,
+                0, 0, 0, 1)
+        }
+
+        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+    }
+
     // Left-aligned row: optional 16px icon plus title/summary column.
     Row {
         id: layoutRow
@@ -88,7 +111,7 @@ Rectangle {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
-        anchors.leftMargin: 12
+        anchors.leftMargin: 18
         anchors.rightMargin: root.showClose ? 52 : 12
         spacing: 8
 

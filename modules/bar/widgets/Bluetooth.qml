@@ -17,6 +17,9 @@ BarPill {
     readonly property bool adapterEnabled: Services.BluetoothService.enabled
     readonly property var connectedDevices: Services.BluetoothService.connectedDevices
     readonly property int connectedCount: root.connectedDevices ? root.connectedDevices.length : 0
+    readonly property bool deviceBatteryAvailable: root.adapterEnabled && Services.BluetoothService.deviceBatteryAvailable
+    readonly property real deviceBatteryLevel: Services.BluetoothService.deviceBatteryLevel
+    readonly property int deviceBatteryPercent: Math.round(root.deviceBatteryLevel * 100)
     // Fill fraction of the power bar below the icon; full when on, empty when off.
     readonly property real fillFraction: root.adapterEnabled ? 1 : 0
     // Last discrete step that already flashed; -1 until first paint.
@@ -35,8 +38,13 @@ BarPill {
         if (root.available) Services.BluetoothService.setBluetoothEnabled(!root.adapterEnabled)
     }
 
-    implicitWidth: Math.max(40, LazerTheme.barWidgetHeight)
+    implicitWidth: Math.max(40, LazerTheme.barWidgetHeight, contentRow.implicitWidth + 14)
     implicitHeight: LazerTheme.barWidgetHeight
+
+    Behavior on implicitWidth {
+        enabled: !MotionTokens.reducedMotion
+        NumberAnimation { duration: MotionTokens.medium; easing.type: Easing.OutQuad }
+    }
 
     // Build hover intent payload for the two-layer popup.
     function buildHoverIntent() {
@@ -50,6 +58,7 @@ BarPill {
             if (!root.adapterEnabled) summaryText = Services.Tr.q("common.off")
             else if (root.connectedCount > 0) {
                 summaryText = root.firstDeviceName
+                if (root.deviceBatteryAvailable) summaryText += " · " + root.deviceBatteryPercent + "%"
                 if (root.connectedCount > 1) summaryText += " +" + (root.connectedCount - 1)
             } else summaryText = Services.Tr.q("widget.bluetooth.noDevices")
         }
@@ -100,8 +109,11 @@ BarPill {
         }
     }
 
-    // Compact icon paired with a 14-degree slanted vertical power bar.
+    // Compact icon paired with dual 14-degree slanted bars: adapter power and
+    // live connected-headset battery (reveals only when a device reports charge).
     Row {
+        id: contentRow
+
         anchors.centerIn: parent
         spacing: 5
 
@@ -117,51 +129,106 @@ BarPill {
             Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
         }
 
-        Rectangle {
-            id: bluetoothTrack
-
+        Row {
             anchors.verticalCenter: parent.verticalCenter
-            width: 2.5
-            height: 20
-            radius: 1.25
-            antialiasing: true
-            color: LazerTheme.shade(LazerTheme.barIcon, 0.16)
-            clip: false
-            transform: Matrix4x4 {
-                matrix: Qt.matrix4x4(
-                    1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * bluetoothTrack.height / 2,
-                    0, 1, 0, 0,
-                    0, 0, 1, 0,
-                    0, 0, 0, 1)
+            spacing: root.deviceBatteryAvailable ? 3 : 0
+
+            Behavior on spacing {
+                enabled: !MotionTokens.reducedMotion
+                NumberAnimation { duration: MotionTokens.medium; easing.type: Easing.OutQuad }
             }
 
+            // Primary slanted bar: adapter power state.
             Rectangle {
-                id: bluetoothFill
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                height: root.adapterEnabled ? parent.height : 0
-                radius: 1.25
-                color: LazerTheme.accentColor
+                id: bluetoothTrack
 
-                Behavior on height {
-                    enabled: !MotionTokens.reducedMotion
-                    NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuad }
+                anchors.verticalCenter: parent.verticalCenter
+                width: 2.5
+                height: 20
+                radius: 1.25
+                antialiasing: true
+                color: LazerTheme.shade(LazerTheme.barIcon, 0.16)
+                clip: false
+                transform: Matrix4x4 {
+                    matrix: Qt.matrix4x4(
+                        1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * bluetoothTrack.height / 2,
+                        0, 1, 0, 0,
+                        0, 0, 1, 0,
+                        0, 0, 0, 1)
                 }
-                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+
+                Rectangle {
+                    id: bluetoothFill
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    height: root.adapterEnabled ? parent.height : 0
+                    radius: 1.25
+                    color: LazerTheme.accentColor
+
+                    Behavior on height {
+                        enabled: !MotionTokens.reducedMotion
+                        NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuad }
+                    }
+                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                }
+
+                // Tick wash follows the travelled fill; non-interactive visual layer.
+                ClickFlash {
+                    id: levelFlash
+                    followItem: bluetoothFill
+                    radius: 1.25
+                    glowSpread: 7
+                    surfaceColor: LazerTheme.barSurface
+                    color: LazerTheme.barTickWash
+                    washPeak: LazerTheme.barTickPeak
+
+                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                }
             }
 
-            // Tick wash follows the travelled fill; non-interactive visual layer.
-            ClickFlash {
-                id: levelFlash
-                followItem: bluetoothFill
-                radius: 1.25
-                glowSpread: 7
-                surfaceColor: LazerTheme.barSurface
-                color: LazerTheme.barTickWash
-                washPeak: LazerTheme.barTickPeak
+            // Secondary slanted bar: connected headset/peripheral battery level.
+            Rectangle {
+                id: deviceBatteryTrack
 
-                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                anchors.verticalCenter: parent.verticalCenter
+                width: root.deviceBatteryAvailable ? 2.5 : 0
+                height: 20
+                radius: 1.25
+                antialiasing: true
+                opacity: root.deviceBatteryAvailable ? 1 : 0
+                visible: width > 0.1 || opacity > 0.01
+                color: LazerTheme.shade(LazerTheme.barIcon, 0.16)
+                clip: false
+                transform: Matrix4x4 {
+                    matrix: Qt.matrix4x4(
+                        1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * deviceBatteryTrack.height / 2,
+                        0, 1, 0, 0,
+                        0, 0, 1, 0,
+                        0, 0, 0, 1)
+                }
+
+                Behavior on width {
+                    enabled: !MotionTokens.reducedMotion
+                    NumberAnimation { duration: MotionTokens.medium; easing.type: Easing.OutQuad }
+                }
+                Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
+
+                Rectangle {
+                    id: deviceBatteryFill
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    height: parent.height * root.deviceBatteryLevel
+                    radius: 1.25
+                    color: root.deviceBatteryLevel <= 0.20 ? LazerTheme.osuPink : LazerTheme.barPowerAccent
+
+                    Behavior on height {
+                        enabled: !MotionTokens.reducedMotion
+                        NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuad }
+                    }
+                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                }
             }
         }
     }

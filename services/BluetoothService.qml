@@ -31,6 +31,46 @@ Singleton {
         return adapter.devices.values.filter(dev => dev && dev.connected)
     }
 
+    // Connected device whose battery level should be shown on the bar's
+    // secondary Bluetooth indicator (prefer audio peripherals when several
+    // connected devices report battery).
+    readonly property var primaryBatteryDevice: {
+        var list = root.connectedDevices
+        if (!list || list.length === 0)
+            return null
+        var fallback = null
+        for (var i = 0; i < list.length; i++) {
+            var dev = list[i]
+            if (!dev || !dev.batteryAvailable)
+                continue
+            var lvl = Number(dev.battery)
+            if (!isFinite(lvl))
+                continue
+            var name = String(dev.name || dev.deviceName || "").toLowerCase()
+            var icon = String(dev.icon || "").toLowerCase()
+            if (icon.indexOf("audio") !== -1 || icon.indexOf("head") !== -1
+                || name.indexOf("head") !== -1 || name.indexOf("bud") !== -1
+                || name.indexOf("pod") !== -1)
+                return dev
+            if (!fallback)
+                fallback = dev
+        }
+        return fallback
+    }
+    readonly property bool deviceBatteryAvailable: !!root.primaryBatteryDevice
+    readonly property real deviceBatteryLevel: root.primaryBatteryDevice
+        ? Math.max(0, Math.min(1, Number(root.primaryBatteryDevice.battery))) : 0
+
+    // Integer battery percentage (0-100) for a single device, or -1 if unavailable.
+    function deviceBatteryPercent(device) {
+        if (!device || !device.batteryAvailable)
+            return -1
+        var lvl = Number(device.battery)
+        if (!isFinite(lvl))
+            return -1
+        return Math.max(0, Math.min(100, Math.round(lvl * 100)))
+    }
+
     // Tunables
     property int connectAttempts: 5
     property int connectRetryIntervalMs: 2000

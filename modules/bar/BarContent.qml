@@ -802,6 +802,42 @@ Item {
         enabled: false
 
         readonly property real overhang: Math.ceil(Math.abs(LazerTheme.barSlantShear) * height) + 4
+        // Place outright on first valid layout; smooth subsequent boundary shifts.
+        property bool leftPlaced: false
+        property bool rightPlaced: false
+        readonly property bool leftReady: root.leftWedgeGeometry.hasLeft
+        readonly property bool rightReady: root.rightWedgeGeometry.hasRight
+        onLeftReadyChanged: if (leftReady && !leftPlaced) Qt.callLater(() => { wedgeBackdrop.leftPlaced = true })
+        onRightReadyChanged: if (rightReady && !rightPlaced) Qt.callLater(() => { wedgeBackdrop.rightPlaced = true })
+
+        // Shared animated boundary scalars guarantee adjacent wedges stay locked
+        // to the exact same diagonal line on every frame (zero 1px seam).
+        property real animLeftTier3End: root.leftWedgeGeometry.tier3End
+        property real animLeftTier2End: root.leftWedgeGeometry.tier2End
+        property real animRightStartX: root.rightWedgeGeometry.startX
+        property real animRightTelemX: root.rightWedgeGeometry.telemetryX
+        property real animRightClockX: root.rightWedgeGeometry.clockX
+
+        Behavior on animLeftTier3End {
+            enabled: wedgeBackdrop.leftPlaced && !MotionTokens.reducedMotion
+            NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }
+        }
+        Behavior on animLeftTier2End {
+            enabled: wedgeBackdrop.leftPlaced && !MotionTokens.reducedMotion
+            NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }
+        }
+        Behavior on animRightStartX {
+            enabled: wedgeBackdrop.rightPlaced && !MotionTokens.reducedMotion
+            NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }
+        }
+        Behavior on animRightTelemX {
+            enabled: wedgeBackdrop.rightPlaced && !MotionTokens.reducedMotion
+            NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }
+        }
+        Behavior on animRightClockX {
+            enabled: wedgeBackdrop.rightPlaced && !MotionTokens.reducedMotion
+            NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }
+        }
 
         // Left Tier 3 (deepest anchor: flush screen left edge -> active-window split).
         Rectangle {
@@ -809,7 +845,7 @@ Item {
             x: -wedgeBackdrop.overhang
             y: 0
             width: root.leftWedgeGeometry.hasLeft
-                ? Math.max(0, root.leftWedgeGeometry.tier3End + wedgeBackdrop.overhang) : 0
+                ? Math.max(0, wedgeBackdrop.animLeftTier3End + wedgeBackdrop.overhang) : 0
             height: parent.height
             visible: width > 0.5
             antialiasing: true
@@ -828,10 +864,10 @@ Item {
         // Left Tier 2 (mid step: active-window split -> end of left section).
         Rectangle {
             id: leftTier2
-            x: root.leftWedgeGeometry.tier3End
+            x: wedgeBackdrop.animLeftTier3End
             y: 0
             width: root.leftWedgeGeometry.hasLeft
-                ? Math.max(0, root.leftWedgeGeometry.tier2End - root.leftWedgeGeometry.tier3End) : 0
+                ? Math.max(0, wedgeBackdrop.animLeftTier2End - wedgeBackdrop.animLeftTier3End) : 0
             height: parent.height
             visible: width > 0.5
             antialiasing: true
@@ -871,10 +907,10 @@ Item {
         // Right Tier 1 (lightest step: leading edge -> telemetry split).
         Rectangle {
             id: rightTier1
-            x: root.rightWedgeGeometry.startX
+            x: wedgeBackdrop.animRightStartX
             y: 0
             width: root.rightWedgeGeometry.hasRight
-                ? Math.max(0, root.rightWedgeGeometry.telemetryX - root.rightWedgeGeometry.startX) : 0
+                ? Math.max(0, wedgeBackdrop.animRightTelemX - wedgeBackdrop.animRightStartX) : 0
             height: parent.height
             visible: width > 0.5
             antialiasing: true
@@ -893,10 +929,10 @@ Item {
         // Right Tier 2 (mid step: telemetry split -> clock split).
         Rectangle {
             id: rightTier2
-            x: root.rightWedgeGeometry.telemetryX
+            x: wedgeBackdrop.animRightTelemX
             y: 0
             width: root.rightWedgeGeometry.hasRight
-                ? Math.max(0, root.rightWedgeGeometry.clockX - root.rightWedgeGeometry.telemetryX) : 0
+                ? Math.max(0, wedgeBackdrop.animRightClockX - wedgeBackdrop.animRightTelemX) : 0
             height: parent.height
             visible: width > 0.5
             antialiasing: true
@@ -915,10 +951,10 @@ Item {
         // Right Tier 3 (deepest anchor: clock split -> flush screen right edge).
         Rectangle {
             id: rightTier3
-            x: root.rightWedgeGeometry.clockX
+            x: wedgeBackdrop.animRightClockX
             y: 0
             width: root.rightWedgeGeometry.hasRight
-                ? Math.max(0, root.width - root.rightWedgeGeometry.clockX + wedgeBackdrop.overhang) : 0
+                ? Math.max(0, root.width - wedgeBackdrop.animRightClockX + wedgeBackdrop.overhang) : 0
             height: parent.height
             visible: width > 0.5
             antialiasing: true

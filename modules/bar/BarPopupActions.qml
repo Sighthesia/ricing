@@ -783,8 +783,13 @@ Item {
     function btDeviceStatus(device) {
         if (!device)
             return ""
-        if (device.connected)
-            return Services.Tr.q("common.connected")
+        if (device.connected) {
+            var pct = root.bluetoothService && typeof root.bluetoothService.deviceBatteryPercent === "function"
+                ? root.bluetoothService.deviceBatteryPercent(device) : -1
+            return pct >= 0
+                ? (Services.Tr.q("common.connected") + " · " + pct + "%")
+                : Services.Tr.q("common.connected")
+        }
         if (device.paired || device.trusted)
             return Services.Tr.q("popup.bluetooth.paired")
         return Services.Tr.q("common.available")
@@ -1927,7 +1932,7 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             text: root.btDeviceStatus(btDeviceRow.modelData)
                             color: btDeviceRow.modelData && btDeviceRow.modelData.connected
-                                ? LazerTheme.osuGreen : LazerTheme.textMuted
+                                ? LazerTheme.accentColor : LazerTheme.textMuted
                             font.pixelSize: 10
                         }
                     }

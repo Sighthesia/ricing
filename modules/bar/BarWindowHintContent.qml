@@ -2311,7 +2311,8 @@ Item {
 
         width: root.indicatorThickness
         radius: LazerTheme.barIndicatorRadius
-        color: LazerTheme.osuGreen
+        color: LazerTheme.accentColor
+        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
         // Measured from the column's own left edge - the band's edge, not the card's - so
         // the bar and the outline it marks always move together, and on the DEPARTING
         // column for the departure leg exactly as the outline is.
