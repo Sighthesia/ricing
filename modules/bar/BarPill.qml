@@ -56,17 +56,19 @@ Item {
     }
 
     implicitHeight: LazerTheme.barWidgetHeight
-    // Horizontal shear overhang on each side so the slanted parallelogram stays
-    // strictly inside [0, width] and is never vertically clipped by ancestors.
-    readonly property real slantInset: Math.ceil(Math.abs(LazerTheme.barSlantShear) * height / 2)
+    // Inset hover/flash surface by 2px top/bottom (matching Workspaces) and its
+    // horizontal shear overhang so the parallelogram stays unclipped without
+    // forcing wide horizontal padding on compact widgets.
+    readonly property real slantSurfaceHeight: Math.max(16, height - 4)
+    readonly property real slantInset: Math.ceil(Math.abs(LazerTheme.barSlantShear) * slantSurfaceHeight / 2)
 
     // Paint the slanted interactive surface without rounding the pill body.
     Rectangle {
         id: hoverSurface
         x: root.slantInset
-        y: 0
+        y: 2
         width: Math.max(0, parent.width - root.slantInset * 2)
-        height: parent.height
+        height: root.slantSurfaceHeight
         visible: width > 0.5
         radius: 0
         antialiasing: true
@@ -91,9 +93,9 @@ Item {
         id: pillFlash
         z: 1
         x: root.slantInset
-        y: 0
+        y: 2
         width: Math.max(0, parent.width - root.slantInset * 2)
-        height: parent.height
+        height: root.slantSurfaceHeight
         visible: width > 0.5
         radius: 0
         transform: Matrix4x4 {

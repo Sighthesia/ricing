@@ -74,7 +74,7 @@ BarPill {
 
     // Square while it shows one glyph; content-width like the media pill once
     // the rates take the right-hand column.
-    implicitWidth: root.showTraffic ? contentRow.implicitWidth + 20 : LazerTheme.barWidgetHeight
+    implicitWidth: root.showTraffic ? contentRow.implicitWidth + 10 : LazerTheme.barWidgetHeight
     implicitHeight: LazerTheme.barWidgetHeight
     clip: false
 
@@ -326,7 +326,7 @@ BarPill {
         id: contentRow
 
         anchors.left: parent.left
-        anchors.leftMargin: 10
+        anchors.leftMargin: 5
         anchors.verticalCenter: parent.verticalCenter
         spacing: 8
         visible: root.showTraffic

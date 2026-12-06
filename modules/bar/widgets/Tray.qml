@@ -433,15 +433,16 @@ Item {
             Accessible.onPressAction: root.toggleTray()
 
             readonly property bool hovered: foldHover.hovered
-            readonly property real slantInset: Math.ceil(Math.abs(LazerTheme.barSlantShear) * height / 2)
+            readonly property real slantSurfaceHeight: Math.max(16, height - 4)
+            readonly property real slantInset: Math.ceil(Math.abs(LazerTheme.barSlantShear) * slantSurfaceHeight / 2)
 
             // Slanted hover surface inset by shear overhang so clipping ancestors never truncate it.
             Rectangle {
                 id: foldHoverSurface
                 x: foldButton.slantInset
-                y: 0
+                y: 2
                 width: Math.max(0, parent.width - foldButton.slantInset * 2)
-                height: parent.height
+                height: foldButton.slantSurfaceHeight
                 visible: width > 0.5
                 radius: 0
                 antialiasing: true
@@ -563,7 +564,8 @@ Item {
                         Accessible.name: trayIcon.label
 
                         readonly property bool hovered: iconHover.hovered
-                        readonly property real slantInset: Math.ceil(Math.abs(LazerTheme.barSlantShear) * height / 2)
+                        readonly property real slantSurfaceHeight: Math.max(16, height - 4)
+                        readonly property real slantInset: Math.ceil(Math.abs(LazerTheme.barSlantShear) * slantSurfaceHeight / 2)
 
                         // Test seam: the enter/exit recipes, exposed the way
                         // OsuTopBarButton exposes its flash animation so a harness can
@@ -579,9 +581,9 @@ Item {
                         Rectangle {
                             id: slotHoverSurface
                             x: trayIcon.slantInset
-                            y: 0
+                            y: 2
                             width: Math.max(0, parent.width - trayIcon.slantInset * 2)
-                            height: parent.height
+                            height: trayIcon.slantSurfaceHeight
                             visible: width > 0.5
                             radius: 0
                             antialiasing: true
@@ -865,9 +867,9 @@ Item {
                         ClickFlash {
                             id: trayIconFlash
                             x: trayIcon.slantInset
-                            y: 0
+                            y: 2
                             width: Math.max(0, parent.width - trayIcon.slantInset * 2)
-                            height: parent.height
+                            height: trayIcon.slantSurfaceHeight
                             visible: width > 0.5
                             radius: 0
                             transform: Matrix4x4 {

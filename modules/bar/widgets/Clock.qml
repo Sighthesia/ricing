@@ -106,8 +106,9 @@ Item {
         }
     }
 
-    readonly property real slantInset: Math.ceil(Math.abs(LazerTheme.barSlantShear) * height / 2)
-    implicitWidth: Math.max(timeSlotWidth, showDate ? dateTextWidth : 0) + 16
+    readonly property real slantSurfaceHeight: Math.max(16, height - 4)
+    readonly property real slantInset: Math.ceil(Math.abs(LazerTheme.barSlantShear) * slantSurfaceHeight / 2)
+    implicitWidth: Math.max(timeSlotWidth, showDate ? dateTextWidth : 0) + 10
     implicitHeight: LazerTheme.barWidgetHeight
     readonly property real timeSlotWidth: useRollingDigits ? rollingTime.implicitWidth : timeLabel.implicitWidth
     readonly property real dateTextWidth: dateLabel.implicitWidth
@@ -125,9 +126,9 @@ Item {
     Rectangle {
         id: clockHoverSurface
         x: root.slantInset
-        y: 0
+        y: 2
         width: Math.max(0, parent.width - root.slantInset * 2)
-        height: parent.height
+        height: root.slantSurfaceHeight
         visible: width > 0.5
         z: -1
         radius: 0

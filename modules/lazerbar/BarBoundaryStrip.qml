@@ -12,11 +12,12 @@ Item {
     // Rule metrics: crisp 14-degree forward-slash hairline separating bar groups.
     property real thickness: 1.5
     property real length: Math.max(16, LazerTheme.barGlyphSize - 2)
-    // Empty room on each side of the rule, inside this item's own box.
-    property real hPadding: 3
+    // SectionRow already provides inter-widget spacing on both sides, so keep
+    // the divider's own layout footprint tight around the slash center.
+    property real hPadding: 0
     property color color: LazerTheme.shade(LazerTheme.barIcon, 0.22)
 
-    implicitWidth: Math.ceil(root.thickness + Math.abs(LazerTheme.barSlantShear) * root.length) + root.hPadding * 2
+    implicitWidth: Math.max(4, Math.ceil(root.thickness + 2)) + root.hPadding * 2
     implicitHeight: root.length
 
     Rectangle {
