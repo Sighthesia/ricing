@@ -81,6 +81,29 @@ Rectangle {
         haloHost: root.haloHost
     }
 
+    // Subtle 14-degree trailing tonal wedge echoing the top bar's right stepped tier.
+    Rectangle {
+        id: trailingWedge
+
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        width: root.showClose ? 64 : 44
+        // Extend right past root.width so the bottom-right stays flush after shear.
+        x: parent.width - width + 10
+        radius: 0
+        antialiasing: true
+        color: LazerTheme.shade(LazerTheme.accentColor, LazerTheme.lightScheme ? 0.08 : 0.10)
+        transform: Matrix4x4 {
+            matrix: Qt.matrix4x4(
+                1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * trailingWedge.height / 2,
+                0, 1, 0, 0,
+                0, 0, 1, 0,
+                0, 0, 0, 1)
+        }
+
+        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+    }
+
     // Slanted 14-degree leading accent slash echoing the top bar's S1 ribbon.
     Rectangle {
         id: identitySlash
