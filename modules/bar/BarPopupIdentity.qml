@@ -81,55 +81,7 @@ Rectangle {
         haloHost: root.haloHost
     }
 
-    // Double-stepped 14-degree trailing tonal wedges echoing the top bar's S1
-    // right cascade. They exist only to echo the diagonal: with an upright bar
-    // there is no diagonal to echo, so they would read as stray colour bands.
-    Rectangle {
-        id: trailingWedgeOuter
-
-        visible: LazerTheme.barSlantShear !== 0
-        anchors.top: parent.top
-        anchors.bottom: parent.bottom
-        width: root.showClose ? 84 : 68
-        // Extend right past root.width so the bottom-right stays flush after shear.
-        x: parent.width - width + 10
-        radius: 0
-        antialiasing: true
-        color: LazerTheme.shade(LazerTheme.accentColor, LazerTheme.lightScheme ? 0.08 : 0.10)
-        transform: Matrix4x4 {
-            matrix: Qt.matrix4x4(
-                1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * trailingWedgeOuter.height / 2,
-                0, 1, 0, 0,
-                0, 0, 1, 0,
-                0, 0, 0, 1)
-        }
-
-        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-    }
-
-    Rectangle {
-        id: trailingWedgeInner
-
-        visible: LazerTheme.barSlantShear !== 0
-        anchors.top: parent.top
-        anchors.bottom: parent.bottom
-        width: root.showClose ? 46 : 34
-        x: parent.width - width + 10
-        radius: 0
-        antialiasing: true
-        color: LazerTheme.shade(LazerTheme.accentColor, LazerTheme.lightScheme ? 0.15 : 0.17)
-        transform: Matrix4x4 {
-            matrix: Qt.matrix4x4(
-                1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * trailingWedgeInner.height / 2,
-                0, 1, 0, 0,
-                0, 0, 1, 0,
-                0, 0, 0, 1)
-        }
-
-        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-    }
-
-    // Slanted 14-degree leading accent slash echoing the top bar's S1 ribbon.
+    // Leading accent rule: the popup's one piece of bar language.
     Rectangle {
         id: identitySlash
 

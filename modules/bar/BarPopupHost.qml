@@ -3411,53 +3411,6 @@ PanelWindow {
                                             : parent.height + 1
                                     color: LazerTheme.settingsSection
                                     clip: true
-
-                                    // Architectural footer echo: subtle double-stepped 14-deg
-                                    // corner wedge + 2px accent baseline on the free outer edge.
-                                    Rectangle {
-                                        id: incomingFooterWedgeOuter
-                                        y: root.direction === "down" ? parent.height - height : 0
-                                        width: 58
-                                        height: 10
-                                        x: parent.width - width + 6
-                                        radius: 0
-                                        antialiasing: true
-                                        color: LazerTheme.shade(LazerTheme.accentColor, LazerTheme.lightScheme ? 0.08 : 0.10)
-                                        transform: Matrix4x4 {
-                                            matrix: Qt.matrix4x4(
-                                                1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * incomingFooterWedgeOuter.height / 2,
-                                                0, 1, 0, 0,
-                                                0, 0, 1, 0,
-                                                0, 0, 0, 1)
-                                        }
-                                    }
-
-                                    Rectangle {
-                                        id: incomingFooterWedgeInner
-                                        y: root.direction === "down" ? parent.height - height : 0
-                                        width: 30
-                                        height: 10
-                                        x: parent.width - width + 6
-                                        radius: 0
-                                        antialiasing: true
-                                        color: LazerTheme.shade(LazerTheme.accentColor, LazerTheme.lightScheme ? 0.15 : 0.17)
-                                        transform: Matrix4x4 {
-                                            matrix: Qt.matrix4x4(
-                                                1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * incomingFooterWedgeInner.height / 2,
-                                                0, 1, 0, 0,
-                                                0, 0, 1, 0,
-                                                0, 0, 0, 1)
-                                        }
-                                    }
-
-                                    Rectangle {
-                                        anchors.left: parent.left
-                                        anchors.right: parent.right
-                                        y: root.direction === "down" ? parent.height - height : 0
-                                        height: 2
-                                        radius: 0
-                                        color: LazerTheme.shade(LazerTheme.accentColor, LazerTheme.lightScheme ? 0.38 : 0.46)
-                                    }
                                 }
 
                                 // The leaving face carries its own band out with it,
@@ -3479,50 +3432,8 @@ PanelWindow {
                                     clip: true
                                     visible: root.exchangeGeometry.committed
 
-                                    Rectangle {
-                                        id: outgoingFooterWedgeOuter
-                                        y: root.direction === "down" ? parent.height - height : 0
-                                        width: 58
-                                        height: 10
-                                        x: parent.width - width + 6
-                                        radius: 0
-                                        antialiasing: true
-                                        color: LazerTheme.shade(LazerTheme.accentColor, LazerTheme.lightScheme ? 0.08 : 0.10)
-                                        transform: Matrix4x4 {
-                                            matrix: Qt.matrix4x4(
-                                                1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * outgoingFooterWedgeOuter.height / 2,
-                                                0, 1, 0, 0,
-                                                0, 0, 1, 0,
-                                                0, 0, 0, 1)
-                                        }
-                                    }
 
-                                    Rectangle {
-                                        id: outgoingFooterWedgeInner
-                                        y: root.direction === "down" ? parent.height - height : 0
-                                        width: 30
-                                        height: 10
-                                        x: parent.width - width + 6
-                                        radius: 0
-                                        antialiasing: true
-                                        color: LazerTheme.shade(LazerTheme.accentColor, LazerTheme.lightScheme ? 0.15 : 0.17)
-                                        transform: Matrix4x4 {
-                                            matrix: Qt.matrix4x4(
-                                                1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * outgoingFooterWedgeInner.height / 2,
-                                                0, 1, 0, 0,
-                                                0, 0, 1, 0,
-                                                0, 0, 0, 1)
-                                        }
-                                    }
 
-                                    Rectangle {
-                                        anchors.left: parent.left
-                                        anchors.right: parent.right
-                                        y: root.direction === "down" ? parent.height - height : 0
-                                        height: 2
-                                        radius: 0
-                                        color: LazerTheme.shade(LazerTheme.accentColor, LazerTheme.lightScheme ? 0.38 : 0.46)
-                                    }
                                 }
 
                                 // The section can reach the rail while the rows remain

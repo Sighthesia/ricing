@@ -323,7 +323,7 @@ Item {
 
             Rectangle {
                 anchors.fill: parent
-                radius: 0
+                radius: 6
                 color: LazerTheme.settingsCard
             }
 
@@ -337,7 +337,7 @@ Item {
                 Rectangle {
                     anchors.fill: parent
                     anchors.margins: 2
-                    radius: 0
+                    radius: 5
                     color: backHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.shade(LazerTheme.settingsCardHover, 0)
                     Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
                 }
@@ -354,7 +354,7 @@ Item {
                     id: backFlash
                     anchors.fill: parent
                     anchors.margins: 2
-                    radius: 0
+                    radius: 5
                 }
 
                 HoverHandler { id: backHover; blocking: false }
@@ -464,7 +464,7 @@ Item {
                         // the same group rather than as rows that happen to touch.
                         Rectangle {
                             anchors.fill: parent
-                            radius: 0
+                            radius: 6
                             color: LazerTheme.settingsCard
                         }
 
@@ -519,7 +519,7 @@ Item {
 
                 Rectangle {
                     anchors.fill: moveCard
-                    radius: 0
+                    radius: 6
                     color: LazerTheme.settingsCard
                 }
 
@@ -562,7 +562,7 @@ Item {
 
                 Rectangle {
                     anchors.fill: addCard
-                    radius: 0
+                    radius: 6
                     color: LazerTheme.settingsCard
                 }
 
@@ -589,7 +589,7 @@ Item {
 
                             Rectangle {
                                 anchors.fill: parent
-                                radius: 0
+                                radius: 5
                                 color: addCellHover.hovered ? LazerTheme.settingsCardHover
                                                             : LazerTheme.shade(LazerTheme.settingsCardHover, 0)
                                 Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
@@ -622,7 +622,7 @@ Item {
                             ClickFlash {
                                 id: addCellFlash
                                 anchors.fill: parent
-                                radius: 0
+                                radius: 5
                             }
 
                             // The hover catcher is the whole cell, and the tap
@@ -708,7 +708,6 @@ Item {
                 property var rowData: null
 
                 width: settingsPage.width
-                sharp: true
                 currentValue: Math.round(Number(root.settingValue(sliderRow.settingKey)))
                 // The row's own crescent button restores the shipped default;
                 // without a callback it would slide out and do nothing.
@@ -719,7 +718,6 @@ Item {
                 readonly property string settingKey: rowData ? String(rowData.settingKey) : ""
 
                 LazerSettingsSlider {
-                    sharp: true
                     from: sliderRow.rowData ? sliderRow.rowData.from : 0
                     to: sliderRow.rowData ? sliderRow.rowData.to : 100
                     stepSize: sliderRow.rowData ? sliderRow.rowData.stepSize : 1
@@ -744,7 +742,6 @@ Item {
                 property var rowData: null
 
                 width: settingsPage.width
-                sharp: true
                 currentValue: root.settingValue(toggleRow.settingKey) === true
                 resetCallback: function() {
                     root.commitSetting(toggleRow.settingKey, toggleRow.defaultValue === true)
@@ -753,7 +750,6 @@ Item {
                 readonly property string settingKey: rowData ? String(rowData.settingKey) : ""
 
                 LazerSettingsToggle {
-                    sharp: true
                     checked: root.settingValue(toggleRow.settingKey) === true
                     accessibleName: toggleRow.labelText
                     onToggled: function(value) {
@@ -774,7 +770,6 @@ Item {
                 property var rowData: null
 
                 width: settingsPage.width
-                sharp: true
                 currentValue: String(root.settingValue(swatchRow.settingKey))
                 resetCallback: function() {
                     root.commitSetting(swatchRow.settingKey, swatchRow.defaultValue)

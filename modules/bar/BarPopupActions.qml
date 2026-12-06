@@ -1278,11 +1278,11 @@ Item {
             readonly property real effectiveProgress:
                 mediaContent.scrubbing ? mediaContent.scrubValue : root.mediaProgress
 
-            // Sharp card hosts the whole media surface.
+            // Card hosts the whole media surface.
             Rectangle {
                 objectName: "mediaCard"
                 anchors.fill: parent
-                radius: 0
+                radius: 6
                 color: mediaCardHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
                 Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
             }
@@ -1548,7 +1548,6 @@ Item {
                         IconButton {
                             id: mediaPrevButton
                             objectName: "mediaPrevButton"
-                            sharp: true
                             implicitWidth: 34
                             implicitHeight: 28
                             width: 34
@@ -1561,7 +1560,6 @@ Item {
                         IconButton {
                             id: mediaPlayPauseButton
                             objectName: "mediaPlayPauseButton"
-                            sharp: true
                             active: root.mediaPlaying
                             activeColor: LazerTheme.accentColor
                             implicitWidth: 34
@@ -1578,7 +1576,6 @@ Item {
                         IconButton {
                             id: mediaNextButton
                             objectName: "mediaNextButton"
-                            sharp: true
                             implicitWidth: 34
                             implicitHeight: 28
                             width: 34
@@ -1607,11 +1604,11 @@ Item {
             height: 52
             visible: root.actionKind === "notifications"
 
-            // Sharp card hosts both notification actions.
+            // Card hosts both notification actions.
             Rectangle {
                 objectName: "notificationsCard"
                 anchors.fill: parent
-                radius: 0
+                radius: 6
                 color: notificationsCardHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
                 Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
             }
@@ -1626,7 +1623,7 @@ Item {
                     objectName: "notificationDndButton"
                     width: 76
                     height: 32
-                    radius: 0
+                    radius: 5
                     clip: true
                     color: root.notificationDnd ? LazerTheme.settingsSelected : (dndHover.hovered ? LazerTheme.hoverFill : LazerTheme.shade(LazerTheme.hoverFill, 0))
 
@@ -1684,7 +1681,7 @@ Item {
                     objectName: "notificationClearButton"
                     width: 76
                     height: 32
-                    radius: 0
+                    radius: 5
                     color: clearHover.hovered ? LazerTheme.hoverFill : LazerTheme.shade(LazerTheme.hoverFill, 0)
 
                     Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
@@ -1730,7 +1727,7 @@ Item {
                 objectName: "batteryCard"
                 width: parent.width
                 height: 116
-                radius: 0
+                radius: 6
                 color: batteryCardHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
                 Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
             }
@@ -1864,7 +1861,7 @@ Item {
                 anchors.topMargin: 8
                 width: parent.width
                 height: 48
-                radius: 0
+                radius: 6
                 color: lidRowHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
                 opacity: Services.LidService.available ? 1 : MotionTokens.disabledOpacity
 
@@ -1901,7 +1898,6 @@ Item {
                 LazerSettingsToggle {
                     id: lidToggle
                     objectName: "batteryLidToggle"
-                    sharp: true
                     anchors.right: parent.right
                     anchors.rightMargin: 12
                     anchors.verticalCenter: parent.verticalCenter
@@ -1931,14 +1927,12 @@ Item {
                     id: btPowerRow
                     objectName: "btPowerRow"
                     width: parent.width
-                    sharp: true
                     labelText: Services.Tr.q("widget.bluetooth")
                     currentValue: root.btEnabled
 
                     LazerSettingsToggle {
                         id: btPowerToggle
                         objectName: "btPowerToggle"
-                        sharp: true
                         checked: root.btEnabled
                         onToggled: function(next) { root.handleBluetoothPower(next) }
                     }
@@ -1983,7 +1977,7 @@ Item {
                         objectName: "btDeviceRow" + index
                         width: btColumn.width
                         height: 36
-                        radius: 0
+                        radius: 6
                         clip: true
                         color: btDeviceRow.isConnected
                             ? LazerTheme.settingsSelected
@@ -1997,7 +1991,7 @@ Item {
                             anchors.bottom: parent.bottom
                             width: 44
                             x: parent.width - width + 6
-                            radius: 0
+                            radius: 6
                             antialiasing: true
                             color: LazerTheme.shade(LazerTheme.accentColor, LazerTheme.lightScheme ? 0.13 : 0.15)
                             opacity: btDeviceRow.isConnected ? 1 : 0
@@ -2074,7 +2068,7 @@ Item {
                     objectName: "btRescanButton"
                     width: parent.width
                     height: 32
-                    radius: 0
+                    radius: 5
                     visible: root.btAvailable && root.btEnabled
                     color: btRescanHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
 
@@ -2188,7 +2182,7 @@ Item {
                     // measures an invisible child at its full geometry, so a
                     // hidden card would still hold its slot.
                     visible: root.linkDetailsVisible
-                    radius: 0
+                    radius: 6
                     color: LazerTheme.settingsCard
 
                     Column {
@@ -2343,7 +2337,7 @@ Item {
                         // the card height to that offset prevents an extra foot
                         // of empty space below the final wired profile row.
                         height: wiredGroupColumn.height + 8
-                        radius: 0
+                        radius: 6
                         color: LazerTheme.settingsCard
 
                         Column {
@@ -2531,14 +2525,12 @@ Item {
                     id: wifiPowerRow
                     objectName: "wifiPowerRow"
                     width: parent.width
-                    sharp: true
                     labelText: Services.Tr.q("popup.network.title")
                     currentValue: root.wifiEnabled
 
                     LazerSettingsToggle {
                         id: wifiPowerToggle
                         objectName: "wifiPowerToggle"
-                        sharp: true
                         checked: root.wifiEnabled
                         onToggled: function(next) { root.handleWifiPower(next) }
                     }
@@ -2570,7 +2562,7 @@ Item {
                     height: visible ? 24 : 0
                     visible: root.wifiError !== "" && root.wifiErrorIsSecret
                         && root.wifiErrorNetworkSaved
-                    radius: 0
+                    radius: 5
                     color: forgetHover.hovered ? LazerTheme.hoverFill : LazerTheme.shade(LazerTheme.hoverFill, 0)
 
                     Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
@@ -2628,7 +2620,7 @@ Item {
                     readonly property bool promptOpen: root.pendingWifiNetwork !== null
                     height: promptOpen ? 48 : 0
                     visible: promptOpen || height > 0.5
-                    radius: 0
+                    radius: 5
                     color: LazerTheme.settingsControlSurface
                     // The field card is the focus owner, so the control's own
                     // ring states the same fact the caret does.
@@ -2739,7 +2731,7 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             width: 32
                             height: 32
-                            radius: 0
+                            radius: 5
                             color: connectHover.hovered ? LazerTheme.hoverFill : LazerTheme.shade(LazerTheme.hoverFill, 0)
                             enabled: root.wifiPassword !== ""
                             opacity: enabled ? 1 : LazerTheme.settingsDisabledAlpha
@@ -2791,7 +2783,7 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             width: 32
                             height: 32
-                            radius: 0
+                            radius: 5
                             color: cancelHover.hovered ? LazerTheme.hoverFill : LazerTheme.shade(LazerTheme.hoverFill, 0)
 
                             Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
@@ -2858,7 +2850,7 @@ Item {
                         objectName: "wifiNetRow" + wifiNetRow.index
                         width: wifiListView.width
                         height: networkContent.wifiRowHeight
-                        radius: 0
+                        radius: 6
                         clip: true
                         color: wifiNetRow.isConnected
                             ? LazerTheme.settingsSelected
@@ -2872,7 +2864,7 @@ Item {
                             anchors.bottom: parent.bottom
                             width: 44
                             x: parent.width - width + 6
-                            radius: 0
+                            radius: 6
                             antialiasing: true
                             color: LazerTheme.shade(LazerTheme.settingsAccent, LazerTheme.lightScheme ? 0.13 : 0.15)
                             opacity: wifiNetRow.isConnected ? 1 : 0
@@ -2964,7 +2956,7 @@ Item {
                     objectName: "wifiRescanButton"
                     width: parent.width
                     height: 32
-                    radius: 0
+                    radius: 5
                     visible: root.wifiEnabled
                     color: rescanHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
 
@@ -3076,52 +3068,6 @@ Item {
                 color: LazerTheme.settingsSection
                 clip: true
                 visible: root.actionKind === "tray"
-
-                // Architectural footer echo matching BarPopupHost's bottom edge.
-                Rectangle {
-                    id: trayBgFooterWedgeOuter
-                    anchors.bottom: parent.bottom
-                    width: 58
-                    height: 10
-                    x: parent.width - width + 6
-                    radius: 0
-                    antialiasing: true
-                    color: LazerTheme.shade(LazerTheme.accentColor, LazerTheme.lightScheme ? 0.08 : 0.10)
-                    transform: Matrix4x4 {
-                        matrix: Qt.matrix4x4(
-                            1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * trayBgFooterWedgeOuter.height / 2,
-                            0, 1, 0, 0,
-                            0, 0, 1, 0,
-                            0, 0, 0, 1)
-                    }
-                }
-
-                Rectangle {
-                    id: trayBgFooterWedgeInner
-                    anchors.bottom: parent.bottom
-                    width: 30
-                    height: 10
-                    x: parent.width - width + 6
-                    radius: 0
-                    antialiasing: true
-                    color: LazerTheme.shade(LazerTheme.accentColor, LazerTheme.lightScheme ? 0.15 : 0.17)
-                    transform: Matrix4x4 {
-                        matrix: Qt.matrix4x4(
-                            1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * trayBgFooterWedgeInner.height / 2,
-                            0, 1, 0, 0,
-                            0, 0, 1, 0,
-                            0, 0, 0, 1)
-                    }
-                }
-
-                Rectangle {
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.bottom: parent.bottom
-                    height: 2
-                    radius: 0
-                    color: LazerTheme.shade(LazerTheme.accentColor, LazerTheme.lightScheme ? 0.38 : 0.46)
-                }
             }
 
             // Native menu rows own their own hover and activation behavior.
@@ -3170,7 +3116,7 @@ Item {
             objectName: "fallbackContent"
             width: parent.width
             height: 32
-            radius: 0
+            radius: 6
             color: LazerTheme.settingsCard
             visible: root.actionKind !== "volume" && root.actionKind !== "brightness" && root.actionKind !== "media" && root.actionKind !== "notifications" && root.actionKind !== "tray" && root.actionKind !== "battery" && root.actionKind !== "bluetooth" && root.actionKind !== "network" && root.actionKind !== "clock" && root.actionKind !== "window-hint" && root.actionKind !== ""
 

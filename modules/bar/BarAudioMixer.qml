@@ -271,7 +271,7 @@ Item {
             objectName: "mixerRow" + streamRow.index
             width: mixerList.width
             height: root.rowHeight
-            radius: 0
+            radius: 6
             color: streamRowHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
 
             Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
@@ -324,7 +324,7 @@ Item {
                 y: 4
                 width: root.muteSize
                 height: root.muteSize
-                radius: 0
+                radius: 5
                 color: mixerMuteHover.hovered ? LazerTheme.settingsMenuHover : "transparent"
 
                 Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
@@ -360,7 +360,7 @@ Item {
                 y: 26
                 width: root.routeChipWidth
                 height: 18
-                radius: 0
+                radius: 5
                 enabled: streamRow.routeText !== ""
                 opacity: enabled ? 1 : LazerTheme.settingsDisabledAlpha
                 color: routeChipHover.hovered ? LazerTheme.settingsMenuHover : "transparent"
@@ -441,7 +441,6 @@ Item {
                 // row is denser, so the trough is shortened rather than a second
                 // slider component being invented for this one place.
                 height: 20
-                sharp: true
                 from: 0
                 to: 100
                 stepSize: 1
@@ -503,7 +502,7 @@ Item {
             objectName: "mixerSinkRow" + pickerRow.index
             width: mixerList.width
             height: root.rowHeight
-            radius: 0
+            radius: 6
             clip: true
             color: pickerRow.isCurrent
                 ? LazerTheme.settingsSelected
@@ -517,7 +516,7 @@ Item {
                 anchors.bottom: parent.bottom
                 width: 46
                 x: parent.width - width + 6
-                radius: 0
+                radius: 6
                 antialiasing: true
                 color: LazerTheme.shade(LazerTheme.settingsAccent, LazerTheme.lightScheme ? 0.13 : 0.15)
                 opacity: pickerRow.isCurrent ? 1 : 0

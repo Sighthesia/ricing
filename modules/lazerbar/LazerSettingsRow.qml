@@ -33,12 +33,10 @@ Item {
     readonly property bool isDefault: hasDefault && Logic.valuesEqual(defaultValue, currentValue)
     readonly property bool revertVisible: hasDefault && !isDefault && enabled
     readonly property bool canReset: revertVisible && enabled
-    // Opt-in sharp corners (radius: 0) for bar hover popups; settings stays rounded.
-    property bool sharp: false
     readonly property real contentPadding: 12
     readonly property real revertZoneWidth: 28
     readonly property real revertContentGap: 12
-    readonly property real cardRadius: sharp ? 0 : 6
+    readonly property real cardRadius: 6
     readonly property real revertVisualWidth: root.revertZoneWidth + root.cardRadius
     readonly property real revertVisibleX: root.width - root.revertVisualWidth
     readonly property real revertHiddenX: root.revertVisibleX - root.revertVisualWidth

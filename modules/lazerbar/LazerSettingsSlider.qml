@@ -17,8 +17,6 @@ Item {
     property real requestedWidth: implicitWidth
     property string accessibleName: ""
     property bool fillWidth: true
-    // Opt-in sharp geometry (radius: 0, crisp rectangular thumb) for bar hover popups.
-    property bool sharp: false
     readonly property string rowPresentation: "split"
     readonly property bool effectiveEnabled: enabled && rowEnabled
     readonly property real effectiveAvailableWidth: isFinite(Number(availableWidth)) ? Math.max(0, Number(availableWidth)) : Infinity
@@ -183,7 +181,7 @@ Item {
     Rectangle {
         id: focusGlow
         anchors.fill: trackHost
-        radius: root.sharp ? 0 : 4
+        radius: 4
         color: "transparent"
         border.width: 2
         border.color: LazerTheme.focusRing
@@ -196,7 +194,7 @@ Item {
         id: trackRect
         z: 0
         anchors.fill: trackHost
-        radius: root.sharp ? 0 : 4
+        radius: 4
         color: LazerTheme.settingsTrack
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
     }
@@ -210,7 +208,7 @@ Item {
         anchors.top: trackRect.top
         anchors.bottom: trackRect.bottom
         width: root.rangePadding + root.displayFraction * Math.max(0, trackHost.width - 2 * root.rangePadding)
-        radius: root.sharp ? 0 : 4
+        radius: 4
         color: LazerTheme.settingsAccent
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
     }
@@ -250,7 +248,7 @@ Item {
         anchors.verticalCenter: trackHost.verticalCenter
         width: 4
         height: root.defaultMarkerAtValue ? Math.max(0, trackHost.height - 10) : 6
-        radius: root.sharp ? 0 : height / 2
+        radius: height / 2
         color: "#D5CCFF"
         opacity: root.defaultMarkerVisible ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
@@ -280,9 +278,9 @@ Item {
         x: Math.max(0, Math.min(trackHost.width - width,
                                  root.rangePadding + root.displayFraction * Math.max(0, trackHost.width - 2 * root.rangePadding) - width / 2))
         anchors.verticalCenter: trackHost.verticalCenter
-        width: root.sharp ? 5 : 10
+        width: 10
         height: trackHost.height
-        radius: root.sharp ? 0 : 5
+        radius: 5
         color: LazerTheme.settingsSliderThumb
         scale: root.dragging ? MotionTokens.pressScale : 1
 

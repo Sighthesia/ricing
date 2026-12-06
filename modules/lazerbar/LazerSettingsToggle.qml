@@ -11,8 +11,6 @@ Item {
     property real requestedWidth: implicitWidth
     property string accessibleName: ""
     property bool fillWidth: false
-    // Opt-in sharp switch geometry (radius: 0 + inner block thumb) for bar hover popups.
-    property bool sharp: false
     readonly property string rowPresentation: "inline"
     signal toggled(bool checked)
 
@@ -58,11 +56,11 @@ Item {
     Keys.onSpacePressed: event => { activate(); event.accepted = true }
     Keys.onReturnPressed: event => { activate(); event.accepted = true }
 
-    // Paint the full capsule as the state indicator; sharp mode adds an inner block thumb.
+    // Paint the full capsule as the state indicator.
     Rectangle {
         id: capsule
         anchors.fill: parent
-        radius: root.sharp ? 0 : 10
+        radius: 10
         color: root.checked ? LazerTheme.settingsAccent : LazerTheme.settingsToggleOff
         border.width: 1.5
         border.color: LazerTheme.settingsAccent
@@ -71,24 +69,6 @@ Item {
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
         Behavior on border.width { NumberAnimation { duration: MotionTokens.fast } }
         Behavior on scale { enabled: !MotionTokens.reducedMotion; NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint } }
-
-        // Crisp sliding indicator block shown only in sharp bar-popup mode.
-        Rectangle {
-            id: sharpThumb
-            visible: root.sharp
-            anchors.verticalCenter: parent.verticalCenter
-            width: Math.max(8, parent.height - 6)
-            height: Math.max(8, parent.height - 6)
-            x: root.checked ? parent.width - width - 3 : 3
-            radius: 0
-            color: root.checked ? LazerTheme.barInvertedText : LazerTheme.textMuted
-
-            Behavior on x {
-                enabled: !MotionTokens.reducedMotion
-                NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }
-            }
-            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-        }
     }
 
     // Confirm an accepted toggle without changing the capsule's input boundary.

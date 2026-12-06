@@ -221,7 +221,7 @@ Item {
             objectName: "audioDeviceRow" + deviceRow.index
             width: deviceList.width
             height: root.rowHeight
-            radius: 0
+            radius: 6
             clip: true
             // The selected row is a brightness step plus the accent band below,
             // not an accent-coloured fill: a saturated card would out-shout the
@@ -239,7 +239,7 @@ Item {
                 anchors.bottom: parent.bottom
                 width: 44
                 x: parent.width - width + 6
-                radius: 0
+                radius: 6
                 antialiasing: true
                 color: LazerTheme.shade(LazerTheme.settingsAccent, LazerTheme.lightScheme ? 0.13 : 0.15)
                 opacity: deviceRow.isCurrent ? 1 : 0
