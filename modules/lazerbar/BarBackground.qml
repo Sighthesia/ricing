@@ -17,8 +17,8 @@ PanelWindow {
 
     Rectangle {
         anchors.fill: parent
-        color: Services.SettingsService.effectiveColorScheme === "light" ? LazerTheme.bgLight : LazerTheme.bgDark
-        opacity: Math.max(0.35, Math.min(1, Services.SettingsService.panelSurfaceOpacity))
+        color: LazerTheme.barFieldColor
+        opacity: LazerTheme.barFieldOpacity
         radius: 0
 
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
