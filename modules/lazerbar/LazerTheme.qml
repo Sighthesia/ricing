@@ -139,18 +139,23 @@ QtObject {
     readonly property color _barWedgeHue: lightScheme
         ? mix(barIcon, accentColor, 0.28)
         : mix(Qt.darker(bgDark, 1.8), accentColor, 0.14)
-    readonly property color barWedgeTier1: lightScheme
+    // Widget-level backdrops inside the bar: the stepped cascade behind widget
+    // groups and the cradle behind the workspace strip. Widget surfaces, not the
+    // bar's own field - off, the bar keeps its fill and the widgets sit on it
+    // bare, painting only their hover/selected tints, glyphs and indicators.
+    readonly property bool barWidgetBackdropsEnabled: false
+    readonly property color barWedgeTier1: barWidgetBackdropsEnabled ? (lightScheme
         ? shade(_barWedgeHue, 0.06)
-        : shade(_barWedgeHue, 0.22)
-    readonly property color barWedgeTier2: lightScheme
+        : shade(_barWedgeHue, 0.22)) : "transparent"
+    readonly property color barWedgeTier2: barWidgetBackdropsEnabled ? (lightScheme
         ? shade(_barWedgeHue, 0.11)
-        : shade(_barWedgeHue, 0.40)
-    readonly property color barWedgeTier3: lightScheme
+        : shade(_barWedgeHue, 0.40)) : "transparent"
+    readonly property color barWedgeTier3: barWidgetBackdropsEnabled ? (lightScheme
         ? shade(_barWedgeHue, 0.16)
-        : shade(_barWedgeHue, 0.56)
-    readonly property color barWedgeCradle: lightScheme
+        : shade(_barWedgeHue, 0.56)) : "transparent"
+    readonly property color barWedgeCradle: barWidgetBackdropsEnabled ? (lightScheme
         ? shade(_barWedgeHue, 0.09)
-        : shade(_barWedgeHue, 0.36)
+        : shade(_barWedgeHue, 0.36)) : "transparent"
     readonly property color barInvertedText: adapt && colorService
         ? colorService.mOnPrimary
         : (lightScheme ? paperWhite : "#1A1210")
