@@ -160,10 +160,6 @@ BarPill {
     readonly property real secondLineBoxTop:
         (LazerTheme.barWidgetHeight - (2 * subLineHeight + lineGap)) / 2
         + subLineHeight + lineGap
-    // Horizontal offset keeping the two lines parallel to the 14-degree progress slash.
-    readonly property real slantLineShift: Math.round(
-        (root.lineFallDistance / 2 + root.lineGap + root.subLineHeight / 2)
-        * Math.abs(LazerTheme.barSlantShear))
 
     // Measure the pill's slots even while the bar withholds it: a widget whose
     // width reads zero once hidden would look like it fits, and the fit would
@@ -346,7 +342,7 @@ BarPill {
         anchors.left: parent.left
         anchors.leftMargin: 6
         anchors.verticalCenter: parent.verticalCenter
-        spacing: 6
+        spacing: 8
 
         // Cover region: 14-degree parallelogram masked via inline SVG OpacityMask
         // for crisp QPainter-antialiased diagonal edges across the full pill height.
@@ -548,7 +544,7 @@ BarPill {
             // it, so a band measured from the widget top would land low by that
             // row offset.
             y: root.secondLineBoxTop - contentRow.y - root.lineFallDistance - root.lineGap
-            width: Math.max(titleMarquee.implicitWidth + root.slantLineShift, subtitleMarquee.implicitWidth)
+            width: Math.max(titleMarquee.implicitWidth, subtitleMarquee.implicitWidth)
             // Line heights come from the shared probe, not from the labels:
             // a binding that reads a child id can evaluate before that child
             // has a size, which zeroes the block.
@@ -565,7 +561,6 @@ BarPill {
                 // active-window widget: osu's per-glyph drop height is one
                 // number because a text box has one font size.
                 fallDistanceOverride: root.lineFallDistance
-                x: root.slantLineShift
                 y: 0
                 maxWidth: root.maxTextWidth
                 textColor: LazerTheme.textPrimary
@@ -585,7 +580,6 @@ BarPill {
 
                 text: root.secondaryText
                 fallDistanceOverride: root.lineFallDistance
-                x: 0
                 y: root.lineFallDistance + root.lineGap
                 height: subtitleMarquee.lineHeight
                 maxWidth: root.maxTextWidth

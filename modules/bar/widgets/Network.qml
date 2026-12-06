@@ -328,7 +328,7 @@ BarPill {
         anchors.left: parent.left
         anchors.leftMargin: 6
         anchors.verticalCenter: parent.verticalCenter
-        spacing: 6
+        spacing: 8
         visible: root.showTraffic
 
         // Glyph on the leading edge, matching Battery and quick controls.
@@ -402,8 +402,7 @@ BarPill {
         // Fixed width, because every reading is five characters (see
         // formatSpeed): the arrow and the digits each land on their own
         // vertical rule, and the pill's width is the same at 0 B and 99.9 M.
-        // Two stacked rates staggered along the 14-degree signal bar contour.
-        Item {
+        Column {
             id: trafficRates
 
             // The down row sits on the shared second-line band (see the clock),
@@ -412,13 +411,14 @@ BarPill {
             // centred column would then slide off the band the other two-line
             // widgets use. Minus `contentRow.y` because this is the row's space.
             y: root.secondLineBoxTop - contentRow.y - root.subtitleLineHeight - root.lineGap
-            width: root.rateColumnWidth + root.slantLineShift
-            height: 2 * root.subtitleLineHeight + root.lineGap
+            width: root.rateColumnWidth
+            // Every row box is the subtitle's line height (the triangle is
+            // smaller than it), so the boxes are already tight and the shared
+            // ink gap can be the spacing verbatim. Media uses the same number.
+            spacing: root.lineGap
 
             RateRow {
-                x: root.slantLineShift
-                y: 0
-                width: root.rateColumnWidth
+                width: parent.width
                 arrow: "up"
                 rate: root.upText
                 ink: root.upSpeed > 0 ? LazerTheme.barSubtitle : LazerTheme.textMuted
@@ -426,9 +426,7 @@ BarPill {
             }
 
             RateRow {
-                x: 0
-                y: root.subtitleLineHeight + root.lineGap
-                width: root.rateColumnWidth
+                width: parent.width
                 arrow: "down"
                 rate: root.downText
                 ink: root.downSpeed > 0 ? LazerTheme.barSubtitle : LazerTheme.textMuted
@@ -504,8 +502,6 @@ BarPill {
         (LazerTheme.barWidgetHeight - (2 * root.subtitleLineHeight + root.lineGap)) / 2
         + root.subtitleLineHeight + root.lineGap
     readonly property real subtitleLineHeight: Math.ceil(subtitleFontMetrics.height)
-    readonly property real slantLineShift: Math.round(
-        (root.subtitleLineHeight + root.lineGap) * Math.abs(LazerTheme.barSlantShear))
     FontMetrics {
         id: subtitleFontMetrics
         font.family: root.monoFamily

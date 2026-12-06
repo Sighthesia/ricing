@@ -33,7 +33,6 @@ BarPill {
         : (root.low || root.critical ? LazerTheme.osuPink : LazerTheme.accentColor)
     readonly property string monoFamily: Services.SettingsService.monoFontFamily
     readonly property real monoScale: Services.SettingsService.monoFontScale
-    readonly property real slantLineShift: Math.round(13 * root.monoScale * Math.abs(LazerTheme.barSlantShear))
     readonly property string primaryPowerText: root.ready ? (root.percentage + "%") : "--%"
     readonly property string secondaryPowerText: {
         if (!root.ready) return "--"
@@ -151,7 +150,7 @@ BarPill {
         id: contentRow
 
         anchors.centerIn: parent
-        spacing: 5
+        spacing: 7
 
         BarIcon {
             id: batteryIcon
@@ -214,21 +213,11 @@ BarPill {
             }
         }
 
-        // Two-line readout staggered along the 14-degree charge bar contour.
-        Item {
-            id: powerText
-
+        Column {
             anchors.verticalCenter: parent.verticalCenter
-            implicitWidth: Math.max(
-                primaryPowerLabel.implicitWidth + root.slantLineShift,
-                secondaryPowerLabel.implicitWidth)
-            implicitHeight: primaryPowerLabel.implicitHeight + 1 + secondaryPowerLabel.implicitHeight
+            spacing: 1
 
             Text {
-                id: primaryPowerLabel
-
-                x: root.slantLineShift
-                y: 0
                 text: root.primaryPowerText
                 color: (root.charging || root.pluggedIn) ? LazerTheme.barPowerAccent
                     : (root.low || root.critical ? LazerTheme.osuPink : LazerTheme.textPrimary)
@@ -240,10 +229,6 @@ BarPill {
             }
 
             Text {
-                id: secondaryPowerLabel
-
-                x: 0
-                y: primaryPowerLabel.implicitHeight + 1
                 text: root.secondaryPowerText
                 color: LazerTheme.barSubtitle
                 style: Text.Outline
