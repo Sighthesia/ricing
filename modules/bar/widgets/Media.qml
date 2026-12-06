@@ -46,9 +46,9 @@ BarPill {
     }
     // Width cap where dynamic growth stops and the title starts scrolling.
     readonly property int maxTextWidth: 300
-    // Full-pill-height slanted parallelogram album cover (S1 osu!lazer wedge).
-    readonly property int coverSize: LazerTheme.barWidgetHeight
-    readonly property int coverWidth: LazerTheme.barWidgetHeight + 4
+    // Inset slanted parallelogram album cover leaving balanced top/bottom breathing room.
+    readonly property int coverSize: Math.max(26, LazerTheme.barWidgetHeight - 8)
+    readonly property int coverWidth: root.coverSize + Math.round(root.coverSize * Math.abs(LazerTheme.barSlantShear))
     readonly property string slantedCoverMaskUrl: {
         var w = Math.max(16, root.coverWidth)
         var h = Math.max(16, root.coverSize)
@@ -160,6 +160,10 @@ BarPill {
     readonly property real secondLineBoxTop:
         (LazerTheme.barWidgetHeight - (2 * subLineHeight + lineGap)) / 2
         + subLineHeight + lineGap
+    // Horizontal offset keeping the two lines parallel to the 14-degree progress slash.
+    readonly property real slantLineShift: Math.round(
+        (root.lineFallDistance / 2 + root.lineGap + root.subLineHeight / 2)
+        * Math.abs(LazerTheme.barSlantShear))
 
     // Measure the pill's slots even while the bar withholds it: a widget whose
     // width reads zero once hidden would look like it fits, and the fit would
@@ -342,7 +346,7 @@ BarPill {
         anchors.left: parent.left
         anchors.leftMargin: 6
         anchors.verticalCenter: parent.verticalCenter
-        spacing: 8
+        spacing: 6
 
         // Cover region: 14-degree parallelogram masked via inline SVG OpacityMask
         // for crisp QPainter-antialiased diagonal edges across the full pill height.
@@ -411,13 +415,13 @@ BarPill {
             }
         }
 
-        // Slanted vertical playback progress to the right of the cover wedge.
+        // Slanted vertical playback progress matched to the cover's vertical span.
         Rectangle {
             id: mediaProgressTrack
 
             anchors.verticalCenter: parent.verticalCenter
             width: 3
-            height: Math.max(24, LazerTheme.barWidgetHeight - 10)
+            height: root.coverSize
             radius: 1.5
             antialiasing: true
             color: LazerTheme.shade(LazerTheme.barIcon, 0.14)
@@ -544,7 +548,7 @@ BarPill {
             // it, so a band measured from the widget top would land low by that
             // row offset.
             y: root.secondLineBoxTop - contentRow.y - root.lineFallDistance - root.lineGap
-            width: Math.max(titleMarquee.implicitWidth, subtitleMarquee.implicitWidth)
+            width: Math.max(titleMarquee.implicitWidth + root.slantLineShift, subtitleMarquee.implicitWidth)
             // Line heights come from the shared probe, not from the labels:
             // a binding that reads a child id can evaluate before that child
             // has a size, which zeroes the block.
@@ -561,6 +565,7 @@ BarPill {
                 // active-window widget: osu's per-glyph drop height is one
                 // number because a text box has one font size.
                 fallDistanceOverride: root.lineFallDistance
+                x: root.slantLineShift
                 y: 0
                 maxWidth: root.maxTextWidth
                 textColor: LazerTheme.textPrimary
@@ -580,6 +585,7 @@ BarPill {
 
                 text: root.secondaryText
                 fallDistanceOverride: root.lineFallDistance
+                x: 0
                 y: root.lineFallDistance + root.lineGap
                 height: subtitleMarquee.lineHeight
                 maxWidth: root.maxTextWidth
