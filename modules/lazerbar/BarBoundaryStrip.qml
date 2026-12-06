@@ -9,7 +9,8 @@ import QtQuick
 Item {
     id: root
 
-    // Rule metrics: crisp 14-degree forward-slash hairline separating bar groups.
+    // Rule metrics: crisp hairline separating bar groups, capped like every
+    // other indicator so the shortened end does not read as a cut corner.
     property real thickness: 1.5
     property real length: Math.max(16, LazerTheme.barGlyphSize - 2)
     // SectionRow already provides inter-widget spacing on both sides, so keep
@@ -24,7 +25,7 @@ Item {
         anchors.centerIn: parent
         width: root.thickness
         height: root.length
-        radius: 0
+        radius: root.thickness / 2
         antialiasing: true
         color: root.color
         transform: Matrix4x4 {

@@ -539,6 +539,8 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         width: 3
                         height: 12
+                        radius: 1.5
+                        antialiasing: true
                         color: LazerTheme.settingsAccent
                         opacity: root.deviceCount > 0 ? 1 : 0
 
@@ -697,6 +699,8 @@ Item {
                                         anchors.verticalCenter: parent.verticalCenter
                                         width: 3
                                         height: parent.height - 16
+                                        radius: 1.5
+                                        antialiasing: true
                                         color: LazerTheme.settingsAccent
                                         opacity: deviceRow.connected ? 1 : 0
 

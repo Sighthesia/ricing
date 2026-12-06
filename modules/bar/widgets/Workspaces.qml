@@ -1102,7 +1102,7 @@ Item {
         axis: "x"
         markLength: root.indicatorBarWidth
         markThickness: LazerTheme.barIndicatorHeight
-        markRadius: 0
+        markRadius: 2
         markColor: LazerTheme.accentColor
         slantShear: LazerTheme.barSlantShear
         flashSurface: LazerTheme.barSurface

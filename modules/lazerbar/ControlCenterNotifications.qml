@@ -155,6 +155,8 @@ Item {
         Rectangle {
             width: 3
             height: 12
+            radius: 1.5
+            antialiasing: true
             anchors.verticalCenter: parent.verticalCenter
             color: LazerTheme.settingsAccent
             opacity: root.unreadCount > 0 ? 1 : 0
@@ -248,6 +250,8 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     width: 3
                     height: parent.height - 12
+                    radius: 1.5
+                    antialiasing: true
                     color: LazerTheme.settingsAccent
                     opacity: entryRow.entryUnread ? 1 : 0
 

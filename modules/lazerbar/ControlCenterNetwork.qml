@@ -685,6 +685,8 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         width: 3
                         height: 12
+                        radius: 1.5
+                        antialiasing: true
                         color: root.wifiConnected ? LazerTheme.settingsAccent
                                                   : LazerTheme.iconInactive
                         opacity: root.wifiRowCount > 0 ? 1 : 0
@@ -823,6 +825,8 @@ Item {
                                         anchors.verticalCenter: parent.verticalCenter
                                         width: 3
                                         height: parent.height - 14
+                                        radius: 1.5
+                                        antialiasing: true
                                         color: LazerTheme.settingsAccent
                                         opacity: networkRow.connected ? 1 : 0
 

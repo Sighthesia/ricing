@@ -104,7 +104,7 @@ Item {
             y: Math.round((sectionHeader.height - height) / 2)
             width: 2.5
             height: 11
-            radius: 0
+            radius: 1.25
             antialiasing: true
             color: LazerTheme.accentColor
             transform: Matrix4x4 {
@@ -262,7 +262,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 width: 3
                 height: 20
-                radius: 0
+                radius: 1.5
                 antialiasing: true
                 color: LazerTheme.settingsAccent
                 opacity: deviceRow.isCurrent ? 1 : 0

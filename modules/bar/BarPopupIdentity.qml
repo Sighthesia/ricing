@@ -137,7 +137,7 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         width: 3.5
         height: 22
-        radius: 0
+        radius: 1.75
         antialiasing: true
         opacity: root.foregroundOpacity
         color: LazerTheme.accentColor

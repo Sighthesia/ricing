@@ -2310,7 +2310,7 @@ Item {
         z: 6
 
         width: root.indicatorThickness
-        radius: 0
+        radius: LazerTheme.barIndicatorRadius
         color: LazerTheme.accentColor
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
         // Measured from the column's own left edge - the band's edge, not the card's - so

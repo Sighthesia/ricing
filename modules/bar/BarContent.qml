@@ -890,6 +890,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             width: 3.5
             height: Math.max(18, LazerTheme.barWidgetHeight - 8)
+            radius: 1.75
             visible: root.leftWedgeGeometry.hasLeft
             antialiasing: true
             color: LazerTheme.accentColor
@@ -977,6 +978,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             width: 3.5
             height: Math.max(18, LazerTheme.barWidgetHeight - 8)
+            radius: 1.75
             visible: root.rightWedgeGeometry.hasRight
             antialiasing: true
             color: LazerTheme.accentColor
@@ -1049,7 +1051,8 @@ Item {
         y: 6
         width: 3
         height: parent.height - 12
-        radius: 0
+        radius: 1.5
+        antialiasing: true
         color: LazerTheme.osuGreen
     }
 

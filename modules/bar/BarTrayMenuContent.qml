@@ -1156,7 +1156,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 width: 3.5
                 height: 22
-                radius: 0
+                radius: 1.75
                 antialiasing: true
                 color: Lazer.LazerTheme.accentColor
                 transform: Matrix4x4 {

@@ -119,6 +119,8 @@ Item {
         anchors.horizontalCenter: parent.horizontalCenter
         width: Math.max(16, labelText.implicitWidth + 8)
         height: 3
+        radius: 1.5
+        antialiasing: true
         color: LazerTheme.settingsAccent
         opacity: root.selected ? 1 : 0
         Behavior on opacity {

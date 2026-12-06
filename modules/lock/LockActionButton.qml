@@ -84,6 +84,8 @@ Item {
         anchors.bottomMargin: 4
         width: 20
         height: 3
+        radius: 1.5
+        antialiasing: true
         color: root.confirmationPending ? root.pinkColor : root.accentColor
         opacity: root.confirmationPending || hoverHandler.hovered || root.activeFocus ? 1 : 0
 

@@ -1452,7 +1452,8 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         width: parent.width
                         height: 4
-                        radius: 0
+                        radius: 2
+                        antialiasing: true
                         color: Qt.rgba(1, 1, 1, 0.14)
                         clip: true
 
@@ -1462,7 +1463,7 @@ Item {
                             anchors.top: parent.top
                             anchors.bottom: parent.bottom
                             width: parent.width * mediaContent.effectiveProgress
-                            radius: 0
+                            radius: 2
                             color: LazerTheme.accentColor
 
                             Behavior on width {
@@ -1478,7 +1479,7 @@ Item {
                         objectName: "mediaProgressThumb"
                         width: 4
                         height: 12
-                        radius: 0
+                        radius: 2
                         antialiasing: true
                         x: Math.max(2, Math.min(mediaSeekArea.width - width - 2,
                             mediaSeekArea.width * mediaContent.effectiveProgress - width / 2))
@@ -1638,7 +1639,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         width: 2.5
                         height: 16
-                        radius: 0
+                        radius: 1.25
                         antialiasing: true
                         color: LazerTheme.settingsAccent
                         opacity: root.notificationDnd ? 1 : 0
@@ -1830,7 +1831,8 @@ Item {
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: parent.width - 32
                 height: 4
-                radius: 0
+                radius: 2
+                antialiasing: true
                 color: Qt.rgba(1, 1, 1, 0.14)
                 clip: true
 
@@ -1839,7 +1841,7 @@ Item {
                     anchors.top: parent.top
                     anchors.bottom: parent.bottom
                     width: parent.width * root.batteryLevel
-                    radius: 0
+                    radius: 2
                     color: root.batteryCharging ? LazerTheme.osuGreen
                         : (root.batteryAttention ? LazerTheme.osuPink : LazerTheme.accentColor)
 
@@ -2016,7 +2018,7 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             width: 3
                             height: 18
-                            radius: 0
+                            radius: 1.5
                             antialiasing: true
                             color: LazerTheme.accentColor
                             opacity: btDeviceRow.isConnected ? 1 : 0
@@ -2085,7 +2087,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         width: 2.5
                         height: 14
-                        radius: 0
+                        radius: 1.25
                         antialiasing: true
                         color: LazerTheme.accentColor
                         transform: Matrix4x4 {
@@ -2419,7 +2421,7 @@ Item {
                                         anchors.verticalCenter: parent.verticalCenter
                                         width: 2.5
                                         height: 18
-                                        radius: 0
+                                        radius: 1.25
                                         antialiasing: true
                                         color: wiredProfileRow.modelData.active
                                             ? LazerTheme.settingsAccent : LazerTheme.shade(LazerTheme.settingsAccent, 0)
@@ -2891,7 +2893,7 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             width: 3
                             height: 18
-                            radius: 0
+                            radius: 1.5
                             antialiasing: true
                             color: LazerTheme.settingsAccent
                             opacity: wifiNetRow.isConnected ? 1 : 0
@@ -2975,7 +2977,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         width: 2.5
                         height: 14
-                        radius: 0
+                        radius: 1.25
                         antialiasing: true
                         color: LazerTheme.accentColor
                         transform: Matrix4x4 {
