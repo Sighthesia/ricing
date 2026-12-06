@@ -98,7 +98,7 @@ Item {
                     x: stepButton.modelData.delta < 0 ? parent.width - 56 : parent.width - 26
                     width: 26
                     height: 26
-                    radius: 5
+                    radius: 0
                     color: stepHover.hovered ? LazerTheme.settingsResetSurfaceHover
                                              : LazerTheme.settingsResetSurface
 
@@ -183,7 +183,7 @@ Item {
                     width: (parent.width - 12) / 7
                     height: 28
                     implicitHeight: 28
-                    radius: 4
+                    radius: 0
                     color: isToday ? LazerTheme.activeFill : "transparent"
                     border.width: isToday ? 1 : 0
                     border.color: LazerTheme.osuGreen

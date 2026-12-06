@@ -954,7 +954,7 @@ Item {
                         id: cardSurface
                         width: parent.width
                         height: root.rowHeight
-                        radius: 6
+                        radius: 0
                         color: rowHover.hovered
                             ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
                         Behavior on color {
@@ -1017,12 +1017,7 @@ Item {
                         y: root.frameMaskOverCard(windowRow).top
                         height: root.frameMaskOverCard(windowRow).height
                         color: LazerTheme.settingsSelected
-                        // The card's own radius, so at rest - the mask being the whole card
-                        // - the two are the same shape and the join is invisible. Part way
-                        // through a pass it is a band with rounded ends, which reads as the
-                        // card's own surface being lit rather than as a separate object
-                        // sliding over it.
-                        radius: 6
+                        radius: 0
                         // Zero height IS the answer for "the frame is not on this card",
                         // and saying it with height rather than with `visible` keeps the
                         // geometry honest for anything that measures it. `visible` is the
@@ -1091,7 +1086,7 @@ Item {
                         id: rowFlashOverlay
                         objectName: "windowHintRowFlash"
                         anchors.fill: cardSurface
-                        radius: 6
+                        radius: 0
                         color: LazerTheme.textPrimary
                         opacity: 0
                         enabled: false

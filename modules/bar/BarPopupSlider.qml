@@ -33,12 +33,14 @@ Item {
         id: sliderRow
         objectName: "sliderRow"
         width: parent.width
+        sharp: true
         labelText: root.label
         currentValue: Math.round(root.clampedValue * 100)
 
         LazerSettingsSlider {
             id: sliderControl
             objectName: "sliderControl"
+            sharp: true
             from: 0
             to: 100
             stepSize: 1
@@ -61,12 +63,14 @@ Item {
         y: sliderRow.height
         visible: root.showMute
         height: root.showMute ? implicitHeight + listGap : 0
+        sharp: true
         labelText: Services.Tr.q("popup.audio.mute")
         currentValue: root.effectiveMuted
 
         LazerSettingsToggle {
             id: muteToggle
             objectName: "sliderMuteButton"
+            sharp: true
             checked: root.effectiveMuted
             onToggled: root.toggleRequested()
         }

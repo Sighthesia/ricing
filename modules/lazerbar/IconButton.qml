@@ -11,6 +11,8 @@ Item {
     property string accessibleName: ""
     property bool active: false
     property bool supportsHover: true
+    // Opt-in sharp corners (radius: 0) for bar hover popups; circular elsewhere.
+    property bool sharp: false
     property bool testMode: false
     property bool forceHoverForTest: false
     property bool forcePressForTest: false
@@ -105,7 +107,7 @@ Item {
     // Paint the interactive button surface.
     Rectangle {
         anchors.fill: parent
-        radius: Math.min(width, height) / 2
+        radius: root.sharp ? 0 : Math.min(width, height) / 2
         color: root.backgroundColor
         border.width: root.activeFocus ? 1 : 0
         border.color: LazerTheme.focusRing
@@ -141,7 +143,7 @@ Item {
         id: flash
         z: 10
         anchors.fill: parent
-        radius: Math.min(width, height) / 2
+        radius: root.sharp ? 0 : Math.min(width, height) / 2
     }
 
     HoverHandler {

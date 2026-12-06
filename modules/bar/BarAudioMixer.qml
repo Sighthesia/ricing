@@ -141,10 +141,30 @@ Item {
             tint: LazerTheme.textMuted
         }
 
+        // Small 14-degree section slash shown in default mixer mode.
+        Rectangle {
+            id: mixerSectionSlash
+            visible: !root.routeMode
+            x: 2
+            y: Math.round((mixerHeader.height - height) / 2)
+            width: 2.5
+            height: 11
+            radius: 0
+            antialiasing: true
+            color: LazerTheme.accentColor
+            transform: Matrix4x4 {
+                matrix: Qt.matrix4x4(
+                    1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * mixerSectionSlash.height / 2,
+                    0, 1, 0, 0,
+                    0, 0, 1, 0,
+                    0, 0, 0, 1)
+            }
+        }
+
         Text {
             id: mixerHeaderTitle
             objectName: "mixerHeaderTitle"
-            x: mixerBackChevron.visible ? mixerBackChevron.x + mixerBackChevron.width + 6 : 0
+            x: mixerBackChevron.visible ? mixerBackChevron.x + mixerBackChevron.width + 6 : 10
             y: Math.round((mixerHeader.height - height) / 2)
             width: Math.max(0, Math.min(implicitWidth,
                 mixerHeader.width - x - root.headerRuleReserve))
@@ -251,7 +271,7 @@ Item {
             objectName: "mixerRow" + streamRow.index
             width: mixerList.width
             height: root.rowHeight
-            radius: 6
+            radius: 0
             color: streamRowHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
 
             Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
@@ -304,7 +324,7 @@ Item {
                 y: 4
                 width: root.muteSize
                 height: root.muteSize
-                radius: 4
+                radius: 0
                 color: mixerMuteHover.hovered ? LazerTheme.settingsMenuHover : "transparent"
 
                 Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
@@ -340,7 +360,7 @@ Item {
                 y: 26
                 width: root.routeChipWidth
                 height: 18
-                radius: 4
+                radius: 0
                 enabled: streamRow.routeText !== ""
                 opacity: enabled ? 1 : LazerTheme.settingsDisabledAlpha
                 color: routeChipHover.hovered ? LazerTheme.settingsMenuHover : "transparent"
@@ -421,6 +441,7 @@ Item {
                 // row is denser, so the trough is shortened rather than a second
                 // slider component being invented for this one place.
                 height: 20
+                sharp: true
                 from: 0
                 to: 100
                 stepSize: 1
@@ -482,7 +503,8 @@ Item {
             objectName: "mixerSinkRow" + pickerRow.index
             width: mixerList.width
             height: root.rowHeight
-            radius: 6
+            radius: 0
+            clip: true
             color: pickerRow.isCurrent
                 ? LazerTheme.settingsSelected
                 : (pickerRowHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard)
@@ -490,20 +512,52 @@ Item {
             Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
 
             Rectangle {
-                objectName: "mixerSinkSelectedBar"
-                anchors.left: parent.left
+                id: pickerSelectedWedge
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
+                width: 46
+                x: parent.width - width + 6
+                radius: 0
+                antialiasing: true
+                color: LazerTheme.shade(LazerTheme.settingsAccent, LazerTheme.lightScheme ? 0.13 : 0.15)
+                opacity: pickerRow.isCurrent ? 1 : 0
+                transform: Matrix4x4 {
+                    matrix: Qt.matrix4x4(
+                        1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * pickerSelectedWedge.height / 2,
+                        0, 1, 0, 0,
+                        0, 0, 1, 0,
+                        0, 0, 0, 1)
+                }
+
+                Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
+            }
+
+            Rectangle {
+                id: mixerSinkSelectedBar
+                objectName: "mixerSinkSelectedBar"
+                x: 5
+                anchors.verticalCenter: parent.verticalCenter
                 width: 3
+                height: 22
+                radius: 0
+                antialiasing: true
                 color: LazerTheme.settingsAccent
                 opacity: pickerRow.isCurrent ? 1 : 0
-                Behavior on opacity { ColorAnimation { duration: MotionTokens.fast } }
+                transform: Matrix4x4 {
+                    matrix: Qt.matrix4x4(
+                        1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * mixerSinkSelectedBar.height / 2,
+                        0, 1, 0, 0,
+                        0, 0, 1, 0,
+                        0, 0, 0, 1)
+                }
+
+                Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
             }
 
             BarIcon {
                 id: pickerGlyph
                 objectName: "mixerSinkGlyph"
-                x: root.cardPadding
+                x: 15
                 anchors.verticalCenter: parent.verticalCenter
                 width: root.glyphSize
                 height: root.glyphSize
@@ -528,9 +582,9 @@ Item {
 
             Text {
                 objectName: "mixerSinkName"
-                x: root.textLeft
+                x: pickerGlyph.x + pickerGlyph.width + 8
                 anchors.verticalCenter: parent.verticalCenter
-                width: Math.max(0, sinkState.x - root.textLeft - 8)
+                width: Math.max(0, sinkState.x - x - 8)
                 height: 14
                 verticalAlignment: Text.AlignVCenter
                 text: pickerRow.valid ? root.sinkLabel(pickerRow.modelData) : ""

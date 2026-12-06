@@ -33,7 +33,7 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        radius: 6
+        radius: 0
         color: root.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
     }
@@ -103,7 +103,7 @@ Item {
         id: flash
         z: 2
         anchors.fill: parent
-        radius: 6
+        radius: 0
     }
 
     HoverHandler {

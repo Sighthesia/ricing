@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Effects
+import Qt5Compat.GraphicalEffects
 import "../lazerbar"
 import "widgets" as ClockWidgets
 import "widgets/BatteryMetrics.js" as BatteryMetrics
@@ -1277,11 +1278,11 @@ Item {
             readonly property real effectiveProgress:
                 mediaContent.scrubbing ? mediaContent.scrubValue : root.mediaProgress
 
-            // Settings-row card hosts the whole media surface.
+            // Sharp card hosts the whole media surface.
             Rectangle {
                 objectName: "mediaCard"
                 anchors.fill: parent
-                radius: 6
+                radius: 0
                 color: mediaCardHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
                 Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
             }
@@ -1296,21 +1297,46 @@ Item {
                 anchors.margins: 8
                 spacing: 8
 
-                // Top: cover art beside the track identity and transport.
+                // Top: 14-degree slanted cover art beside track identity and spectrum.
                 Row {
                     width: parent.width
                     spacing: 10
 
-                    // Large cover art on the left; the music glyph fills in
-                    // while no usable artwork is reported.
-                    Rectangle {
+                    // Slanted parallelogram cover art echoing the S1 top bar's Media pill.
+                    Item {
                         id: mediaCoverFrame
                         objectName: "mediaCoverFrame"
-                        width: 104
-                        height: 104
-                        radius: 6
-                        color: LazerTheme.settingsTrack
-                        clip: true
+                        readonly property int coverHeight: 100
+                        readonly property int slantDx: Math.round(coverHeight * Math.abs(LazerTheme.barSlantShear))
+                        readonly property string maskUrl: {
+                            var w = width
+                            var h = height
+                            var dx = slantDx
+                            var pts = dx + ",0 " + w + ",0 " + (w - dx) + "," + h + " 0," + h
+                            return "data:image/svg+xml;utf8," + encodeURIComponent(
+                                '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h
+                                + '" viewBox="0 0 ' + w + ' ' + h + '"><polygon points="' + pts + '" fill="#ffffff"/></svg>')
+                        }
+                        width: coverHeight + slantDx
+                        height: coverHeight
+
+                        // Slanted track placeholder behind/without artwork.
+                        Rectangle {
+                            id: mediaCoverBackdrop
+                            x: mediaCoverFrame.slantDx / 2
+                            width: mediaCoverFrame.coverHeight
+                            height: mediaCoverFrame.coverHeight
+                            radius: 0
+                            antialiasing: true
+                            color: LazerTheme.settingsTrack
+                            transform: Matrix4x4 {
+                                matrix: Qt.matrix4x4(
+                                    1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * mediaCoverBackdrop.height / 2,
+                                    0, 1, 0, 0,
+                                    0, 0, 1, 0,
+                                    0, 0, 0, 1)
+                            }
+                        }
 
                         Image {
                             id: mediaCoverImage
@@ -1319,7 +1345,24 @@ Item {
                             source: root.mediaArtUrl
                             fillMode: Image.PreserveAspectCrop
                             asynchronous: true
-                            visible: root.mediaArtUrl !== "" && status !== Image.Error
+                            visible: false
+                            readonly property bool hasArt: root.mediaArtUrl !== "" && status !== Image.Error
+                        }
+
+                        Image {
+                            id: mediaCoverMask
+                            anchors.fill: parent
+                            source: mediaCoverFrame.maskUrl
+                            sourceSize: Qt.size(mediaCoverFrame.width, mediaCoverFrame.height)
+                            visible: false
+                            smooth: true
+                        }
+
+                        OpacityMask {
+                            anchors.fill: parent
+                            source: mediaCoverImage
+                            maskSource: mediaCoverMask
+                            visible: mediaCoverImage.hasArt
                             opacity: visible ? 1 : 0
 
                             Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
@@ -1329,7 +1372,7 @@ Item {
                             objectName: "mediaCoverFallback"
                             anchors.centerIn: parent
                             text: "\u266B"
-                            visible: !mediaCoverImage.visible
+                            visible: !mediaCoverImage.hasArt
                             color: LazerTheme.textMuted
                             font.pixelSize: 32
                         }
@@ -1409,7 +1452,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         width: parent.width
                         height: 4
-                        radius: 2
+                        radius: 0
                         color: Qt.rgba(1, 1, 1, 0.14)
                         clip: true
 
@@ -1419,7 +1462,7 @@ Item {
                             anchors.top: parent.top
                             anchors.bottom: parent.bottom
                             width: parent.width * mediaContent.effectiveProgress
-                            radius: 2
+                            radius: 0
                             color: LazerTheme.accentColor
 
                             Behavior on width {
@@ -1429,18 +1472,26 @@ Item {
                         }
                     }
 
-                    // Small thumb marks the playhead; thumb radius stays
-                    // in the 4-6px detail band of the sharp language.
+                    // Crisp 14-degree slanted playhead marker.
                     Rectangle {
+                        id: mediaProgressThumb
                         objectName: "mediaProgressThumb"
-                        width: 10
-                        height: 10
-                        radius: 5
-                        x: Math.max(0, Math.min(mediaSeekArea.width - width,
+                        width: 4
+                        height: 12
+                        radius: 0
+                        antialiasing: true
+                        x: Math.max(2, Math.min(mediaSeekArea.width - width - 2,
                             mediaSeekArea.width * mediaContent.effectiveProgress - width / 2))
                         anchors.verticalCenter: parent.verticalCenter
                         color: LazerTheme.settingsSliderThumb
                         visible: root.mediaCanSeek
+                        transform: Matrix4x4 {
+                            matrix: Qt.matrix4x4(
+                                1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * mediaProgressThumb.height / 2,
+                                0, 1, 0, 0,
+                                0, 0, 1, 0,
+                                0, 0, 0, 1)
+                        }
                     }
 
                     MouseArea {
@@ -1488,18 +1539,19 @@ Item {
                         font.pixelSize: 10
                     }
 
-                    // Icon transport buttons.
+                    // Sharp icon transport buttons.
                     Row {
                         anchors.centerIn: parent
-                        spacing: 4
+                        spacing: 6
 
                         IconButton {
                             id: mediaPrevButton
                             objectName: "mediaPrevButton"
-                            implicitWidth: 32
-                            implicitHeight: 32
-                            width: 32
-                            height: 32
+                            sharp: true
+                            implicitWidth: 34
+                            implicitHeight: 28
+                            width: 34
+                            height: 28
                             source: Qt.resolvedUrl("../lazerbar/icons/previous.svg")
                             accessibleName: Services.Tr.q("popup.media.previousTrack")
                             onClicked: root.handleMediaPrevious()
@@ -1508,10 +1560,13 @@ Item {
                         IconButton {
                             id: mediaPlayPauseButton
                             objectName: "mediaPlayPauseButton"
-                            implicitWidth: 32
-                            implicitHeight: 32
-                            width: 32
-                            height: 32
+                            sharp: true
+                            active: root.mediaPlaying
+                            activeColor: LazerTheme.accentColor
+                            implicitWidth: 34
+                            implicitHeight: 28
+                            width: 34
+                            height: 28
                             source: root.mediaPlaying
                                 ? Qt.resolvedUrl("../lazerbar/icons/pause.svg")
                                 : Qt.resolvedUrl("../lazerbar/icons/play.svg")
@@ -1522,10 +1577,11 @@ Item {
                         IconButton {
                             id: mediaNextButton
                             objectName: "mediaNextButton"
-                            implicitWidth: 32
-                            implicitHeight: 32
-                            width: 32
-                            height: 32
+                            sharp: true
+                            implicitWidth: 34
+                            implicitHeight: 28
+                            width: 34
+                            height: 28
                             source: Qt.resolvedUrl("../lazerbar/icons/next.svg")
                             accessibleName: Services.Tr.q("popup.media.nextTrack")
                             onClicked: root.handleMediaNext()
@@ -1550,11 +1606,11 @@ Item {
             height: 52
             visible: root.actionKind === "notifications"
 
-            // Settings-row card hosts both notification actions.
+            // Sharp card hosts both notification actions.
             Rectangle {
                 objectName: "notificationsCard"
                 anchors.fill: parent
-                radius: 6
+                radius: 0
                 color: notificationsCardHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
                 Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
             }
@@ -1567,15 +1623,35 @@ Item {
                 Rectangle {
                     id: dndButton
                     objectName: "notificationDndButton"
-                    width: 72
+                    width: 76
                     height: 32
-                    radius: 6
+                    radius: 0
+                    clip: true
                     color: root.notificationDnd ? LazerTheme.settingsSelected : (dndHover.hovered ? LazerTheme.hoverFill : LazerTheme.shade(LazerTheme.hoverFill, 0))
-                    border.width: root.notificationDnd ? 1.5 : 0
-                    border.color: root.notificationDnd ? LazerTheme.settingsAccent : LazerTheme.shade(LazerTheme.settingsAccent, 0)
 
                     Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-                    Behavior on border.color { ColorAnimation { duration: MotionTokens.fast } }
+
+                    // Slanted 14-degree active anchor when DND is enabled.
+                    Rectangle {
+                        id: dndActiveSlash
+                        x: 5
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 2.5
+                        height: 16
+                        radius: 0
+                        antialiasing: true
+                        color: LazerTheme.settingsAccent
+                        opacity: root.notificationDnd ? 1 : 0
+                        transform: Matrix4x4 {
+                            matrix: Qt.matrix4x4(
+                                1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * dndActiveSlash.height / 2,
+                                0, 1, 0, 0,
+                                0, 0, 1, 0,
+                                0, 0, 0, 1)
+                        }
+
+                        Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
+                    }
 
                     Text {
                         anchors.centerIn: parent
@@ -1605,9 +1681,9 @@ Item {
                 Rectangle {
                     id: clearButton
                     objectName: "notificationClearButton"
-                    width: 72
+                    width: 76
                     height: 32
-                    radius: 6
+                    radius: 0
                     color: clearHover.hovered ? LazerTheme.hoverFill : LazerTheme.shade(LazerTheme.hoverFill, 0)
 
                     Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
@@ -1653,7 +1729,7 @@ Item {
                 objectName: "batteryCard"
                 width: parent.width
                 height: 116
-                radius: 6
+                radius: 0
                 color: batteryCardHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
                 Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
             }
@@ -1753,8 +1829,8 @@ Item {
                 anchors.bottomMargin: 8
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: parent.width - 32
-                height: 3
-                radius: 1.5
+                height: 4
+                radius: 0
                 color: Qt.rgba(1, 1, 1, 0.14)
                 clip: true
 
@@ -1763,7 +1839,7 @@ Item {
                     anchors.top: parent.top
                     anchors.bottom: parent.bottom
                     width: parent.width * root.batteryLevel
-                    radius: 1.5
+                    radius: 0
                     color: root.batteryCharging ? LazerTheme.osuGreen
                         : (root.batteryAttention ? LazerTheme.osuPink : LazerTheme.accentColor)
 
@@ -1786,7 +1862,7 @@ Item {
                 anchors.topMargin: 8
                 width: parent.width
                 height: 48
-                radius: 6
+                radius: 0
                 color: lidRowHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
                 opacity: Services.LidService.available ? 1 : MotionTokens.disabledOpacity
 
@@ -1823,6 +1899,7 @@ Item {
                 LazerSettingsToggle {
                     id: lidToggle
                     objectName: "batteryLidToggle"
+                    sharp: true
                     anchors.right: parent.right
                     anchors.rightMargin: 12
                     anchors.verticalCenter: parent.verticalCenter
@@ -1852,12 +1929,14 @@ Item {
                     id: btPowerRow
                     objectName: "btPowerRow"
                     width: parent.width
+                    sharp: true
                     labelText: Services.Tr.q("widget.bluetooth")
                     currentValue: root.btEnabled
 
                     LazerSettingsToggle {
                         id: btPowerToggle
                         objectName: "btPowerToggle"
+                        sharp: true
                         checked: root.btEnabled
                         onToggled: function(next) { root.handleBluetoothPower(next) }
                     }
@@ -1897,14 +1976,60 @@ Item {
 
                         required property var modelData
                         required property int index
+                        readonly property bool isConnected: !!(btDeviceRow.modelData && btDeviceRow.modelData.connected)
 
                         objectName: "btDeviceRow" + index
                         width: btColumn.width
                         height: 36
-                        radius: 6
-                        color: btRowHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
+                        radius: 0
+                        clip: true
+                        color: btDeviceRow.isConnected
+                            ? LazerTheme.settingsSelected
+                            : (btRowHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard)
 
                         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+
+                        Rectangle {
+                            id: btSelectedWedge
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            width: 44
+                            x: parent.width - width + 6
+                            radius: 0
+                            antialiasing: true
+                            color: LazerTheme.shade(LazerTheme.accentColor, LazerTheme.lightScheme ? 0.13 : 0.15)
+                            opacity: btDeviceRow.isConnected ? 1 : 0
+                            transform: Matrix4x4 {
+                                matrix: Qt.matrix4x4(
+                                    1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * btSelectedWedge.height / 2,
+                                    0, 1, 0, 0,
+                                    0, 0, 1, 0,
+                                    0, 0, 0, 1)
+                            }
+
+                            Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
+                        }
+
+                        Rectangle {
+                            id: btSelectedSlash
+                            x: 5
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 3
+                            height: 18
+                            radius: 0
+                            antialiasing: true
+                            color: LazerTheme.accentColor
+                            opacity: btDeviceRow.isConnected ? 1 : 0
+                            transform: Matrix4x4 {
+                                matrix: Qt.matrix4x4(
+                                    1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * btSelectedSlash.height / 2,
+                                    0, 1, 0, 0,
+                                    0, 0, 1, 0,
+                                    0, 0, 0, 1)
+                            }
+
+                            Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
+                        }
 
                         HoverHandler { id: btRowHover }
                         TapHandler {
@@ -1915,9 +2040,9 @@ Item {
 
                         Text {
                             anchors.left: parent.left
-                            anchors.leftMargin: 10
+                            anchors.leftMargin: 15
                             anchors.verticalCenter: parent.verticalCenter
-                            width: parent.width - 110
+                            width: parent.width - 115
                             text: root.btDeviceName(btDeviceRow.modelData)
                             color: LazerTheme.textPrimary
                             font.pixelSize: 11
@@ -1931,7 +2056,7 @@ Item {
                             anchors.rightMargin: 10
                             anchors.verticalCenter: parent.verticalCenter
                             text: root.btDeviceStatus(btDeviceRow.modelData)
-                            color: btDeviceRow.modelData && btDeviceRow.modelData.connected
+                            color: btDeviceRow.isConnected
                                 ? LazerTheme.accentColor : LazerTheme.textMuted
                             font.pixelSize: 10
                         }
@@ -1947,11 +2072,30 @@ Item {
                     objectName: "btRescanButton"
                     width: parent.width
                     height: 32
-                    radius: 6
+                    radius: 0
                     visible: root.btAvailable && root.btEnabled
-                    color: btRescanHover.hovered ? LazerTheme.hoverFill : LazerTheme.shade(LazerTheme.hoverFill, 0)
+                    color: btRescanHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
 
                     Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+
+                    // Leading 14-degree action accent slash.
+                    Rectangle {
+                        id: btRescanSlash
+                        x: 6
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 2.5
+                        height: 14
+                        radius: 0
+                        antialiasing: true
+                        color: LazerTheme.accentColor
+                        transform: Matrix4x4 {
+                            matrix: Qt.matrix4x4(
+                                1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * btRescanSlash.height / 2,
+                                0, 1, 0, 0,
+                                0, 0, 1, 0,
+                                0, 0, 0, 1)
+                        }
+                    }
 
                     // The label is what gets centred, not the ring+label pair.
                     // The ring holds its slot while idle, so a centred pair
@@ -2042,7 +2186,7 @@ Item {
                     // measures an invisible child at its full geometry, so a
                     // hidden card would still hold its slot.
                     visible: root.linkDetailsVisible
-                    radius: 6
+                    radius: 0
                     color: LazerTheme.settingsCard
 
                     Column {
@@ -2197,7 +2341,7 @@ Item {
                         // the card height to that offset prevents an extra foot
                         // of empty space below the final wired profile row.
                         height: wiredGroupColumn.height + 8
-                        radius: 6
+                        radius: 0
                         color: LazerTheme.settingsCard
 
                         Column {
@@ -2268,16 +2412,24 @@ Item {
 
                                     Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
 
-                                    // The running profile is marked with a thin
-                                    // colour band, not a rounded outline: a band
-                                    // states a fact, an outline decorates.
+                                    // Slanted 14-degree active accent anchor for the running profile.
                                     Rectangle {
-                                        anchors.left: parent.left
+                                        id: wiredActiveSlash
+                                        x: 5
                                         anchors.verticalCenter: parent.verticalCenter
-                                        width: 2
-                                        height: 20
+                                        width: 2.5
+                                        height: 18
+                                        radius: 0
+                                        antialiasing: true
                                         color: wiredProfileRow.modelData.active
                                             ? LazerTheme.settingsAccent : LazerTheme.shade(LazerTheme.settingsAccent, 0)
+                                        transform: Matrix4x4 {
+                                            matrix: Qt.matrix4x4(
+                                                1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * wiredActiveSlash.height / 2,
+                                                0, 1, 0, 0,
+                                                0, 0, 1, 0,
+                                                0, 0, 0, 1)
+                                        }
 
                                         Behavior on color {
                                             ColorAnimation { duration: MotionTokens.fast }
@@ -2289,7 +2441,7 @@ Item {
                                     Item {
                                         id: wiredProfileTextBlock
                                         anchors.left: parent.left
-                                        anchors.leftMargin: 10
+                                        anchors.leftMargin: 14
                                         anchors.right: wiredProfileStateText.left
                                         anchors.rightMargin: 6
                                         anchors.verticalCenter: parent.verticalCenter
@@ -2377,12 +2529,14 @@ Item {
                     id: wifiPowerRow
                     objectName: "wifiPowerRow"
                     width: parent.width
+                    sharp: true
                     labelText: Services.Tr.q("popup.network.title")
                     currentValue: root.wifiEnabled
 
                     LazerSettingsToggle {
                         id: wifiPowerToggle
                         objectName: "wifiPowerToggle"
+                        sharp: true
                         checked: root.wifiEnabled
                         onToggled: function(next) { root.handleWifiPower(next) }
                     }
@@ -2414,7 +2568,7 @@ Item {
                     height: visible ? 24 : 0
                     visible: root.wifiError !== "" && root.wifiErrorIsSecret
                         && root.wifiErrorNetworkSaved
-                    radius: 6
+                    radius: 0
                     color: forgetHover.hovered ? LazerTheme.hoverFill : LazerTheme.shade(LazerTheme.hoverFill, 0)
 
                     Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
@@ -2472,7 +2626,7 @@ Item {
                     readonly property bool promptOpen: root.pendingWifiNetwork !== null
                     height: promptOpen ? 48 : 0
                     visible: promptOpen || height > 0.5
-                    radius: LazerTheme.settingsChoiceRadius
+                    radius: 0
                     color: LazerTheme.settingsControlSurface
                     // The field card is the focus owner, so the control's own
                     // ring states the same fact the caret does.
@@ -2583,7 +2737,7 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             width: 32
                             height: 32
-                            radius: LazerTheme.settingsChoiceRadius
+                            radius: 0
                             color: connectHover.hovered ? LazerTheme.hoverFill : LazerTheme.shade(LazerTheme.hoverFill, 0)
                             enabled: root.wifiPassword !== ""
                             opacity: enabled ? 1 : LazerTheme.settingsDisabledAlpha
@@ -2635,7 +2789,7 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             width: 32
                             height: 32
-                            radius: LazerTheme.settingsChoiceRadius
+                            radius: 0
                             color: cancelHover.hovered ? LazerTheme.hoverFill : LazerTheme.shade(LazerTheme.hoverFill, 0)
 
                             Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
@@ -2697,18 +2851,60 @@ Item {
 
                         required property var modelData
                         required property int index
+                        readonly property bool isConnected: !!(wifiNetRow.modelData && wifiNetRow.modelData.connected)
 
                         objectName: "wifiNetRow" + wifiNetRow.index
                         width: wifiListView.width
                         height: networkContent.wifiRowHeight
-                        radius: 6
-                        color: wifiRowHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
-                        border.width: wifiNetRow.modelData && wifiNetRow.modelData.connected ? 1.5 : 0
-                        border.color: wifiNetRow.modelData && wifiNetRow.modelData.connected
-                            ? LazerTheme.settingsAccent : LazerTheme.shade(LazerTheme.settingsAccent, 0)
+                        radius: 0
+                        clip: true
+                        color: wifiNetRow.isConnected
+                            ? LazerTheme.settingsSelected
+                            : (wifiRowHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard)
 
                         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-                        Behavior on border.color { ColorAnimation { duration: MotionTokens.fast } }
+
+                        Rectangle {
+                            id: wifiSelectedWedge
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            width: 44
+                            x: parent.width - width + 6
+                            radius: 0
+                            antialiasing: true
+                            color: LazerTheme.shade(LazerTheme.settingsAccent, LazerTheme.lightScheme ? 0.13 : 0.15)
+                            opacity: wifiNetRow.isConnected ? 1 : 0
+                            transform: Matrix4x4 {
+                                matrix: Qt.matrix4x4(
+                                    1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * wifiSelectedWedge.height / 2,
+                                    0, 1, 0, 0,
+                                    0, 0, 1, 0,
+                                    0, 0, 0, 1)
+                            }
+
+                            Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
+                        }
+
+                        Rectangle {
+                            id: wifiSelectedSlash
+                            x: 5
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 3
+                            height: 18
+                            radius: 0
+                            antialiasing: true
+                            color: LazerTheme.settingsAccent
+                            opacity: wifiNetRow.isConnected ? 1 : 0
+                            transform: Matrix4x4 {
+                                matrix: Qt.matrix4x4(
+                                    1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * wifiSelectedSlash.height / 2,
+                                    0, 1, 0, 0,
+                                    0, 0, 1, 0,
+                                    0, 0, 0, 1)
+                            }
+
+                            Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
+                        }
 
                         HoverHandler { id: wifiRowHover }
                         TapHandler {
@@ -2719,9 +2915,9 @@ Item {
 
                         Text {
                             anchors.left: parent.left
-                            anchors.leftMargin: 10
+                            anchors.leftMargin: 15
                             anchors.verticalCenter: parent.verticalCenter
-                            width: parent.width - 110
+                            width: parent.width - 115
                             text: wifiNetRow.modelData ? String(wifiNetRow.modelData.ssid || "") : ""
                             color: LazerTheme.textPrimary
                             font.pixelSize: 11
@@ -2766,11 +2962,30 @@ Item {
                     objectName: "wifiRescanButton"
                     width: parent.width
                     height: 32
-                    radius: 6
+                    radius: 0
                     visible: root.wifiEnabled
-                    color: rescanHover.hovered ? LazerTheme.hoverFill : LazerTheme.shade(LazerTheme.hoverFill, 0)
+                    color: rescanHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
 
                     Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+
+                    // Leading 14-degree action accent slash.
+                    Rectangle {
+                        id: wifiRescanSlash
+                        x: 6
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 2.5
+                        height: 14
+                        radius: 0
+                        antialiasing: true
+                        color: LazerTheme.accentColor
+                        transform: Matrix4x4 {
+                            matrix: Qt.matrix4x4(
+                                1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * wifiRescanSlash.height / 2,
+                                0, 1, 0, 0,
+                                0, 0, 1, 0,
+                                0, 0, 0, 1)
+                        }
+                    }
 
                     // Label and ring travel as one centred unit. The ring holds
                     // its slot while idle so the text does not shift the moment
@@ -2857,7 +3072,54 @@ Item {
                 width: trayMenu.primaryMenuWidth + 16
                 height: parent.height + 16
                 color: LazerTheme.settingsSection
+                clip: true
                 visible: root.actionKind === "tray"
+
+                // Architectural footer echo matching BarPopupHost's bottom edge.
+                Rectangle {
+                    id: trayBgFooterWedgeOuter
+                    anchors.bottom: parent.bottom
+                    width: 58
+                    height: 10
+                    x: parent.width - width + 6
+                    radius: 0
+                    antialiasing: true
+                    color: LazerTheme.shade(LazerTheme.accentColor, LazerTheme.lightScheme ? 0.08 : 0.10)
+                    transform: Matrix4x4 {
+                        matrix: Qt.matrix4x4(
+                            1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * trayBgFooterWedgeOuter.height / 2,
+                            0, 1, 0, 0,
+                            0, 0, 1, 0,
+                            0, 0, 0, 1)
+                    }
+                }
+
+                Rectangle {
+                    id: trayBgFooterWedgeInner
+                    anchors.bottom: parent.bottom
+                    width: 30
+                    height: 10
+                    x: parent.width - width + 6
+                    radius: 0
+                    antialiasing: true
+                    color: LazerTheme.shade(LazerTheme.accentColor, LazerTheme.lightScheme ? 0.15 : 0.17)
+                    transform: Matrix4x4 {
+                        matrix: Qt.matrix4x4(
+                            1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * trayBgFooterWedgeInner.height / 2,
+                            0, 1, 0, 0,
+                            0, 0, 1, 0,
+                            0, 0, 0, 1)
+                    }
+                }
+
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    height: 2
+                    radius: 0
+                    color: LazerTheme.shade(LazerTheme.accentColor, LazerTheme.lightScheme ? 0.38 : 0.46)
+                }
             }
 
             // Native menu rows own their own hover and activation behavior.
@@ -2906,7 +3168,7 @@ Item {
             objectName: "fallbackContent"
             width: parent.width
             height: 32
-            radius: 6
+            radius: 0
             color: LazerTheme.settingsCard
             visible: root.actionKind !== "volume" && root.actionKind !== "brightness" && root.actionKind !== "media" && root.actionKind !== "notifications" && root.actionKind !== "tray" && root.actionKind !== "battery" && root.actionKind !== "bluetooth" && root.actionKind !== "network" && root.actionKind !== "clock" && root.actionKind !== "window-hint" && root.actionKind !== ""
 

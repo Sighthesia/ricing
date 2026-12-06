@@ -97,13 +97,32 @@ Item {
         // Each item below depends only on the item before it and on the header's
         // own width, which is what makes the chain terminate.
 
+        // Small 14-degree section slash echoing the top bar's S1 language.
+        Rectangle {
+            id: sectionSlash
+            x: 2
+            y: Math.round((sectionHeader.height - height) / 2)
+            width: 2.5
+            height: 11
+            radius: 0
+            antialiasing: true
+            color: LazerTheme.accentColor
+            transform: Matrix4x4 {
+                matrix: Qt.matrix4x4(
+                    1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * sectionSlash.height / 2,
+                    0, 1, 0, 0,
+                    0, 0, 1, 0,
+                    0, 0, 0, 1)
+            }
+        }
+
         // The title is the only thing naming the direction. It used to carry a
         // speaker or microphone glyph as well, which was the same word twice in
         // one place.
         Text {
             id: sectionTitle
             objectName: "audioSectionTitle"
-            x: 0
+            x: 10
             y: Math.round((sectionHeader.height - height) / 2)
             // The title may claim at most 40% of the row, so a long title elides
             // instead of pushing the scope and the rule off the end.
@@ -202,7 +221,8 @@ Item {
             objectName: "audioDeviceRow" + deviceRow.index
             width: deviceList.width
             height: root.rowHeight
-            radius: 6
+            radius: 0
+            clip: true
             // The selected row is a brightness step plus the accent band below,
             // not an accent-coloured fill: a saturated card would out-shout the
             // master row it sits under.
@@ -212,18 +232,49 @@ Item {
 
             Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
 
-            // osu's selection indicator is a thin vertical band, not a rounded
-            // outline. It sits flush against the card's left edge so the row
-            // still reads as one rectangle.
+            // Subtle 14-degree right tonal wedge on the active device row.
             Rectangle {
-                objectName: "audioDeviceSelectedBar"
-                anchors.left: parent.left
+                id: deviceSelectedWedge
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
+                width: 44
+                x: parent.width - width + 6
+                radius: 0
+                antialiasing: true
+                color: LazerTheme.shade(LazerTheme.settingsAccent, LazerTheme.lightScheme ? 0.13 : 0.15)
+                opacity: deviceRow.isCurrent ? 1 : 0
+                transform: Matrix4x4 {
+                    matrix: Qt.matrix4x4(
+                        1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * deviceSelectedWedge.height / 2,
+                        0, 1, 0, 0,
+                        0, 0, 1, 0,
+                        0, 0, 0, 1)
+                }
+
+                Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
+            }
+
+            // Slanted 14-degree leading accent anchor on the active device row.
+            Rectangle {
+                id: audioDeviceSelectedBar
+                objectName: "audioDeviceSelectedBar"
+                x: 5
+                anchors.verticalCenter: parent.verticalCenter
                 width: 3
+                height: 20
+                radius: 0
+                antialiasing: true
                 color: LazerTheme.settingsAccent
                 opacity: deviceRow.isCurrent ? 1 : 0
-                Behavior on opacity { ColorAnimation { duration: MotionTokens.fast } }
+                transform: Matrix4x4 {
+                    matrix: Qt.matrix4x4(
+                        1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * audioDeviceSelectedBar.height / 2,
+                        0, 1, 0, 0,
+                        0, 0, 1, 0,
+                        0, 0, 0, 1)
+                }
+
+                Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
             }
 
             HoverHandler { id: deviceRowHover }
@@ -241,9 +292,9 @@ Item {
 
             Text {
                 objectName: "audioDeviceName"
-                x: root.cardPadding
+                x: 15
                 anchors.verticalCenter: parent.verticalCenter
-                width: Math.max(0, levelLabel.x - root.cardPadding - 8)
+                width: Math.max(0, levelLabel.x - 15 - 8)
                 text: deviceRow.valid
                     ? VolumeLogic.trimLabelPrefix(root.deviceName(deviceRow.modelData), root.sharedPrefix)
                     : ""

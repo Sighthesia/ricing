@@ -2226,7 +2226,7 @@ Item {
         objectName: "windowHintFocusFrame"
         parent: strip
         z: 5
-        radius: 6
+        radius: 0
         // Nothing filled, so this element cannot cover the row's content. The tint
         // is `windowRow`'s own background instead, in the same token - see above.
         color: "transparent"
@@ -2310,7 +2310,7 @@ Item {
         z: 6
 
         width: root.indicatorThickness
-        radius: LazerTheme.barIndicatorRadius
+        radius: 0
         color: LazerTheme.accentColor
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
         // Measured from the column's own left edge - the band's edge, not the card's - so

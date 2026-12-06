@@ -21,7 +21,7 @@ Item {
     // The same footprint as the row it stands in for, so the three columns stay
     // on one pitch whether or not any of them is empty.
     property real rowHeight: 28
-    property real rowRadius: 6
+    property real rowRadius: 0
     property int workspacePosition: -1
     readonly property string workspaceLabel: {
         const workspaces = Services.NiriService.workspaces

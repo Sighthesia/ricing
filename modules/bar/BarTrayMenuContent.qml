@@ -1000,7 +1000,7 @@ Item {
                                 id: rowSurface
                                 objectName: "trayMenuRowSurface"
                                 anchors.fill: parent
-                                radius: 4
+                                radius: 0
                                 color: root.highlightedRow === rootRow ? Lazer.LazerTheme.settingsCardHover : Lazer.LazerTheme.settingsCard
                                 opacity: Logic.isEnabled(modelData) ? 1 : Lazer.MotionTokens.disabledOpacity
 
@@ -1103,9 +1103,8 @@ Item {
         color: Lazer.LazerTheme.settingsSection
         clip: true
 
-        // Submenu title: full-width settingsRail block, 48 high, pinned to
-        // the panel top so its top edge meets the anchor row bottom edge.
-        // Bold 13px label on 12px margins.
+        // Submenu title: full-width settingsRail block, 48 high, matching
+        // BarPopupIdentity's 14-degree leading accent slash and stepped trailing wedges.
         Rectangle {
             objectName: "traySubmenuTitleBlock"
             anchors.left: parent.left
@@ -1113,17 +1112,118 @@ Item {
             anchors.top: parent.top
             height: submenuTitleHeight
             color: Lazer.LazerTheme.settingsRail
+            clip: true
+
+            Rectangle {
+                id: submenuWedgeOuter
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                width: 64
+                x: parent.width - width + 10
+                radius: 0
+                antialiasing: true
+                color: Lazer.LazerTheme.shade(Lazer.LazerTheme.accentColor, Lazer.LazerTheme.lightScheme ? 0.08 : 0.10)
+                transform: Matrix4x4 {
+                    matrix: Qt.matrix4x4(
+                        1, Lazer.LazerTheme.barSlantShear, 0, -Lazer.LazerTheme.barSlantShear * submenuWedgeOuter.height / 2,
+                        0, 1, 0, 0,
+                        0, 0, 1, 0,
+                        0, 0, 0, 1)
+                }
+            }
+
+            Rectangle {
+                id: submenuWedgeInner
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                width: 32
+                x: parent.width - width + 10
+                radius: 0
+                antialiasing: true
+                color: Lazer.LazerTheme.shade(Lazer.LazerTheme.accentColor, Lazer.LazerTheme.lightScheme ? 0.15 : 0.17)
+                transform: Matrix4x4 {
+                    matrix: Qt.matrix4x4(
+                        1, Lazer.LazerTheme.barSlantShear, 0, -Lazer.LazerTheme.barSlantShear * submenuWedgeInner.height / 2,
+                        0, 1, 0, 0,
+                        0, 0, 1, 0,
+                        0, 0, 0, 1)
+                }
+            }
+
+            Rectangle {
+                id: submenuTitleSlash
+                x: 7
+                anchors.verticalCenter: parent.verticalCenter
+                width: 3.5
+                height: 22
+                radius: 0
+                antialiasing: true
+                color: Lazer.LazerTheme.accentColor
+                transform: Matrix4x4 {
+                    matrix: Qt.matrix4x4(
+                        1, Lazer.LazerTheme.barSlantShear, 0, -Lazer.LazerTheme.barSlantShear * submenuTitleSlash.height / 2,
+                        0, 1, 0, 0,
+                        0, 0, 1, 0,
+                        0, 0, 0, 1)
+                }
+            }
 
             Text {
                 objectName: "traySubmenuTitle"
                 anchors.left: parent.left
-                anchors.leftMargin: 12
+                anchors.leftMargin: 18
                 anchors.verticalCenter: parent.verticalCenter
                 text: Logic.submenuTitle(submenuShownEntry)
                 color: Lazer.LazerTheme.textPrimary
                 font.pixelSize: 13
                 font.bold: true
             }
+        }
+
+        // Architectural footer echo matching BarPopupHost's bottom edge.
+        Rectangle {
+            id: submenuFooterWedgeOuter
+            anchors.bottom: parent.bottom
+            width: 54
+            height: 10
+            x: parent.width - width + 6
+            radius: 0
+            antialiasing: true
+            color: Lazer.LazerTheme.shade(Lazer.LazerTheme.accentColor, Lazer.LazerTheme.lightScheme ? 0.08 : 0.10)
+            transform: Matrix4x4 {
+                matrix: Qt.matrix4x4(
+                    1, Lazer.LazerTheme.barSlantShear, 0, -Lazer.LazerTheme.barSlantShear * submenuFooterWedgeOuter.height / 2,
+                    0, 1, 0, 0,
+                    0, 0, 1, 0,
+                    0, 0, 0, 1)
+            }
+        }
+
+        Rectangle {
+            id: submenuFooterWedgeInner
+            anchors.bottom: parent.bottom
+            width: 28
+            height: 10
+            x: parent.width - width + 6
+            radius: 0
+            antialiasing: true
+            color: Lazer.LazerTheme.shade(Lazer.LazerTheme.accentColor, Lazer.LazerTheme.lightScheme ? 0.15 : 0.17)
+            transform: Matrix4x4 {
+                matrix: Qt.matrix4x4(
+                    1, Lazer.LazerTheme.barSlantShear, 0, -Lazer.LazerTheme.barSlantShear * submenuFooterWedgeInner.height / 2,
+                    0, 1, 0, 0,
+                    0, 0, 1, 0,
+                    0, 0, 0, 1)
+            }
+        }
+
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: 2
+            radius: 0
+            color: Lazer.LazerTheme.shade(Lazer.LazerTheme.accentColor, Lazer.LazerTheme.lightScheme ? 0.38 : 0.46)
         }
 
         // Does the VISIBLE panel receive pointer events at all? This is the one
@@ -1210,7 +1310,7 @@ Item {
                                     Rectangle {
                                         objectName: "trayMenuRowSurface"
                                         anchors.fill: parent
-                                        radius: 4
+                                        radius: 0
                                         color: root.highlightedSubmenuRow === subRow ? Lazer.LazerTheme.settingsCardHover : Lazer.LazerTheme.settingsCard
                                         Text {
                                             anchors.left: parent.left
