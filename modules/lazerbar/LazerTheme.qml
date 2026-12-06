@@ -130,9 +130,12 @@ QtObject {
         ? (lightScheme ? shade(colorService.mPrimaryContainer, 0x99 / 255)
                        : shade(colorService.mTertiary, 0x24 / 255))
         : "#2400FFA2"
-    // S1 osu!lazer stepped diagonal cascade tokens (14-degree forward slash),
-    // tinted with the active theme hue rather than neutral black/grey.
-    readonly property real barSlantShear: -0.25
+    // Single shear driving every bar/popup surface: 0 keeps the whole system
+    // upright (orthogonal rectangles, vertical accent rules), a negative value
+    // tilts it back into the 14-degree forward-slash cascade.
+    readonly property real barSlantShear: 0
+    // Stepped cascade tier tints, driven by the active theme hue rather than
+    // neutral black/grey.
     readonly property color _barWedgeHue: lightScheme
         ? mix(barIcon, accentColor, 0.28)
         : mix(Qt.darker(bgDark, 1.8), accentColor, 0.14)

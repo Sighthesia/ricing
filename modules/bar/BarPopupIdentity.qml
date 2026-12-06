@@ -81,10 +81,13 @@ Rectangle {
         haloHost: root.haloHost
     }
 
-    // Double-stepped 14-degree trailing tonal wedges echoing the top bar's S1 right cascade.
+    // Double-stepped 14-degree trailing tonal wedges echoing the top bar's S1
+    // right cascade. They exist only to echo the diagonal: with an upright bar
+    // there is no diagonal to echo, so they would read as stray colour bands.
     Rectangle {
         id: trailingWedgeOuter
 
+        visible: LazerTheme.barSlantShear !== 0
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         width: root.showClose ? 84 : 68
@@ -107,6 +110,7 @@ Rectangle {
     Rectangle {
         id: trailingWedgeInner
 
+        visible: LazerTheme.barSlantShear !== 0
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         width: root.showClose ? 46 : 34

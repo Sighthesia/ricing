@@ -233,7 +233,7 @@ BarPill {
         }
     }
 
-    // Connected devices read as a sharp accent diamond, never a rounded badge.
+    // Connected devices read as a sharp accent square, never a rounded badge.
     Rectangle {
         anchors.top: parent.top
         anchors.topMargin: 5
@@ -242,7 +242,6 @@ BarPill {
         width: 5
         height: 5
         radius: 0
-        rotation: 45
         color: LazerTheme.accentColor
         visible: root.adapterEnabled && root.connectedCount > 0
 

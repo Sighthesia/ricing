@@ -197,20 +197,19 @@ Item {
                 }
 
                 // Busy marker while the script regenerates this template's
-                // palette: a spinning accent diamond over the dimmed swatches.
+                // palette: a spinning accent square over the dimmed swatches.
                 Rectangle {
                     visible: card.busy
                     anchors.centerIn: swatchStrip
                     width: 12
                     height: 12
-                    rotation: 45
                     color: LazerTheme.settingsAccent
 
                     RotationAnimation on rotation {
                         running: card.busy && !MotionTokens.reducedMotion
                         loops: Animation.Infinite
-                        from: 45
-                        to: 405
+                        from: 0
+                        to: 360
                         duration: MotionTokens.slow * 4
                     }
                 }

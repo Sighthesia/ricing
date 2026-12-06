@@ -81,13 +81,12 @@ BarPill {
             Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
         }
 
-        // Unread state uses a sharp accent diamond tucked neatly beside the bell.
+        // Unread state uses a sharp accent square tucked neatly beside the bell.
         Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             width: 5.5
             height: 5.5
             radius: 0
-            rotation: 45
             color: LazerTheme.accentColor
             visible: root.unread > 0 && !root.dnd
 
