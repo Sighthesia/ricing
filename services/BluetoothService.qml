@@ -61,6 +61,61 @@ Singleton {
     readonly property real deviceBatteryLevel: root.primaryBatteryDevice
         ? Math.max(0, Math.min(1, Number(root.primaryBatteryDevice.battery))) : 0
 
+    // Link signal strength of the first connected device, in dBm; 0 means BlueZ
+    // has none to report. Quickshell's BluetoothDevice exposes no RSSI, so it is
+    // polled from BlueZ by object path. BlueZ only fills RSSI from inquiry
+    // results and LE links, so a classic-audio link usually reads 0.
+    // The device the two lines and both bars describe: the one whose charge is
+    // shown when there is one, the first connected device otherwise.
+    readonly property var signalDevice: root.primaryBatteryDevice
+        ? root.primaryBatteryDevice
+        : (root.connectedDevices && root.connectedDevices.length > 0 ? root.connectedDevices[0] : null)
+    readonly property string signalDevicePath: root.signalDevice
+        ? String(root.signalDevice.dbusPath || "") : ""
+    property var _rssiByPath: ({})
+    readonly property int connectedRssi: root.rssiForPath(root.signalDevicePath)
+
+    function rssiForPath(path) {
+        if (!path)
+            return 0
+        var value = root._rssiByPath[path]
+        if (value === undefined || value === null)
+            return 0
+        var dBm = Number(value)
+        return isFinite(dBm) ? dBm : 0
+    }
+
+    function rssiFor(device) {
+        return device ? root.rssiForPath(String(device.dbusPath || "")) : 0
+    }
+
+    // -100..-40 dBm onto 0..100; null (not zero) when nothing was heard.
+    function signalPercentFor(device) {
+        var dBm = root.rssiFor(device)
+        if (dBm === 0)
+            return null
+        return Math.max(0, Math.min(100, Math.round((dBm + 100) / 60 * 100)))
+    }
+
+    function _storeRssi(path, dBm) {
+        if (!path)
+            return
+        var next = {}
+        for (var key in root._rssiByPath)
+            next[key] = root._rssiByPath[key]
+        if (dBm === null)
+            delete next[path]
+        else
+            next[path] = dBm
+        root._rssiByPath = next
+    }
+
+    function _absorbRssi(path, text) {
+        // busctl prints the signature and the value: "n -62".
+        var match = /^\s*n\s+(-?\d+)/.exec(String(text || ""))
+        root._storeRssi(path, match ? Number(match[1]) : null)
+    }
+
     // Integer battery percentage (0-100) for a single device, or -1 if unavailable.
     function deviceBatteryPercent(device) {
         if (!device || !device.batteryAvailable)
@@ -194,8 +249,8 @@ Singleton {
             var bHasRealName = bName.indexOf(" ") !== -1 && bName.length > 3
             if (aHasRealName && !bHasRealName) return -1
             if (!aHasRealName && bHasRealName) return 1
-            var aSignal = (a.signalStrength !== undefined && a.signalStrength > 0) ? a.signalStrength : 0
-            var bSignal = (b.signalStrength !== undefined && b.signalStrength > 0) ? b.signalStrength : 0
+            var aSignal = root.rssiFor(a)
+            var bSignal = root.rssiFor(b)
             return bSignal - aSignal
         })
     }
@@ -245,12 +300,7 @@ Singleton {
 
     // Numeric signal percentage (0-100), null if unknown.
     function getSignalPercent(device) {
-        if (!device) return null
-        var s = device.signalStrength
-        if (s === undefined || s === null || s === 0) return null
-        // RSSI roughly -100..0 dBm -> 0..100%
-        var pct = Math.max(0, Math.min(100, Math.round((s + 100))))
-        return pct
+        return root.signalPercentFor(device)
     }
 
     function getSignalIcon(device) {
@@ -323,5 +373,47 @@ Singleton {
     // notification surface; we forward through it when available.
     function _notify(title, glyph) {
         console.info("[Bluetooth]", title, glyph)
+    }
+
+    // One Process for one property, started only while a device is connected.
+    // stderr is captured but never parsed: busctl reports a missing RSSI there,
+    // and a stderr handler would overwrite the value stdout already applied.
+    Process {
+        id: rssiProbe
+
+        // The path this run was launched for, so a device change mid-poll cannot
+        // write one device's reading onto another.
+        property string probePath: ""
+
+        running: false
+        command: ["busctl", "--system", "get-property", "org.bluez",
+            probePath, "org.bluez.Device1", "RSSI"]
+
+        stdout: StdioCollector {
+            onStreamFinished: root._absorbRssi(rssiProbe.probePath, text)
+        }
+        stderr: StdioCollector {}
+
+        onExited: rssiPoll.inFlight = false
+    }
+
+    Timer {
+        id: rssiPoll
+
+        property bool inFlight: false
+
+        interval: 5000
+        repeat: true
+        running: root.signalDevicePath !== ""
+        triggeredOnStart: true
+        onTriggered: {
+            if (rssiPoll.inFlight || root.signalDevicePath === "")
+                return
+            rssiPoll.inFlight = true
+            rssiProbe.probePath = root.signalDevicePath
+            // The argv above is a binding on `probePath`: starting in the same
+            // turn would run the previous device's command.
+            Qt.callLater(function() { rssiProbe.running = true })
+        }
     }
 }
