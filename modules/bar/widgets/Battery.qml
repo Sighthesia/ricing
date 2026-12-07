@@ -48,8 +48,12 @@ BarPill {
                 return BatteryMetrics.formatDurationCompact(ttf)
             return cRate > 0.1 ? ("+" + Math.round(cRate) + "W") : "CHG"
         }
-        if (root.pluggedIn)
-            return "FULL"
+        if (root.pluggedIn) {
+            // Plugged and not charging: report the power that is actually
+            // flowing, unsigned, and fall back to the state word when UPower has
+            // no rate to give.
+            return cRate > 0.1 ? (Math.round(cRate) + "W") : "FULL"
+        }
         if (dRate > 0.1)
             return "-" + Math.round(dRate) + "W"
         // UPower reports seconds; a raw number here read as five digits once it
