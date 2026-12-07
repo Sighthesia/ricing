@@ -77,11 +77,24 @@ var _definitions = {
             { kind: "toggle", settingKey: "showTraffic", labelKey: "widgetSettings.network.showTraffic" },
         ],
     },
+    // The volume pill carries the output's name and level to the right of the
+    // bar. Transient by default: the pill is content-sized, so a name that
+    // stayed put would reflow the whole bar on every volume tick.
     "volume": {
         title: "widgetSettings.volume",
         panelKey: "volume",
         instanceScoped: true,
-        defaults: {},
+        defaults: {
+            deviceReadout: "transient",
+        },
+        controls: [
+            { kind: "choice", settingKey: "deviceReadout", labelKey: "widgetSettings.volume.deviceReadout",
+              options: [
+                  { value: "transient", labelKey: "widgetSettings.volume.deviceReadout.transient" },
+                  { value: "always", labelKey: "widgetSettings.volume.deviceReadout.always" },
+                  { value: "off", labelKey: "widgetSettings.volume.deviceReadout.off" },
+              ] },
+        ],
     },
     // Divider is the first widget whose settings are reachable only from the
     // bar's own right-click menu: the shared settings panel has no per-instance

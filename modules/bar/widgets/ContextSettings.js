@@ -39,6 +39,9 @@ function rows(registry, widgetId) {
         if (row.kind === "swatch") {
             row.options = swatchOptions(registry, control)
             row.defaultValue = String(shippedDefault !== undefined ? shippedDefault : "default")
+        } else if (row.kind === "choice") {
+            row.options = choiceOptions(control)
+            row.defaultValue = String(shippedDefault !== undefined ? shippedDefault : "")
         } else if (row.kind === "toggle") {
             row.defaultValue = shippedDefault === true
         } else if (row.kind === "slider") {
@@ -74,6 +77,24 @@ function swatchOptions(registry, control) {
     for (var index = 0; index < names.length; index++) {
         var entry = registry.swatch(names[index])
         options.push({ value: String(names[index]), source: String(entry.source || "builtin") })
+    }
+
+    return options
+}
+
+// [{ value, labelKey }] — the enum a choice control offers. The wording stays a
+// key so each host resolves it in its own language, and the value stays a
+// string because that is what the widget writes to settings.
+function choiceOptions(control) {
+    var declared = (control && control.options) || []
+    var options = []
+
+    for (var index = 0; index < declared.length; index++) {
+        var entry = declared[index] || {}
+        options.push({
+            value: String(entry.value !== undefined ? entry.value : ""),
+            labelKey: String(entry.labelKey || ""),
+        })
     }
 
     return options

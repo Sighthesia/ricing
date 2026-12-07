@@ -28,6 +28,19 @@ Singleton {
     // compares identity against a live node rather than re-deriving it.
     readonly property var defaultSinkNode: Pipewire.defaultAudioSink
     readonly property var defaultSourceNode: Pipewire.defaultAudioSource
+    // Name the default output carries on the bar: the node's own description,
+    // then its nickname, then its technical name. A pure binding, so switching
+    // outputs reaches the widget without a poll or a signal of its own.
+    readonly property string sinkLabel: {
+        const node = Pipewire.defaultAudioSink
+        if (!node)
+            return ""
+        const description = node.description == null ? "" : String(node.description).trim()
+        if (description !== "")
+            return description
+        const nickname = node.nickname == null ? "" : String(node.nickname).trim()
+        return nickname !== "" ? nickname : String(node.name || "")
+    }
 
     function setSinkVolume(volume: real) {
         if (!Pipewire.defaultAudioSink) return

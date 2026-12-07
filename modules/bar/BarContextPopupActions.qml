@@ -667,6 +667,7 @@ Item {
                         height: item ? item.height : 0
                         sourceComponent: modelData.kind === "slider" ? sliderRowComponent
                             : modelData.kind === "swatch" ? swatchRowComponent
+                            : modelData.kind === "choice" ? choiceRowComponent
                             : modelData.kind === "toggle" ? toggleRowComponent : null
 
                         // The row shape travels on the item itself: the
@@ -754,6 +755,44 @@ Item {
                     accessibleName: toggleRow.labelText
                     onToggled: function(value) {
                         root.commitSetting(toggleRow.settingKey, value === true)
+                    }
+                }
+            }
+        }
+
+        // Enum setting: the settings panel's own dropdown, whose "choice"
+        // presentation takes the row's label into its own field, so a three-way
+        // setting reads here exactly as it does in the panel.
+        Component {
+            id: choiceRowComponent
+
+            LazerSettingsRow {
+                id: choiceRow
+
+                property var rowData: null
+
+                width: settingsPage.width
+                currentValue: String(root.settingValue(choiceRow.settingKey))
+                resetCallback: function() {
+                    root.commitSetting(choiceRow.settingKey, choiceRow.defaultValue)
+                }
+
+                readonly property string settingKey: rowData ? String(rowData.settingKey) : ""
+
+                LazerSettingsChoice {
+                    model: {
+                        var declared = choiceRow.rowData ? (choiceRow.rowData.options || []) : []
+                        var entries = []
+                        for (var i = 0; i < declared.length; i++) {
+                            entries.push({ "value": String(declared[i].value),
+                                           "label": Services.Tr.q(String(declared[i].labelKey || "")) })
+                        }
+                        return entries
+                    }
+                    currentValue: String(root.settingValue(choiceRow.settingKey))
+                    accessibleName: choiceRow.labelText
+                    onValueSelected: function(value) {
+                        root.commitSetting(choiceRow.settingKey, String(value))
                     }
                 }
             }
