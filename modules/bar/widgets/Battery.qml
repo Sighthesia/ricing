@@ -46,10 +46,10 @@ BarPill {
         if (dRate > 0.1)
             return "-" + Math.round(dRate) + "W"
         // UPower reports seconds; a raw number here read as five digits once it
-        // passed 9999, so it goes through the same formatter the popup uses.
+        // passed 9999. The bar's slot takes the compact four-character form.
         var tte = Number(Services.BatteryService.timeToEmpty) || 0
         if (tte > 0)
-            return BatteryMetrics.formatDuration(tte)
+            return BatteryMetrics.formatDurationCompact(tte)
         return "BAT"
     }
     readonly property string stateLabel: {
