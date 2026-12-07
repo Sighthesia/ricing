@@ -2226,7 +2226,7 @@ Item {
         objectName: "windowHintFocusFrame"
         parent: strip
         z: 5
-        radius: 0
+        radius: 6
         // Nothing filled, so this element cannot cover the row's content. The tint
         // is `windowRow`'s own background instead, in the same token - see above.
         color: "transparent"

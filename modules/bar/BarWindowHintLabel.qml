@@ -51,7 +51,7 @@ Item {
     // the workspace you are on, which is what keeps it muted.
     Rectangle {
         anchors.fill: parent
-        radius: 0
+        radius: 6
         color: LazerTheme.settingsCard
         opacity: rowHover.hovered ? 0.72 : 0.4
         Behavior on opacity {
@@ -73,7 +73,7 @@ Item {
         height: root.focusMaskHeight
         visible: height > 0 && root.focusMaskVisible
         color: LazerTheme.settingsSelected
-        radius: 0
+        radius: 6
     }
 
     // App icon, the same size and inset as the active column's.
