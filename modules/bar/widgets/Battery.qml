@@ -39,8 +39,15 @@ BarPill {
         if (!root.ready) return "--"
         var cRate = Number(Services.BatteryService.chargeRate) || 0
         var dRate = Number(Services.BatteryService.dischargeRate) || 0
-        if (root.charging)
+        if (root.charging) {
+            // Charging reads the estimate UPower gives for the plug, and only
+            // falls back to the rate when it has none - a charge in progress is
+            // a deadline, a draw is a level.
+            var ttf = Number(Services.BatteryService.timeToFull) || 0
+            if (ttf > 0)
+                return BatteryMetrics.formatDurationCompact(ttf)
             return cRate > 0.1 ? ("+" + Math.round(cRate) + "W") : "CHG"
+        }
         if (root.pluggedIn)
             return "FULL"
         if (dRate > 0.1)
