@@ -39,14 +39,12 @@ function formatDurationCompact(seconds) {
     if (totalMinutes < 60)
         return totalMinutes + "m"
 
+    // One decimal at every magnitude, the way the network rates keep a fixed
+    // digit count: 3h reads 3.0h so the line never changes width between
+    // readings and never wraps to a different-looking precision.
     var hours = totalMinutes / 60
-    if (hours < 10) {
-        var tenths = Math.round(hours * 10) / 10
-        return (tenths % 1 === 0 ? String(Math.round(tenths)) : tenths.toFixed(1)) + "h"
-    }
     if (hours < 24)
-        return Math.round(hours) + "h"
+        return hours.toFixed(1) + "h"
 
-    var days = hours / 24
-    return (days < 10 ? (Math.round(days * 10) / 10).toFixed(1).replace(/\.0$/, "") : String(Math.round(days))) + "d"
+    return (hours / 24).toFixed(1) + "d"
 }
