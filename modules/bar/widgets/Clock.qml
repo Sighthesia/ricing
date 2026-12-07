@@ -148,14 +148,16 @@ Item {
     Column {
         id: clockColumn
 
-        // The two line BOXES centre on the widget (the same geometry the media
-        // pill and the network rates use: two line boxes + the shared gap,
-        // centred), so the date line's box lands exactly on the neighbours'
-        // second-line band and their inks line up row for row. The spacing then
-        // only has to place the date box on that band; the rolling strip's
-        // overscan and the date's font metrics are absorbed by the strip box,
-        // which is taller than the time glyphs it shows.
-        x: (parent.width - width) / 2
+        // The two line BOXES keep the shared second-line band (the same geometry
+        // the media pill and the network rates use: two line boxes + the shared
+        // gap), so the date's ink lines up row for row with its neighbours. The
+        // block is flush right instead of centred: the clock sits at the bar's
+        // right end, where a ragged left edge reads as part of the edge and a
+        // ragged right one reads as a gap. The spacing then only has to place the
+        // date box on that band; the rolling strip's overscan and the date's font
+        // metrics are absorbed by the strip box, which is taller than the time
+        // glyphs it shows.
+        x: parent.width - width - 5
         y: (parent.height - rollingTime.height - dateLabel.height) / 2
         spacing: root.secondLineBoxTop - y - rollingTime.height
 
@@ -168,7 +170,7 @@ Item {
         RollingClockTime {
             id: rollingTime
 
-            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.right: parent.right
             visible: root.useRollingDigits
             currentTime: root.now
             showSeconds: root.showSeconds
@@ -187,7 +189,7 @@ Item {
         Text {
             id: timeLabel
 
-            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.right: parent.right
             visible: !root.useRollingDigits
             text: root.timeText
             color: LazerTheme.textPrimary
@@ -207,7 +209,7 @@ Item {
         Text {
             id: dateLabel
 
-            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.right: parent.right
             visible: root.showDate
             text: root.dateText
             color: LazerTheme.barSubtitle
