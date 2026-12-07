@@ -1751,7 +1751,7 @@ Item {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: root.batteryStateText
                 color: root.batteryCharging ? LazerTheme.osuGreen
-                    : (root.batteryAttention ? LazerTheme.osuPink : LazerTheme.textMuted)
+                    : (root.batteryAttention ? LazerTheme.errorColor : LazerTheme.textMuted)
                 font.pixelSize: 10
             }
 
@@ -1840,7 +1840,7 @@ Item {
                     width: parent.width * root.batteryLevel
                     radius: 2
                     color: root.batteryCharging ? LazerTheme.osuGreen
-                        : (root.batteryAttention ? LazerTheme.osuPink : LazerTheme.accentColor)
+                        : (root.batteryAttention ? LazerTheme.errorColor : LazerTheme.accentColor)
 
                     Behavior on width {
                         enabled: !MotionTokens.reducedMotion
@@ -2545,7 +2545,7 @@ Item {
                     height: root.wifiError === "" ? 0
                         : (root.wifiErrorIsSecret && root.wifiErrorNetworkSaved ? 30 : 24)
                     text: Services.Tr.q(root.wifiError)
-                    color: LazerTheme.osuPink
+                    color: LazerTheme.errorColor
                     font.pixelSize: 10
                     wrapMode: Text.Wrap
                     maximumLineCount: 2

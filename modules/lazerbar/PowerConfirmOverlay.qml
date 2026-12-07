@@ -388,7 +388,7 @@ Item {
             Text {
                 width: contentColumn.width
                 text: root.statusText
-                color: root.statusIsError ? LazerTheme.osuPink : LazerTheme.textMuted
+                color: root.statusIsError ? LazerTheme.errorColor : LazerTheme.textMuted
                 font.pixelSize: 13
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap

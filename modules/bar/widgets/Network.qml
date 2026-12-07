@@ -70,7 +70,8 @@ BarPill {
     // A direction's arrow reads its OWN rate in three tiers, so the two lines
     // say how fast each way is carrying rather than which way it points: quiet
     // stays the subtitle grey, an ordinary transfer takes the theme accent, and
-    // a saturated link the amber power accent. A dead direction keeps muted ink
+    // a saturated link the palette's error step - the one hue the shell keeps
+    // for "this is a lot", not for decoration. A dead direction keeps muted ink
     // and no colour claim at all.
     function arrowColorFor(bytesPerSecond) {
         var value = Number(bytesPerSecond) || 0
@@ -80,7 +81,7 @@ BarPill {
             return LazerTheme.barSubtitle
         if (value < 10000000)
             return LazerTheme.accentColor
-        return LazerTheme.barPowerAccent
+        return LazerTheme.errorColor
     }
 
     // Opt-in hover intent for BarPopupHost.

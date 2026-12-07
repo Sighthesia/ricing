@@ -31,7 +31,7 @@ BarPill {
     readonly property string iconFile: BatteryLevel.iconFileFor(root.percentage, root.ready && root.available)
     // Charging reads warm amber, low/critical read pink, otherwise the accent fill.
     readonly property color stateColor: root.charging || root.pluggedIn ? LazerTheme.barPowerAccent
-        : (root.low || root.critical ? LazerTheme.osuPink : LazerTheme.accentColor)
+        : (root.low || root.critical ? LazerTheme.errorColor : LazerTheme.accentColor)
     readonly property string monoFamily: Services.SettingsService.monoFontFamily
     readonly property real monoScale: Services.SettingsService.monoFontScale
     readonly property string primaryPowerText: root.ready ? (root.percentage + "%") : "--%"
@@ -236,7 +236,7 @@ BarPill {
             Text {
                 text: root.primaryPowerText
                 color: (root.charging || root.pluggedIn) ? LazerTheme.barPowerAccent
-                    : (root.low || root.critical ? LazerTheme.osuPink : LazerTheme.textPrimary)
+                    : (root.low || root.critical ? LazerTheme.errorColor : LazerTheme.textPrimary)
                 font.family: root.monoFamily
                 font.pixelSize: Math.round(11 * root.monoScale)
                 font.bold: true

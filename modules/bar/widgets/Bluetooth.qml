@@ -232,7 +232,7 @@ BarPill {
                 anchors.bottom: parent.bottom
                 height: parent.height * root.deviceBatteryLevel
                 radius: 1.25
-                color: root.deviceBatteryLow ? LazerTheme.osuPink : LazerTheme.barPowerAccent
+                color: root.deviceBatteryLow ? LazerTheme.errorColor : LazerTheme.barPowerAccent
 
                 Behavior on height {
                     enabled: !MotionTokens.reducedMotion
@@ -258,7 +258,7 @@ BarPill {
 
             Text {
                 text: root.deviceBatteryAvailable ? root.deviceBatteryPercent + "%" : ""
-                color: root.deviceBatteryLow ? LazerTheme.osuPink : LazerTheme.barPowerAccent
+                color: root.deviceBatteryLow ? LazerTheme.errorColor : LazerTheme.barPowerAccent
                 font.family: Services.SettingsService.monoFontFamily
                 font.pixelSize: Math.round(11 * Services.SettingsService.monoFontScale)
                 font.bold: true
