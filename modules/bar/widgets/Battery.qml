@@ -3,6 +3,7 @@ import ".."
 import "../../lazerbar"
 import "../../../services" as Services
 import "BatteryLevel.js" as BatteryLevel
+import "BatteryMetrics.js" as BatteryMetrics
 
 // Square battery: a single icon whose fill bucket shows the charge level.
 BarPill {
@@ -44,8 +45,12 @@ BarPill {
             return "FULL"
         if (dRate > 0.1)
             return "-" + Math.round(dRate) + "W"
-        var tte = String(Services.BatteryService.timeToEmpty || "").trim()
-        return tte !== "" ? tte : "BAT"
+        // UPower reports seconds; a raw number here read as five digits once it
+        // passed 9999, so it goes through the same formatter the popup uses.
+        var tte = Number(Services.BatteryService.timeToEmpty) || 0
+        if (tte > 0)
+            return BatteryMetrics.formatDuration(tte)
+        return "BAT"
     }
     readonly property string stateLabel: {
         if (!root.ready) return ""
