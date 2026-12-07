@@ -239,7 +239,9 @@ BarPill {
                 style: Text.Outline
                 styleColor: LazerTheme.barSubtitleOutline
                 font.family: root.monoFamily
-                font.pixelSize: Math.round(9.5 * root.monoScale)
+                // 10, the one subtitle size the clock date, the network rates,
+                // the media artist and the active-window app name all read.
+                font.pixelSize: Math.round(10 * root.monoScale)
 
                 Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
             }

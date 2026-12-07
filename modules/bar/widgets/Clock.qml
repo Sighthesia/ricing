@@ -200,11 +200,10 @@ Item {
         // bar subtitle (Media's artist, the active-window app name, the network
         // rates), so a two-line widget reads as one contract over any background.
         //
-        // The family is the one deliberate difference: a date is digits, and
-        // keeping it monospace lines its digit grid up with the monospace time
-        // directly above it. Those other subtitles are prose (an artist, an app
-        // name) and use the UI font. Do not "unify" this without also deciding
-        // what happens to that alignment.
+        // Monospace, like the bar's other readings (the battery line, the
+        // network rates, the device name) - which is also what lines the date's
+        // digit grid up with the monospace time directly above it. The prose
+        // subtitles (an artist, an app name) stay on the UI font.
         Text {
             id: dateLabel
 

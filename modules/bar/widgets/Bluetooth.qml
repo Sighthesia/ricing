@@ -272,8 +272,13 @@ BarPill {
                 text: root.deviceLabel
                 maxWidth: 46
                 textColor: LazerTheme.barSubtitle
+                // Same persistent subtitle outline every other bar sub-line
+                // wears; without it this line rendered a step dimmer than the
+                // battery and the clock beside it.
+                textStyle: Text.Outline
+                textStyleColor: LazerTheme.barSubtitleOutline
                 fontFamily: Services.SettingsService.monoFontFamily
-                pixelSize: Math.round(9.5 * Services.SettingsService.monoFontScale)
+                pixelSize: Math.round(10 * Services.SettingsService.monoFontScale)
             }
         }
     }
