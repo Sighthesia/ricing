@@ -340,8 +340,8 @@ Item {
             id: iconContainer
 
             anchors.verticalCenter: parent.verticalCenter
-            width: root.hasIcon ? LazerTheme.barStrokeGlyphSize : 0
-            height: LazerTheme.barStrokeGlyphSize
+            width: root.hasIcon ? LazerTheme.barGlyphSize : 0
+            height: LazerTheme.barGlyphSize
             opacity: root.hasIcon ? 1 : 0
 
             Behavior on width { NumberAnimation { duration: MotionTokens.medium; easing.type: Easing.OutQuad } }

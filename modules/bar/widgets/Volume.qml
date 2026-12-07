@@ -109,8 +109,8 @@ BarPill {
             id: volumeIcon
 
             anchors.verticalCenter: parent.verticalCenter
-            width: Math.max(15, LazerTheme.barStrokeGlyphSize - 4)
-            height: Math.max(15, LazerTheme.barStrokeGlyphSize - 4)
+            width: LazerTheme.barGlyphSize
+            height: LazerTheme.barGlyphSize
             source: Qt.resolvedUrl("../icons/volume.svg")
             opacity: root.muted ? 0.4 : 0.92
 

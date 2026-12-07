@@ -73,8 +73,8 @@ BarPill {
         // Scheme-aware bell (dark in light mode, white in dark mode).
         BarIcon {
             anchors.verticalCenter: parent.verticalCenter
-            width: Math.max(15, LazerTheme.barStrokeGlyphSize - 4)
-            height: Math.max(15, LazerTheme.barStrokeGlyphSize - 4)
+            width: LazerTheme.barGlyphSize
+            height: LazerTheme.barGlyphSize
             source: Qt.resolvedUrl("../../lazerbar/icons/bell.svg")
             opacity: root.dnd ? 0.4 : 0.92
 

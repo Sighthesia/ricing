@@ -262,8 +262,8 @@ BarPill {
 
         anchors.centerIn: parent
         visible: !root.showTraffic
-        width: LazerTheme.barStrokeGlyphSize
-        height: LazerTheme.barStrokeGlyphSize
+        width: LazerTheme.barGlyphSize
+        height: LazerTheme.barGlyphSize
         source: Qt.resolvedUrl(root.iconFile)
         opacity: !root.wifiEnabled && !root.ethernetConnected ? 0.35 : (root.linkUp ? 0.9 : 0.6)
 
@@ -336,8 +336,8 @@ BarPill {
             id: trafficIcon
 
             anchors.verticalCenter: parent.verticalCenter
-            width: Math.max(15, LazerTheme.barStrokeGlyphSize - 4)
-            height: Math.max(15, LazerTheme.barStrokeGlyphSize - 4)
+            width: LazerTheme.barGlyphSize
+            height: LazerTheme.barGlyphSize
             source: Qt.resolvedUrl(root.iconFile)
             opacity: !root.wifiEnabled && !root.ethernetConnected ? 0.35 : (root.linkUp ? 0.92 : 0.6)
 

@@ -22,8 +22,8 @@ BarPill {
     // resolved here because BarIcon resolves relative paths against its file.
     BarIcon {
         anchors.centerIn: parent
-        width: 20
-        height: 20
+        width: LazerTheme.barGlyphSize
+        height: LazerTheme.barGlyphSize
         source: Qt.resolvedUrl("../../lazerbar/icons/search.svg")
         opacity: root.hovered ? 1 : 0.85
 

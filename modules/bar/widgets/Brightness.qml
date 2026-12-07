@@ -103,8 +103,8 @@ BarPill {
             id: brightnessIcon
 
             anchors.verticalCenter: parent.verticalCenter
-            width: Math.max(15, LazerTheme.barStrokeGlyphSize - 4)
-            height: Math.max(15, LazerTheme.barStrokeGlyphSize - 4)
+            width: LazerTheme.barGlyphSize
+            height: LazerTheme.barGlyphSize
             source: Qt.resolvedUrl("../icons/brightness.svg")
             opacity: 0.92
         }

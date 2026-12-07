@@ -38,7 +38,7 @@ Rectangle {
         text: "…"
         color: LazerTheme.barIcon
         font.family: Services.SettingsService.uiFontFamily
-        font.pixelSize: LazerTheme.barStrokeGlyphSize
+        font.pixelSize: LazerTheme.barGlyphSize
         Accessible.ignored: true
     }
 }

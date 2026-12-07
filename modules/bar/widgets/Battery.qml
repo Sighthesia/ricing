@@ -156,8 +156,8 @@ BarPill {
             id: batteryIcon
 
             anchors.verticalCenter: parent.verticalCenter
-            width: Math.max(15, LazerTheme.barStrokeGlyphSize - 4)
-            height: Math.max(15, LazerTheme.barStrokeGlyphSize - 4)
+            width: LazerTheme.barGlyphSize
+            height: LazerTheme.barGlyphSize
             source: Qt.resolvedUrl(root.iconFile)
             opacity: !root.available || !root.ready ? 0.35 : 0.92
 

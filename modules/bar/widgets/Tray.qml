@@ -462,8 +462,8 @@ Item {
             // to reveal the icons sitting to the right of this button.
             BarIcon {
                 anchors.centerIn: parent
-                width: LazerTheme.barStrokeGlyphSize
-                height: LazerTheme.barStrokeGlyphSize
+                width: LazerTheme.barGlyphSize
+                height: LazerTheme.barGlyphSize
                 source: Qt.resolvedUrl("../../lazerbar/icons/chevron-left.svg")
                 rotation: root.canExpand ? 0 : 180
                 opacity: foldButton.hovered ? 1 : 0.85
@@ -607,7 +607,7 @@ Item {
 
                             readonly property string requestedSource: trayIcon.iconSource
                             readonly property string fallbackSource: Quickshell.iconPath("application-x-executable")
-                            readonly property int glyphSize: Math.max(16, LazerTheme.barStrokeGlyphSize - 4)
+                            readonly property int glyphSize: LazerTheme.barGlyphSize
                             property real hoverOpacity: trayIcon.hovered ? 1 : 0.90
                             Behavior on hoverOpacity { NumberAnimation { duration: MotionTokens.fast } }
                             property bool useFallback: false

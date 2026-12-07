@@ -556,20 +556,21 @@ QtObject {
     readonly property int barLiveHeight:
         Math.max(40, Math.min(64, barHeightSetting))
     readonly property int barWidgetHeight: barLiveHeight - barWidgetGutter * 2
+    // One glyph size for the whole bar: stroke icons, app/tray icons, workspace
+    // cells and the launcher all read this. (A stroke SVG spends ~2 units of a
+    // 24-unit box on margins, so it draws optically a touch lighter than an
+    // edge-to-edge app icon at the same size - accepted in exchange for one
+    // number.)
     readonly property int barGlyphSize: Math.max(16, Math.round(barLiveHeight * 0.5))
     readonly property real barIndicatorHeight: 3
     readonly property real barIndicatorRadius: barIndicatorHeight / 2
 
-    // Stroke glyphs read a step under the colour icons at the same box: app and
-    // tray icons are drawn edge to edge, while a 24-unit SVG spends ~2 units of
-    // its box on margins. 22 keeps both families on one optical size.
-    readonly property int barStrokeGlyphSize: Math.max(15, Math.round(barLiveHeight * 0.46))
     // The level bar under volume/brightness/bluetooth/network/battery and the
     // workspace indicator all sit on one line. Gap and derived top live here so
     // no widget invents its own +4 while the glyph size changes.
     readonly property int barLevelGap: 3
     readonly property int barLevelTop:
-        Math.round((barWidgetHeight + barStrokeGlyphSize) / 2) + barLevelGap
+        Math.round((barWidgetHeight + barGlyphSize) / 2) + barLevelGap
 
     // osu Nub and outlined control tokens shared by settings controls.
     readonly property real nubBorder: 3

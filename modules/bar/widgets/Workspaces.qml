@@ -70,7 +70,10 @@ Item {
     property real indicatorCenterX: 0
     property bool indicatorVisible: false
 
-    readonly property int iconSize: 16
+    readonly property int iconSize: 20
+    // Row height the icons and the numeral badge share; the icons sit centered
+    // inside it rather than stretching the cell to their own size.
+    readonly property int rowHeight: 24
     readonly property int iconSpacing: 5
     readonly property int cellPadding: 9
     readonly property int cradlePad: 14
@@ -796,7 +799,7 @@ Item {
                     id: contentRow
                     anchors.centerIn: parent
                     implicitWidth: workspaceSquare.iconsWidth()
-                    implicitHeight: Math.max(root.iconSize, 22)
+                    implicitHeight: root.rowHeight
 
                     // Active workspace numeral wears a solid slanted accent badge
                     // echoing the active kitty tab underneath.
@@ -807,7 +810,7 @@ Item {
                         width: workspaceSquare.isActive
                             ? Math.max(22, workspaceNumber.implicitWidth + 12)
                             : Math.max(12, workspaceNumber.implicitWidth + 2)
-                        height: 22
+                        height: root.rowHeight
 
                         onWidthChanged: {
                             contentRow.implicitWidth = workspaceSquare.iconsWidth()

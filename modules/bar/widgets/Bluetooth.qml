@@ -121,8 +121,8 @@ BarPill {
             id: bluetoothIcon
 
             anchors.verticalCenter: parent.verticalCenter
-            width: Math.max(14, LazerTheme.barStrokeGlyphSize - 5)
-            height: Math.max(14, LazerTheme.barStrokeGlyphSize - 5)
+            width: LazerTheme.barGlyphSize
+            height: LazerTheme.barGlyphSize
             source: Qt.resolvedUrl("../icons/bluetooth.svg")
             opacity: !root.available ? 0.3 : (root.adapterEnabled ? 0.92 : 0.42)
 

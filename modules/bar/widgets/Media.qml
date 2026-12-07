@@ -401,8 +401,8 @@ BarPill {
             // Scheme-aware (dark in light mode, white in dark mode).
             BarIcon {
                 anchors.centerIn: parent
-                width: LazerTheme.barStrokeGlyphSize
-                height: LazerTheme.barStrokeGlyphSize
+                width: LazerTheme.barGlyphSize
+                height: LazerTheme.barGlyphSize
                  source: Qt.resolvedUrl("../../lazerbar/icons/music.svg")
                 visible: !root.hasCoverArt || !coverImage.visible
                 opacity: visible ? (root.playing ? 0.95 : 0.5) : 0
