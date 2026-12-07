@@ -67,6 +67,22 @@ BarPill {
     readonly property string downText: formatSpeed(root.downSpeed)
     readonly property string upText: formatSpeed(root.upSpeed)
 
+    // A direction's arrow reads its OWN rate in three tiers, so the two lines
+    // say how fast each way is carrying rather than which way it points: quiet
+    // stays the subtitle grey, an ordinary transfer takes the theme accent, and
+    // a saturated link the amber power accent. A dead direction keeps muted ink
+    // and no colour claim at all.
+    function arrowColorFor(bytesPerSecond) {
+        var value = Number(bytesPerSecond) || 0
+        if (value <= 0)
+            return LazerTheme.textMuted
+        if (value < 1000000)
+            return LazerTheme.barSubtitle
+        if (value < 10000000)
+            return LazerTheme.accentColor
+        return LazerTheme.barPowerAccent
+    }
+
     // Opt-in hover intent for BarPopupHost.
     hoverIntentEnabled: true
 
@@ -422,7 +438,7 @@ BarPill {
                 arrow: "up"
                 rate: root.upText
                 ink: root.upSpeed > 0 ? LazerTheme.barSubtitle : LazerTheme.textMuted
-                arrowColor: root.upSpeed > 0 ? LazerTheme.accentColor : LazerTheme.textMuted
+                arrowColor: root.arrowColorFor(root.upSpeed)
             }
 
             RateRow {
@@ -430,7 +446,7 @@ BarPill {
                 arrow: "down"
                 rate: root.downText
                 ink: root.downSpeed > 0 ? LazerTheme.barSubtitle : LazerTheme.textMuted
-                arrowColor: root.downSpeed > 0 ? LazerTheme.barPowerAccent : LazerTheme.textMuted
+                arrowColor: root.arrowColorFor(root.downSpeed)
             }
         }
     }
