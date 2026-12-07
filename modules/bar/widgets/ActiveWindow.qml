@@ -324,12 +324,16 @@ Item {
 
         anchors.verticalCenter: parent.verticalCenter
         anchors.left: parent.left
-        anchors.leftMargin: 4
+        // One gap everywhere: the pill is content + 10, so anchoring the row one
+        // half of that from the left puts the same 5px before the icon as after
+        // the title - and the icon then stands midway between them, with the
+        // same 5px to the title beside it.
+        anchors.leftMargin: 5
         // The icon follows `hasIcon` on the frame it changes, so the title
         // slides left into place as the switch starts rather than after the
         // scan retires. The falling glyphs are ghosts outside the layout, so
         // this reflow does not disturb them.
-        spacing: root.hasIcon ? 6 : 0
+        spacing: root.hasIcon ? 5 : 0
 
         move: Transition { NumberAnimation { properties: "x"; duration: MotionTokens.medium; easing.type: Easing.OutQuad } }
         Behavior on spacing { NumberAnimation { duration: MotionTokens.medium; easing.type: Easing.OutQuad } }
