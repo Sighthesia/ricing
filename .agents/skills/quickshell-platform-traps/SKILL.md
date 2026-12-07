@@ -45,6 +45,7 @@ surface 已证明存在，但 hover / 点击 / 焦点 / 尺寸不对 —— 那�
 2. **静态检查通过不能证明 surface 存在。** 只读组件文件的检查可以在一整个 surface 已经死掉时保持绿色；`instances.length` 为 1 也不代表那个实例是正确类型。要证明，就必须拿出合成器侧或像素侧的证据。
 3. **"注释声称的框架行为"不可信。** 那句"Variants 会丢掉所有非 Scope 的子项"正是让 bug 看起来安全的注释，而它与上游事实相反。凡是要依赖框架语义，就对照上游源码（`Q_CLASSINFO("DefaultProperty", …)` 这类声明）或写一个 offscreen 探针验证，不要相信注释。
 4. **时序类修复，一次干净运行不算数。** 重启 shell 后至少读十次日志再相信结论，并用一个独立的交叉校验 Process 复读同一数据源做对比 —— 这正是暴露 stderr 覆盖问题的方式。判断证据够不够，按 `regression-proof` 的标准来。
+5. **offscreen 探针必须包一层 `QtQuick.Window`，否则 positioner 永不 polish。** 把 `Row`/`Column` 直接挂在 `ShellRoot` 下、不起窗口时，它们的 `implicitWidth`/`implicitHeight` 会停在首次计算值：子项 `width` 已变成 24/2.5/2.5/46 且 `visible: true`，`Row.implicitWidth` 仍是旧值（实测 31.5，期望 90），等多久都不更新 —— 这会让人把"布局没刷新"当成组件 bug 去改代码（本仓为此改错过一轮蓝牙排布）。做法：`ShellRoot { Window { visible: true; … } }`（`import QtQuick.Window`）包住被测项再读，数值立刻正确。据此量出的内边距/条宽/标题上限才算证据。
 
 ## `Quickshell.desktopEntries` 不存在，图标存在性 ≠ `iconPath(..., fallback)`
 
