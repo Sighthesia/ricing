@@ -15,18 +15,21 @@ BarPill {
 
     readonly property bool dnd: Services.NotificationService.dndEnabled
     readonly property int unread: Services.NotificationService.unreadCount
-    // What arrived last, all three levels of it: the app, the summary and the
-    // body, joined the way the notifier wrote them. A level that repeats the one
-    // before it (an app whose summary is its own name) is dropped rather than
-    // said twice.
+    // The newest notification's source, worn by the count on the first line: a
+    // notification's body is usually long, so the name that identifies it belongs
+    // where it costs no room, and the scrolling line keeps the message itself.
+    readonly property string latestApp: String(Services.NotificationService.latestAppName || "")
+        .replace(/\s+/g, " ").trim()
+    // What arrived last, the readable part of it: summary and body, joined the way
+    // the notifier wrote them. A level that repeats the one before it is dropped
+    // rather than said twice.
     readonly property string latestText: root._composeLatest(
-        Services.NotificationService.latestAppName,
         Services.NotificationService.latestSummary,
         Services.NotificationService.latestBody)
 
-    function _composeLatest(appName, summary, body) {
+    function _composeLatest(summary, body) {
         const parts = []
-        const levels = [appName, summary, body]
+        const levels = [summary, body]
         for (let i = 0; i < levels.length; i++) {
             // Bodies arrive with the sender's own line breaks; the bar's line is
             // one line, so they collapse to spaces here and the marquee scrolls
@@ -45,7 +48,8 @@ BarPill {
     }
     // Count over content, revealed only while there is something to report; at
     // rest the pill stays the compact bell.
-    readonly property bool readoutShown: root.unread > 0 && root.latestText !== ""
+    readonly property bool readoutShown: root.unread > 0
+        && (root.latestText !== "" || root.latestApp !== "")
 
     // Opt-in hover intent for BarPopupHost.
     hoverIntentEnabled: true
@@ -154,14 +158,42 @@ BarPill {
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 1
 
-                Text {
-                    text: root.unread
-                    color: root.dnd ? LazerTheme.textMuted : LazerTheme.accentColor
-                    font.family: Services.SettingsService.monoFontFamily
-                    font.pixelSize: Math.round(11 * Services.SettingsService.monoFontScale)
-                    font.bold: true
+                // Count, a middot, then the app it came from in the subtitle's own
+                // ink: the number stays the loud element and the name rides along
+                // without competing with it.
+                Row {
+                    spacing: 0
 
-                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                    Text {
+                        text: root.unread
+                        color: root.dnd ? LazerTheme.textMuted : LazerTheme.accentColor
+                        font.family: Services.SettingsService.monoFontFamily
+                        font.pixelSize: Math.round(11 * Services.SettingsService.monoFontScale)
+                        font.bold: true
+
+                        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                    }
+
+                    Text {
+                        visible: root.latestApp !== ""
+                        text: " \u00b7 "
+                        color: LazerTheme.barSubtitle
+                        font.family: Services.SettingsService.monoFontFamily
+                        font.pixelSize: Math.round(11 * Services.SettingsService.monoFontScale)
+                    }
+
+                    Text {
+                        id: latestAppLabel
+
+                        width: Math.min(implicitWidth, 56)
+                        visible: root.latestApp !== ""
+                        text: root.latestApp
+                        color: LazerTheme.barSubtitle
+                        font.family: Services.SettingsService.monoFontFamily
+                        font.pixelSize: Math.round(11 * Services.SettingsService.monoFontScale)
+                        elide: Text.ElideRight
+                        maximumLineCount: 1
+                    }
                 }
 
                 // Scrolls rather than elides, like the bluetooth device name: a
@@ -169,6 +201,7 @@ BarPill {
                 // bar, so cutting it at the cap would hide the part that matters.
                 MarqueeLabel {
                     text: root.latestText
+                    visible: root.latestText !== ""
                     maxWidth: 56
                     textColor: LazerTheme.barSubtitle
                     textStyle: Text.Outline
