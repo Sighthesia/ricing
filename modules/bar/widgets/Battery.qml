@@ -35,33 +35,21 @@ BarPill {
     readonly property string monoFamily: Services.SettingsService.monoFontFamily
     readonly property real monoScale: Services.SettingsService.monoFontScale
     readonly property string primaryPowerText: root.ready ? (root.percentage + "%") : "--%"
+    // Time, never wattage: the bar answers "how long have I got" and "how long
+    // until full". A rate is a popup's reading - it needs a decimal to mean
+    // anything and a sign to say which way, neither of which fits four characters.
     readonly property string secondaryPowerText: {
         if (!root.ready) return "--"
-        var cRate = Number(Services.BatteryService.chargeRate) || 0
-        var dRate = Number(Services.BatteryService.dischargeRate) || 0
         if (root.charging) {
-            // Charging reads the estimate UPower gives for the plug, and only
-            // falls back to the rate when it has none - a charge in progress is
-            // a deadline, a draw is a level.
-            var ttf = Number(Services.BatteryService.timeToFull) || 0
-            if (ttf > 0)
-                return BatteryMetrics.formatDurationCompact(ttf)
-            return cRate > 0.1 ? ("+" + Math.round(cRate) + "W") : "CHG"
+            const ttf = Number(Services.BatteryService.timeToFull) || 0
+            return ttf > 0 ? BatteryMetrics.formatDurationCompact(ttf) : "CHG"
         }
-        if (root.pluggedIn) {
-            // Plugged and not charging: report the power that is actually
-            // flowing, unsigned, and fall back to the state word when UPower has
-            // no rate to give.
-            return cRate > 0.1 ? (Math.round(cRate) + "W") : "FULL"
-        }
-        if (dRate > 0.1)
-            return "-" + Math.round(dRate) + "W"
+        if (root.pluggedIn)
+            return "FULL"
         // UPower reports seconds; a raw number here read as five digits once it
         // passed 9999. The bar's slot takes the compact four-character form.
-        var tte = Number(Services.BatteryService.timeToEmpty) || 0
-        if (tte > 0)
-            return BatteryMetrics.formatDurationCompact(tte)
-        return "BAT"
+        const tte = Number(Services.BatteryService.timeToEmpty) || 0
+        return tte > 0 ? BatteryMetrics.formatDurationCompact(tte) : "BAT"
     }
     readonly property string stateLabel: {
         if (!root.ready) return ""
