@@ -46,6 +46,11 @@ BarPill {
         const joined = parts.join(" \u00b7 ")
         return joined.length > 120 ? joined.slice(0, 119) + "\u2026" : joined
     }
+    // The count keeps the accent - it is the one number on this pill - while the
+    // app it came from is read in the bar's own primary text, so the line holds
+    // one loud element and one quiet one instead of two hues.
+    readonly property color primaryInk: root.dnd ? LazerTheme.textMuted : LazerTheme.accentColor
+    readonly property color appInk: root.dnd ? LazerTheme.textMuted : LazerTheme.textPrimary
     // Count over content, revealed only while there is something to report; at
     // rest the pill stays the compact bell.
     readonly property bool readoutShown: root.unread > 0
@@ -170,15 +175,13 @@ BarPill {
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 1
 
-                // Count, a middot, then the app it came from in the subtitle's own
-                // ink: the number stays the loud element and the name rides along
-                // without competing with it.
+                // Count, a middot, then the app it came from - one line, one ink.
                 Row {
                     spacing: 0
 
                     Text {
                         text: root.unread
-                        color: root.dnd ? LazerTheme.textMuted : LazerTheme.accentColor
+                        color: root.primaryInk
                         font.family: Services.SettingsService.monoFontFamily
                         font.pixelSize: Math.round(11 * Services.SettingsService.monoFontScale)
                         font.bold: true
@@ -189,7 +192,7 @@ BarPill {
                     Text {
                         visible: root.latestApp !== ""
                         text: " \u00b7 "
-                        color: LazerTheme.barSubtitle
+                        color: root.appInk
                         font.family: Services.SettingsService.monoFontFamily
                         font.pixelSize: Math.round(11 * Services.SettingsService.monoFontScale)
                     }
@@ -200,7 +203,7 @@ BarPill {
                         width: Math.min(implicitWidth, 56)
                         visible: root.latestApp !== ""
                         text: root.latestApp
-                        color: LazerTheme.barSubtitle
+                        color: root.appInk
                         font.family: Services.SettingsService.monoFontFamily
                         font.pixelSize: Math.round(11 * Services.SettingsService.monoFontScale)
                         elide: Text.ElideRight
