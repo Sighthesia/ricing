@@ -104,26 +104,24 @@ Singleton {
                 Services.NeteaseWebLyricsService.artist)
         }
         if (root._mprisPlaying) {
-            // When a video briefly steals playback and the title switches
-            // back to the still-playing music, an MPRIS player can keep
-            // publishing its stale video cover for one or more syncs. Drop
-            // any cover that is not actually cached under the now-playing
-            // track instead of letting it linger behind the music title.
+            // The playing player is the newest source, so its metadata owns
+            // every slot: nothing from an older source may fill in behind it.
             const currentTitle = Services.MediaService.title
             const currentArtist = Services.MediaService.artist
+            // A player can keep publishing the previous track's cover for one
+            // or more syncs after its title switched; never show that.
             if (mprisArt !== ""
-                    && currentTitle !== ""
-                    && Services.MediaService._isArtUrlStaleForTrack(mprisArt,
-                        currentTitle, currentArtist)) {
-                if (neteaseArt !== "")
-                    return neteaseArt
-                const staleCachedArt = Services.MediaService._cachedArtForTrack(
-                    currentTitle, currentArtist)
-                if (staleCachedArt !== "")
-                    return staleCachedArt
-                return ""
-            }
-            return mprisArt !== "" ? mprisArt : (neteaseArt !== "" ? neteaseArt : "")
+                    && !Services.MediaService._isArtUrlStaleForTrack(mprisArt,
+                        currentTitle, currentArtist))
+                return mprisArt
+            // A player that publishes no art of its own (a video, a tab that
+            // has not written its cover yet) only inherits art provably
+            // belonging to this exact track: the lyric source bound to it, or
+            // the track cache. The previous media's cover is not an option.
+            if (neteaseArt !== "" && currentTitle !== ""
+                    && Services.NeteaseWebLyricsService.boundToActivePlayer)
+                return neteaseArt
+            return Services.MediaService._cachedArtForTrack(currentTitle, currentArtist)
         }
         // A paused/stopped MPRIS video can retain its last cover even after
         // the lyric session becomes the visible media source again. Never

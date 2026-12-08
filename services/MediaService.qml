@@ -35,7 +35,11 @@ Singleton {
     property var _failedArtUrlCache: ({})
     property string _lastSeenArtKey: ""
     property int _cacheVersion: 0
-    property var _playerLastPlayingAt: ({})
+    // Per player: when it last started content while playing, and which track
+    // that content was, so a new track inside an already-playing player counts
+    // as newly started media.
+    property var _playerLastActivityAt: ({})
+    property var _playerLastTrackKey: ({})
     property var _playerWasPlaying: ({})
 
     readonly property var activePlayer: root._activePlayerRef
@@ -327,19 +331,34 @@ Singleton {
             root._syncArtUrl()
     }
 
+    function _playerTrackKey(player) {
+        if (!player)
+            return ""
+
+        return [player.trackTitle || "", player.trackArtist || ""].join("|")
+    }
+
     function _selectActivePlayer() {
         const players = Mpris.players.values
+        const now = Date.now()
+        const current = root._activePlayerRef
+        const currentKey = root._artPlayerKey(current)
+
         let preferredPlayer = null
         let bestPlayingPlayer = null
-        let bestPlayingAt = -1
+        let bestActivityAt = -1
 
-        // Track when each player last transitioned to playing so the most
-        // recently started playing player can preempt, and pausing a newer
-        // player immediately falls back to the still-playing previous one.
-        const wasPlayingMap = root._playerWasPlaying || {}
-        const playingAtMap = Object.assign({}, root._playerLastPlayingAt || {})
-        let playingAtDirty = false
+        // Recency of the content each player started, not just of the
+        // transition into playing: a video that begins inside a browser that
+        // was already playing is newly started media too, and must preempt
+        // the older source instead of inheriting its slot. Pausing the newer
+        // player still falls back to the one that kept playing.
+        const wasPlayingMap = Object.assign({}, root._playerWasPlaying || {})
+        const activityMap = Object.assign({}, root._playerLastActivityAt || {})
+        const trackKeyMap = Object.assign({}, root._playerLastTrackKey || {})
         let wasPlayingDirty = false
+        let activityDirty = false
+        let trackKeyDirty = false
 
         for (let index = 0; index < players.length; index += 1) {
             const player = players[index]
@@ -353,21 +372,36 @@ Singleton {
 
             const isPlaying = !!player.isPlaying
             const wasPlaying = !!wasPlayingMap[playerKey]
-            if (isPlaying && !wasPlaying) {
-                playingAtMap[playerKey] = Date.now()
-                playingAtDirty = true
+            const trackKey = root._playerTrackKey(player)
+            const seenTrackKey = trackKeyMap[playerKey]
+            const trackStarted = seenTrackKey !== undefined && seenTrackKey !== trackKey
+
+            if (isPlaying && (!wasPlaying || trackStarted)) {
+                activityMap[playerKey] = now
+                activityDirty = true
+            }
+            if (seenTrackKey !== trackKey) {
+                trackKeyMap[playerKey] = trackKey
+                trackKeyDirty = true
             }
             if (wasPlaying !== isPlaying) {
                 wasPlayingMap[playerKey] = isPlaying
                 wasPlayingDirty = true
             }
 
-            if (isPlaying) {
-                const at = playingAtMap[playerKey] || 0
-                if (bestPlayingPlayer === null || at >= bestPlayingAt) {
-                    bestPlayingPlayer = player
-                    bestPlayingAt = at
-                }
+            if (!isPlaying)
+                continue
+
+            const activityAt = activityMap[playerKey] || 0
+            const ties = bestPlayingPlayer !== null && activityAt === bestActivityAt
+            if (bestPlayingPlayer === null || activityAt > bestActivityAt
+                    // Equal recency keeps the player already on screen: the
+                    // order of `Mpris.players` says nothing about which media
+                    // started last. A cold start has nothing on screen yet and
+                    // keeps the list order the bar used before recency existed.
+                    || (ties && (currentKey === "" || playerKey === currentKey))) {
+                bestPlayingPlayer = player
+                bestActivityAt = activityAt
             }
         }
 
@@ -378,10 +412,16 @@ Singleton {
             if (k !== "")
                 liveKeys[k] = true
         }
-        for (const k in playingAtMap) {
+        for (const k in activityMap) {
             if (!liveKeys[k]) {
-                delete playingAtMap[k]
-                playingAtDirty = true
+                delete activityMap[k]
+                activityDirty = true
+            }
+        }
+        for (const k in trackKeyMap) {
+            if (!liveKeys[k]) {
+                delete trackKeyMap[k]
+                trackKeyDirty = true
             }
         }
         for (const k in wasPlayingMap) {
@@ -391,8 +431,10 @@ Singleton {
             }
         }
 
-        if (playingAtDirty)
-            root._playerLastPlayingAt = playingAtMap
+        if (activityDirty)
+            root._playerLastActivityAt = activityMap
+        if (trackKeyDirty)
+            root._playerLastTrackKey = trackKeyMap
         if (wasPlayingDirty)
             root._playerWasPlaying = wasPlayingMap
 
@@ -418,12 +460,9 @@ Singleton {
             root._userLockedPlayerKey = ""
         }
 
-        const current = root._activePlayerRef
-        const currentKey = root._artPlayerKey(current)
-
-        // Prefer any currently playing player. The most recently started
-        // playing player wins, so a newly started player preempts the previous
-        // one, and when that new player pauses we immediately fall back to the
+        // Prefer any currently playing player. The player that started its
+        // current content most recently wins, so newly started media preempts
+        // the previous one, and when it pauses we immediately fall back to the
         // still-playing previous one without debounce churn.
         if (bestPlayingPlayer !== null) {
             const candidateKey = root._artPlayerKey(bestPlayingPlayer)
