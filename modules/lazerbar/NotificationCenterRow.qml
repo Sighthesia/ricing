@@ -26,6 +26,16 @@ Item {
     }
     readonly property string fallbackIcon: Quickshell.iconPath("application-x-executable")
     readonly property date receivedAt: new Date(root.timestamp)
+    readonly property bool receivedToday: {
+        const received = root.receivedAt
+        const now = new Date()
+        return received.getFullYear() === now.getFullYear()
+            && received.getMonth() === now.getMonth()
+            && received.getDate() === now.getDate()
+    }
+    readonly property string timeText: root.timestamp > 0
+        ? Qt.formatDateTime(root.receivedAt, root.receivedToday ? "HH:mm" : "MM-dd HH:mm")
+        : ""
     property bool iconLoadFailed: false
     onResolvedIconChanged: root.iconLoadFailed = false
 
@@ -97,17 +107,18 @@ Item {
         anchors.margins: 12
         spacing: 4
 
-        // App identity on its own line; the pinned mark stays at the far right.
+        // App identity, pinned mark and time share the first level line.
         Item {
             width: contentColumn.width
-            height: Math.max(appLabel.implicitHeight, root.sticky ? 12 : 0)
-            visible: root.appName !== "" || root.sticky
+            height: Math.max(appLabel.implicitHeight, timeLabel.implicitHeight, root.sticky ? 12 : 0)
+            visible: root.appName !== "" || root.timestamp > 0 || root.sticky
 
             Text {
                 id: appLabel
                 anchors.left: parent.left
+                anchors.right: root.sticky ? stickyDash.left : timeLabel.left
+                anchors.rightMargin: 6
                 anchors.verticalCenter: parent.verticalCenter
-                width: root.sticky ? Math.max(0, stickyDash.x - 6) : parent.width
                 text: root.appName
                 textFormat: Text.PlainText
                 color: LazerTheme.textMuted
@@ -119,7 +130,8 @@ Item {
 
             Rectangle {
                 id: stickyDash
-                anchors.right: parent.right
+                anchors.right: timeLabel.left
+                anchors.rightMargin: timeLabel.text !== "" ? 6 : 0
                 anchors.verticalCenter: parent.verticalCenter
                 width: root.sticky ? 8 : 0
                 height: 3
@@ -128,6 +140,16 @@ Item {
                 opacity: root.sticky ? 1 : 0
                 Behavior on width { NumberAnimation { duration: MotionTokens.fast } }
                 Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
+                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+            }
+
+            Text {
+                id: timeLabel
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                text: root.timeText
+                color: LazerTheme.textMuted
+                font.pixelSize: 11
                 Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
             }
         }
@@ -157,18 +179,6 @@ Item {
             wrapMode: Text.WordWrap
             maximumLineCount: 6
             elide: Text.ElideRight
-            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-        }
-
-        // Arrival time closes the card at its bottom-right.
-        Text {
-            id: timeLabel
-            width: contentColumn.width
-            visible: root.timestamp > 0
-            horizontalAlignment: Text.AlignRight
-            text: root.timestamp > 0 ? Qt.formatDateTime(root.receivedAt, "MM-dd HH:mm") : ""
-            color: LazerTheme.textMuted
-            font.pixelSize: 11
             Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
         }
     }
