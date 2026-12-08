@@ -15,18 +15,33 @@ BarPill {
 
     readonly property bool dnd: Services.NotificationService.dndEnabled
     readonly property int unread: Services.NotificationService.unreadCount
-    // What arrived last, named the way the popup names it: the summary, then the
-    // body, then the app - a notification with an empty summary still has to say
-    // something on the bar.
-    readonly property string latestText: {
-        const service = Services.NotificationService
-        const summary = String(service.latestSummary || "").trim()
-        if (summary !== "")
-            return summary
-        const body = String(service.latestBody || "").trim()
-        if (body !== "")
-            return body
-        return String(service.latestAppName || "").trim()
+    // What arrived last, all three levels of it: the app, the summary and the
+    // body, joined the way the notifier wrote them. A level that repeats the one
+    // before it (an app whose summary is its own name) is dropped rather than
+    // said twice.
+    readonly property string latestText: root._composeLatest(
+        Services.NotificationService.latestAppName,
+        Services.NotificationService.latestSummary,
+        Services.NotificationService.latestBody)
+
+    function _composeLatest(appName, summary, body) {
+        const parts = []
+        const levels = [appName, summary, body]
+        for (let i = 0; i < levels.length; i++) {
+            // Bodies arrive with the sender's own line breaks; the bar's line is
+            // one line, so they collapse to spaces here and the marquee scrolls
+            // what is left. Capped because a body can be a whole paragraph.
+            const text = String(levels[i] == null ? "" : levels[i]).replace(/\s+/g, " ").trim()
+            if (text === "")
+                continue
+            let duplicate = false
+            for (let j = 0; j < parts.length; j++)
+                duplicate = duplicate || parts[j].toLowerCase() === text.toLowerCase()
+            if (!duplicate)
+                parts.push(text)
+        }
+        const joined = parts.join(" \u00b7 ")
+        return joined.length > 120 ? joined.slice(0, 119) + "\u2026" : joined
     }
     // Count over content, revealed only while there is something to report; at
     // rest the pill stays the compact bell.
