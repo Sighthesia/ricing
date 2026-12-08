@@ -625,14 +625,20 @@ Item {
             return ""
         return String(root.mediaService.activePlayerKey || "")
     }
-    readonly property bool mediaSelectionLocked:
-        root.mediaService && root.mediaService.playerSelectionLocked !== undefined
-            ? !!root.mediaService.playerSelectionLocked : false
+    readonly property string mediaPinnedSource:
+        root.mediaService && root.mediaService.pinnedSource !== undefined
+            ? String(root.mediaService.pinnedSource || "") : ""
 
     function mediaPlayerKey(player) {
         if (!player || !root.mediaService || typeof root.mediaService.playerKey !== "function")
             return ""
         return String(root.mediaService.playerKey(player) || "")
+    }
+
+    function mediaPlayerEntry(player) {
+        if (!player || !root.mediaService || typeof root.mediaService.playerEntry !== "function")
+            return ""
+        return String(root.mediaService.playerEntry(player) || "")
     }
 
     // A source names its track, or what it is doing when it has none.
@@ -653,11 +659,19 @@ Item {
         return String(root.mediaService.playerPlaybackState(player) || "stopped")
     }
 
-    // Hand the surface to a source, or release the pin when it is the pinned one.
-    function handleMediaSourceToggle(playerKeyValue) {
-        if (!root.mediaService || typeof root.mediaService.togglePlayerSelection !== "function")
+    // Hand the surface to a source; picking a row always keeps that source on
+    // front, so the choice is what the transport below controls.
+    function handleMediaSourceSelect(playerKeyValue) {
+        if (!root.mediaService || typeof root.mediaService.setActivePlayer !== "function")
             return
-        root.mediaService.togglePlayerSelection(String(playerKeyValue || ""))
+        root.mediaService.setActivePlayer(String(playerKeyValue || ""))
+    }
+
+    // Pin the source's app to the front, or release it when already pinned.
+    function handleMediaSourcePin(playerKeyValue) {
+        if (!root.mediaService || typeof root.mediaService.togglePlayerPin !== "function")
+            return
+        root.mediaService.togglePlayerPin(String(playerKeyValue || ""))
     }
 
     function formatMediaTime(milliseconds) {
@@ -1659,9 +1673,11 @@ Item {
                             required property var modelData
                             objectName: "mediaSourceRow"
                             readonly property string sourceKey: root.mediaPlayerKey(mediaSourceRow.modelData)
+                            readonly property string sourceEntry: root.mediaPlayerEntry(mediaSourceRow.modelData)
                             readonly property bool sourceActive: sourceKey !== ""
                                 && sourceKey === root.mediaActivePlayerKey
-                            readonly property bool sourcePinned: sourceActive && root.mediaSelectionLocked
+                            readonly property bool sourcePinned: sourceEntry !== ""
+                                && sourceEntry === root.mediaPinnedSource
                             width: mediaSourcesColumn.width
                             height: 26
                             radius: 5
@@ -1698,6 +1714,25 @@ Item {
                                 Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
                             }
 
+                            // Click face: the row minus its pin control, so
+                            // pinning never doubles as selecting.
+                            Item {
+                                id: mediaSourceFace
+                                anchors.left: parent.left
+                                anchors.right: mediaSourcePin.left
+                                anchors.top: parent.top
+                                anchors.bottom: parent.bottom
+
+                                TapHandler {
+                                    objectName: "mediaSourceTap"
+                                    gesturePolicy: TapHandler.ReleaseWithinBounds
+                                    onTapped: {
+                                        mediaSourceFlash.restart()
+                                        root.handleMediaSourceSelect(mediaSourceRow.sourceKey)
+                                    }
+                                }
+                            }
+
                             Text {
                                 id: mediaSourceName
                                 anchors.left: parent.left
@@ -1717,8 +1752,8 @@ Item {
                             Text {
                                 anchors.left: mediaSourceName.right
                                 anchors.leftMargin: 8
-                                anchors.right: parent.right
-                                anchors.rightMargin: 8
+                                anchors.right: mediaSourcePin.left
+                                anchors.rightMargin: 6
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: root.mediaSourceSummary(mediaSourceRow.modelData)
                                 color: LazerTheme.textMuted
@@ -1726,6 +1761,27 @@ Item {
                                 elide: Text.ElideRight
                                 maximumLineCount: 1
                                 wrapMode: Text.NoWrap
+                            }
+
+                            // Pin control: keeps this app on front when other
+                            // media starts, and releases it again.
+                            IconButton {
+                                id: mediaSourcePin
+                                objectName: "mediaSourcePin"
+                                anchors.right: parent.right
+                                anchors.rightMargin: 2
+                                anchors.verticalCenter: parent.verticalCenter
+                                implicitWidth: 24
+                                implicitHeight: 24
+                                width: 24
+                                height: 24
+                                source: Qt.resolvedUrl("../lazerbar/icons/pin.svg")
+                                active: mediaSourceRow.sourcePinned
+                                activeColor: LazerTheme.settingsAccent
+                                accessibleName: mediaSourceRow.sourcePinned
+                                    ? Services.Tr.q("popup.media.unpinSource")
+                                    : Services.Tr.q("popup.media.pinSource")
+                                onClicked: root.handleMediaSourcePin(mediaSourceRow.sourceKey)
                             }
 
                             ClickFlash {
@@ -1736,15 +1792,6 @@ Item {
                             }
 
                             HoverHandler { id: sourceHover }
-
-                            TapHandler {
-                                objectName: "mediaSourceTap"
-                                gesturePolicy: TapHandler.ReleaseWithinBounds
-                                onTapped: {
-                                    mediaSourceFlash.restart()
-                                    root.handleMediaSourceToggle(mediaSourceRow.sourceKey)
-                                }
-                            }
                         }
                     }
                 }

@@ -15,10 +15,13 @@ Singleton {
     property int _positionTick: 0
     property string _preferredPlayerKey: ""
     property var _activePlayerRef: null
-    // Sticky lock: when set, the active player stays selected even if another
-    // player starts playing, until the locked player stops or disappears.
-    property bool _userLockedPlayer: false
-    property string _userLockedPlayerKey: ""
+    // App pinned to the front of the surface, persisted so it outlives a
+    // player re-registering and a shell restart. It keeps the surface while it
+    // has a player that is playing or paused.
+    readonly property string pinnedSource: {
+        const stored = SettingsService.media ? SettingsService.media.pinnedSource : ""
+        return stored != null ? String(stored) : ""
+    }
     // Debounce timestamp (ms) to suppress auto-switching when multiple players
     // are simultaneously playing; the selection only switches if a different
     // player has been preferred for longer than this window.
@@ -81,7 +84,6 @@ Singleton {
     // Identity of the player the surface is showing, and whether the user
     // pinned it: a hovering source list needs both to render the switch state.
     readonly property string activePlayerKey: root._artPlayerKey(root.activePlayer)
-    readonly property bool playerSelectionLocked: root._userLockedPlayer
     readonly property string playerName:
         hasPlayer ? (activePlayer.identity || activePlayer.desktopEntry || "") : ""
     readonly property string desktopEntry:
@@ -179,6 +181,14 @@ Singleton {
     // Stable key for one player, for surfaces that let the user pick a source.
     function playerKey(player) {
         return root._artPlayerKey(player)
+    }
+
+    // App identity a pin is stored against: stable across a player's D-Bus
+    // instance (a browser re-registers under a new name) and across sessions.
+    function playerEntry(player) {
+        if (!player)
+            return ""
+        return String(player.desktopEntry || player.identity || "")
     }
 
     function _artKey(player) {
@@ -467,37 +477,42 @@ Singleton {
         if (wasPlayingDirty)
             root._playerWasPlaying = wasPlayingMap
 
-        // User-locked player takes priority until it stops or disappears.
-        if (root._userLockedPlayer && root._userLockedPlayerKey !== "") {
-            let lockedPlayer = null
+        // A pinned app owns the surface while it has a player that is playing or
+        // paused: pinning states a preference, so media starting later does not
+        // take it away. A stopped pinned app holds nothing; the pin itself stays
+        // for the next time that app plays.
+        if (root.pinnedSource !== "") {
+            let pinnedPlayer = null
             for (let index = 0; index < players.length; index += 1) {
                 const player = players[index]
-                if (player && root._artPlayerKey(player) === root._userLockedPlayerKey) {
-                    lockedPlayer = player
+                if (!player || root.playerEntry(player) !== root.pinnedSource)
+                    continue
+
+                const usable = player.isPlaying
+                    || player.playbackState === MprisPlaybackState.Paused
+                if (!usable)
+                    continue
+                if (player.isPlaying) {
+                    pinnedPlayer = player
                     break
                 }
+                if (pinnedPlayer === null)
+                    pinnedPlayer = player
             }
 
-            if (lockedPlayer) {
-                const stillPlaying = lockedPlayer.isPlaying
-                    || lockedPlayer.playbackState === MprisPlaybackState.Paused
-                if (stillPlaying) {
-                    if (bestPlayingPlayer !== null && bestPlayingPlayer !== lockedPlayer) {
-                        const holdSignature = root._artPlayerKey(lockedPlayer)
-                            + "<" + root._artPlayerKey(bestPlayingPlayer)
-                        if (holdSignature !== root._lastPinnedHoldLog) {
-                            root._lastPinnedHoldLog = holdSignature
-                            console.info("[afloat:Media] pinned source",
-                                root._artPlayerKey(lockedPlayer), "holds against",
-                                root._artPlayerKey(bestPlayingPlayer))
-                        }
+            if (pinnedPlayer) {
+                if (bestPlayingPlayer !== null && bestPlayingPlayer !== pinnedPlayer) {
+                    const holdSignature = root._artPlayerKey(pinnedPlayer)
+                        + "<" + root._artPlayerKey(bestPlayingPlayer)
+                    if (holdSignature !== root._lastPinnedHoldLog) {
+                        root._lastPinnedHoldLog = holdSignature
+                        console.info("[afloat:Media] pinned source",
+                            root._artPlayerKey(pinnedPlayer), "holds against",
+                            root._artPlayerKey(bestPlayingPlayer))
                     }
-                    return lockedPlayer
                 }
+                return pinnedPlayer
             }
-            // Locked player gone or stopped — release the lock.
-            root._userLockedPlayer = false
-            root._userLockedPlayerKey = ""
         }
 
         // Prefer any currently playing player. The player that started its
@@ -529,15 +544,15 @@ Singleton {
         if (previousKey !== nextKey) {
             root._lastSelectionChangeAt = Date.now()
             console.info("[afloat:Media] source", nextKey || "(none)",
-                "pinned=" + root._userLockedPlayer)
+                "pinned=" + (root.pinnedSource || "none"))
         }
 
         root._activePlayerRef = nextPlayer
         root._preferredPlayerKey = nextKey
     }
 
-    // User-selected active player from the control center; locks selection
-    // until the user picks another, or the player stops/leaves.
+    // Hand the surface to a source and pin its app there: the choice outlives
+    // track changes, the player re-registering and the next shell start.
     function setActivePlayer(playerKey) {
         const normalizedKey = playerKey != null ? String(playerKey) : ""
         if (normalizedKey === "")
@@ -547,8 +562,7 @@ Singleton {
         for (let index = 0; index < players.length; index += 1) {
             const player = players[index]
             if (player && root._artPlayerKey(player) === normalizedKey) {
-                root._userLockedPlayer = true
-                root._userLockedPlayerKey = normalizedKey
+                root._pinSource(root.playerEntry(player))
                 root._activePlayerRef = player
                 root._preferredPlayerKey = normalizedKey
                 root._lastSelectionChangeAt = Date.now()
@@ -559,27 +573,40 @@ Singleton {
         }
     }
 
-    function clearActivePlayerLock() {
-        root._userLockedPlayer = false
-        root._userLockedPlayerKey = ""
+    function _pinSource(entry) {
+        if (entry === "" || entry === root.pinnedSource)
+            return
+        SettingsService.media.pinnedSource = entry
+    }
+
+    // Release the pin so the newest media owns the surface again.
+    function clearPinnedSource() {
+        if (root.pinnedSource !== "")
+            SettingsService.media.pinnedSource = ""
         root._syncActivePlayer()
         root._syncArtUrl()
         root.mediaChanged()
     }
 
-    // Pick a source for the surface and keep it there for transport, or release
-    // the pin when the pinned source is picked again.
-    function togglePlayerSelection(playerKey) {
+    // Pin the source's app to the front, or release the pin when it is the
+    // pinned one. Picking a row only selects; the pin control is what toggles.
+    function togglePlayerPin(playerKey) {
         const normalizedKey = playerKey != null ? String(playerKey) : ""
         if (normalizedKey === "")
             return
 
-        if (root._userLockedPlayer && normalizedKey === root._userLockedPlayerKey) {
-            root.clearActivePlayerLock()
+        const players = Mpris.players.values
+        for (let index = 0; index < players.length; index += 1) {
+            const player = players[index]
+            if (!player || root._artPlayerKey(player) !== normalizedKey)
+                continue
+
+            if (root.playerEntry(player) === root.pinnedSource)
+                root.clearPinnedSource()
+            else
+                root.setActivePlayer(normalizedKey)
             return
         }
-
-        root.setActivePlayer(normalizedKey)
     }
 
     function _syncArtUrl() {
@@ -886,10 +913,11 @@ Singleton {
 
             return JSON.stringify({
                 active: root.activePlayerKey,
-                pinned: root.playerSelectionLocked,
+                pinned: root.pinnedSource,
                 players: rows
             })
         }
+
     }
 
     Component.onCompleted: {

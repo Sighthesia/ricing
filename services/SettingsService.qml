@@ -21,6 +21,8 @@ QtObject {
     readonly property alias ui: adapter.ui
     // Device power policy: edited from the battery popup, read by LidService.
     readonly property alias power: adapter.power
+    // Media surface preference: which app owns the on-screen media surface.
+    readonly property alias media: adapter.media
     readonly property alias widgetSettings: adapter.widgetSettings
     readonly property alias widgetInstanceSettings: adapter.widgetInstanceSettings
     // Keep the settings-panel defaults beside the persisted category schemas.
@@ -615,6 +617,15 @@ QtObject {
                 // Lid policy (see LidService): closing the lid darkens the
                 // panel and holds logind's lid suspend off while it is on.
                 property bool lidScreenOff: true
+            }
+
+            property JsonObject media: JsonObject {
+                // App pinned to the front of the media surface (desktopEntry,
+                // falling back to Identity). It keeps the surface while it has
+                // a player that is playing or paused; empty means the newest
+                // media wins on its own. Read by MediaService, set from the
+                // media popup's source list.
+                property string pinnedSource: ""
             }
 
             // Persisted panel chrome. Defaults match the shipped look, and a

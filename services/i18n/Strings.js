@@ -488,6 +488,8 @@ var strings = {
     "popup.media.nextTrack": { zh: "下一首", en: "Next track" },
     "popup.media.play": { zh: "播放", en: "Play" },
     "popup.media.pause": { zh: "暂停", en: "Pause" },
+    "popup.media.pinSource": { zh: "置顶该来源", en: "Pin source to front" },
+    "popup.media.unpinSource": { zh: "取消置顶", en: "Unpin source" },
     "popup.notifications.dndOn": { zh: "勿扰已开启", en: "DND On" },
     "popup.notifications.dndOff": { zh: "勿扰已关闭", en: "DND Off" },
     "popup.noAction": { zh: "无操作", en: "No action" },
