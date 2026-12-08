@@ -3,7 +3,7 @@ import QtQuick
 import "NotificationCenterLogic.js" as Logic
 import "../../services" as Services
 
-// Present the selected history filter inside the mirrored content column.
+// Present the selected history filter in the space beside the rail.
 Item {
     id: root
 
@@ -11,7 +11,6 @@ Item {
     property string filter: "all"
     property bool contentReady: false
     property bool interactive: false
-    property real backgroundExtend: 0
     property bool _presented: false
 
     function endSession(): void {
@@ -70,11 +69,9 @@ Item {
     readonly property alias listItem: list
     readonly property int rowCount: rows.count
 
-    // Extend the flat panel flush to the rail; the spare width opens inward.
+    // Paint only the content column, edge to edge.
     Rectangle {
-        x: -root.backgroundExtend
-        width: root.width + root.backgroundExtend
-        height: root.height
+        anchors.fill: parent
         color: LazerTheme.settingsPanel
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
     }
@@ -137,7 +134,8 @@ Item {
         ListView {
             id: list
             anchors.fill: parent
-            anchors.margins: 6
+            anchors.topMargin: 6
+            anchors.bottomMargin: 6
             clip: true
             spacing: 4
             model: rows

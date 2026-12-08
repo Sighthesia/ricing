@@ -18,10 +18,7 @@ Item {
     readonly property real panelWidth: width
     readonly property real sidebarWidth: Math.min(panelWidth, LazerTheme.settingsSidebarContractedWidth
         + (LazerTheme.settingsSidebarExpandedWidth - LazerTheme.settingsSidebarContractedWidth) * collapseProgress)
-    readonly property real contentWidth: Math.min(LazerTheme.settingsContentWidth, panelWidth - sidebarWidth)
-    // Keep the reading column beside the rail; the spare width opens on the
-    // inward edge exactly as the settings panel does when its rail contracts.
-    readonly property real contentRestX: panelWidth - sidebarWidth - contentWidth
+    readonly property real contentWidth: panelWidth - sidebarWidth
     readonly property real contentStartX: panelWidth * 2 - contentWidth
     readonly property real slideProgress: MotionTokens.reducedMotion ? 1 : root.progress
 
@@ -63,15 +60,14 @@ Item {
         NumberAnimation { duration: MotionTokens.settingsSidebarCollapse; easing.type: Easing.OutQuint }
     }
 
-    // Mirror the settings travel: the rail enters first, and the content starts
-    // one panel width beyond the edge rather than at it.
+    // Keep the rail leading the slide; both layers start outside the panel.
     TwoLayerPopup {
         anchors.fill: parent
         orientation: TwoLayerPopup.Orientation.Horizontal
         animateLayerOpacity: false
         revealProgress: root.progress
         horizontalSidebarX: root.panelWidth - root.sidebarWidth * root.slideProgress
-        horizontalContentX: root.contentStartX + (root.contentRestX - root.contentStartX) * root.slideProgress
+        horizontalContentX: root.contentStartX * (1 - root.slideProgress)
 
         // The rail paints above the content when their travel overlaps.
         sidebarData: NotificationCenterSidebar {
@@ -100,13 +96,12 @@ Item {
             onCollapseToggleRequested: root.toggleRail()
         }
 
-        // Extend the background to the right without stretching the history list.
+        // Fill the space to the rail as it expands or contracts.
         contentData: NotificationCenterContent {
             id: content
             z: 0
             width: root.contentWidth
             height: root.height
-            backgroundExtend: root.panelWidth - root.sidebarWidth - root.contentWidth
             notificationService: root.notificationService
             filter: Logic.filters[root.selectedIndex]
             interactive: root.interactive

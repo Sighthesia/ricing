@@ -1,9 +1,8 @@
 import QtQuick
-import QtQuick.Effects
 import Quickshell
 import "../../services" as Services
 
-// Display one history entry with independent read and remove targets.
+// Render a toast-style history card with separate read and remove targets.
 Item {
     id: root
 
@@ -34,7 +33,7 @@ Item {
     signal readRequested()
     signal removeRequested()
 
-    implicitHeight: Math.max(60, copy.implicitHeight + 16, timestampColumn.implicitHeight + 16)
+    implicitHeight: Math.max(72, contentColumn.height + 24)
     enabled: root.interactive && root.index >= 0
     Accessible.role: Accessible.ListItem
     Accessible.name: [root.appName, root.summary, root.body].filter(Boolean).join(" · ")
@@ -54,32 +53,33 @@ Item {
         root.removeRequested()
     }
 
-    // Lift the card on hover without including the remove target.
+    // Lift the whole toast surface on hover without taking pointer input.
     Rectangle {
         id: surface
         anchors.fill: parent
         radius: root.cardRadius
-        color: readHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
-        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+        color: cardHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
+        Behavior on color {
+            ColorAnimation { duration: MotionTokens.reducedMotion ? 0 : MotionTokens.fast; easing.type: Easing.OutQuint }
+        }
+        HoverHandler { id: cardHover; blocking: false }
     }
 
-    // Set the app glyph on the darker identity strip used by notification toasts.
+    // Match the toast's inset app glyph and rounded identity strip.
     Rectangle {
-        id: identity
+        id: iconStrip
         anchors.left: parent.left
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         width: Math.min(40, parent.width)
-        topLeftRadius: root.cardRadius
-        bottomLeftRadius: root.cardRadius
+        radius: root.cardRadius
         color: LazerTheme.notificationRail
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
 
-        // Fall back if the submitted URI or theme icon cannot load.
         Image {
             anchors.centerIn: parent
-            width: 22
-            height: 22
+            width: 24
+            height: 24
             fillMode: Image.PreserveAspectFit
             source: root.resolvedIcon && !root.iconLoadFailed ? root.resolvedIcon : root.fallbackIcon
             onStatusChanged: {
@@ -89,12 +89,12 @@ Item {
         }
     }
 
-    // Fade the unread strip in place rather than shifting the icon and copy.
+    // Overlay unread status without shifting the identity or the copy.
     Rectangle {
-        anchors.left: parent.left
+        anchors.left: iconStrip.left
         anchors.leftMargin: 2
-        anchors.top: parent.top
-        anchors.bottom: parent.bottom
+        anchors.top: iconStrip.top
+        anchors.bottom: iconStrip.bottom
         anchors.topMargin: 6
         anchors.bottomMargin: 6
         width: 3
@@ -105,112 +105,100 @@ Item {
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
     }
 
-    // Keep long messages readable without letting any one row dominate the list.
+    // Keep the toast's padding and line limits across both rail widths.
     Column {
-        id: copy
-        anchors.left: identity.right
-        anchors.leftMargin: 8
+        id: contentColumn
+        anchors.left: iconStrip.right
+        anchors.right: removeColumn.left
         anchors.top: parent.top
-        anchors.topMargin: 8
-        width: Math.max(0, timestampColumn.x - x - 8)
-        spacing: 2
+        anchors.margins: 12
+        spacing: 4
 
-        Text {
-            width: parent.width
-            visible: text !== ""
-            text: root.appName
-            textFormat: Text.PlainText
-            color: LazerTheme.textMuted
-            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-            font.pixelSize: 11
-            font.weight: Font.Medium
-            elide: Text.ElideRight
+        // Combine app identity and history metadata on a single line.
+        Item {
+            width: contentColumn.width
+            height: Math.max(appLabel.implicitHeight, timeLabel.implicitHeight)
+            visible: root.appName !== "" || root.timestamp > 0 || root.sticky
+
+            Text {
+                id: appLabel
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.max(0, stickyDash.x - 6)
+                text: root.appName
+                textFormat: Text.PlainText
+                color: LazerTheme.textMuted
+                font.pixelSize: 11
+                font.weight: Font.Medium
+                elide: Text.ElideRight
+                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+            }
+
+            Rectangle {
+                id: stickyDash
+                anchors.right: timeLabel.left
+                anchors.rightMargin: timeLabel.text !== "" ? 6 : 0
+                anchors.verticalCenter: parent.verticalCenter
+                width: 8
+                height: 3
+                radius: 1.5
+                color: LazerTheme.settingsAccent
+                opacity: root.sticky ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
+                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+            }
+
+            Text {
+                id: timeLabel
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                text: root.timestamp > 0 ? Qt.formatDateTime(root.receivedAt, "MM-dd HH:mm") : ""
+                color: LazerTheme.textMuted
+                font.pixelSize: 11
+                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+            }
         }
+
+        // Keep the title distinct from the quieter body.
         Text {
-            width: parent.width
+            width: contentColumn.width
             visible: text !== ""
             text: root.summary
             textFormat: Text.PlainText
             color: LazerTheme.textPrimary
-            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-            font.pixelSize: 13
+            font.pixelSize: 14
             font.weight: Font.DemiBold
+            wrapMode: Text.WordWrap
+            maximumLineCount: 2
             elide: Text.ElideRight
-            maximumLineCount: 1
+            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
         }
+
         Text {
-            width: parent.width
+            width: contentColumn.width
             visible: text !== ""
             text: root.body
             textFormat: Text.PlainText
-            color: LazerTheme.barSubtitle
-            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+            color: LazerTheme.textMuted
             font.pixelSize: 12
-            wrapMode: Text.Wrap
-            maximumLineCount: 3
+            wrapMode: Text.WordWrap
+            maximumLineCount: 6
             elide: Text.ElideRight
-        }
-    }
-
-    // Align the local date and time into a quiet right-hand column.
-    Column {
-        id: timestampColumn
-        anchors.right: removeButton.left
-        anchors.rightMargin: 8
-        anchors.top: parent.top
-        anchors.topMargin: 8
-        width: Math.max(dateText.implicitWidth, timeText.implicitWidth)
-        spacing: 2
-        visible: root.timestamp > 0
-
-        Text {
-            id: dateText
-            width: timestampColumn.width
-            horizontalAlignment: Text.AlignRight
-            text: Qt.formatDateTime(root.receivedAt, "MM-dd")
-            color: LazerTheme.textMuted
             Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-            font.pixelSize: 11
-        }
-        Text {
-            id: timeText
-            width: timestampColumn.width
-            horizontalAlignment: Text.AlignRight
-            text: Qt.formatDateTime(root.receivedAt, "HH:mm")
-            color: LazerTheme.textMuted
-            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-            font.pixelSize: 11
         }
     }
 
-    // Reserve the top-right detail for pinned status, not the remove affordance.
-    Rectangle {
-        anchors.right: parent.right
-        anchors.rightMargin: 7
-        anchors.top: parent.top
-        anchors.topMargin: 7
-        width: 8
-        height: 3
-        radius: 1.5
-        color: LazerTheme.settingsAccent
-        opacity: root.sticky ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
-        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-    }
-
-    // Stop the read hit region at the start of the separate remove column.
+    // A tap anywhere before the remove column marks the entry read.
     Item {
         id: readTarget
         anchors.left: parent.left
-        anchors.right: removeButton.left
+        anchors.right: removeColumn.left
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-
-        HoverHandler { id: readHover; blocking: false }
         TapHandler { onTapped: root.markRead() }
     }
 
-    // Confirm a read in the card's own surface; ClickFlash owns its halo.
+    // Keep history click feedback local to the card, without a glow.
     ClickFlash {
         id: readFlash
         z: 1
@@ -218,65 +206,53 @@ Item {
         topLeftRadius: root.cardRadius
         bottomLeftRadius: root.cardRadius
         surfaceColor: surface.color
+        glow: false
     }
 
-    // Remove just this entry; the sibling read target never sees this tap.
+    // Use the toast's full-height close column as the remove target.
     Item {
-        id: removeButton
+        id: removeColumn
         z: 2
         anchors.right: parent.right
-        anchors.rightMargin: 4
-        anchors.verticalCenter: parent.verticalCenter
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
         width: 28
-        height: 28
-        scale: removeTap.pressed && !MotionTokens.reducedMotion ? MotionTokens.pressScale : 1
         Accessible.role: Accessible.Button
         Accessible.name: Services.Tr.q("notificationCenter.remove")
         Accessible.onPressAction: root.remove()
-        Behavior on scale {
-            enabled: !MotionTokens.reducedMotion
-            NumberAnimation { duration: MotionTokens.fast }
-        }
 
-        // Highlight the control independently of the card.
         Rectangle {
-            id: removeSurface
             anchors.fill: parent
-            radius: root.cardRadius
-            color: removeHover.hovered ? LazerTheme.settingsRowHover : LazerTheme.shade(LazerTheme.settingsRowHover, 0)
-            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+            color: "#26000000"
+            opacity: removeHover.hovered ? 1 : 0
+            Behavior on opacity {
+                NumberAnimation { duration: MotionTokens.reducedMotion ? 0 : MotionTokens.fast; easing.type: Easing.OutQuint }
+            }
         }
 
-        // Paint the shared close glyph in the card's foreground tones.
-        Image {
-            id: removeIcon
+        Text {
             anchors.centerIn: parent
-            width: 14
-            height: 14
-            source: "icons/close.svg"
-        }
-        MultiEffect {
-            anchors.fill: removeIcon
-            source: removeIcon
-            colorization: 1
-            colorizationColor: removeHover.hovered ? LazerTheme.textPrimary : LazerTheme.textMuted
-            Behavior on colorizationColor { ColorAnimation { duration: MotionTokens.fast } }
+            text: "\u2715"
+            color: removeHover.hovered ? LazerTheme.textPrimary : LazerTheme.textMuted
+            font.pixelSize: 14
+            Behavior on color { ColorAnimation { duration: MotionTokens.reducedMotion ? 0 : MotionTokens.fast } }
         }
 
-        // Keep the removal flash visible as the ListView fades the card out.
         ClickFlash {
             id: removeFlash
             z: 1
-            anchors.fill: removeSurface
-            radius: removeSurface.radius
+            anchors.fill: parent
+            topRightRadius: root.cardRadius
+            bottomRightRadius: root.cardRadius
             surfaceColor: surface.color
+            glow: false
         }
 
-        HoverHandler { id: removeHover }
-        TapHandler { id: removeTap; onTapped: root.remove() }
+        HoverHandler { id: removeHover; blocking: false }
+        TapHandler { onTapped: root.remove() }
     }
 
-    // Draw keyboard selection above the icon strip and button without taking input.
+    // Keep the keyboard focus ring above the shared toast-style surfaces.
     Rectangle {
         z: 3
         anchors.fill: parent
