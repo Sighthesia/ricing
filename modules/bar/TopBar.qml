@@ -1391,7 +1391,7 @@ Variants {
             color: "transparent"
             WlrLayershell.namespace: "afloat-notification-center"
             WlrLayershell.layer: WlrLayer.Overlay
-            implicitWidth: Math.min(LazerTheme.settingsPanelWidth, screenScope.modelData.width)
+            implicitWidth: Math.min(notificationCenterOverlay.requiredWidth, screenScope.modelData.width)
             implicitHeight: screenScope.modelData.height
             exclusionMode: ExclusionMode.Ignore
             anchors { top: true; bottom: true; right: true }

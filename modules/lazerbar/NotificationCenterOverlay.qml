@@ -11,6 +11,14 @@ Item {
     property string phase: "closed"
     readonly property bool interactive: root.phase === "opening" || root.phase === "open"
     readonly property bool blocksDesktop: root.phase !== "closed"
+    // The owner window follows this: the card column plus whichever rail is
+    // showing. A fixed panel width would leave a gutter between them.
+    readonly property real requiredWidth: root.panel
+        ? root.panel.contentWidth + root.panel.sidebarWidth
+        : LazerTheme.notificationCardWidth + (root.uiSettings
+            && root.uiSettings.notificationCenterSidebarExpanded === false
+            ? LazerTheme.settingsSidebarContractedWidth
+            : LazerTheme.settingsSidebarExpandedWidth)
     property real progress: 0
     property Item opener: null
     property bool _restoreFocus: false

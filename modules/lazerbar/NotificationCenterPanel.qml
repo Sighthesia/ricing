@@ -18,8 +18,9 @@ Item {
     readonly property real panelWidth: width
     readonly property real sidebarWidth: Math.min(panelWidth, LazerTheme.settingsSidebarContractedWidth
         + (LazerTheme.settingsSidebarExpandedWidth - LazerTheme.settingsSidebarContractedWidth) * collapseProgress)
-    // Fill the space beside the rail; the list surface reaches the rail's edge.
-    readonly property real contentWidth: panelWidth - sidebarWidth
+    // The card column owns the full width beside the rail; the owner window
+    // sizes itself from this plus `sidebarWidth`.
+    readonly property real contentWidth: LazerTheme.notificationCardWidth
     readonly property real contentStartX: panelWidth * 2 - contentWidth
     readonly property real slideProgress: MotionTokens.reducedMotion ? 1 : root.progress
 

@@ -120,7 +120,8 @@ Item {
         anchors.bottom: parent.bottom
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.margins: 8
+        anchors.topMargin: 8
+        anchors.bottomMargin: 8
         color: LazerTheme.settingsSection
         visible: opacity > 0
         opacity: root._presented ? 1 : 0
@@ -165,7 +166,7 @@ Item {
 
             delegate: NotificationCenterRow {
                 id: row
-                width: Math.min(LazerTheme.notificationCardWidth, list.width)
+                width: list.width
                 height: implicitHeight
                 interactive: list.enabled
                 selected: list.activeFocus && list.currentItem === row
