@@ -305,6 +305,7 @@ Variants {
         readonly property string barStandDownKey: screenName + ":bar"
         readonly property string waveStandDownKey: screenName + ":wave"
         readonly property string settingsStandDownKey: screenName + ":settings"
+        readonly property string notificationCenterStandDownKey: screenName + ":notification-center"
         // Per request, so a late report from the previous one cannot answer this
         // one.
         property bool _standDownReported: true
@@ -375,12 +376,14 @@ Variants {
             Services.DesktopStandby.unregister(screenScope.barStandDownKey)
             Services.DesktopStandby.unregister(screenScope.waveStandDownKey)
             Services.DesktopStandby.unregister(screenScope.settingsStandDownKey)
+            Services.DesktopStandby.unregister(screenScope.notificationCenterStandDownKey)
         }
 
         Component.onCompleted: {
             Services.DesktopStandby.register(screenScope.barStandDownKey)
             Services.DesktopStandby.register(screenScope.waveStandDownKey)
             Services.DesktopStandby.register(screenScope.settingsStandDownKey)
+            Services.DesktopStandby.register(screenScope.notificationCenterStandDownKey)
             // A scope created inside a capture window — a screen plugged in
             // mid-request — registered as owing a report and never saw the edge,
             // so it answers for itself here.
@@ -434,6 +437,7 @@ Variants {
             screenScope.reportBarStandDown()
             screenScope.standDownWave()
             screenScope.standDownSettings()
+            screenScope.standDownNotificationCenter()
         }
 
         Connections {
@@ -506,6 +510,18 @@ Variants {
             target: settingsOverlay
             function onClosed() { screenScope.standDownSettings() }
         }
+
+        // Wait until the notification center stops painting before reporting clear.
+        function standDownNotificationCenter() {
+            if (!Services.DesktopStandby.standby)
+                return
+            if (notificationCenterOverlay.phase === "closed") {
+                Services.DesktopStandby.report(screenScope.notificationCenterStandDownKey)
+                return
+            }
+            notificationCenterOverlay.closeWithoutFocusRestore()
+        }
+
         // Match the hover-popup reveal (see BarPopupHost.setRevealTarget): an
         // explicit NumberAnimation rather than a Behavior, because the popup
         // varies its easing per direction and a Behavior cannot. `onRevealedChanged`
@@ -530,7 +546,7 @@ Variants {
             return Math.max(MotionTokens.fast, Math.round(MotionTokens.slow * distance))
         }
         // Anything that draws against the bar's own geometry pins it open: an
-        // open bar popup, the launcher wave and the settings panel all anchor
+        // open bar popup, the launcher wave and the side panels all anchor
         // below the bar, and none of them can render against a bar that is
         // off-screen. Opening the launcher from a fullscreen window therefore
         // also brings the bar back. The mod hint is named explicitly as well as
@@ -540,6 +556,7 @@ Variants {
                 || launcherSurface.host.interactive
                 || launcherSurface.confirmActive
                 || settingsOverlay.interactive
+                || notificationCenterOverlay.interactive
                 || screenScope.windowHintHeld
         readonly property bool windowHintHeld: Services.WindowHintService.hintHeld
 
@@ -801,6 +818,7 @@ Variants {
         readonly property bool settingsMaskActive:
             Services.SettingsService.settingsMaskOverride !== "off"
             && settingsOverlay.blocksDesktop
+        readonly property bool notificationCenterMaskActive: notificationCenterOverlay.blocksDesktop
 
         // The shared seam for one screen's *targeted* overlay requests, so a
         // wave route cannot end up reachable by two different spellings. Every
@@ -821,24 +839,9 @@ Variants {
         // Those are owner-specific paths, not a second dispatch table. What
         // belongs here is a request that has to *choose* between owners.
         //
-        // The wave's two routes are exactly that case: they go through the
-        // launcher surface rather than through the coordinator, because that
-        // surface owns the session mirror, the opener record and the focus
-        // hand-off for both of them; the coordinator would open the host with
-        // none of that. Which of its two methods answers is read from the
-        // coordinator's own registry, so the launcher and the control center
-        // cannot be reached by two spellings of one owner.
-        //
-        // The control center no longer has a bar entry at all - it is reached
-        // from the launcher's rail, which switches the route on a surface that
-        // is already open and so never comes through here. The dispatch below is
-        // kept because the registry still names both routes for the launcher
-        // surface, and a wave target refused here must fail loudly rather than
-        // open a route without that surface's session and opener bookkeeping.
-        //
-        // Everything else is a separate owner and goes straight to the
-        // coordinator, which keeps its existing mutual exclusion and opener
-        // restoration untouched.
+        // The launcher owns its session mirror and opens the control-center
+        // overview in place. Dedicated side panels, including the notification
+        // center, go through the coordinator for mutual exclusion and focus.
         function requestOverlay(target, opener) {
             var plan = CoordLogic.dispatchFor(target, launcherSurface)
             if (plan.route === "wave") {
@@ -863,16 +866,26 @@ Variants {
                 + "' entry method and the coordinator cannot open it either")
         }
 
-        // Serialize launcher transitions; settings/music owners live elsewhere.
+        // Serialize the launcher and the two fixed side panels on this output.
         OverlayCoordinator {
             id: overlayCoordinator
             onOpenRequested: (owner, target) => {
                 if (owner === "wave") launcherSurface.host.openRoute(target, null)
                 else if (owner === "settings") settingsOverlay.openFrom(null, true)
+                else if (owner === "notifications") {
+                    if (Services.DesktopStandby.standby) {
+                        overlayCoordinator.opener = null
+                        overlayCoordinator.ownerClosed(owner)
+                    } else {
+                        popupHost.requestAnimatedClose()
+                        notificationCenterOverlay.openFrom(overlayCoordinator.opener)
+                    }
+                }
             }
             onCloseRequested: owner => {
                 if (owner === "wave") launcherSurface.host.close()
                 else if (owner === "settings") settingsOverlay.closeWithoutFocusRestore()
+                else if (owner === "notifications") notificationCenterOverlay.closeWithoutFocusRestore()
             }
         }
 
@@ -881,6 +894,20 @@ Variants {
             target: SettingsOverlayBridge
             function onOpenRequested() {
                 overlayCoordinator.request("settings", null, true)
+            }
+        }
+
+        // Deliver a bell request only to its own screen (or the first output).
+        Connections {
+            target: NotificationCenterBridge
+            function onOpenRequested(requestedScreen, opener) {
+                if (Services.DesktopStandby.standby)
+                    return
+                if (requestedScreen ? requestedScreen !== screenScope.screenName
+                                    : Quickshell.screens[0] !== screenScope.modelData)
+                    return
+                popupHost.requestAnimatedClose()
+                overlayCoordinator.request("notifications", opener)
             }
         }
 
@@ -1354,6 +1381,39 @@ Variants {
                 debugScreenName: screenScope.modelData && screenScope.modelData.name
                         ? String(screenScope.modelData.name) : "unknown"
                 onClosed: overlayCoordinator.ownerClosed("settings")
+            }
+        }
+
+        // Fit the right-side owner to the entire span left by either bar edge.
+        PanelWindow {
+            id: notificationCenterWindow
+            screen: screenScope.modelData
+            color: "transparent"
+            WlrLayershell.namespace: "afloat-notification-center"
+            WlrLayershell.layer: WlrLayer.Overlay
+            implicitWidth: Math.min(LazerTheme.settingsPanelWidth, screenScope.modelData.width)
+            implicitHeight: screenScope.modelData.height
+            exclusionMode: ExclusionMode.Ignore
+            anchors { top: true; bottom: true; right: true }
+            margins {
+                top: screenScope.atTop ? screenScope.barReservation : 0
+                bottom: screenScope.atTop ? 0 : screenScope.barReservation
+            }
+            mask: Region { item: screenScope.notificationCenterMaskActive ? notificationCenterOverlay : null }
+            WlrLayershell.keyboardFocus: notificationCenterOverlay.interactive
+                    ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+
+            // Configure the overlay rather than reaching into its lazy panel.
+            NotificationCenterOverlay {
+                id: notificationCenterOverlay
+                anchors.fill: parent
+                notificationService: Services.NotificationService
+                uiSettings: Services.SettingsService.ui
+                saveCallback: Services.SettingsService.save
+                onClosed: {
+                    overlayCoordinator.ownerClosed("notifications")
+                    screenScope.standDownNotificationCenter()
+                }
             }
         }
     }

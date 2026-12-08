@@ -21,6 +21,10 @@ Item {
 
     property string iconSource: ""
     property string accessibleName: ""
+    property string labelText: ""
+    property bool active: false
+    property color flashSurface: "transparent"
+    readonly property real labelProgress: labelText === "" ? 0 : Math.max(0, Math.min(1, (width - 130) / 30))
     // False disables pointer, keyboard and the click flash together.
     property bool interactive: true
     // Corner radius of the painted surface and of the flash that fills it.
@@ -46,7 +50,7 @@ Item {
     enabled: root.interactive
     activeFocusOnTab: root.interactive
     Accessible.role: Accessible.Button
-    Accessible.name: root.accessibleName
+    Accessible.name: root.accessibleName || root.labelText
 
     scale: actionPress.pressed ? MotionTokens.pressScale : 1
     Behavior on scale { enabled: !MotionTokens.reducedMotion; NumberAnimation { duration: MotionTokens.fast } }
@@ -59,10 +63,22 @@ Item {
         anchors.leftMargin: root.surfaceInset
         anchors.rightMargin: root.surfaceInset
         radius: root.surfaceRadius
-        color: actionHover.hovered ? LazerTheme.settingsRowHover : "transparent"
+        color: root.active ? LazerTheme.settingsSelected
+            : actionHover.hovered ? LazerTheme.settingsRowHover
+            : root.flashSurface.a > 0 ? LazerTheme.shade(LazerTheme.settingsRowHover, 0) : "transparent"
         border.width: 0
         border.color: "transparent"
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+    }
+
+    // Keep hover feedback legible over the persistent active tint.
+    Rectangle {
+        anchors.fill: actionSurface
+        radius: actionSurface.radius
+        color: LazerTheme.settingsRowHover
+        visible: opacity > 0
+        opacity: root.active && actionHover.hovered ? 0.3 : 0
+        Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
     }
 
     // Confirm the action without changing its input boundary.
@@ -71,26 +87,45 @@ Item {
         z: 1
         anchors.fill: actionSurface
         radius: actionSurface.radius
+        surfaceColor: root.flashSurface
     }
 
-    // Icon centered in the painted surface, at the settings rail's 20px size.
+    // Keep icon-only actions centered; make room for the label as the rail opens.
     Image {
         id: actionIcon
         anchors.centerIn: actionSurface
+        anchors.horizontalCenterOffset: (25 - (root.width - width) / 2) * root.labelProgress
         width: 20
         height: 20
         source: root.iconSource
         fillMode: Image.PreserveAspectFit
     }
+    // Tint the glyph against the rail, retaining accent for the active state.
     MultiEffect {
         anchors.fill: actionIcon
         source: actionIcon
         visible: actionIcon.visible
         colorization: 1
-        colorizationColor: actionHover.hovered ? LazerTheme.textPrimary : LazerTheme.textMuted
+        colorizationColor: root.active ? LazerTheme.settingsAccent
+            : actionHover.hovered ? LazerTheme.textPrimary : LazerTheme.textMuted
         Behavior on colorizationColor { ColorAnimation { duration: MotionTokens.fast } }
     }
 
+    // Optional action copy fades on the same geometry clock as the icon.
+    Text {
+        x: 60
+        width: Math.max(0, root.width - x - root.surfaceInset)
+        anchors.verticalCenter: parent.verticalCenter
+        visible: opacity > 0
+        opacity: root.labelProgress
+        text: root.labelText
+        elide: Text.ElideRight
+        color: actionHover.hovered ? LazerTheme.textPrimary : LazerTheme.textMuted
+        font.pixelSize: 14
+        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+    }
+
+    // Keep the input target wider than the painted highlight.
     HoverHandler { id: actionHover; enabled: root.interactive }
     TapHandler {
         id: actionPress

@@ -12,6 +12,9 @@ Singleton {
     property ListModel historyList: ListModel {}
     property ListModel stickyList: ListModel {}
     property int unreadCount: 0
+    property int historyRevision: 0
+    property int _popupHolders: 0
+    readonly property bool popupSuppressed: root._popupHolders > 0
     property int stickyCarouselIndex: 0
     property bool summaryDismissed: false
     property string latestAppName: ""
@@ -88,8 +91,9 @@ Singleton {
     }
 
     function _findHistoryIndex(notifId) {
+        const key = String(notifId)
         for (let i = 0; i < historyList.count; i++) {
-            if (historyList.get(i).notifId === notifId)
+            if (String(historyList.get(i).notifId) === key)
                 return i
         }
 
@@ -207,6 +211,7 @@ Singleton {
         historyList.insert(0, entry)
         unreadCount += 1
         _refreshDerivedState()
+        historyRevision += 1
     }
 
     function _updateHistoryEntry(index, entry) {
@@ -220,6 +225,7 @@ Singleton {
         historyList.setProperty(index, "sourceName", entry.sourceName)
         historyList.setProperty(index, "defaultSticky", entry.defaultSticky)
         _refreshDerivedState()
+        historyRevision += 1
     }
 
     function recordNotification(n) {
@@ -265,18 +271,75 @@ Singleton {
             }
         }
 
-        for (let i = 0; i < popupList.count; i++) {
-            if (String(popupList.get(i).notifId) === key) {
+        root._dropPopup(key)
+    }
+
+    // Drop UI state without dismissing or untracking the remote notification.
+    function _dropPopup(key) {
+        delete root._animatingOut[key]
+        for (let i = popupList.count - 1; i >= 0; --i) {
+            if (String(popupList.get(i).notifId) === key)
                 popupList.remove(i)
-                return
-            }
         }
     }
 
     // Expose the popup-specific dismissal contract used by notification hosts.
     function dismissPopup(notifId) {
-        delete root._animatingOut[String(notifId)]
-        removeNotification(notifId)
+        const key = String(notifId)
+        // An exiting delegate can acknowledge after the center retired its toast.
+        if (root._trackedNotifications[key])
+            root.removeNotification(key)
+        else
+            root._dropPopup(key)
+    }
+
+    // Retire every transient toast without touching history. Each tracked remote
+    // is closed so the sender sees the same end an expiry would give it.
+    function dismissAllPopups() {
+        const tracked = root._trackedNotifications
+        root._trackedNotifications = ({})
+        root._animatingOut = ({})
+        root.popupList.clear()
+        for (const id in tracked) {
+            try {
+                if (typeof tracked[id].dismiss === "function")
+                    tracked[id].dismiss()
+            } catch (err) {
+                // A remote that already left still counts as retired here.
+            }
+        }
+    }
+
+    function holdPopups() {
+        root._popupHolders += 1
+    }
+
+    function releasePopups() {
+        root._popupHolders = Math.max(0, root._popupHolders - 1)
+    }
+
+    function removeHistory(notifId) {
+        const key = String(notifId)
+        const tracked = root._trackedNotifications[key]
+        if (tracked) {
+            delete root._trackedNotifications[key]
+            try {
+                if (typeof tracked.dismiss === "function")
+                    tracked.dismiss()
+            } catch (err) {
+                // The removed history row still wins over a remote already gone.
+            }
+        }
+        root._dropPopup(key)
+        const index = root._findHistoryIndex(key)
+        if (index < 0)
+            return
+
+        if (!historyList.get(index).read)
+            unreadCount = Math.max(0, unreadCount - 1)
+        historyList.remove(index)
+        _refreshDerivedState()
+        historyRevision += 1
     }
 
     // Invoke a tracked popup's D-Bus action by identifier; no-op when the
@@ -297,11 +360,12 @@ Singleton {
 
     function setSticky(notifId, sticky) {
         const index = root._findHistoryIndex(notifId)
-        if (index < 0)
+        if (index < 0 || historyList.get(index).sticky === !!sticky)
             return
 
         historyList.setProperty(index, "sticky", !!sticky)
         _refreshDerivedState()
+        historyRevision += 1
     }
 
     function clearStickyNotifications() {
@@ -316,13 +380,11 @@ Singleton {
             changed = true
         }
 
-        if (!changed)
-            summaryDismissed = true
-        else
-            summaryDismissed = true
-
+        summaryDismissed = true
         stickyCarouselIndex = 0
         _refreshDerivedState()
+        if (changed)
+            historyRevision += 1
     }
 
     function toggleSticky(notifId) {
@@ -344,6 +406,7 @@ Singleton {
 
         historyList.setProperty(index, "read", true)
         unreadCount = Math.max(0, unreadCount - 1)
+        historyRevision += 1
     }
 
     function markAllRead() {
@@ -356,6 +419,7 @@ Singleton {
         }
 
         unreadCount = 0
+        historyRevision += 1
     }
 
     function latestNotificationForSource(sourceName) {
@@ -376,6 +440,10 @@ Singleton {
         onNotification: n => {
             root.recordNotification(n)
 
+            // Like DND: record it, show nothing, and let Quickshell retire the
+            // untracked notification so no server object outlives its toast.
+            if (root.popupSuppressed)
+                return
             if (root.dndEnabled)
                 return
 

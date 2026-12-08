@@ -2,6 +2,7 @@ module Afloat.LazerBar
 singleton LazerTheme 1.0 LazerTheme.qml
 singleton MotionTokens 1.0 MotionTokens.qml
 singleton SettingsOverlayBridge 1.0 SettingsOverlayBridge.qml
+singleton NotificationCenterBridge 1.0 NotificationCenterBridge.qml
 singleton PopupInputArbitration 1.0 PopupInputArbitration.qml
 IconButton 1.0 IconButton.qml
 TrailIndicator 1.0 TrailIndicator.qml
@@ -51,6 +52,11 @@ RailActionButton 1.0 RailActionButton.qml
 LazerSettingsContent 1.0 LazerSettingsContent.qml
 LazerSettingsPanel 1.0 LazerSettingsPanel.qml
 LazerSettingsOverlay 1.0 LazerSettingsOverlay.qml
+NotificationCenterOverlay 1.0 NotificationCenterOverlay.qml
+NotificationCenterPanel 1.0 NotificationCenterPanel.qml
+NotificationCenterSidebar 1.0 NotificationCenterSidebar.qml
+NotificationCenterContent 1.0 NotificationCenterContent.qml
+NotificationCenterRow 1.0 NotificationCenterRow.qml
 LazerNotificationPopup 1.0 LazerNotificationPopup.qml
 LazerNotificationStack 1.0 LazerNotificationStack.qml
 NotificationHost 1.0 NotificationHost.qml

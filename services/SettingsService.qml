@@ -15,8 +15,8 @@ QtObject {
     readonly property alias appearance: adapter.appearance
     readonly property alias notifications: adapter.notifications
     readonly property alias controls: adapter.controls
-    // Panel chrome that outlives a session: the settings rail remembers whether
-    // the user left it collapsed, so reopening (or restarting) does not silently
+    // Panel chrome that outlives a session: both side rails remember whether the
+    // user left them collapsed, so reopening (or restarting) does not silently
     // re-expand a rail they put away.
     readonly property alias ui: adapter.ui
     // Device power policy: edited from the battery popup, read by LidService.
@@ -621,6 +621,7 @@ QtObject {
             // missing key falls back to them rather than to a stale file.
             property JsonObject ui: JsonObject {
                 property bool settingsSidebarExpanded: true
+                property bool notificationCenterSidebarExpanded: true
             }
 
             property JsonObject widgetSettings: JsonObject {

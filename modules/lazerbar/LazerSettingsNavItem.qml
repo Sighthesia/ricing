@@ -6,6 +6,8 @@ Item {
     id: root
 
     property string label: ""
+    property string badgeText: ""
+    property color flashSurface: "transparent"
     property string iconSource: ""
     property bool selected: false
     property bool interactive: true
@@ -16,6 +18,7 @@ Item {
     property string category: "appearance"
     signal activated
     signal moveRequested(int direction)
+    readonly property real badgeProgress: Math.max(0, Math.min(root.expansionProgress, (root.width - 96) / 40))
     readonly property bool flashActive: flash.flashActive
     readonly property Item flashOverlayItem: flash.flashOverlayItem
     readonly property Animation flashAnimationItem: flash.flashAnimationItem
@@ -26,14 +29,15 @@ Item {
     activeFocusOnTab: root.interactive
     opacity: root.appearOpacity
     Accessible.role: Accessible.ListItem
-    Accessible.name: root.label
+    Accessible.name: root.badgeText === "" ? root.label : root.label + " " + root.badgeText
 
     // Paint the selected category surface without owning the shared indicator.
     Rectangle {
         anchors.fill: parent
         anchors.margins: 2
         radius: 10
-        color: hoverHandler.hovered ? LazerTheme.settingsRowHover : "transparent"
+        color: hoverHandler.hovered ? LazerTheme.settingsRowHover
+            : root.badgeText !== "" ? LazerTheme.shade(LazerTheme.settingsRowHover, 0) : "transparent"
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
     }
 
@@ -44,6 +48,7 @@ Item {
         anchors.fill: parent
         anchors.margins: 2
         radius: 10
+        surfaceColor: root.flashSurface
     }
 
     readonly property Item selectionIndicatorItem: root.sharedSelectionIndicator || selectionIndicator
@@ -83,8 +88,25 @@ Item {
         x: 60
         anchors.verticalCenter: parent.verticalCenter
         text: root.label
+        width: root.badgeText === "" ? implicitWidth : Math.max(0, root.width - x - 12 - (badge.implicitWidth + 6) * root.badgeProgress)
+        elide: root.badgeText === "" ? Text.ElideNone : Text.ElideRight
         color: root.selected ? LazerTheme.textPrimary : (hoverHandler.hovered ? LazerTheme.textPrimary : LazerTheme.settingsNavInactive)
         font.pixelSize: 14
+        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+    }
+
+    // Right-align optional counts without changing the settings label layout.
+    Text {
+        id: badge
+        anchors.right: parent.right
+        anchors.rightMargin: 12
+        anchors.verticalCenter: parent.verticalCenter
+        visible: root.badgeText !== "" && opacity > 0
+        opacity: root.badgeProgress
+        text: root.badgeText
+        color: root.selected ? LazerTheme.textPrimary : LazerTheme.textMuted
+        font.pixelSize: 11
+        font.weight: Font.DemiBold
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
     }
 

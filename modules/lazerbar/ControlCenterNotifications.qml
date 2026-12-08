@@ -16,10 +16,12 @@ import "../../services" as Services
 // read is a user decision that belongs to whatever page finally renders the
 // full list.
 //
-// The request currently has no owner, so the action it names is inert rather
-// than live - see `viewAllAvailable`. Everything else about the row is
-// unchanged: it keeps its fixed band, so its footprint still depends on the cap
-// alone and never on how many notifications arrived.
+// The full history now lives in the bar's right-side notification center, but
+// this view runs inside the launcher page and carries no output identity, so it
+// cannot name the screen that center would open on. The request stays inert
+// until that seam exists - see `viewAllAvailable`. Everything else about the row
+// keeps its fixed band, so its footprint still depends on the cap alone and
+// never on how many notifications arrived.
 //
 // Sharp language: a section header with a square unread bar, one square row per
 // entry, and a square "view all" action. State comes from colour blocks, never
@@ -111,17 +113,13 @@ Item {
 
     // Whether this summary can hand the user on to a full notification view.
     //
-    // False, and it is the honest answer rather than a missing feature: the full
-    // list is the bar's own notification popup, reachable only through a bar
-    // widget's hover intent, on a different surface family, with no coordinator
-    // target, service seam or wave route that names it. There is no owner to
-    // dispatch to, so `openRequested()` has no production receiver - and an
-    // enabled button whose press is dropped is exactly the dead affordance this
-    // row must not be. Designing a second notification implementation to give it
-    // somewhere to go is explicitly out of scope, so the row stays inert until
-    // such an owner exists; `viewAllAvailable` is the single place that would
-    // become true, and it is read by the gate below rather than duplicated in
-    // the enabled/role/hover trio.
+    // False because the destination is the bar's right-side notification center
+    // and this view has no output identity to route it to: a launch from here
+    // could open on any screen. An enabled button whose press is dropped is
+    // exactly the dead affordance this row must not be, so the row stays inert
+    // until the launcher page exposes its screen; `viewAllAvailable` is the
+    // single place that would become true, and the enabled/role/hover trio below
+    // reads it rather than repeating the decision.
     readonly property bool viewAllAvailable: false
 
     readonly property bool viewAllEnabled: root.viewAllAvailable

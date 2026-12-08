@@ -1,11 +1,9 @@
 .pragma library
 
-// The wave owner serves the launcher; settings and music keep dedicated owners.
-// The control center is not a coordinator target at all: it is a view inside the
-// launcher page, reached from the launcher's rail, so it has no surface of its
-// own to own. Deprecated Wiki/News/Beatmap content targets are no longer routable.
+// The launcher owns the wave and its embedded control-center overview.
+// Settings, music and the notification center have dedicated owners.
 
-var targets = ["settings", "music", "launcher"]
+var targets = ["settings", "music", "launcher", "notifications"]
 var waveTargets = ["launcher"]
 
 function normalizeTarget(target) {
@@ -17,17 +15,14 @@ function ownerFor(target) {
     var normalized = normalizeTarget(target)
     if (waveTargets.indexOf(normalized) >= 0)
         return "wave"
-    return normalized === "settings" || normalized === "music" ? normalized : ""
+    return normalized
 }
 
 // The screen-scoped entry point asks this rather than hard-coding a branch per
 // target: the answer is the wave owner's OWN method name, so the launcher
 // cannot be reached by two different spellings of one owner.
 //
-// Empty for every other target, because those are dispatched by the coordinator
-// itself and the wave owner has nothing to call - and now for "control-center"
-// too, which is no longer a surface: it is a view inside the launcher page, so
-// the screen scope has no method that opens it and must not pretend to one.
+// Dedicated owners are dispatched by the coordinator, not by the wave host.
 function entryMethodFor(target) {
     var normalized = normalizeTarget(target)
     if (waveTargets.indexOf(normalized) < 0)

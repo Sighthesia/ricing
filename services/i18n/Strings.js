@@ -119,6 +119,16 @@ var strings = {
     "cc.notifications.unread": { zh: "{n} 条未读", en: { one: "{n} unread", other: "{n} unread" } },
     "cc.notifications.noUnread": { zh: "没有未读", en: "No unread" },
 
+    // ── Notification center ──────────────────────────────────────────────
+    "notificationCenter.filter.all": { zh: "全部", en: "All" },
+    "notificationCenter.filter.unread": { zh: "未读", en: "Unread" },
+    "notificationCenter.filter.sticky": { zh: "置顶", en: "Pinned" },
+    "notificationCenter.empty.all": { zh: "没有通知", en: "No notifications" },
+    "notificationCenter.empty.unread": { zh: "没有未读通知", en: "No unread notifications" },
+    "notificationCenter.empty.sticky": { zh: "没有置顶通知", en: "No pinned notifications" },
+    "notificationCenter.markAllRead": { zh: "全部已读", en: "Mark all read" },
+    "notificationCenter.remove": { zh: "移除通知", en: "Remove notification" },
+
     // ── Launcher ─────────────────────────────────────────────────────────
     "launcher.title": { zh: "启动器", en: "Launcher" },
     "launcher.apps": { zh: "应用", en: "Apps" },
@@ -585,7 +595,7 @@ var strings = {
     "widgetDesc.bluetooth": { zh: "蓝牙电源、扫描与设备列表", en: "Bluetooth adapter power, scan, and device list." },
     "widgetDesc.network": { zh: "有线与 Wi-Fi 状态、扫描与网络列表", en: "Wired and Wi-Fi status, scan, and network list." },
     "widgetDesc.media": { zh: "紧凑的正在播放，优先歌词", en: "Compact now playing with lyric priority." },
-    "widgetDesc.notifications": { zh: "未读徽标与勿扰开关", en: "Unread badge with do-not-disturb toggle." },
+    "widgetDesc.notifications": { zh: "未读徽标与通知中心入口", en: "Unread badge and notification center shortcut." },
     "widgetDesc.settings": { zh: "打开桌面设置中心", en: "Open the shell settings center." },
     "widgetDesc.launcher": { zh: "打开应用启动器搜索", en: "Toggle the app launcher search." },
     "widget.divider": { zh: "分隔线", en: "Divider" },

@@ -3,7 +3,7 @@ import ".."
 import "../../lazerbar"
 import "../../../services" as Services
 
-// Notification bell with an unread diamond and do-not-disturb toggle.
+// Notification-center entry with an unread readout and DND hover actions.
 BarPill {
     id: root
 
@@ -54,7 +54,19 @@ BarPill {
     // Opt-in hover intent for BarPopupHost.
     hoverIntentEnabled: true
 
-    onClicked: Services.NotificationService.dndEnabled = !root.dnd
+    onClicked: NotificationCenterBridge.requestOpen(root.screenName, root)
+    activeFocusOnTab: true
+    Accessible.role: Accessible.Button
+    Accessible.name: Services.Tr.q("widget.notifications")
+    Accessible.onPressAction: root.clicked()
+
+    Keys.onPressed: event => {
+        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+            root.restartFlash()
+            root.clicked()
+            event.accepted = true
+        }
+    }
 
     implicitWidth: Math.max(LazerTheme.barWidgetHeight, contentRow.implicitWidth + 10)
 
