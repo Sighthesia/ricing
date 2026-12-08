@@ -93,7 +93,7 @@ Item {
             text: Services.Tr.q("widget.notifications")
             color: LazerTheme.textPrimary
             Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-            font.pixelSize: 18
+            font.pixelSize: 16
             font.weight: Font.DemiBold
             elide: Text.ElideRight
         }
@@ -120,7 +120,6 @@ Item {
         anchors.bottom: parent.bottom
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.topMargin: 8
         anchors.bottomMargin: 8
         color: LazerTheme.settingsSection
         visible: opacity > 0
