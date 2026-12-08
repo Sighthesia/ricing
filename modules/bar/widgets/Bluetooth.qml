@@ -46,9 +46,12 @@ BarPill {
         : (root.signalPercent >= 0 ? root.signalPercent + "%"
             : (root.connectedCount > 1 ? String(root.connectedCount)
                 : (root.adapterEnabled ? Services.Tr.q("common.on") : "")))
+    // The accent is spent only on a reading that measures something (the link's
+    // signal); the fallback - the adapter's state, or how many devices are on the
+    // link - is a plain statement and reads in the bar's primary text.
     readonly property color primaryInk: root.deviceBatteryAvailable
         ? (root.deviceBatteryLow ? LazerTheme.errorColor : LazerTheme.barPowerAccent)
-        : (root.signalPercent >= 0 ? LazerTheme.accentColor : LazerTheme.textMuted)
+        : (root.signalPercent >= 0 ? LazerTheme.accentColor : LazerTheme.textPrimary)
     // Last discrete step that already flashed; -1 until first paint.
     property int _lastFlashStep: -1
     readonly property string firstDeviceName: {
