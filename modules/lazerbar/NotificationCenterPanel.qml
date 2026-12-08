@@ -18,9 +18,8 @@ Item {
     readonly property real panelWidth: width
     readonly property real sidebarWidth: Math.min(panelWidth, LazerTheme.settingsSidebarContractedWidth
         + (LazerTheme.settingsSidebarExpandedWidth - LazerTheme.settingsSidebarContractedWidth) * collapseProgress)
-    // Keep the reading column at its fixed width; the rail gives the extra
-    // width back on the inward side when it contracts.
-    readonly property real contentWidth: Math.min(LazerTheme.settingsContentWidth, panelWidth - sidebarWidth)
+    // Fill the space beside the rail; the list surface reaches the rail's edge.
+    readonly property real contentWidth: panelWidth - sidebarWidth
     readonly property real contentStartX: panelWidth * 2 - contentWidth
     readonly property real slideProgress: MotionTokens.reducedMotion ? 1 : root.progress
 
@@ -104,7 +103,6 @@ Item {
             z: 0
             width: root.contentWidth
             height: root.height
-            backgroundExtend: root.panelWidth - root.sidebarWidth - root.contentWidth
             notificationService: root.notificationService
             filter: Logic.filters[root.selectedIndex]
             interactive: root.interactive
