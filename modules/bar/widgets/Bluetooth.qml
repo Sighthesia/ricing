@@ -32,6 +32,23 @@ BarPill {
             return 1
         return Math.max(0, Math.min(1, (dBm + 100) / 60))
     }
+    // Signal reading in percent, or -1 when BlueZ has no RSSI to report.
+    readonly property int signalPercent: {
+        const percent = Services.BluetoothService.signalPercentFor(Services.BluetoothService.signalDevice)
+        return percent === null ? -1 : percent
+    }
+    // The first line always says something about the device named below it, so
+    // the pair keeps its two-line shape: the charge it reports, else how well the
+    // link is carrying, else the adapter's own state (a classic-audio link reports
+    // no RSSI at all, and a count of one says nothing a name does not).
+    readonly property string primaryText: root.deviceBatteryAvailable
+        ? root.deviceBatteryPercent + "%"
+        : (root.signalPercent >= 0 ? root.signalPercent + "%"
+            : (root.connectedCount > 1 ? String(root.connectedCount)
+                : (root.adapterEnabled ? Services.Tr.q("common.on") : "")))
+    readonly property color primaryInk: root.deviceBatteryAvailable
+        ? (root.deviceBatteryLow ? LazerTheme.errorColor : LazerTheme.barPowerAccent)
+        : (root.signalPercent >= 0 ? LazerTheme.accentColor : LazerTheme.textMuted)
     // Last discrete step that already flashed; -1 until first paint.
     property int _lastFlashStep: -1
     readonly property string firstDeviceName: {
@@ -257,8 +274,8 @@ BarPill {
             Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
 
             Text {
-                text: root.deviceBatteryAvailable ? root.deviceBatteryPercent + "%" : ""
-                color: root.deviceBatteryLow ? LazerTheme.errorColor : LazerTheme.barPowerAccent
+                text: root.primaryText
+                color: root.primaryInk
                 font.family: Services.SettingsService.monoFontFamily
                 font.pixelSize: Math.round(11 * Services.SettingsService.monoFontScale)
                 font.bold: true
