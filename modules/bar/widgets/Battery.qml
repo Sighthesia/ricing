@@ -156,18 +156,13 @@ BarPill {
         anchors.centerIn: parent
         spacing: 7
 
-        // While charging the pack gives way to a bolt: the level bar and the
-        // percentage already carry how full it is, and a bolt drawn over the pack
-        // turns to mush at 24px. Plugged-but-full keeps the pack - it is not
-        // charging, it is holding.
         BarIcon {
             id: batteryIcon
 
             anchors.verticalCenter: parent.verticalCenter
             width: LazerTheme.barGlyphSize
             height: LazerTheme.barGlyphSize
-            source: Qt.resolvedUrl(root.charging ? "../icons/power-bolt.svg" : root.iconFile)
-            tint: root.charging ? LazerTheme.barPowerAccent : LazerTheme.barIcon
+            source: Qt.resolvedUrl(root.iconFile)
             opacity: !root.available || !root.ready ? 0.35 : 0.92
 
             Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
@@ -226,15 +221,35 @@ BarPill {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 1
 
-            Text {
-                text: root.primaryPowerText
-                color: (root.charging || root.pluggedIn) ? LazerTheme.barPowerAccent
-                    : (root.low || root.critical ? LazerTheme.errorColor : LazerTheme.textPrimary)
-                font.family: root.monoFamily
-                font.pixelSize: Math.round(11 * root.monoScale)
-                font.bold: true
+            // The charge state rides on the level as a bolt, the way a badge rides
+            // on a number: charging means current is going in, and the pack icon
+            // stays a pack so the level it draws is still readable at a glance.
+            Row {
+                spacing: 2
 
-                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                Text {
+                    id: primaryLabel
+
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.primaryPowerText
+                    color: (root.charging || root.pluggedIn) ? LazerTheme.barPowerAccent
+                        : (root.low || root.critical ? LazerTheme.errorColor : LazerTheme.textPrimary)
+                    font.family: root.monoFamily
+                    font.pixelSize: Math.round(11 * root.monoScale)
+                    font.bold: true
+
+                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                }
+
+                BarIcon {
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.verticalCenterOffset: -1
+                    width: 9
+                    height: 9
+                    visible: root.charging
+                    source: Qt.resolvedUrl("../icons/power-bolt.svg")
+                    tint: LazerTheme.barPowerAccent
+                }
             }
 
             Text {
