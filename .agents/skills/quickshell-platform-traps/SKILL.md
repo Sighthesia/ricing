@@ -55,3 +55,10 @@ surface 已证明存在，但 hover / 点击 / 焦点 / 尺寸不对 —— 那�
 - **正解**:`.desktop` `Icon=` 用 **`DesktopEntries.byId(id)`**；判断可渲染用 `iconPath(name,true)!=="" || hasThemeIcon(name) || name 以 / 或 scheme: 开头`；`file:`/`image://`/`data:`/绝对路径**直传渲染器，不要再套 `image://icon/...`**；只缓存**已验证命中**，miss 不缓存；`DesktopEntries.applicationsChanged` 清缓存。**多个 widget 不要各自实现 appId→图标名解析，复用一个 resolver**（本仓 `Services.WindowHintService.iconPathForApp`）。
 - **已排除**:`Quickshell.desktopEntries` 运行时晚绑定→否（始终 undefined）；`|| fallback` 在 `iconPath(...,fallback)` 后能触发→否（恒非空）；`hasThemeIcon`==`iconPath(...,true)`→否（绝对路径/`file:` 不同）；两个 widget 读不同 appId→否（同 `NiriService.windows.appId`，差在解析+`hasWindow`/`hasAppIcon`/延迟同步/渲染回退）。
 - **验证**:`typeof Quickshell.desktopEntries` / `typeof DesktopEntries` / `hasThemeIcon` / `iconPath` 三重载输出，用 `scripts/isolated-niri-run.sh` offscreen 探针；`scripts/check-shell.sh` 无 QML error。
+
+## 属性 binding 调用的函数必须声明在它之前
+
+- **信号**:`TypeError: Property 'playerPlaybackState' of object MediaService_QMLTYPE_… is not a function`，指向该单例文件里的 binding 行；函数明明就在同一个文件里、拼写也正确。
+- **根因(已验证)**:QML 组件创建期间，对象成员按文件内声明顺序登记，property binding 在创建时就会求值。`readonly property string playbackState: root.playerPlaybackState(…)` 声明在函数之前时，求值那一刻对象的 metaobject 上还没有这个函数，于是查不到；把同一个函数移到该属性上方后，错误消失（`scripts/check-shell.sh` 红→绿，代码其余部分未变）。
+- **规则**:任何会被**构造期求值的 binding** 调到的函数，写在文件里第一个调用点之前（跟着属性声明区放），并在函数上方注明原因。运行期才调用的函数（delegate、timer、onClicked）不受此限。
+- **排除**:不是 `MprisPlaybackState` 枚举不可用、不是 binding 循环、不是热重载残留 —— 同样的函数由点击路径调用时一直正常。
