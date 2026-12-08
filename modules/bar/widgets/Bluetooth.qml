@@ -39,13 +39,12 @@ BarPill {
     }
     // The first line always says something about the device named below it, so
     // the pair keeps its two-line shape: the charge it reports, else how well the
-    // link is carrying, else the adapter's own state (a classic-audio link reports
-    // no RSSI at all, and a count of one says nothing a name does not).
+    // link is carrying, else how many devices are on the link - a classic-audio
+    // link reports no RSSI at all, and a bare count still balances the name.
     readonly property string primaryText: root.deviceBatteryAvailable
         ? root.deviceBatteryPercent + "%"
         : (root.signalPercent >= 0 ? root.signalPercent + "%"
-            : (root.connectedCount > 1 ? String(root.connectedCount)
-                : (root.adapterEnabled ? Services.Tr.q("common.on") : "")))
+            : (root.connectedCount > 0 ? String(root.connectedCount) : ""))
     // The accent is spent only on a reading that measures something (the link's
     // signal); the fallback - the adapter's state, or how many devices are on the
     // link - is a plain statement and reads in the bar's primary text.
