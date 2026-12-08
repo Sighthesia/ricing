@@ -156,13 +156,18 @@ BarPill {
         anchors.centerIn: parent
         spacing: 7
 
+        // While charging the pack gives way to a bolt: the level bar and the
+        // percentage already carry how full it is, and a bolt drawn over the pack
+        // turns to mush at 24px. Plugged-but-full keeps the pack - it is not
+        // charging, it is holding.
         BarIcon {
             id: batteryIcon
 
             anchors.verticalCenter: parent.verticalCenter
             width: LazerTheme.barGlyphSize
             height: LazerTheme.barGlyphSize
-            source: Qt.resolvedUrl(root.iconFile)
+            source: Qt.resolvedUrl(root.charging ? "../icons/power-bolt.svg" : root.iconFile)
+            tint: root.charging ? LazerTheme.barPowerAccent : LazerTheme.barIcon
             opacity: !root.available || !root.ready ? 0.35 : 0.92
 
             Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
