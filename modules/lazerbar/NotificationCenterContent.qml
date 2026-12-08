@@ -11,6 +11,7 @@ Item {
     property string filter: "all"
     property bool contentReady: false
     property bool interactive: false
+    property real backgroundExtend: 0
     property bool _presented: false
 
     function endSession(): void {
@@ -69,9 +70,10 @@ Item {
     readonly property alias listItem: list
     readonly property int rowCount: rows.count
 
-    // Paint only the content column, edge to edge.
+    // Paint the content column and the gap the contracted rail opens beside it.
     Rectangle {
-        anchors.fill: parent
+        width: root.width + root.backgroundExtend
+        height: root.height
         color: LazerTheme.settingsPanel
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
     }

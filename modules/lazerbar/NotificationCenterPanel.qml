@@ -104,6 +104,7 @@ Item {
             z: 0
             width: root.contentWidth
             height: root.height
+            backgroundExtend: root.panelWidth - root.sidebarWidth - root.contentWidth
             notificationService: root.notificationService
             filter: Logic.filters[root.selectedIndex]
             interactive: root.interactive
