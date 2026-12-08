@@ -80,7 +80,7 @@ Item {
     Rectangle {
         id: titleBand
         width: root.width
-        height: 56
+        height: 52
         color: LazerTheme.settingsRail
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
 
