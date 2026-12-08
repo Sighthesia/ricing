@@ -16,6 +16,10 @@ Item {
     property real screenX: 0
     property real screenY: 0
     readonly property int sidePadding: 18
+    // The left section starts closer than the right one ends: the leading edge
+    // slash already reads as margin, so the same 18 there left the first widget's
+    // icon with half again the gap it has to the text beside it.
+    readonly property int leftSidePadding: sidePadding - 3
     // Room the side sections keep clear of the centre. The centre is painted on
     // the bar's midpoint and never moves, so this gap is the whole negotiation
     // between them: a side section that no longer fits its budget gives width
@@ -999,7 +1003,7 @@ Item {
         id: leftRow
         section: "left"
         anchors.left: parent.left
-        anchors.leftMargin: root.sidePadding
+        anchors.leftMargin: root.leftSidePadding
     }
 
     // Center section stays balanced regardless of side section widths.

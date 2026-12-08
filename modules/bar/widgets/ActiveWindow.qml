@@ -326,14 +326,15 @@ Item {
         anchors.left: parent.left
         // One gap everywhere: the pill is content + 10, so anchoring the row one
         // half of that from the left puts the same 5px before the icon as after
-        // the title - and the icon then stands midway between them, with the
-        // same 5px to the title beside it.
+        // the title. The icon's inner gap is a step wider than that, because the
+        // edge slash outside this pill supplies less light margin than a glyph
+        // does - at 5 the icon read as crowding the title.
         anchors.leftMargin: 5
         // The icon follows `hasIcon` on the frame it changes, so the title
         // slides left into place as the switch starts rather than after the
         // scan retires. The falling glyphs are ghosts outside the layout, so
         // this reflow does not disturb them.
-        spacing: root.hasIcon ? 5 : 0
+        spacing: root.hasIcon ? 8 : 0
 
         move: Transition { NumberAnimation { properties: "x"; duration: MotionTokens.medium; easing.type: Easing.OutQuad } }
         Behavior on spacing { NumberAnimation { duration: MotionTokens.medium; easing.type: Easing.OutQuad } }
