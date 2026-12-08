@@ -13,7 +13,6 @@ Item {
     required property string body
     required property string iconSource
     required property double timestamp
-    required property bool unread
     required property bool sticky
     property bool selected: false
     property bool interactive: false
@@ -89,22 +88,6 @@ Item {
         }
     }
 
-    // Overlay unread status without shifting the identity or the copy.
-    Rectangle {
-        anchors.left: iconStrip.left
-        anchors.leftMargin: 2
-        anchors.top: iconStrip.top
-        anchors.bottom: iconStrip.bottom
-        anchors.topMargin: 6
-        anchors.bottomMargin: 6
-        width: 3
-        radius: 1.5
-        color: LazerTheme.settingsAccent
-        opacity: root.unread ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
-        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-    }
-
     // Keep the toast's padding and line limits across both rail widths.
     Column {
         id: contentColumn
@@ -114,17 +97,17 @@ Item {
         anchors.margins: 12
         spacing: 4
 
-        // Combine app identity and history metadata on a single line.
+        // App identity on its own line; the pinned mark stays at the far right.
         Item {
             width: contentColumn.width
-            height: Math.max(appLabel.implicitHeight, timeLabel.implicitHeight)
-            visible: root.appName !== "" || root.timestamp > 0 || root.sticky
+            height: Math.max(appLabel.implicitHeight, root.sticky ? 12 : 0)
+            visible: root.appName !== "" || root.sticky
 
             Text {
                 id: appLabel
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
-                width: Math.max(0, stickyDash.x - 6)
+                width: root.sticky ? Math.max(0, stickyDash.x - 6) : parent.width
                 text: root.appName
                 textFormat: Text.PlainText
                 color: LazerTheme.textMuted
@@ -136,25 +119,15 @@ Item {
 
             Rectangle {
                 id: stickyDash
-                anchors.right: timeLabel.left
-                anchors.rightMargin: timeLabel.text !== "" ? 6 : 0
+                anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                width: 8
+                width: root.sticky ? 8 : 0
                 height: 3
                 radius: 1.5
                 color: LazerTheme.settingsAccent
                 opacity: root.sticky ? 1 : 0
+                Behavior on width { NumberAnimation { duration: MotionTokens.fast } }
                 Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
-                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-            }
-
-            Text {
-                id: timeLabel
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                text: root.timestamp > 0 ? Qt.formatDateTime(root.receivedAt, "MM-dd HH:mm") : ""
-                color: LazerTheme.textMuted
-                font.pixelSize: 11
                 Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
             }
         }
@@ -184,6 +157,18 @@ Item {
             wrapMode: Text.WordWrap
             maximumLineCount: 6
             elide: Text.ElideRight
+            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+        }
+
+        // Arrival time closes the card at its bottom-right.
+        Text {
+            id: timeLabel
+            width: contentColumn.width
+            visible: root.timestamp > 0
+            horizontalAlignment: Text.AlignRight
+            text: root.timestamp > 0 ? Qt.formatDateTime(root.receivedAt, "MM-dd HH:mm") : ""
+            color: LazerTheme.textMuted
+            font.pixelSize: 11
             Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
         }
     }
