@@ -59,7 +59,26 @@ Singleton {
         }
         return -1
     }
+
+    // State word for any player, not just the one on screen: a source list
+    // shows what every listed player is doing. Declared above the properties
+    // that call it: a binding evaluated during construction cannot see a
+    // function declared later in this file.
+    function playerPlaybackState(player) {
+        if (!player)
+            return "stopped"
+        if (player.playbackState === MprisPlaybackState.Playing)
+            return "playing"
+        if (player.playbackState === MprisPlaybackState.Paused)
+            return "paused"
+        return "stopped"
+    }
+
     readonly property bool playing: root.playbackState === "playing"
+    // Identity of the player the surface is showing, and whether the user
+    // pinned it: a hovering source list needs both to render the switch state.
+    readonly property string activePlayerKey: root._artPlayerKey(root.activePlayer)
+    readonly property bool playerSelectionLocked: root._userLockedPlayer
     readonly property string playerName:
         hasPlayer ? (activePlayer.identity || activePlayer.desktopEntry || "") : ""
     readonly property string desktopEntry:
@@ -90,15 +109,7 @@ Singleton {
         hasPlayer && activePlayer.canControl && activePlayer.canGoNext
     readonly property bool canSeek:
         hasPlayer && activePlayer.canControl && activePlayer.canSeek && activePlayer.positionSupported
-    readonly property string playbackState: {
-        if (!hasPlayer)
-            return "stopped"
-        if (activePlayer.playbackState === MprisPlaybackState.Playing)
-            return "playing"
-        if (activePlayer.playbackState === MprisPlaybackState.Paused)
-            return "paused"
-        return "stopped"
-    }
+    readonly property string playbackState: root.playerPlaybackState(root.activePlayer)
 
     signal mediaChanged()
 
@@ -160,6 +171,11 @@ Singleton {
             return "uid:" + player.uniqueId
 
         return player.identity || player.desktopEntry || ""
+    }
+
+    // Stable key for one player, for surfaces that let the user pick a source.
+    function playerKey(player) {
+        return root._artPlayerKey(player)
     }
 
     function _artKey(player) {
@@ -522,6 +538,21 @@ Singleton {
         root._syncActivePlayer()
         root._syncArtUrl()
         root.mediaChanged()
+    }
+
+    // Pick a source for the surface and keep it there for transport, or release
+    // the pin when the pinned source is picked again.
+    function togglePlayerSelection(playerKey) {
+        const normalizedKey = playerKey != null ? String(playerKey) : ""
+        if (normalizedKey === "")
+            return
+
+        if (root._userLockedPlayer && normalizedKey === root._userLockedPlayerKey) {
+            root.clearActivePlayerLock()
+            return
+        }
+
+        root.setActivePlayer(normalizedKey)
     }
 
     function _syncArtUrl() {

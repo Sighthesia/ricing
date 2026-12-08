@@ -607,6 +607,59 @@ Item {
     readonly property var trayMenuHandle: Logic.menuHandleFromPayload(payload)
     readonly property var trayMenuContent: trayMenu
 
+    // Sources the popup can switch between, read live off the media service so
+    // the list follows players appearing, changing track and stopping.
+    readonly property var mediaService:
+        payload && payload.mediaService ? payload.mediaService : null
+    readonly property var mediaSourcePlayers: {
+        if (!root.mediaService || root.mediaService.playerList === undefined)
+            return []
+        // playerctld mirrors another player's session instead of being a source
+        // of its own, so it never earns a row.
+        return (root.mediaService.playerList || []).filter(function(player) {
+            return !!player && String(player.dbusName || "").indexOf("playerctld") === -1
+        })
+    }
+    readonly property string mediaActivePlayerKey: {
+        if (!root.mediaService || root.mediaService.activePlayerKey === undefined)
+            return ""
+        return String(root.mediaService.activePlayerKey || "")
+    }
+    readonly property bool mediaSelectionLocked:
+        root.mediaService && root.mediaService.playerSelectionLocked !== undefined
+            ? !!root.mediaService.playerSelectionLocked : false
+
+    function mediaPlayerKey(player) {
+        if (!player || !root.mediaService || typeof root.mediaService.playerKey !== "function")
+            return ""
+        return String(root.mediaService.playerKey(player) || "")
+    }
+
+    // A source names its track, or what it is doing when it has none.
+    function mediaSourceSummary(player) {
+        if (!player)
+            return ""
+        var title = String(player.trackTitle || "")
+        if (title !== "")
+            return title
+        var state = root.mediaPlaybackStateOf(player)
+        return state === "playing" ? Services.Tr.q("media.playing")
+            : (state === "paused" ? Services.Tr.q("media.paused") : Services.Tr.q("media.stopped"))
+    }
+
+    function mediaPlaybackStateOf(player) {
+        if (!player || !root.mediaService || typeof root.mediaService.playerPlaybackState !== "function")
+            return "stopped"
+        return String(root.mediaService.playerPlaybackState(player) || "stopped")
+    }
+
+    // Hand the surface to a source, or release the pin when it is the pinned one.
+    function handleMediaSourceToggle(playerKeyValue) {
+        if (!root.mediaService || typeof root.mediaService.togglePlayerSelection !== "function")
+            return
+        root.mediaService.togglePlayerSelection(String(playerKeyValue || ""))
+    }
+
     function formatMediaTime(milliseconds) {
         var seconds = Math.floor(Math.max(0, Number(milliseconds)) / 1000)
         var minutes = Math.floor(seconds / 60)
@@ -1583,6 +1636,115 @@ Item {
                             source: Qt.resolvedUrl("../lazerbar/icons/next.svg")
                             accessibleName: Services.Tr.q("popup.media.nextTrack")
                             onClicked: root.handleMediaNext()
+                        }
+                    }
+                }
+
+                // Sources: every MPRIS player, so a second media can take the
+                // surface and the transport from the one on screen.
+                Column {
+                    id: mediaSourcesColumn
+                    objectName: "mediaSourcesColumn"
+                    width: parent.width
+                    spacing: 2
+                    visible: mediaSourcesRepeater.count > 1
+
+                    Repeater {
+                        id: mediaSourcesRepeater
+                        model: root.mediaSourcePlayers
+
+                        // One switchable source: player identity and its track.
+                        Rectangle {
+                            id: mediaSourceRow
+                            required property var modelData
+                            objectName: "mediaSourceRow"
+                            readonly property string sourceKey: root.mediaPlayerKey(mediaSourceRow.modelData)
+                            readonly property bool sourceActive: sourceKey !== ""
+                                && sourceKey === root.mediaActivePlayerKey
+                            readonly property bool sourcePinned: sourceActive && root.mediaSelectionLocked
+                            width: mediaSourcesColumn.width
+                            height: 26
+                            radius: 5
+                            clip: true
+                            color: sourceActive
+                                ? LazerTheme.settingsSelected
+                                : (sourceHover.hovered ? LazerTheme.hoverFill
+                                    : LazerTheme.shade(LazerTheme.hoverFill, 0))
+
+                            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+
+                            // Slanted marker on the source the surface shows; lit
+                            // while the user pinned it, dim while automatic.
+                            Rectangle {
+                                id: mediaSourceSlash
+                                x: 5
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 2.5
+                                height: 14
+                                radius: 1.25
+                                antialiasing: true
+                                color: LazerTheme.settingsAccent
+                                opacity: mediaSourceRow.sourceActive
+                                    ? (mediaSourceRow.sourcePinned ? 1 : 0.45) : 0
+                                transform: Matrix4x4 {
+                                    matrix: Qt.matrix4x4(
+                                        1, LazerTheme.barSlantShear, 0,
+                                        -LazerTheme.barSlantShear * mediaSourceSlash.height / 2,
+                                        0, 1, 0, 0,
+                                        0, 0, 1, 0,
+                                        0, 0, 0, 1)
+                                }
+
+                                Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
+                            }
+
+                            Text {
+                                id: mediaSourceName
+                                anchors.left: parent.left
+                                anchors.leftMargin: 13
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: Math.min(parent.width * 0.4, 128)
+                                text: mediaSourceRow.modelData.identity
+                                    || mediaSourceRow.modelData.desktopEntry || ""
+                                color: LazerTheme.textPrimary
+                                font.pixelSize: 11
+                                font.bold: true
+                                elide: Text.ElideRight
+                                maximumLineCount: 1
+                                wrapMode: Text.NoWrap
+                            }
+
+                            Text {
+                                anchors.left: mediaSourceName.right
+                                anchors.leftMargin: 8
+                                anchors.right: parent.right
+                                anchors.rightMargin: 8
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: root.mediaSourceSummary(mediaSourceRow.modelData)
+                                color: LazerTheme.textMuted
+                                font.pixelSize: 10
+                                elide: Text.ElideRight
+                                maximumLineCount: 1
+                                wrapMode: Text.NoWrap
+                            }
+
+                            ClickFlash {
+                                id: mediaSourceFlash
+                                anchors.fill: parent
+                                radius: mediaSourceRow.radius
+                                surfaceColor: LazerTheme.settingsCard
+                            }
+
+                            HoverHandler { id: sourceHover }
+
+                            TapHandler {
+                                objectName: "mediaSourceTap"
+                                gesturePolicy: TapHandler.ReleaseWithinBounds
+                                onTapped: {
+                                    mediaSourceFlash.restart()
+                                    root.handleMediaSourceToggle(mediaSourceRow.sourceKey)
+                                }
+                            }
                         }
                     }
                 }
