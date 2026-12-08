@@ -513,6 +513,9 @@ QtObject {
     readonly property int settingsSidebarExpandedWidth: 170
     readonly property int settingsContentWidth: 400
     readonly property int settingsPanelWidth: 570
+    // One notification card width: the transient toast and the history row
+    // must measure the same, so both read this token instead of a literal.
+    readonly property int notificationCardWidth: 360
 
     // --- Wave overlay block ladder (wiki header / page / content) ---
     //

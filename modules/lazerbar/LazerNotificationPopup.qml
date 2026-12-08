@@ -129,7 +129,7 @@ Item {
     // osu gravity: velocity gain per millisecond of fall (px/ms^2).
     readonly property real gravity: 0.005
 
-    implicitWidth: 360
+    implicitWidth: LazerTheme.notificationCardWidth
     implicitHeight: dragContainer.height
     height: implicitHeight
     opacity: openState ? 1 : 0

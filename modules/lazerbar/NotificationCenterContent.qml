@@ -165,7 +165,7 @@ Item {
 
             delegate: NotificationCenterRow {
                 id: row
-                width: list.width
+                width: Math.min(LazerTheme.notificationCardWidth, list.width)
                 height: implicitHeight
                 interactive: list.enabled
                 selected: list.activeFocus && list.currentItem === row

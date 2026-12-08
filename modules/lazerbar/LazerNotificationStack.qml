@@ -14,7 +14,7 @@ Item {
     readonly property real popupGlowInset: 12
     signal popupDismissRequested(var notifId)
     signal popupActionRequested(var notifId, string identifier)
-    implicitWidth: 360
+    implicitWidth: LazerTheme.notificationCardWidth
     implicitHeight: popupList.contentHeight
 
     // The shell's single glow pulse, handed to each card. Injected here so the
