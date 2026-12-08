@@ -221,9 +221,10 @@ BarPill {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 1
 
-            // The charge state rides on the level as a bolt, the way a badge rides
-            // on a number: charging means current is going in, and the pack icon
-            // stays a pack so the level it draws is still readable at a glance.
+            // The bolt marks "the cable is in", not "current is flowing": the two
+            // are indistinguishable at a glance otherwise, and a plug that has
+            // finished still says the machine is on power. The pack icon stays a
+            // pack so the level it draws is readable on its own.
             Row {
                 spacing: 2
 
@@ -246,7 +247,7 @@ BarPill {
                     anchors.verticalCenterOffset: -1
                     width: 9
                     height: 9
-                    visible: root.charging
+                    visible: root.charging || root.pluggedIn
                     source: Qt.resolvedUrl("../icons/power-bolt.svg")
                     tint: LazerTheme.barPowerAccent
                 }

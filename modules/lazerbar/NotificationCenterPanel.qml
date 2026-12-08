@@ -18,9 +18,9 @@ Item {
     readonly property real panelWidth: width
     readonly property real sidebarWidth: Math.min(panelWidth, LazerTheme.settingsSidebarContractedWidth
         + (LazerTheme.settingsSidebarExpandedWidth - LazerTheme.settingsSidebarContractedWidth) * collapseProgress)
-    // The card column owns the full width beside the rail; the owner window
-    // sizes itself from this plus `sidebarWidth`.
-    readonly property real contentWidth: LazerTheme.notificationCardWidth
+    // Keep the settings panel's content width; the list supplies the card's
+    // side padding inside it, and the owner window adds the rail.
+    readonly property real contentWidth: LazerTheme.settingsContentWidth
     readonly property real contentStartX: panelWidth * 2 - contentWidth
     readonly property real slideProgress: MotionTokens.reducedMotion ? 1 : root.progress
 

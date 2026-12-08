@@ -15,7 +15,7 @@ Item {
     // showing. A fixed panel width would leave a gutter between them.
     readonly property real requiredWidth: root.panel
         ? root.panel.contentWidth + root.panel.sidebarWidth
-        : LazerTheme.notificationCardWidth + (root.uiSettings
+        : LazerTheme.settingsContentWidth + (root.uiSettings
             && root.uiSettings.notificationCenterSidebarExpanded === false
             ? LazerTheme.settingsSidebarContractedWidth
             : LazerTheme.settingsSidebarExpandedWidth)

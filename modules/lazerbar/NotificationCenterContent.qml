@@ -137,6 +137,8 @@ Item {
             anchors.fill: parent
             anchors.topMargin: 6
             anchors.bottomMargin: 6
+            anchors.leftMargin: 20
+            anchors.rightMargin: 20
             clip: true
             spacing: 4
             model: rows
