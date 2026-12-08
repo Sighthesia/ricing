@@ -41,6 +41,9 @@ Singleton {
     property var _playerLastActivityAt: ({})
     property var _playerLastTrackKey: ({})
     property var _playerWasPlaying: ({})
+    // One-shot trace: the pinned source last seen holding against a newer one,
+    // so a stuck surface can be read out of the log afterwards.
+    property string _lastPinnedHoldLog: ""
 
     readonly property var activePlayer: root._activePlayerRef
     readonly property bool hasPlayer: activePlayer !== null
@@ -347,11 +350,21 @@ Singleton {
             root._syncArtUrl()
     }
 
+    // Identity of the content a player is showing, not just its label: a course
+    // video keeps the same page title across lessons, so the player's own track
+    // counter (mpris:trackid / xesam:url / xesam:title changes) and the running
+    // time are what actually move when the next item starts.
     function _playerTrackKey(player) {
         if (!player)
             return ""
 
-        return [player.trackTitle || "", player.trackArtist || ""].join("|")
+        const lengthSeconds = Number(player.length)
+        return [
+            player.uniqueId,
+            isFinite(lengthSeconds) ? Math.round(lengthSeconds) : 0,
+            player.trackTitle || "",
+            player.trackArtist || ""
+        ].join("|")
     }
 
     function _selectActivePlayer() {
@@ -468,8 +481,19 @@ Singleton {
             if (lockedPlayer) {
                 const stillPlaying = lockedPlayer.isPlaying
                     || lockedPlayer.playbackState === MprisPlaybackState.Paused
-                if (stillPlaying)
+                if (stillPlaying) {
+                    if (bestPlayingPlayer !== null && bestPlayingPlayer !== lockedPlayer) {
+                        const holdSignature = root._artPlayerKey(lockedPlayer)
+                            + "<" + root._artPlayerKey(bestPlayingPlayer)
+                        if (holdSignature !== root._lastPinnedHoldLog) {
+                            root._lastPinnedHoldLog = holdSignature
+                            console.info("[afloat:Media] pinned source",
+                                root._artPlayerKey(lockedPlayer), "holds against",
+                                root._artPlayerKey(bestPlayingPlayer))
+                        }
+                    }
                     return lockedPlayer
+                }
             }
             // Locked player gone or stopped — release the lock.
             root._userLockedPlayer = false
@@ -502,8 +526,11 @@ Singleton {
         const nextPlayer = root._selectActivePlayer()
         const previousKey = root._artPlayerKey(root._activePlayerRef)
         const nextKey = root._artPlayerKey(nextPlayer)
-        if (previousKey !== nextKey)
+        if (previousKey !== nextKey) {
             root._lastSelectionChangeAt = Date.now()
+            console.info("[afloat:Media] source", nextKey || "(none)",
+                "pinned=" + root._userLockedPlayer)
+        }
 
         root._activePlayerRef = nextPlayer
         root._preferredPlayerKey = nextKey
@@ -839,6 +866,30 @@ Singleton {
         function playPause() { root.playPause() }
         function previous() { root.previous() }
         function next() { root.next() }
+
+        // Arbitration snapshot: which source owns the surface, whether it is
+        // pinned, and how recently every player started its current content.
+        function debugState(): string {
+            const players = root.playerList
+            const rows = []
+            for (let index = 0; index < players.length; index += 1) {
+                const player = players[index]
+                const key = root._artPlayerKey(player)
+                rows.push({
+                    key: key,
+                    title: player.trackTitle || "",
+                    playing: !!player.isPlaying,
+                    track: (root._playerLastTrackKey || {})[key] || "",
+                    activity: (root._playerLastActivityAt || {})[key] || 0
+                })
+            }
+
+            return JSON.stringify({
+                active: root.activePlayerKey,
+                pinned: root.playerSelectionLocked,
+                players: rows
+            })
+        }
     }
 
     Component.onCompleted: {
