@@ -89,7 +89,10 @@ Singleton {
 
     // Track all device nodes so their audio properties stay bound.
     property PwObjectTracker _deviceTracker: PwObjectTracker {
-        objects: root.sinks.concat(root.sources)
+        // Both lists are `undefined` until Pipewire reports ready, and a tracker
+        // handed undefined warns on every shell start; an empty list is the same
+        // statement without the noise.
+        objects: (root.sinks || []).concat(root.sources || [])
     }
 
     // --- Application mixer (playback streams / sink inputs) ---
@@ -115,7 +118,7 @@ Singleton {
     // before they are bound - so the list must be bound here or every row would
     // read a permanently absent `audio`.
     property PwObjectTracker _streamTracker: PwObjectTracker {
-        objects: root.streams
+        objects: root.streams || []
     }
 
     function streamAppName(stream) { return VolumeLogic.streamAppName(stream) }

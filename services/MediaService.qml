@@ -70,8 +70,9 @@ Singleton {
         root._positionTick
         if (!hasPlayer || !activePlayer.positionSupported)
             return 0
-
-        return Math.max(0, Math.round(activePlayer.position * 1000))
+        // `position` is absent for a frame after a player appears, and undefined
+        // assigned to an int warns on every track change.
+        return Math.max(0, Math.round((Number(activePlayer.position) || 0) * 1000))
     }
     readonly property int lengthMs:
         hasPlayer && activePlayer.lengthSupported
