@@ -177,6 +177,8 @@ BarPill {
 
                 // Count, a middot, then the app it came from - one line, one ink.
                 Row {
+                    id: primaryLine
+
                     spacing: 0
 
                     Text {
@@ -217,7 +219,10 @@ BarPill {
                 MarqueeLabel {
                     text: root.latestText
                     visible: root.latestText !== ""
-                    maxWidth: 56
+                    // Never narrower than the count line above it: a scrolling line
+                    // shorter than the block it belongs to reads as a second,
+                    // smaller statement rather than as the message.
+                    maxWidth: Math.max(56, primaryLine.implicitWidth)
                     textColor: LazerTheme.barSubtitle
                     textStyle: Text.Outline
                     textStyleColor: LazerTheme.barSubtitleOutline

@@ -257,6 +257,8 @@ BarPill {
                 spacing: 1
 
                 Text {
+                    id: percentLine
+
                     text: root.percent + "%"
                     color: root.muted ? LazerTheme.textMuted : LazerTheme.textPrimary
                     font.family: Services.SettingsService.monoFontFamily
@@ -270,7 +272,8 @@ BarPill {
                 // couple of seconds, and a scroll that restarts under a growing
                 // clip would never finish a leg.
                 Text {
-                    width: Math.min(implicitWidth, 46)
+                    // Never narrower than the percentage above it.
+                    width: Math.min(implicitWidth, Math.max(46, percentLine.implicitWidth))
                     text: root.sinkLabel
                     color: LazerTheme.barSubtitle
                     style: Text.Outline

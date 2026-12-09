@@ -276,6 +276,8 @@ BarPill {
             Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
 
             Text {
+                id: primaryLine
+
                 text: root.primaryText
                 color: root.primaryInk
                 font.family: Services.SettingsService.monoFontFamily
@@ -289,7 +291,8 @@ BarPill {
             // rather than being cut short; reduced motion falls back to eliding.
             MarqueeLabel {
                 text: root.deviceLabel
-                maxWidth: 46
+                // Never narrower than the reading above it.
+                maxWidth: Math.max(46, primaryLine.implicitWidth)
                 textColor: LazerTheme.barSubtitle
                 // Same persistent subtitle outline every other bar sub-line
                 // wears; without it this line rendered a step dimmer than the
