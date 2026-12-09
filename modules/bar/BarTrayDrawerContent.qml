@@ -18,6 +18,10 @@ Item {
 
     // "" is the folded-item list; "menu" is the selected item's native menu.
     property string page: ""
+    // A selected item's menu page is a deliberate page switch, like a
+    // context menu's subpage: the host holds the hover popup while it is up
+    // instead of collapsing it when the pointer leaves.
+    readonly property bool holdOpen: page === "menu"
     property string _outgoingPage: ""
     property var selectedEntry: null
     property real _pageFromHeight: 0

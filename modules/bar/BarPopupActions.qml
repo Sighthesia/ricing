@@ -607,6 +607,10 @@ Item {
     readonly property var trayMenuHandle: Logic.menuHandleFromPayload(payload)
     readonly property var trayMenuContent: root.actionKind === "tray-drawer"
         ? trayDrawer.activeTrayMenuContent : trayMenu
+    // The drawer's selected-item menu page holds the host open on hover-out,
+    // the same way a context menu's subpage stays after its page switch.
+    readonly property bool trayHoldOpen: root.actionKind === "tray-drawer"
+        && trayDrawer.holdOpen === true
 
     // Sources the popup can switch between, read live off the media service so
     // the list follows players appearing, changing track and stopping.

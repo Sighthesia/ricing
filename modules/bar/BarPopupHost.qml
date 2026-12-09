@@ -639,6 +639,9 @@ PanelWindow {
     // anyway. Bounded on purpose: the pointer really can leave, and a popup that
     // refuses to close is worse than one that closes a beat early.
     property int _regionLeaveBudget: 3
+    // An affirmative close (requestAnimatedClose) bypasses the tray-drawer
+    // menu-page hold; hover-out closes never set this.
+    property bool _closeForced: false
 
     // A pre-reveal surface can already receive Wayland pointer events. It
     // becomes a hover owner once the menu starts painting.
@@ -673,6 +676,12 @@ PanelWindow {
     function canPresentIntent(intentObj) {
         return !!intentObj && (root.widgetHovered || String(intentObj.kind || "") === "context")
     }
+    // The tray drawer's selected-item menu page is a deliberate switch (the
+    // context menu's subpage rule): hover-out must not collapse it. Explicit
+    // closes still go through dismissAnimated/affirmative paths below.
+    function trayDrawerHoldOpen() {
+        return popupActions && popupActions.trayHoldOpen === true
+    }
     property bool _openingPausedForLeave: false
     // The reveal can retract while the hover handoff is still pending.
     property bool _partialRetract: false
@@ -688,7 +697,8 @@ PanelWindow {
 
     // An abandoned opening can release its input region immediately.
     function retireUnrevealed() {
-        if (!root.open || root.popupPainted || root.canPresentIntent(root.currentIntent))
+        if (!root.open || root.popupPainted || root.canPresentIntent(root.currentIntent)
+                || root.trayDrawerHoldOpen())
             return false
         root.debugLog("retired-unrevealed", {
             "face": root.popupFaceKind(root.currentIntent),
@@ -708,7 +718,8 @@ PanelWindow {
     // Start retracting a partially opened menu during the handoff grace.
     // An active exchange still owns its own frame and exit placement.
     function retractPartialReveal() {
-        if (root.exchangeMounted || root.popupHovered || root.canPresentIntent(root.currentIntent))
+        if (root.exchangeMounted || root.popupHovered || root.canPresentIntent(root.currentIntent)
+                || root.trayDrawerHoldOpen())
             return
         var progress = Number(popup.revealProgress)
         if (progress <= 0 || progress >= 1 || root._retractingReveal)
@@ -1405,6 +1416,7 @@ PanelWindow {
             // close was a hand-off artefact and the debt is settled.
             root._regionLeaveBudget = 3
             root._departureInsideRegion = false
+            root._closeForced = false
             root.resumeOpeningForHover()
         }
         popupHoverWasActive = popupHovered
@@ -1416,8 +1428,10 @@ PanelWindow {
             root.retireUnrevealed()
         }
         root.widgetHoverWasSet = true
-        if (root.widgetHovered)
+        if (root.widgetHovered) {
+            root._closeForced = false
             root.resumeOpeningForHover()
+        }
     }
 
     function updateIntent(intentObj) {
@@ -2463,12 +2477,16 @@ PanelWindow {
         }
     }
 
-    function requestClose() {
+    function requestClose(forced) {
         if (!root.open)
             return
+        if (forced === true)
+            root._closeForced = true
         root.cancelPendingHover()
-        if (root.retireUnrevealed())
+        if (root.retireUnrevealed()) {
+            root._closeForced = false
             return
+        }
         root.retractPartialReveal()
         if (closeTimer.running)
             return
@@ -2479,6 +2497,7 @@ PanelWindow {
 
     function cancelClose() {
         closeTimer.stop()
+        root._closeForced = false
     }
 
     // The single decision point for a leave: start the exit reveal right away
@@ -2487,10 +2506,14 @@ PanelWindow {
     // `heightLagMotion` running so the arriving face finishes sliding cleanly
     // into place while the exit reveal (600ms InQuad, whose first ~120ms barely
     // moves) starts in parallel — no stalled seam in the middle, and no half-
-    // second freeze before retracting.
-    function tryClose() {
-        if (!root.open || !BarHoverLogic.shouldClose(root.widgetHovered,
-                root.popupHovered, true))
+    // second freeze before retracting. Exception: a tray drawer showing a
+    // selected item's menu page is held like a context subpage, so the
+    // hover-out close is skipped until the page is left or the menu is
+    // explicitly dismissed.
+    function tryClose(forced) {
+        if (!root.open || (forced !== true && root.trayDrawerHoldOpen())
+                || !BarHoverLogic.shouldClose(root.widgetHovered,
+                    root.popupHovered, true))
             return
         root.beginExit()
     }
@@ -2501,6 +2524,7 @@ PanelWindow {
     // `contentSlideMotion` and `heightLagMotion` are deliberately NOT stopped so
     // an in-flight handoff finishes its slide cleanly as the card retracts.
     function beginExit() {
+        root._closeForced = false
         transitionMotion.stop()
         root.transitionSerial += 1
         root.pendingIntent = null
@@ -2519,11 +2543,13 @@ PanelWindow {
 
     // Explicit user close with the shared exit reveal. Clears both hover
     // owners first so the close timer can actually fire for persistent
-    // menus that hold widgetHovered while open.
+    // menus that hold widgetHovered while open. Forced: an affirmative
+    // close (another overlay claiming the screen, a header close) is not
+    // held by the tray drawer's menu page the way hover-out is.
     function requestAnimatedClose() {
         root.widgetHovered = false
         root.popupHovered = false
-        root.requestClose()
+        root.requestClose(true)
     }
 
     // Click-driven dismiss (tray row activation, …): same cleanup the close
@@ -2645,8 +2671,11 @@ PanelWindow {
         id: closeTimer
         interval: MotionTokens.fast
         onTriggered: {
-            if (!BarHoverLogic.shouldClose(root.widgetHovered, root.popupHovered, true))
+            if (!BarHoverLogic.shouldClose(root.widgetHovered, root.popupHovered, true)) {
+                // Hover is back: a forced close that lost its race is settled.
+                root._closeForced = false
                 return
+            }
             // "No owner holds hover" is not the same as "the pointer left".
             // Measured on the desktop: crossing the primary's right edge into
             // the submenu column produced a leave at 1366.9,113.5 — inside the
@@ -2666,7 +2695,7 @@ PanelWindow {
                 return
             }
             root.debugLog("closed", { "revealProgress": Number(popup.revealProgress) })
-            root.tryClose()
+            root.tryClose(root._closeForced)
         }
     }
 
