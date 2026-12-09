@@ -9,6 +9,9 @@ Singleton {
     id: root
 
     property real brightness: 1.0
+    // Backlight device brightnessctl is driving ("amdgpu_bl1"), for a readout that
+    // has no screen to name - a headless panel, or niri not answering yet.
+    property string deviceLabel: ""
 
     function setBrightness(val: real) {
         let pct = Math.round(Math.max(0.01, Math.min(1.0, val)) * 100)
@@ -38,6 +41,9 @@ Singleton {
                     let current = parseInt(parts[2])
                     let max = parseInt(parts[4])
                     if (max > 0) root.brightness = current / max
+                    const device = String(parts[0] || "").trim()
+                    if (device !== "" && device !== root.deviceLabel)
+                        root.deviceLabel = device
                 }
             }
         }

@@ -18,6 +18,14 @@ Singleton {
     // verdict derived from them. Both are plain vars recomputed imperatively,
     // never bindings over `get()` rows, so a consumer can bind to them safely.
     property var outputSizes: ({})
+    // Human label per connector ("AU Optronics 0xC391"), same plain-var contract
+    // as outputSizes. niri reports make/model with every OutputsChanged; the bar
+    // reads this to name the screen a widget belongs to.
+    property var outputLabels: ({})
+    function outputLabel(name) {
+        const key = String(name || "")
+        return key === "" ? "" : String(root.outputLabels[key] || "")
+    }
     // Active workspace id per connector. Same plain-var contract as
     // outputSizes: consumers bind to it, so it is reassigned rather than
     // mutated, and it is never derived from `get()` inside a binding.
@@ -307,6 +315,7 @@ Singleton {
         if (!source)
             return
         const sizes = ({})
+        const labels = ({})
         for (let i = 0; i < source.length; i++) {
             const out = source[i]
             if (!out || !out.name)
@@ -324,8 +333,13 @@ Singleton {
                 height: height,
                 scale: Number(logical.scale) || 1
             }
+            const label = [out.make ? String(out.make) : "", out.model ? String(out.model) : ""]
+                .filter(function (part) { return part !== "" }).join(" ")
+            if (label !== "")
+                labels[String(out.name)] = label
         }
         root.outputSizes = sizes
+        root.outputLabels = labels
         root.recomputeFullscreenOutputs()
     }
 
@@ -503,7 +517,9 @@ Singleton {
                 continue
             list.push({
                 name: entry.name ? String(entry.name) : String(name),
-                logical: entry.logical || {}
+                logical: entry.logical || {},
+                make: entry.make ? String(entry.make) : "",
+                model: entry.model ? String(entry.model) : ""
             })
         }
         return list

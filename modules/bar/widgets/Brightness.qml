@@ -16,6 +16,13 @@ BarPill {
     readonly property real level: Math.max(0, Math.min(1, Services.BrightnessService.brightness))
     // Last discrete step that already flashed; -1 until first paint.
     readonly property int percent: Math.round(root.level * 100)
+    // The screen this bar sits on, named by niri; the backlight device stands in
+    // when niri has not answered for that connector (the bar can outlive an
+    // OutputsChanged).
+    readonly property string deviceLabel: {
+        const screen = Services.NiriService.outputLabel(root.screenName)
+        return screen !== "" ? screen : Services.BrightnessService.deviceLabel
+    }
     readonly property var widgetSettings: Services.SettingsService.widgetSettingsObject("brightness", root.instanceKey)
     // What the pill's readout does, from the widget's own settings: folded away,
     // attached for good, or revealed for a moment after a step. Transient is the
@@ -239,11 +246,26 @@ BarPill {
                 spacing: 1
 
                 Text {
+                    id: percentLine
+
                     text: root.percent + "%"
                     color: LazerTheme.textPrimary
                     font.family: Services.SettingsService.monoFontFamily
                     font.pixelSize: Math.round(11 * Services.SettingsService.monoFontScale)
                     font.bold: true
+                }
+
+                // The screen it applies to, scrolling past the cap like every other
+                // second line in the bar; never narrower than the percentage.
+                MarqueeLabel {
+                    text: root.deviceLabel
+                    visible: root.deviceLabel !== ""
+                    maxWidth: Math.max(46, percentLine.implicitWidth)
+                    textColor: LazerTheme.barSubtitle
+                    textStyle: Text.Outline
+                    textStyleColor: LazerTheme.barSubtitleOutline
+                    fontFamily: Services.SettingsService.monoFontFamily
+                    pixelSize: Math.round(10 * Services.SettingsService.monoFontScale)
                 }
             }
         }
