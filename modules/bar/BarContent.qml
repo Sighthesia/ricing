@@ -397,19 +397,33 @@ Item {
     // decisions cannot feed each other. Editing the layout lifts every budget,
     // since a widget that is not painted cannot be dragged.
     readonly property bool layoutEditing: Services.BarLayoutService.settingsMode
+    readonly property real leftNatural: BarLayoutSections.measuredWidth(leftRow.entries)
+    readonly property real rightNatural: BarLayoutSections.measuredWidth(rightRow.entries)
     readonly property real centerNatural: BarLayoutSections.measuredWidth(centerRow.entries)
     readonly property real centerFloor: BarLayoutSections.floorWidth(centerRow.entries)
     readonly property real centerMin: centerRow.markWidth
-    readonly property real softSideBudget: layoutEditing ? Infinity
-            : width / 2 - centerNatural / 2 - sectionGap - sidePadding
-    readonly property real hardSideBudget: layoutEditing ? Infinity
-            : width / 2 - Math.min(centerFloor, centerNatural) / 2 - sectionGap - sidePadding
-    // The centre's share of the bar follows the wider of what the sides were
-    // allocated and what they are still painting: a tray folding icons back is
-    // allowed to travel, and the centre waits for that travel instead of pulling
-    // a cell in under a run that is still on its way out.
+    readonly property real totalSideSpaceSoft: Math.max(0,
+            width - leftSidePadding - sidePadding - 2 * sectionGap - centerNatural)
+    readonly property real totalSideSpaceHard: Math.max(0,
+            width - leftSidePadding - sidePadding - 2 * sectionGap - Math.min(centerFloor, centerNatural))
+    readonly property real halfSoftSideBudget: totalSideSpaceSoft / 2
+    readonly property real halfHardSideBudget: totalSideSpaceHard / 2
+    readonly property real softLeftBudget: layoutEditing ? Infinity
+            : Math.max(halfSoftSideBudget, totalSideSpaceSoft - rightNatural)
+    readonly property real softRightBudget: layoutEditing ? Infinity
+            : Math.max(halfSoftSideBudget, totalSideSpaceSoft - leftNatural)
+    readonly property real hardLeftBudget: layoutEditing ? Infinity
+            : Math.max(halfHardSideBudget, totalSideSpaceHard - rightNatural)
+    readonly property real hardRightBudget: layoutEditing ? Infinity
+            : Math.max(halfHardSideBudget, totalSideSpaceHard - leftNatural)
+    readonly property real centerLeftEdge: leftSidePadding + leftRow.rowWidth + sectionGap
+    readonly property real centerRightEdge: width - sidePadding - rightRow.rowWidth - sectionGap
+    // The centre's share of the bar spans the real gap between the two sides
+    // instead of a 2x symmetric penalty, so free space on one side stays usable
+    // while the centre shifts away from the busier edge only on collision.
     readonly property real centerBudget: layoutEditing ? Infinity
-            : Math.max(centerMin, width - 2 * (Math.max(leftRow.rowWidth, rightRow.rowWidth) + sectionGap + sidePadding))
+            : Math.max(centerMin, centerRightEdge - centerLeftEdge)
+    property bool _centerPositioned: false
 
     // Read the natural width independently of each widget's fitted width.
     function sectionEntries(row) {
@@ -563,6 +577,8 @@ Item {
     }
 
     onWidthChanged: {
+        if (!root._centerPositioned && width > 0)
+            Qt.callLater(function() { if (root.width > 0) root._centerPositioned = true })
         Qt.callLater(root.refreshActiveAnchor)
         Qt.callLater(root.anchorInvalidated)
     }
@@ -574,12 +590,14 @@ Item {
 
         readonly property var entries: root.sectionEntries(sectionRow)
         readonly property real markWidth: overflowMark.implicitWidth
+        readonly property real sideSoftBudget: section === "right" ? root.softRightBudget : root.softLeftBudget
+        readonly property real sideHardBudget: section === "right" ? root.hardRightBudget : root.hardLeftBudget
         readonly property bool fitsNaturally: !root.layoutEditing
             && BarLayoutSections.measuredWidth(entries) <= (section === "center"
-                ? root.centerBudget : root.softSideBudget)
+                ? root.centerBudget : sideSoftBudget)
         readonly property var fit: section === "center"
             ? BarLayoutSections.fitCenter(entries, root.centerBudget, markWidth)
-            : BarLayoutSections.fitSide(entries, root.softSideBudget, root.hardSideBudget, section === "right")
+            : BarLayoutSections.fitSide(entries, sideSoftBudget, sideHardBudget, section === "right")
         readonly property var fitMap: fit.visible
         // The width the fit accounted for, not the one being painted: an icon
         // closing its slot briefly makes the row wider than its allocation, and
@@ -610,6 +628,8 @@ Item {
         onXChanged: {
             root.schedulePublish()
             root.scheduleWedges()
+            if (sectionRow.section === "center")
+                Qt.callLater(root.refreshActiveAnchor)
         }
 
         Repeater {
@@ -1006,11 +1026,28 @@ Item {
         anchors.leftMargin: root.leftSidePadding
     }
 
-    // Center section stays balanced regardless of side section widths.
+    // Center section stays centered when clear, and clamps toward the freer side on collision.
     SectionRow {
         id: centerRow
         section: "center"
-        anchors.horizontalCenter: parent.horizontalCenter
+        x: {
+            var idealX = (root.width - width) / 2
+            if (root.layoutEditing)
+                return idealX
+            var minX = root.centerLeftEdge
+            var maxX = root.centerRightEdge - width
+            if (minX > maxX)
+                return (minX + maxX) / 2
+            return Math.max(minX, Math.min(idealX, maxX))
+        }
+
+        Behavior on x {
+            enabled: !MotionTokens.reducedMotion && !root.layoutEditing && root._centerPositioned
+            NumberAnimation {
+                duration: MotionTokens.medium
+                easing.type: Easing.OutQuint
+            }
+        }
     }
 
     // Right section trails the trailing edge of the bar.
