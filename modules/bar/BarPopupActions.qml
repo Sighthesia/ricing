@@ -3301,6 +3301,11 @@ Item {
             width: parent.width
             height: visible ? trayDrawer.implicitHeight : 0
             visible: root.actionKind === "tray-drawer"
+            onVisibleChanged: {
+                if (!visible) {
+                    trayDrawer.resetToList()
+                }
+            }
 
             Rectangle {
                 objectName: "trayDrawerBackground"

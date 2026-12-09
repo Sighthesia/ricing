@@ -2,8 +2,9 @@ import QtQuick
 import "../lazerbar" as Lazer
 import "../../services" as Services
 
-// Paged tray drawer body: lists hidden/elided tray items with pin toggles and
-// slides in-place to a selected item's native D-Bus BarTrayMenuContent.
+// Paged tray drawer body aligned with BarContextPopupActions: lists hidden and
+// elided tray items on the root page ("") and slides in-place to a selected
+// item's native BarTrayMenuContent ("menu") inside a strictly clipped frame.
 Item {
     id: root
     objectName: "trayDrawerRoot"
@@ -15,75 +16,115 @@ Item {
     readonly property real primaryMenuWidth: 244
     readonly property var activeTrayMenuContent: drawerTrayMenu
 
-    // "list" is the folded-item list; "menu" shows the selected item's menu.
-    property string page: "list"
+    // "" is the folded-item list; "menu" is the selected item's native menu.
+    property string page: ""
+    property string _outgoingPage: ""
     property var selectedEntry: null
+    property real _pageFromHeight: 0
+    property bool _pageSwapActive: false
     property real pageSlideProgress: 1
     property int pageSlideSign: 1
-    property bool _pageSwapActive: false
-    property real _pageFromHeight: 0
+    readonly property real pageSlideDistance: primaryMenuWidth
 
     signal dismissRequested()
+
+    // Header slot open fraction (0..1) riding the same clock as the page slide,
+    // matching BarContextPopupActions.headerWeight.
+    readonly property real headerWeight: {
+        if (root._outgoingPage === "")
+            return root.page === "" ? 0 : root.pageSlideProgress
+        if (root.page === "")
+            return 1 - root.pageSlideProgress
+        return 1
+    }
 
     readonly property real listNaturalHeight: drawerItems.length > 0
         ? Math.min(360, listColumn.implicitHeight)
         : 36
-    readonly property real menuNaturalHeight: menuHeader.height + 4 + drawerTrayMenu.implicitHeight
-    readonly property real activePageHeight: root.page === "menu"
-        ? root.menuNaturalHeight
-        : root.listNaturalHeight
+    readonly property real menuNaturalHeight: Math.max(32, drawerTrayMenu.implicitHeight)
+
+    function naturalPageHeight(name) {
+        return name === "menu" ? root.menuNaturalHeight : root.listNaturalHeight
+    }
+
+    readonly property real pageHeight: root.naturalPageHeight(root.page)
+    readonly property real pageClipHeight: !root._pageSwapActive
+        ? root.pageHeight
+        : root._pageFromHeight + (root.pageHeight - root._pageFromHeight) * root.pageSlideProgress
 
     implicitWidth: primaryMenuWidth
-    implicitHeight: root._pageSwapActive
-        ? root._pageFromHeight + (root.activePageHeight - root._pageFromHeight) * root.pageSlideProgress
-        : root.activePageHeight
+    implicitHeight: bodyFrame.implicitHeight
+
+    function pageVisible(name) {
+        return root.page === name || root._outgoingPage === name
+    }
+
+    function pageX(name) {
+        if (root.page === name)
+            return root.pageSlideSign * root.pageSlideDistance * (1 - root.pageSlideProgress)
+        if (root._outgoingPage === name)
+            return -root.pageSlideSign * root.pageSlideDistance * root.pageSlideProgress
+        return 0
+    }
+
+    function pageOpacity(name) {
+        if (root.page === name)
+            return root.pageSlideProgress
+        if (root._outgoingPage === name)
+            return 1 - root.pageSlideProgress
+        return 0
+    }
 
     function resetToList() {
-        pageSlideAnim.stop()
+        pageSlideMotion.stop()
         drawerTrayMenu.closeSubmenu()
         drawerTrayMenu.forgetCursor()
+        root._outgoingPage = ""
+        root._pageFromHeight = 0
         root._pageSwapActive = false
         root.pageSlideProgress = 1
-        root.page = "list"
+        root.page = ""
         root.selectedEntry = null
+    }
+
+    function beginPageSwap(next, sign) {
+        if (next === root.page && root._outgoingPage === "")
+            return
+        if (root.pageSlideProgress < 1) {
+            pageSlideMotion.stop()
+            root.pageSlideProgress = 1
+        }
+        root._pageFromHeight = root.naturalPageHeight(root.page)
+        root.pageSlideSign = Number(sign) < 0 ? -1 : 1
+        if (Lazer.MotionTokens.reducedMotion) {
+            root._pageSwapActive = false
+            root._outgoingPage = ""
+            root.page = next
+            root.pageSlideProgress = 1
+            if (next === "")
+                root.selectedEntry = null
+            return
+        }
+        root._pageSwapActive = true
+        root.pageSlideProgress = 0
+        root._outgoingPage = root.page
+        root.page = next
+        pageSlideMotion.restart()
     }
 
     function openItemMenu(entry) {
         if (!entry)
             return
-        root._pageFromHeight = root.activePageHeight
         root.selectedEntry = entry
-        root.pageSlideSign = 1
-        if (Lazer.MotionTokens.reducedMotion) {
-            root._pageSwapActive = false
-            root.page = "menu"
-            root.pageSlideProgress = 1
-            return
-        }
-        root._pageSwapActive = true
-        root.pageSlideProgress = 0
-        root.page = "menu"
-        pageSlideAnim.restart()
+        root.beginPageSwap("menu", 1)
     }
 
     function returnToList() {
-        if (root.page === "list")
+        if (root.page === "")
             return
         drawerTrayMenu.closeSubmenu()
         drawerTrayMenu.forgetCursor()
-        root._pageFromHeight = root.activePageHeight
-        root.pageSlideSign = -1
-        if (Lazer.MotionTokens.reducedMotion) {
-            root._pageSwapActive = false
-            root.page = "list"
-            root.selectedEntry = null
-            root.pageSlideProgress = 1
-            return
-        }
-        root._pageSwapActive = true
-        root.pageSlideProgress = 0
-        root.page = "list"
-        pageSlideAnim.restart()
+        root.beginPageSwap("", -1)
     }
 
     onVisibleChanged: {
@@ -92,7 +133,7 @@ Item {
     }
 
     onDrawerItemsChanged: {
-        if (root.visible && root.page === "list" && root.drawerItems.length === 0) {
+        if (root.visible && root.page === "" && root.drawerItems.length === 0) {
             root.dismissRequested()
             return
         }
@@ -110,317 +151,36 @@ Item {
             root.selectedEntry = found
     }
 
-    NumberAnimation {
-        id: pageSlideAnim
-        target: root
-        property: "pageSlideProgress"
-        from: 0
-        to: 1
-        duration: Lazer.MotionTokens.medium
-        easing.type: Easing.OutQuint
-        onFinished: {
-            root._pageSwapActive = false
-            if (root.page === "list")
-                root.selectedEntry = null
-        }
-    }
-
-    // Main-column viewport clips only during page slides so second-level D-Bus
-    // submenus remain unclipped at rest.
+    // Fixed-width frame clipped during page transitions so neither the sliding
+    // header nor either page can overflow outside the 244px primary column.
+    // Releases clip at rest on "menu" so BarTrayMenuContent's second-level
+    // D-Bus submenu can paint and receive input beyond the primary column.
     Item {
-        id: pageViewport
+        id: bodyFrame
+        objectName: "trayDrawerBodyFrame"
         x: 0
         y: 0
         width: root.primaryMenuWidth
-        height: root.implicitHeight
-        clip: root._pageSwapActive
+        readonly property real headerGap: 6 * root.headerWeight
+        readonly property real headerSlotHeight: pageHeader.height + headerGap
+        implicitHeight: headerSlotHeight + pageHost.height
+        height: implicitHeight
+        clip: root._pageSwapActive || root.page === ""
 
-        // Page 0: scrollable list of hidden and elided tray icons.
+        // Collapsible page header aligned with BarContextPopupActions.pageHeader.
         Item {
-            id: listPage
-            objectName: "trayDrawerListPage"
-            width: root.primaryMenuWidth
-            height: root.listNaturalHeight
-            visible: root.page === "list" || root._pageSwapActive
-            enabled: root.page === "list" && !root._pageSwapActive
-            x: root.page === "list"
-                ? (root._pageSwapActive ? root.pageSlideSign * root.primaryMenuWidth * (1 - root.pageSlideProgress) : 0)
-                : (-root.pageSlideSign * root.primaryMenuWidth * root.pageSlideProgress)
-            opacity: root.page === "list"
-                ? (root._pageSwapActive ? root.pageSlideProgress : 1)
-                : (1 - root.pageSlideProgress)
-
-            // Empty placeholder when all tray icons are pinned and fit on the bar.
-            Rectangle {
-                anchors.fill: parent
-                radius: 0
-                color: Lazer.LazerTheme.settingsCard
-                visible: root.drawerItems.length === 0
-
-                Text {
-                    anchors.centerIn: parent
-                    text: Services.Tr.q("tray.drawerEmpty")
-                    color: Lazer.LazerTheme.textMuted
-                    font.pixelSize: 11
-                }
-            }
-
-            Flickable {
-                id: listFlick
-                anchors.fill: parent
-                visible: root.drawerItems.length > 0
-                clip: true
-                contentWidth: width
-                contentHeight: listColumn.implicitHeight
-                interactive: contentHeight > height + 1
-                boundsBehavior: Flickable.StopAtBounds
-
-                Column {
-                    id: listColumn
-                    width: listFlick.width
-                    spacing: 4
-
-                    Repeater {
-                        model: root.drawerItems
-
-                        // One folded tray item row with activate, menu and pin actions.
-                        delegate: Rectangle {
-                            id: entryRow
-                            objectName: "trayDrawerRow"
-
-                            required property var modelData
-                            required property int index
-
-                            readonly property string pinKey: String(modelData && modelData.pinKey ? modelData.pinKey : "")
-                            readonly property bool isPinned: {
-                                Services.SettingsService.traySettingsRevision
-                                return pinKey !== "" && Services.SettingsService.isTrayItemPinned(pinKey)
-                            }
-                            readonly property bool hasMenu: !!(modelData && modelData.hasMenu)
-
-                            width: listColumn.width
-                            height: 36
-                            radius: 0
-                            color: rowHover.hovered
-                                ? Lazer.LazerTheme.settingsCardHover
-                                : Lazer.LazerTheme.settingsCard
-
-                            Behavior on color { ColorAnimation { duration: Lazer.MotionTokens.fast } }
-
-                            // Click flash confirms row activation.
-                            Lazer.ClickFlash {
-                                id: rowFlash
-                                anchors.fill: parent
-                                radius: 0
-                                surfaceColor: Lazer.LazerTheme.settingsCard
-                                glowSpread: Lazer.LazerTheme.glowReachNarrow
-                            }
-
-                            HoverHandler {
-                                id: rowHover
-                                blocking: false
-                            }
-
-                            // Primary click activates or opens menu; right click opens menu.
-                            TapHandler {
-                                acceptedButtons: Qt.LeftButton
-                                gesturePolicy: TapHandler.ReleaseWithinBounds
-                                onTapped: {
-                                    rowFlash.restart()
-                                    if (entryRow.modelData && entryRow.modelData.onlyMenu && entryRow.hasMenu) {
-                                        root.openItemMenu(entryRow.modelData)
-                                        return
-                                    }
-                                    if (entryRow.modelData && typeof entryRow.modelData.onActivate === "function") {
-                                        entryRow.modelData.onActivate()
-                                        root.dismissRequested()
-                                    } else if (entryRow.hasMenu) {
-                                        root.openItemMenu(entryRow.modelData)
-                                    }
-                                }
-                            }
-
-                            TapHandler {
-                                acceptedButtons: Qt.RightButton
-                                gesturePolicy: TapHandler.ReleaseWithinBounds
-                                onTapped: {
-                                    if (entryRow.hasMenu) {
-                                        rowFlash.restart()
-                                        root.openItemMenu(entryRow.modelData)
-                                    }
-                                }
-                            }
-
-                            // Leading icon and title label.
-                            Row {
-                                anchors.left: parent.left
-                                anchors.leftMargin: 10
-                                anchors.right: actionButtons.left
-                                anchors.rightMargin: 6
-                                anchors.verticalCenter: parent.verticalCenter
-                                spacing: 8
-
-                                Image {
-                                    width: 18
-                                    height: 18
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    source: entryRow.modelData ? String(entryRow.modelData.iconSource || "") : ""
-                                    sourceSize.width: 24
-                                    sourceSize.height: 24
-                                    asynchronous: true
-                                    fillMode: Image.PreserveAspectFit
-                                    smooth: true
-                                }
-
-                                Text {
-                                    width: Math.max(0, parent.width - 26)
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: entryRow.modelData ? String(entryRow.modelData.label || "") : ""
-                                    color: Lazer.LazerTheme.textPrimary
-                                    font.pixelSize: 12
-                                    elide: Text.ElideRight
-                                }
-                            }
-
-                            // Trailing pin and menu disclosure actions.
-                            Row {
-                                id: actionButtons
-                                anchors.right: parent.right
-                                anchors.rightMargin: 4
-                                anchors.verticalCenter: parent.verticalCenter
-                                spacing: 2
-
-                                // Pin/unpin toggle button.
-                                Rectangle {
-                                    id: pinBtn
-                                    objectName: "trayDrawerPinButton"
-                                    width: 28
-                                    height: 28
-                                    radius: 4
-                                    visible: entryRow.pinKey !== ""
-                                    color: pinHover.hovered
-                                        ? Lazer.LazerTheme.hoverFill
-                                        : Lazer.LazerTheme.shade(Lazer.LazerTheme.hoverFill, 0)
-                                    scale: pinTap.pressed ? Lazer.MotionTokens.pressScale : 1
-
-                                    Behavior on color { ColorAnimation { duration: Lazer.MotionTokens.fast } }
-                                    Behavior on scale {
-                                        enabled: !Lazer.MotionTokens.reducedMotion
-                                        NumberAnimation { duration: Lazer.MotionTokens.fast; easing.type: Easing.OutQuint }
-                                    }
-
-                                    Lazer.ClickFlash {
-                                        id: pinFlash
-                                        anchors.fill: parent
-                                        radius: 4
-                                        surfaceColor: Lazer.LazerTheme.settingsCard
-                                        glowSpread: Lazer.LazerTheme.glowReachNarrow
-                                    }
-
-                                    BarIcon {
-                                        anchors.centerIn: parent
-                                        width: 14
-                                        height: 14
-                                        source: Qt.resolvedUrl("../lazerbar/icons/pin.svg")
-                                        tint: entryRow.isPinned
-                                            ? Lazer.LazerTheme.accentColor
-                                            : (pinHover.hovered ? Lazer.LazerTheme.textPrimary : Lazer.LazerTheme.textMuted)
-                                        opacity: entryRow.isPinned ? 1 : (pinHover.hovered ? 0.95 : 0.72)
-
-                                        Behavior on opacity { NumberAnimation { duration: Lazer.MotionTokens.fast } }
-                                    }
-
-                                    HoverHandler { id: pinHover; blocking: false }
-                                    TapHandler {
-                                        id: pinTap
-                                        acceptedButtons: Qt.LeftButton
-                                        gesturePolicy: TapHandler.ReleaseWithinBounds
-                                        onTapped: {
-                                            pinFlash.restart()
-                                            Services.SettingsService.toggleTrayItemPinned(entryRow.pinKey)
-                                        }
-                                    }
-                                }
-
-                                // Menu disclosure button opens the item's native D-Bus menu page.
-                                Rectangle {
-                                    id: menuBtn
-                                    objectName: "trayDrawerMenuButton"
-                                    width: 28
-                                    height: 28
-                                    radius: 4
-                                    visible: entryRow.hasMenu
-                                    color: menuHover.hovered
-                                        ? Lazer.LazerTheme.hoverFill
-                                        : Lazer.LazerTheme.shade(Lazer.LazerTheme.hoverFill, 0)
-                                    scale: menuTap.pressed ? Lazer.MotionTokens.pressScale : 1
-
-                                    Behavior on color { ColorAnimation { duration: Lazer.MotionTokens.fast } }
-                                    Behavior on scale {
-                                        enabled: !Lazer.MotionTokens.reducedMotion
-                                        NumberAnimation { duration: Lazer.MotionTokens.fast; easing.type: Easing.OutQuint }
-                                    }
-
-                                    Lazer.ClickFlash {
-                                        id: menuFlash
-                                        anchors.fill: parent
-                                        radius: 4
-                                        surfaceColor: Lazer.LazerTheme.settingsCard
-                                        glowSpread: Lazer.LazerTheme.glowReachNarrow
-                                    }
-
-                                    BarIcon {
-                                        anchors.centerIn: parent
-                                        width: 14
-                                        height: 14
-                                        source: Qt.resolvedUrl("../lazerbar/icons/chevron-right.svg")
-                                        tint: menuHover.hovered ? Lazer.LazerTheme.textPrimary : Lazer.LazerTheme.textMuted
-                                    }
-
-                                    HoverHandler { id: menuHover; blocking: false }
-                                    TapHandler {
-                                        id: menuTap
-                                        acceptedButtons: Qt.LeftButton
-                                        gesturePolicy: TapHandler.ReleaseWithinBounds
-                                        onTapped: {
-                                            menuFlash.restart()
-                                            root.openItemMenu(entryRow.modelData)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Page 1: selected item's back header + native BarTrayMenuContent. Kept
-    // outside `pageViewport` when settled so second-level D-Bus submenus paint
-    // and receive pointer input beyond `primaryMenuWidth`.
-    Item {
-        id: menuPage
-        objectName: "trayDrawerMenuPage"
-        width: root.width
-        height: root.menuNaturalHeight
-        visible: root.page === "menu" || root._pageSwapActive
-        enabled: root.page === "menu" && !root._pageSwapActive
-        clip: root._pageSwapActive
-        x: root.page === "menu"
-            ? (root._pageSwapActive ? root.pageSlideSign * root.primaryMenuWidth * (1 - root.pageSlideProgress) : 0)
-            : (-root.pageSlideSign * root.primaryMenuWidth * root.pageSlideProgress)
-        opacity: root.page === "menu"
-            ? (root._pageSwapActive ? root.pageSlideProgress : 1)
-            : (1 - root.pageSlideProgress)
-
-        // Compact back header for returning to the drawer list or pinning the active item.
-        Rectangle {
-            id: menuHeader
-            width: root.primaryMenuWidth
-            height: 34
-            radius: 0
-            color: Lazer.LazerTheme.settingsCard
+            id: pageHeader
+            objectName: "trayDrawerPageHeader"
+            width: bodyFrame.width
+            y: 0
+            height: 32 * root.headerWeight
+            visible: height > 0.5
+            x: root.page === ""
+                ? -root.pageSlideSign * root.pageSlideDistance * root.pageSlideProgress
+                : root.pageSlideSign * root.pageSlideDistance * (1 - root.pageSlideProgress)
+            opacity: root.page === ""
+                ? 1 - root.pageSlideProgress
+                : root.pageSlideProgress
 
             readonly property string selectedPinKey: root.selectedEntry
                 ? String(root.selectedEntry.pinKey || "") : ""
@@ -429,41 +189,51 @@ Item {
                 return selectedPinKey !== "" && Services.SettingsService.isTrayItemPinned(selectedPinKey)
             }
 
-            // Back button returns to page 0.
             Rectangle {
-                id: backBtn
+                anchors.fill: parent
+                radius: 6
+                color: Lazer.LazerTheme.settingsCard
+            }
+
+            // Back button returns to the folded tray list.
+            Item {
+                id: backButton
                 objectName: "trayDrawerBackButton"
+                width: 32
+                height: parent.height
                 anchors.left: parent.left
-                anchors.leftMargin: 3
                 anchors.verticalCenter: parent.verticalCenter
-                width: 28
-                height: 28
-                radius: 4
-                color: backHover.hovered
-                    ? Lazer.LazerTheme.hoverFill
-                    : Lazer.LazerTheme.shade(Lazer.LazerTheme.hoverFill, 0)
-                scale: backTap.pressed ? Lazer.MotionTokens.pressScale : 1
 
-                Behavior on color { ColorAnimation { duration: Lazer.MotionTokens.fast } }
-                Behavior on scale {
-                    enabled: !Lazer.MotionTokens.reducedMotion
-                    NumberAnimation { duration: Lazer.MotionTokens.fast; easing.type: Easing.OutQuint }
-                }
-
-                Lazer.ClickFlash {
-                    id: backFlash
+                Rectangle {
                     anchors.fill: parent
+                    anchors.margins: 2
                     radius: 4
-                    surfaceColor: Lazer.LazerTheme.settingsCard
-                    glowSpread: Lazer.LazerTheme.glowReachNarrow
-                }
+                    color: backHover.hovered
+                        ? Lazer.LazerTheme.hoverFill
+                        : Lazer.LazerTheme.shade(Lazer.LazerTheme.hoverFill, 0)
+                    scale: backTap.pressed ? Lazer.MotionTokens.pressScale : 1
 
-                BarIcon {
-                    anchors.centerIn: parent
-                    width: 14
-                    height: 14
-                    source: Qt.resolvedUrl("../lazerbar/icons/chevron-left.svg")
-                    tint: backHover.hovered ? Lazer.LazerTheme.textPrimary : Lazer.LazerTheme.textMuted
+                    Behavior on color { ColorAnimation { duration: Lazer.MotionTokens.fast } }
+                    Behavior on scale {
+                        enabled: !Lazer.MotionTokens.reducedMotion
+                        NumberAnimation { duration: Lazer.MotionTokens.fast; easing.type: Easing.OutQuint }
+                    }
+
+                    Lazer.ClickFlash {
+                        id: backFlash
+                        anchors.fill: parent
+                        radius: 4
+                        surfaceColor: Lazer.LazerTheme.settingsCard
+                        glowSpread: Lazer.LazerTheme.glowReachNarrow
+                    }
+
+                    BarIcon {
+                        anchors.centerIn: parent
+                        width: 14
+                        height: 14
+                        source: Qt.resolvedUrl("../lazerbar/icons/chevron-left.svg")
+                        tint: backHover.hovered ? Lazer.LazerTheme.textPrimary : Lazer.LazerTheme.textMuted
+                    }
                 }
 
                 HoverHandler { id: backHover; blocking: false }
@@ -480,10 +250,10 @@ Item {
 
             // Selected item icon and title.
             Row {
-                anchors.left: backBtn.right
-                anchors.leftMargin: 6
+                anchors.left: backButton.right
+                anchors.leftMargin: 4
                 anchors.right: headerPinBtn.left
-                anchors.rightMargin: 6
+                anchors.rightMargin: 4
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 6
 
@@ -510,43 +280,47 @@ Item {
                 }
             }
 
-            // Pin button on the menu subpage.
-            Rectangle {
+            // Pin button on the menu subpage header.
+            Item {
                 id: headerPinBtn
+                width: 32
+                height: parent.height
                 anchors.right: parent.right
-                anchors.rightMargin: 3
                 anchors.verticalCenter: parent.verticalCenter
-                width: 28
-                height: 28
-                radius: 4
-                visible: menuHeader.selectedPinKey !== ""
-                color: headerPinHover.hovered
-                    ? Lazer.LazerTheme.hoverFill
-                    : Lazer.LazerTheme.shade(Lazer.LazerTheme.hoverFill, 0)
-                scale: headerPinTap.pressed ? Lazer.MotionTokens.pressScale : 1
+                visible: pageHeader.selectedPinKey !== ""
 
-                Behavior on color { ColorAnimation { duration: Lazer.MotionTokens.fast } }
-                Behavior on scale {
-                    enabled: !Lazer.MotionTokens.reducedMotion
-                    NumberAnimation { duration: Lazer.MotionTokens.fast; easing.type: Easing.OutQuint }
-                }
-
-                Lazer.ClickFlash {
-                    id: headerPinFlash
+                Rectangle {
                     anchors.fill: parent
+                    anchors.margins: 2
                     radius: 4
-                    surfaceColor: Lazer.LazerTheme.settingsCard
-                    glowSpread: Lazer.LazerTheme.glowReachNarrow
-                }
+                    color: headerPinHover.hovered
+                        ? Lazer.LazerTheme.hoverFill
+                        : Lazer.LazerTheme.shade(Lazer.LazerTheme.hoverFill, 0)
+                    scale: headerPinTap.pressed ? Lazer.MotionTokens.pressScale : 1
 
-                BarIcon {
-                    anchors.centerIn: parent
-                    width: 14
-                    height: 14
-                    source: Qt.resolvedUrl("../lazerbar/icons/pin.svg")
-                    tint: menuHeader.selectedPinned
-                        ? Lazer.LazerTheme.accentColor
-                        : (headerPinHover.hovered ? Lazer.LazerTheme.textPrimary : Lazer.LazerTheme.textMuted)
+                    Behavior on color { ColorAnimation { duration: Lazer.MotionTokens.fast } }
+                    Behavior on scale {
+                        enabled: !Lazer.MotionTokens.reducedMotion
+                        NumberAnimation { duration: Lazer.MotionTokens.fast; easing.type: Easing.OutQuint }
+                    }
+
+                    Lazer.ClickFlash {
+                        id: headerPinFlash
+                        anchors.fill: parent
+                        radius: 4
+                        surfaceColor: Lazer.LazerTheme.settingsCard
+                        glowSpread: Lazer.LazerTheme.glowReachNarrow
+                    }
+
+                    BarIcon {
+                        anchors.centerIn: parent
+                        width: 14
+                        height: 14
+                        source: Qt.resolvedUrl("../lazerbar/icons/pin.svg")
+                        tint: pageHeader.selectedPinned
+                            ? Lazer.LazerTheme.accentColor
+                            : (headerPinHover.hovered ? Lazer.LazerTheme.textPrimary : Lazer.LazerTheme.textMuted)
+                    }
                 }
 
                 HoverHandler { id: headerPinHover; blocking: false }
@@ -556,22 +330,315 @@ Item {
                     gesturePolicy: TapHandler.ReleaseWithinBounds
                     onTapped: {
                         headerPinFlash.restart()
-                        Services.SettingsService.toggleTrayItemPinned(menuHeader.selectedPinKey)
+                        Services.SettingsService.toggleTrayItemPinned(pageHeader.selectedPinKey)
                     }
                 }
             }
         }
 
-        // Native D-Bus tray menu for the selected drawer item.
-        BarTrayMenuContent {
-            id: drawerTrayMenu
-            y: menuHeader.height + 4
-            width: parent.width
-            menuHandle: root.page === "menu" && root.selectedEntry
-                ? (root.selectedEntry.menuHandle || null) : null
-            trayItem: root.page === "menu" && root.selectedEntry
-                ? (root.selectedEntry.trayItem || null) : null
-            onDismissRequested: root.dismissRequested()
+        // Page host aligned with BarContextPopupActions.pageHost: both pages live
+        // inside this fixed-width viewport, clipped during every transition.
+        Item {
+            id: pageHost
+            objectName: "trayDrawerPageHost"
+            width: bodyFrame.width
+            y: bodyFrame.headerSlotHeight
+            height: root.pageClipHeight
+            clip: root._pageSwapActive || root.page === ""
+
+            NumberAnimation {
+                id: pageSlideMotion
+                target: root
+                property: "pageSlideProgress"
+                from: 0
+                to: 1
+                duration: Lazer.MotionTokens.reducedMotion ? 0 : Lazer.MotionTokens.slow
+                easing.type: Easing.OutCubic
+                onFinished: {
+                    if (root.pageSlideProgress >= 1) {
+                        root._outgoingPage = ""
+                        root._pageSwapActive = false
+                        if (root.page === "")
+                            root.selectedEntry = null
+                    }
+                }
+            }
+
+            // Root page (""): scrollable list of hidden and elided tray icons.
+            Item {
+                id: listPage
+                objectName: "trayDrawerListPage"
+                width: pageHost.width
+                height: root.listNaturalHeight
+                y: 0
+                x: root.pageX("")
+                visible: root.pageVisible("")
+                enabled: root.page === "" && !root._pageSwapActive
+                opacity: root.pageOpacity("")
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: 0
+                    color: Lazer.LazerTheme.settingsCard
+                    visible: root.drawerItems.length === 0
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: Services.Tr.q("tray.drawerEmpty")
+                        color: Lazer.LazerTheme.textMuted
+                        font.pixelSize: 11
+                    }
+                }
+
+                Flickable {
+                    id: listFlick
+                    anchors.fill: parent
+                    visible: root.drawerItems.length > 0
+                    clip: true
+                    contentWidth: width
+                    contentHeight: listColumn.implicitHeight
+                    interactive: contentHeight > height + 1
+                    boundsBehavior: Flickable.StopAtBounds
+
+                    Column {
+                        id: listColumn
+                        width: listFlick.width
+                        spacing: 4
+
+                        Repeater {
+                            model: root.drawerItems
+
+                            // One folded tray item row with activate, pin and menu actions.
+                            delegate: Rectangle {
+                                id: entryRow
+                                objectName: "trayDrawerRow"
+
+                                required property var modelData
+                                required property int index
+
+                                readonly property string pinKey: String(modelData && modelData.pinKey ? modelData.pinKey : "")
+                                readonly property bool isPinned: {
+                                    Services.SettingsService.traySettingsRevision
+                                    return pinKey !== "" && Services.SettingsService.isTrayItemPinned(pinKey)
+                                }
+                                readonly property bool hasMenu: !!(modelData && modelData.hasMenu)
+
+                                width: listColumn.width
+                                height: 36
+                                radius: 0
+                                color: rowHover.hovered
+                                    ? Lazer.LazerTheme.settingsCardHover
+                                    : Lazer.LazerTheme.settingsCard
+
+                                Behavior on color { ColorAnimation { duration: Lazer.MotionTokens.fast } }
+
+                                Lazer.ClickFlash {
+                                    id: rowFlash
+                                    anchors.fill: parent
+                                    radius: 0
+                                    surfaceColor: Lazer.LazerTheme.settingsCard
+                                    glowSpread: Lazer.LazerTheme.glowReachNarrow
+                                }
+
+                                HoverHandler {
+                                    id: rowHover
+                                    blocking: false
+                                }
+
+                                TapHandler {
+                                    acceptedButtons: Qt.LeftButton
+                                    gesturePolicy: TapHandler.ReleaseWithinBounds
+                                    onTapped: {
+                                        rowFlash.restart()
+                                        if (entryRow.modelData && entryRow.modelData.onlyMenu && entryRow.hasMenu) {
+                                            root.openItemMenu(entryRow.modelData)
+                                            return
+                                        }
+                                        if (entryRow.modelData && typeof entryRow.modelData.onActivate === "function") {
+                                            entryRow.modelData.onActivate()
+                                            root.dismissRequested()
+                                        } else if (entryRow.hasMenu) {
+                                            root.openItemMenu(entryRow.modelData)
+                                        }
+                                    }
+                                }
+
+                                TapHandler {
+                                    acceptedButtons: Qt.RightButton
+                                    gesturePolicy: TapHandler.ReleaseWithinBounds
+                                    onTapped: {
+                                        if (entryRow.hasMenu) {
+                                            rowFlash.restart()
+                                            root.openItemMenu(entryRow.modelData)
+                                        }
+                                    }
+                                }
+
+                                Row {
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: 10
+                                    anchors.right: actionButtons.left
+                                    anchors.rightMargin: 6
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: 8
+
+                                    Image {
+                                        width: 18
+                                        height: 18
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        source: entryRow.modelData ? String(entryRow.modelData.iconSource || "") : ""
+                                        sourceSize.width: 24
+                                        sourceSize.height: 24
+                                        asynchronous: true
+                                        fillMode: Image.PreserveAspectFit
+                                        smooth: true
+                                    }
+
+                                    Text {
+                                        width: Math.max(0, parent.width - 26)
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: entryRow.modelData ? String(entryRow.modelData.label || "") : ""
+                                        color: Lazer.LazerTheme.textPrimary
+                                        font.pixelSize: 12
+                                        elide: Text.ElideRight
+                                    }
+                                }
+
+                                Row {
+                                    id: actionButtons
+                                    anchors.right: parent.right
+                                    anchors.rightMargin: 4
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: 2
+
+                                    Rectangle {
+                                        id: pinBtn
+                                        objectName: "trayDrawerPinButton"
+                                        width: 28
+                                        height: 28
+                                        radius: 4
+                                        visible: entryRow.pinKey !== ""
+                                        color: pinHover.hovered
+                                            ? Lazer.LazerTheme.hoverFill
+                                            : Lazer.LazerTheme.shade(Lazer.LazerTheme.hoverFill, 0)
+                                        scale: pinTap.pressed ? Lazer.MotionTokens.pressScale : 1
+
+                                        Behavior on color { ColorAnimation { duration: Lazer.MotionTokens.fast } }
+                                        Behavior on scale {
+                                            enabled: !Lazer.MotionTokens.reducedMotion
+                                            NumberAnimation { duration: Lazer.MotionTokens.fast; easing.type: Easing.OutQuint }
+                                        }
+
+                                        Lazer.ClickFlash {
+                                            id: pinFlash
+                                            anchors.fill: parent
+                                            radius: 4
+                                            surfaceColor: Lazer.LazerTheme.settingsCard
+                                            glowSpread: Lazer.LazerTheme.glowReachNarrow
+                                        }
+
+                                        BarIcon {
+                                            anchors.centerIn: parent
+                                            width: 14
+                                            height: 14
+                                            source: Qt.resolvedUrl("../lazerbar/icons/pin.svg")
+                                            tint: entryRow.isPinned
+                                                ? Lazer.LazerTheme.accentColor
+                                                : (pinHover.hovered ? Lazer.LazerTheme.textPrimary : Lazer.LazerTheme.textMuted)
+                                            opacity: entryRow.isPinned ? 1 : (pinHover.hovered ? 0.95 : 0.72)
+
+                                            Behavior on opacity { NumberAnimation { duration: Lazer.MotionTokens.fast } }
+                                        }
+
+                                        HoverHandler { id: pinHover; blocking: false }
+                                        TapHandler {
+                                            id: pinTap
+                                            acceptedButtons: Qt.LeftButton
+                                            gesturePolicy: TapHandler.ReleaseWithinBounds
+                                            onTapped: {
+                                                pinFlash.restart()
+                                                Services.SettingsService.toggleTrayItemPinned(entryRow.pinKey)
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        id: menuBtn
+                                        objectName: "trayDrawerMenuButton"
+                                        width: 28
+                                        height: 28
+                                        radius: 4
+                                        visible: entryRow.hasMenu
+                                        color: menuHover.hovered
+                                            ? Lazer.LazerTheme.hoverFill
+                                            : Lazer.LazerTheme.shade(Lazer.LazerTheme.hoverFill, 0)
+                                        scale: menuTap.pressed ? Lazer.MotionTokens.pressScale : 1
+
+                                        Behavior on color { ColorAnimation { duration: Lazer.MotionTokens.fast } }
+                                        Behavior on scale {
+                                            enabled: !Lazer.MotionTokens.reducedMotion
+                                            NumberAnimation { duration: Lazer.MotionTokens.fast; easing.type: Easing.OutQuint }
+                                        }
+
+                                        Lazer.ClickFlash {
+                                            id: menuFlash
+                                            anchors.fill: parent
+                                            radius: 4
+                                            surfaceColor: Lazer.LazerTheme.settingsCard
+                                            glowSpread: Lazer.LazerTheme.glowReachNarrow
+                                        }
+
+                                        BarIcon {
+                                            anchors.centerIn: parent
+                                            width: 14
+                                            height: 14
+                                            source: Qt.resolvedUrl("../lazerbar/icons/chevron-right.svg")
+                                            tint: menuHover.hovered ? Lazer.LazerTheme.textPrimary : Lazer.LazerTheme.textMuted
+                                        }
+
+                                        HoverHandler { id: menuHover; blocking: false }
+                                        TapHandler {
+                                            id: menuTap
+                                            acceptedButtons: Qt.LeftButton
+                                            gesturePolicy: TapHandler.ReleaseWithinBounds
+                                            onTapped: {
+                                                menuFlash.restart()
+                                                root.openItemMenu(entryRow.modelData)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Subpage ("menu"): selected item's native BarTrayMenuContent inside
+            // the same clipped pageHost during transitions; unclipped at rest so
+            // second-level D-Bus submenus remain accessible.
+            Item {
+                id: menuPage
+                objectName: "trayDrawerMenuPage"
+                width: pageHost.width
+                height: root.menuNaturalHeight
+                y: 0
+                x: root.pageX("menu")
+                visible: root.pageVisible("menu")
+                enabled: root.page === "menu" && !root._pageSwapActive
+                opacity: root.pageOpacity("menu")
+
+                BarTrayMenuContent {
+                    id: drawerTrayMenu
+                    objectName: "trayDrawerMenuContent"
+                    width: parent.width
+                    menuHandle: (root.page === "menu" || root._outgoingPage === "menu") && root.selectedEntry
+                        ? (root.selectedEntry.menuHandle || null) : null
+                    trayItem: (root.page === "menu" || root._outgoingPage === "menu") && root.selectedEntry
+                        ? (root.selectedEntry.trayItem || null) : null
+                    onDismissRequested: root.dismissRequested()
+                }
+            }
         }
     }
 }
