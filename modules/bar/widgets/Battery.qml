@@ -35,6 +35,10 @@ BarPill {
     readonly property string monoFamily: Services.SettingsService.monoFontFamily
     readonly property real monoScale: Services.SettingsService.monoFontScale
     readonly property string primaryPowerText: root.ready ? (root.percentage + "%") : "--%"
+    // Both lines are bounded by construction (a percentage and a four-character
+    // duration), but the pill sizes itself from them: a locale's state word or a
+    // longer duration should shorten the line, never widen the bar.
+    readonly property int readoutMaxWidth: 56
     // Time, never wattage: the bar answers "how long have I got" and "how long
     // until full". A rate is a popup's reading - it needs a decimal to mean
     // anything and a sign to say which way, neither of which fits four characters.
@@ -232,12 +236,15 @@ BarPill {
                     id: primaryLabel
 
                     anchors.verticalCenter: parent.verticalCenter
+                    width: Math.min(implicitWidth, root.readoutMaxWidth)
                     text: root.primaryPowerText
                     color: (root.charging || root.pluggedIn) ? LazerTheme.barPowerAccent
                         : (root.low || root.critical ? LazerTheme.errorColor : LazerTheme.textPrimary)
                     font.family: root.monoFamily
                     font.pixelSize: Math.round(11 * root.monoScale)
                     font.bold: true
+                    elide: Text.ElideRight
+                    maximumLineCount: 1
 
                     Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
                 }
@@ -254,6 +261,7 @@ BarPill {
             }
 
             Text {
+                width: Math.min(implicitWidth, root.readoutMaxWidth)
                 text: root.secondaryPowerText
                 color: LazerTheme.barSubtitle
                 style: Text.Outline
@@ -262,6 +270,8 @@ BarPill {
                 // 10, the one subtitle size the clock date, the network rates,
                 // the media artist and the active-window app name all read.
                 font.pixelSize: Math.round(10 * root.monoScale)
+                elide: Text.ElideRight
+                maximumLineCount: 1
 
                 Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
             }
