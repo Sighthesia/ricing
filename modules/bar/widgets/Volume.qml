@@ -268,20 +268,18 @@ BarPill {
                     Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
                 }
 
-                // Elided rather than marquee-scrolled: the readout lives a
-                // couple of seconds, and a scroll that restarts under a growing
-                // clip would never finish a leg.
-                Text {
-                    // Never narrower than the percentage above it.
-                    width: Math.min(implicitWidth, Math.max(46, percentLine.implicitWidth))
+                // Scrolls like the bluetooth device name and the notification's
+                // message: an output name like "Ryzen HD Audio Controller
+                // Speaker" never fits, and a cut name says less than a moving one.
+                MarqueeLabel {
                     text: root.sinkLabel
-                    color: LazerTheme.barSubtitle
-                    style: Text.Outline
-                    styleColor: LazerTheme.barSubtitleOutline
-                    font.family: Services.SettingsService.monoFontFamily
-                    font.pixelSize: Math.round(10 * Services.SettingsService.monoFontScale)
-                    elide: Text.ElideRight
-                    maximumLineCount: 1
+                    // Never narrower than the percentage above it.
+                    maxWidth: Math.max(46, percentLine.implicitWidth)
+                    textColor: LazerTheme.barSubtitle
+                    textStyle: Text.Outline
+                    textStyleColor: LazerTheme.barSubtitleOutline
+                    fontFamily: Services.SettingsService.monoFontFamily
+                    pixelSize: Math.round(10 * Services.SettingsService.monoFontScale)
                 }
             }
         }

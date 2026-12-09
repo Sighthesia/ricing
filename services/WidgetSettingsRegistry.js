@@ -96,6 +96,24 @@ var _definitions = {
               ] },
         ],
     },
+    // The brightness pill carries its level to the right of the bar; same three
+    // modes as the volume pill's readout, and the same transient default.
+    "brightness": {
+        title: "widgetSettings.brightness",
+        panelKey: "brightness",
+        instanceScoped: true,
+        defaults: {
+            levelReadout: "transient",
+        },
+        controls: [
+            { kind: "choice", settingKey: "levelReadout", labelKey: "widgetSettings.brightness.levelReadout",
+              options: [
+                  { value: "transient", labelKey: "widgetSettings.brightness.levelReadout.transient" },
+                  { value: "always", labelKey: "widgetSettings.brightness.levelReadout.always" },
+                  { value: "off", labelKey: "widgetSettings.brightness.levelReadout.off" },
+              ] },
+        ],
+    },
     // Divider is the first widget whose settings are reachable only from the
     // bar's own right-click menu: the shared settings panel has no per-instance
     // page, and a divider is only meaningful in the place it sits. `controls`

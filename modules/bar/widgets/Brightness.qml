@@ -15,13 +15,35 @@ BarPill {
 
     readonly property real level: Math.max(0, Math.min(1, Services.BrightnessService.brightness))
     // Last discrete step that already flashed; -1 until first paint.
+    readonly property int percent: Math.round(root.level * 100)
+    readonly property var widgetSettings: Services.SettingsService.widgetSettingsObject("brightness", root.instanceKey)
+    // What the pill's readout does, from the widget's own settings: folded away,
+    // attached for good, or revealed for a moment after a step. Transient is the
+    // shipped default, for the same reason as the volume pill's: this widget is
+    // content-sized, so a number that stayed put would reflow the bar on every
+    // wheel tick.
+    readonly property string levelReadout: {
+        const mode = root.widgetSettings ? String(root.widgetSettings.levelReadout || "") : ""
+        return mode === "always" || mode === "off" ? mode : "transient"
+    }
+    property bool readoutRevealed: false
+    readonly property bool readoutShown: root.levelReadout === "always"
+        || (root.levelReadout === "transient" && root.readoutRevealed)
     property int _lastFlashStep: -1
 
     // Opt-in hover intent for BarPopupHost.
     hoverIntentEnabled: true
 
-    implicitWidth: Math.max(40, LazerTheme.barWidgetHeight)
+    // The square at rest is this pill's identity, so it is the floor rather than
+    // the width itself: a revealed readout grows the pill, a folded one leaves
+    // the same 42px square every neighbour expects.
+    implicitWidth: Math.max(LazerTheme.barWidgetHeight, contentRow.implicitWidth + 10)
     implicitHeight: LazerTheme.barWidgetHeight
+
+    Behavior on implicitWidth {
+        enabled: !MotionTokens.reducedMotion
+        NumberAnimation { duration: MotionTokens.medium; easing.type: Easing.OutQuad }
+    }
 
     // Build hover intent payload for the two-layer popup.
     function buildHoverIntent() {
@@ -61,7 +83,38 @@ BarPill {
     onWidthChanged: if (hovered) popupAnchorUpdate(buildHoverIntent())
 
     // Flash the bottom level bar once per discrete step, mirroring slider ticks.
-    onLevelChanged: root._noteLiveStep()
+    onLevelChanged: {
+        root._noteLiveStep()
+        root._revealReadout()
+    }
+
+    function _revealReadout() {
+        // The first frames after a shell start are the service resolving its
+        // backlight, not a change anyone made.
+        if (!root._readoutArmed || root.levelReadout !== "transient")
+            return
+        root.readoutRevealed = true
+        readoutHold.restart()
+    }
+
+    property bool _readoutArmed: false
+
+    Timer {
+        id: readoutArm
+
+        interval: 800
+        repeat: false
+        running: true
+        onTriggered: root._readoutArmed = true
+    }
+
+    Timer {
+        id: readoutHold
+
+        interval: 2400
+        repeat: false
+        onTriggered: root.readoutRevealed = false
+    }
 
     function _noteLiveStep() {
         var step = Math.round(root.level * 100)
@@ -96,6 +149,8 @@ BarPill {
 
     // Compact icon paired with a 14-degree slanted vertical brightness bar.
     Row {
+        id: contentRow
+
         anchors.centerIn: parent
         spacing: 5
 
@@ -154,6 +209,42 @@ BarPill {
                 washPeak: LazerTheme.barTickPeak
 
                 Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+            }
+        }
+
+        // Level, revealed to the right of the bar. The width animates rather than
+        // swapping: the pill is content-sized, so a hard cut would jump the whole
+        // bar sideways for a frame, and the clip keeps the number from spilling
+        // while that width is still opening.
+        Item {
+            id: readoutGroup
+
+            anchors.verticalCenter: parent.verticalCenter
+            width: root.readoutShown ? readoutColumn.implicitWidth : 0
+            height: readoutColumn.implicitHeight
+            clip: true
+            visible: width > 0.1
+            opacity: root.readoutShown ? 1 : 0
+
+            Behavior on width {
+                enabled: !MotionTokens.reducedMotion
+                NumberAnimation { duration: MotionTokens.medium; easing.type: Easing.OutQuad }
+            }
+            Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
+
+            Column {
+                id: readoutColumn
+
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 1
+
+                Text {
+                    text: root.percent + "%"
+                    color: LazerTheme.textPrimary
+                    font.family: Services.SettingsService.monoFontFamily
+                    font.pixelSize: Math.round(11 * Services.SettingsService.monoFontScale)
+                    font.bold: true
+                }
             }
         }
     }
