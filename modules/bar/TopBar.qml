@@ -392,6 +392,18 @@ Variants {
             // alone would leave the desktop layer with no position to paint the
             // seam at.
             Services.BarSeamState.publish(screenScope.screenName, screenScope.seamEdgeY)
+            // Build the settings panel while the session is quiet, so the first
+            // open does not pay its synchronous construction on the click.
+            if (root.startupPrewarmAllowed)
+                settingsOverlay.armPanel()
+        }
+
+        Connections {
+            target: root
+            function onStartupPrewarmAllowedChanged() {
+                if (root.startupPrewarmAllowed)
+                    settingsOverlay.armPanel()
+            }
         }
 
         // Answer the current request with every surface this screen owns. Called
