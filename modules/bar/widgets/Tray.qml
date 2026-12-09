@@ -26,33 +26,63 @@ Item {
     property bool userExpanded: false
     property bool _manuallyFolded: false
     readonly property bool trayExpanded: !root._manuallyFolded
-    // An automatically elided strip offers expansion on the chevron.
-    readonly property bool canExpand: !root.trayExpanded || root.barElided
+    readonly property bool canExpand: root.hasDrawerItems
     property bool layoutFitsNaturally: true
     property real layoutWidthLimit: Infinity
     property bool clipForcedExpansion: false
 
     readonly property bool barElides: true
-    readonly property real compactWidth: root.liveCount > 0 ? LazerTheme.barWidgetHeight : 0
+    readonly property real compactWidth: root.hasDrawerItems ? LazerTheme.barWidgetHeight : 0
     readonly property real barNaturalWidth: root.trayExpanded ? root.compactWidth + root.trayStripWidth : root.compactWidth
-    readonly property real barFloorWidth: root.userExpanded ? root.barNaturalWidth : root.compactWidth
+    readonly property real barFloorWidth: root.compactWidth
     property real barElideBudget: Infinity
     readonly property bool barElided: root.trayExpanded && root.fittedIconCount < root.liveCount
 
-    function toggleTray() {
-        if (root.canExpand) {
-            root.userExpanded = true
-            root._manuallyFolded = false
-        } else {
-            root.userExpanded = false
-            root._manuallyFolded = true
+    // Drawer holds all unpinned live items plus any pinned items elided by bar width.
+    property var _allKeys: []
+    property var _allItems: ({})
+    property var _unpinnedKeys: []
+    readonly property var drawerItems: {
+        Services.SettingsService.traySettingsRevision
+        var list = []
+        var seen = ({})
+        var i, key, item
+        for (i = 0; i < root._unpinnedKeys.length; i++) {
+            key = root._unpinnedKeys[i]
+            item = root._allItems[key]
+            if (!item || seen[key])
+                continue
+            seen[key] = true
+            list.push(root.buildDrawerEntry(key, item, false, false))
         }
-        Qt.callLater(root.resetExpansionOverride)
+        if (root.barElided) {
+            for (i = root.fittedIconCount; i < root._slotOrder.length; i++) {
+                key = root._slotOrder[i]
+                item = root._allItems[key]
+                if (!item || seen[key])
+                    continue
+                seen[key] = true
+                list.push(root.buildDrawerEntry(key, item, true, true))
+            }
+        }
+        return list
+    }
+    readonly property bool hasDrawerItems: root.drawerItems.length > 0
+
+    function openDrawerPopup() {
+        if (!root.hasDrawerItems)
+            return
+        root.hoveredTrayModel = null
+        root.hoveredTrayDelegate = null
+        root.popupRequested(root.buildDrawerIntent())
+    }
+
+    function toggleTray() {
+        root.openDrawerPopup()
     }
 
     function resetExpansionOverride() {
-        if (root.layoutFitsNaturally)
-            root.userExpanded = false
+        root.userExpanded = false
     }
 
     onLayoutFitsNaturallyChanged: Qt.callLater(root.resetExpansionOverride)
@@ -106,6 +136,7 @@ Item {
     // Track current hovered delegate for anchor updates when the tray moves.
     property var hoveredTrayModel: null
     property Item hoveredTrayDelegate: null
+    property bool drawerHovered: false
 
     // --- Stable slot model -------------------------------------------------
     // One row per live tray item plus any slot still playing its exit.
@@ -136,6 +167,12 @@ Item {
     readonly property bool primed: root._primed
 
     onLiveValuesChanged: Qt.callLater(root.syncSlots)
+    Connections {
+        target: Services.SettingsService
+        function onTraySettingsRevisionChanged() {
+            Qt.callLater(root.syncSlots)
+        }
+    }
     onTrayExpandedChanged: {
         if (!root.trayExpanded) {
             root.hoveredTrayModel = null
@@ -155,11 +192,19 @@ Item {
     // already crossed to its neighbour would otherwise swap the popup back to
     // the icon the pointer just left, mid-sweep between two icons - which is
     // what painted the previous menu beside the new one.
+    function buildHoverIntent() {
+        if (root.hoveredTrayDelegate && root.hoveredTrayModel)
+            return root.buildTrayIntent(root.hoveredTrayModel, root.hoveredTrayDelegate)
+        if (root.drawerHovered && root.hasDrawerItems)
+            return root.buildDrawerIntent()
+        return null
+    }
+
     function republishHoveredAnchor() {
-        var delegate = root.hoveredTrayDelegate
-        if (!delegate)
+        var intent = root.buildHoverIntent()
+        if (!intent)
             return
-        root.popupAnchorUpdate(root.buildTrayIntent(root.hoveredTrayModel, delegate))
+        root.popupAnchorUpdate(intent)
     }
 
     // Build hover intent for a specific tray delegate.
@@ -244,6 +289,50 @@ Item {
         return root._liveItems[key] || null
     }
 
+    function buildDrawerEntry(slotKey, item, pinned, elided) {
+        var pinKey = SlotLogic.pinKeyForItem(item)
+        return {
+            slotKey: slotKey,
+            pinKey: pinKey,
+            pinned: !!pinned,
+            elided: !!elided,
+            trayItem: item,
+            label: root.labelFor(item),
+            iconSource: root.iconSourceFor(item),
+            summary: item ? (item.tooltipTitle || item.tooltipSubTitle || "") : "",
+            hasMenu: !!(item && (item.hasMenu || item.menu)),
+            onlyMenu: !!(item && item.onlyMenu),
+            menuHandle: item ? item.menu : null,
+            onActivate: function() { try { item.activate() } catch (e) {} },
+            onSecondaryActivate: function() { try { item.secondaryActivate() } catch (e) {} }
+        }
+    }
+
+    function buildDrawerIntent() {
+        var centerX = 0
+        try { centerX = foldButton.mapToGlobal(foldButton.width / 2, foldButton.height / 2).x } catch (e) {
+            try { centerX = foldButton.mapToItem(root, foldButton.width / 2, 0).x + root.mapToGlobal(0, 0).x } catch (e2) { centerX = 0 }
+        }
+        if (!isFinite(centerX)) centerX = 0
+        var count = root.drawerItems.length
+        return {
+            widgetId: root.widgetId,
+            instanceKey: root.instanceKey,
+            delegateKey: "tray-drawer",
+            screenName: root.screenName,
+            title: Services.Tr.q("tray.drawerTitle"),
+            iconSource: Qt.resolvedUrl("../../lazerbar/icons/apps.svg"),
+            tintIcon: true,
+            summary: Services.Tr.q("tray.hiddenCount", { n: count }),
+            actionKind: "tray-drawer",
+            anchorX: centerX,
+            payload: {
+                traySource: root,
+                items: root.drawerItems
+            }
+        }
+    }
+
     // One tray refresh, expressed as surgery on the stable model: arrivals are
     // appended, departures are flagged (their delegate keeps them alive for the
     // exit) and surviving rows only have their snapshot roles rewritten.
@@ -252,14 +341,31 @@ Item {
         // Identity first: every live object keeps the slot key it already had,
         // so a reordered list moves slots instead of re-deriving their names.
         var registry = root._registry
-        var keys = SlotLogic.reindex(registry, values)
-        var items = ({})
-        for (var i = 0; i < keys.length; i++)
-            items[keys[i]] = registry.items[i]
+        var allKeys = SlotLogic.reindex(registry, values)
+        var allItems = ({})
+        var pinnedKeys = []
+        var unpinnedKeys = []
+        var pinnedItems = ({})
+        for (var i = 0; i < allKeys.length; i++) {
+            var kAll = allKeys[i]
+            var itemAll = registry.items[i]
+            allItems[kAll] = itemAll
+            var pinKey = SlotLogic.pinKeyForItem(itemAll)
+            if (pinKey !== "" && Services.SettingsService.isTrayItemPinned(pinKey)) {
+                pinnedKeys.push(kAll)
+                pinnedItems[kAll] = itemAll
+            } else {
+                unpinnedKeys.push(kAll)
+            }
+        }
 
-        var change = SlotLogic.diff(root._liveKeys, keys)
-        root._liveKeys = keys
-        root._liveItems = items
+        root._allKeys = allKeys
+        root._allItems = allItems
+        root._unpinnedKeys = unpinnedKeys
+
+        var change = SlotLogic.diff(root._liveKeys, pinnedKeys)
+        root._liveKeys = pinnedKeys
+        root._liveItems = pinnedItems
 
         var rows = ({})
         for (var r = 0; r < slotModel.count; r++)
@@ -284,7 +390,7 @@ Item {
         var order = []
         for (var index = 0; index < slotModel.count; index++) {
             var key = slotModel.get(index).slotKey
-            if (items[key])
+            if (pinnedItems[key])
                 order.push(key)
         }
         for (var key of change.added) {
@@ -298,16 +404,16 @@ Item {
             if (rows[added] !== undefined) continue
             slotModel.append({
                 slotKey: added,
-                iconSource: root.iconSourceFor(items[added]),
-                label: root.labelFor(items[added]),
+                iconSource: root.iconSourceFor(pinnedItems[added]),
+                label: root.labelFor(pinnedItems[added]),
                 retiring: false,
                 delayMs: SlotLogic.cascadeDelayMs(a, change.added.length,
                         MotionTokens.trayIconStagger, false)
             })
         }
 
-        for (var k = 0; k < keys.length; k++) {
-            var liveKey = keys[k]
+        for (var k = 0; k < pinnedKeys.length; k++) {
+            var liveKey = pinnedKeys[k]
             var index = rows[liveKey]
             var row = index === undefined ? null : slotModel.get(index)
             if (!row) continue
@@ -315,8 +421,8 @@ Item {
                 // The item came back mid-exit: revive the slot instead of
                 // adding a second copy of the same identity.
                 slotModel.setProperty(index, "retiring", false)
-                slotModel.setProperty(index, "iconSource", root.iconSourceFor(items[liveKey]))
-                slotModel.setProperty(index, "label", root.labelFor(items[liveKey]))
+                slotModel.setProperty(index, "iconSource", root.iconSourceFor(pinnedItems[liveKey]))
+                slotModel.setProperty(index, "label", root.labelFor(pinnedItems[liveKey]))
                 continue
             }
             root.writeSnapshot(liveKey)
@@ -395,6 +501,7 @@ Item {
             payload: {
                 trayModel: modelData,
                 trayItem: modelData,
+                pinKey: SlotLogic.pinKeyForItem(modelData),
                 title: titleText,
                 iconSource: iconSrc,
                 hasMenu: !!(modelData && (modelData.hasMenu || modelData.menu)),
@@ -427,10 +534,10 @@ Item {
             // lays its children out from the top, so without this the button (and
             // its hover square) would ride the gutter while the icons are out.
             y: (parent.height - height) / 2
-            visible: root.liveCount > 0
+            visible: root.hasDrawerItems
             Accessible.role: Accessible.Button
-            Accessible.name: Services.Tr.q(root.canExpand ? "tray.expand" : "tray.collapse")
-            Accessible.onPressAction: root.toggleTray()
+            Accessible.name: Services.Tr.q("tray.drawerTitle")
+            Accessible.onPressAction: root.openDrawerPopup()
 
             readonly property bool hovered: foldHover.hovered
             readonly property real slantSurfaceHeight: Math.max(16, height - 4)
@@ -458,14 +565,13 @@ Item {
                 Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
             }
 
-            // Chevron points in the direction of the action: left to fold, right
-            // to reveal the icons sitting to the right of this button.
+            // Chevron points toward the drawer popup direction.
             BarIcon {
                 anchors.centerIn: parent
                 width: LazerTheme.barGlyphSize
                 height: LazerTheme.barGlyphSize
-                source: Qt.resolvedUrl("../../lazerbar/icons/chevron-left.svg")
-                rotation: root.canExpand ? 0 : 180
+                source: Qt.resolvedUrl("../../lazerbar/icons/chevron-down.svg")
+                rotation: Services.SettingsService.bar.position === "bottom" ? 180 : 0
                 opacity: foldButton.hovered ? 1 : 0.85
 
                 Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
@@ -480,13 +586,21 @@ Item {
                 objectName: "trayFoldHoverHandler"
                 // Reach the bar's gutter strips above and below the strip.
                 margin: LazerTheme.barWidgetGutter
+                onHoveredChanged: {
+                    root.drawerHovered = hovered
+                    if (hovered) {
+                        root.openDrawerPopup()
+                    } else {
+                        root.popupCloseRequested()
+                    }
+                }
             }
 
             TapHandler {
                 objectName: "trayFoldTap"
                 acceptedButtons: Qt.LeftButton
                 gesturePolicy: TapHandler.ReleaseWithinBounds
-                onTapped: root.toggleTray()
+                onTapped: root.openDrawerPopup()
             }
         }
 

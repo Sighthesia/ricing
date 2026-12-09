@@ -605,7 +605,8 @@ Item {
         return MotionTokens.beatWave
     }
     readonly property var trayMenuHandle: Logic.menuHandleFromPayload(payload)
-    readonly property var trayMenuContent: trayMenu
+    readonly property var trayMenuContent: root.actionKind === "tray-drawer"
+        ? trayDrawer.activeTrayMenuContent : trayMenu
 
     // Sources the popup can switch between, read live off the media service so
     // the list follows players appearing, changing track and stopping.
@@ -1175,7 +1176,7 @@ Item {
         anchors.right: parent.right
         anchors.top: parent.top
         anchors.leftMargin: root.contentInset
-        anchors.rightMargin: root.actionKind === "tray" ? 0 : root.contentInset
+        anchors.rightMargin: (root.actionKind === "tray" || root.actionKind === "tray-drawer") ? 0 : root.contentInset
         anchors.topMargin: 8
         spacing: 8
         visible: true
@@ -3292,6 +3293,34 @@ Item {
             }
         }
 
+        // Folded tray drawer: lists hidden/elided tray items with pin toggles
+        // and slides in-place to an item's native D-Bus menu.
+        Item {
+            id: trayDrawerContent
+            objectName: "trayDrawerContent"
+            width: parent.width
+            height: visible ? trayDrawer.implicitHeight : 0
+            visible: root.actionKind === "tray-drawer"
+
+            Rectangle {
+                objectName: "trayDrawerBackground"
+                x: -8
+                y: -8
+                width: trayDrawer.primaryMenuWidth + 16
+                height: parent.height + 16
+                color: LazerTheme.settingsSection
+                clip: true
+                visible: root.actionKind === "tray-drawer"
+            }
+
+            BarTrayDrawerContent {
+                id: trayDrawer
+                width: parent.width
+                payload: root.actionKind === "tray-drawer" ? root.payload : null
+                onDismissRequested: root.handleTrayMenuDismiss()
+            }
+        }
+
         // Mod-key window hint: the active workspace's windows, clickable to
         // focus, with the neighbouring workspaces either side of it. The snapshot
         // travels on the intent payload so a refresh while mod is held updates the
@@ -3327,7 +3356,7 @@ Item {
             height: 32
             radius: 6
             color: LazerTheme.settingsCard
-            visible: root.actionKind !== "volume" && root.actionKind !== "brightness" && root.actionKind !== "media" && root.actionKind !== "notifications" && root.actionKind !== "tray" && root.actionKind !== "battery" && root.actionKind !== "bluetooth" && root.actionKind !== "network" && root.actionKind !== "clock" && root.actionKind !== "window-hint" && root.actionKind !== ""
+            visible: root.actionKind !== "volume" && root.actionKind !== "brightness" && root.actionKind !== "media" && root.actionKind !== "notifications" && root.actionKind !== "tray" && root.actionKind !== "tray-drawer" && root.actionKind !== "battery" && root.actionKind !== "bluetooth" && root.actionKind !== "network" && root.actionKind !== "clock" && root.actionKind !== "window-hint" && root.actionKind !== ""
 
             Text {
                 anchors.centerIn: parent

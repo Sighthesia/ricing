@@ -68,6 +68,13 @@ var strings = {
     "tray.item": { zh: "托盘项", en: "Tray item" },
     "tray.collapse": { zh: "折叠托盘", en: "Collapse tray" },
     "tray.expand": { zh: "展开托盘", en: "Expand tray" },
+    "tray.drawerTitle": { zh: "托盘", en: "System Tray" },
+    "tray.drawerEmpty": { zh: "没有折叠的图标", en: "No hidden icons" },
+    "tray.pin": { zh: "固定到顶栏", en: "Pin to bar" },
+    "tray.unpin": { zh: "取消固定", en: "Unpin from bar" },
+    "tray.openMenu": { zh: "打开菜单", en: "Open menu" },
+    "tray.back": { zh: "返回", en: "Back" },
+    "tray.hiddenCount": { zh: "{n} 项已折叠", en: { one: "{n} hidden", other: "{n} hidden" } },
 
     // ── Control centre: shared ───────────────────────────────────────────
     "cc.network.title": { zh: "网络", en: "Network" },

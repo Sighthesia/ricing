@@ -2049,8 +2049,13 @@ PanelWindow {
     // The tray's painted face is the table's tray row, and the canvas below
     // stops at that face even though it reserves a second-level band, so the
     // canvas is a hit-test region and not a paint region.
+    function isTrayMenuAction(kind) {
+        var name = String(kind || "")
+        return name === "tray" || name === "tray-drawer"
+    }
+
     readonly property real popupContentWidth: root.currentIntent
-        && String(root.currentIntent.actionKind || "") === "tray"
+        && root.isTrayMenuAction(root.currentIntent.actionKind)
         ? Math.max(root.popupSlotWidth, root.trayInputWidth, root.targetWidth)
         : root.popupSlotWidth
 
@@ -2142,7 +2147,7 @@ PanelWindow {
     function _submenuAllowance(intentObj, trayContent) {
         if (!trayContent || !intentObj)
             return 0
-        if (String(intentObj.actionKind || "") !== "tray")
+        if (!root.isTrayMenuAction(intentObj.actionKind))
             return 0
         // The band spans the primary's width plus the panel, so reserving the
         // band is what actually keeps the pointer inside the region.
@@ -2160,7 +2165,7 @@ PanelWindow {
         var trayExtraWidth = trayContent ? Number(trayContent.extraWidth) : 0
         var displayedIntent = root.currentIntent || intentObj
         var isTrayIntent = displayedIntent
-            && String(displayedIntent.actionKind || "") === "tray"
+            && root.isTrayMenuAction(displayedIntent.actionKind)
         var baseWidth = root.incomingFaceWidth
         var width = baseWidth
         if (isTrayIntent && isFinite(trayExtraWidth) && trayExtraWidth > 0)
@@ -3243,7 +3248,27 @@ PanelWindow {
                                 announceToken: root.currentIntent ? Number(root.currentIntent.announceToken || 0) : 0
                                 hostWidth: root.incomingFaceWidth
                                 showClose: root.currentIntent ? String(root.currentIntent.kind || "") === "context" : false
+                                showPin: root.currentIntent
+                                    && String(root.currentIntent.actionKind || "") === "tray"
+                                    && root.currentIntent.payload
+                                    && String(root.currentIntent.payload.pinKey || "") !== ""
+                                pinned: {
+                                    Services.SettingsService.traySettingsRevision
+                                    if (!showPin)
+                                        return false
+                                    return Services.SettingsService.isTrayItemPinned(root.currentIntent.payload.pinKey)
+                                }
                                 onCloseRequested: root.requestAnimatedClose()
+                                onPinToggled: {
+                                    if (!root.currentIntent || !root.currentIntent.payload)
+                                        return
+                                    var key = String(root.currentIntent.payload.pinKey || "")
+                                    if (key === "")
+                                        return
+                                    var nowPinned = Services.SettingsService.toggleTrayItemPinned(key)
+                                    if (!nowPinned)
+                                        root.dismissAnimated()
+                                }
                             }
 
                             // Outgoing identity leaves to the left during replacement.
@@ -3458,7 +3483,7 @@ PanelWindow {
                                         x: paint.x
                                         // Keep the tray catcher inside its ancestors at rest.
                                         // The tray paints its primary column at a fixed width.
-                                        width: actionKind === "tray" && !root.contentBodiesDisplaced
+                                        width: root.isTrayMenuAction(actionKind) && !root.contentBodiesDisplaced
                                             ? parent.width : paint.width
                                         height: implicitHeight
                                         // The arriving body is placed where it will

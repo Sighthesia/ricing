@@ -20,4 +20,5 @@ BarAudioMixer 1.0 BarAudioMixer.qml
 BarContextPopupActions 1.0 BarContextPopupActions.qml
 ContextMenuRow 1.0 ContextMenuRow.qml
 BarTrayMenuContent 1.0 BarTrayMenuContent.qml
+BarTrayDrawerContent 1.0 BarTrayDrawerContent.qml
 BarDivider 1.0 ../lazerbar/BarBoundaryStrip.qml

@@ -114,3 +114,45 @@ function fallDistance(widgetHeight, glyphSize) {
     var g = Math.max(1, Number(glyphSize) || 0)
     return Math.max(2, (h - g) / 2)
 }
+
+// Persistent pin key for a StatusNotifierItem.
+//
+// Unlike runtime slot keys (which MUST stay object-identity keyed so duplicate
+// ids like fcitx's two icons never collide), user pinning is persisted across
+// sessions. Prefer a normalized `id` with volatile PID/instance suffixes
+// stripped; fall back to a cleaned icon name or static title only when `id` is
+// absent or a known generic placeholder.
+function pinKeyForItem(item) {
+    if (!item)
+        return ""
+
+    var rawId = String(item.id || "").trim()
+    if (rawId !== "") {
+        var lowerId = rawId.toLowerCase()
+        var isGenericPlaceholder = /^chrome_status_icon_\d+$/.test(lowerId)
+                || /^status_icon_\d+$/.test(lowerId)
+        if (!isGenericPlaceholder) {
+            var normalizedId = lowerId.replace(/[-_]\d{3,}$/, "")
+            if (normalizedId !== "")
+                return "id:" + normalizedId
+        }
+    }
+
+    var rawIcon = String(item.icon || "").trim()
+    if (rawIcon !== "") {
+        var stripped = rawIcon.replace(/^image:\/\/icon\//i, "").split("?")[0]
+        var slash = stripped.lastIndexOf("/")
+        var base = (slash >= 0 ? stripped.slice(slash + 1) : stripped).replace(/\.(svg|png|xpm|ico)$/i, "").trim().toLowerCase()
+        if (base !== "" && !/^[0-9a-f]{16,}$/.test(base))
+            return "icon:" + base
+    }
+
+    var rawTitle = String(item.title || item.tooltipTitle || "").trim()
+    if (rawTitle !== "") {
+        var cleanTitle = rawTitle.replace(/\s*\(\d+\)\s*$/, "").trim().toLowerCase()
+        if (cleanTitle !== "")
+            return "title:" + cleanTitle
+    }
+
+    return rawId !== "" ? "id:" + rawId.toLowerCase() : ""
+}

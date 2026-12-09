@@ -99,6 +99,7 @@ QtObject {
         lidScreenOff: true,
     })
     property int widgetSettingsRevision: 0
+    property int traySettingsRevision: 0
     // True once the persisted settings adapter has either loaded or reached a
     // terminal missing/error state. Wallpaper bootstrap must not treat the
     // default empty path as the user's actual wallpaper before this settles.
@@ -341,6 +342,52 @@ QtObject {
 
     function _bumpWidgetSettingsRevision() {
         widgetSettingsRevision += 1
+    }
+
+    function trayPinnedIds() {
+        root.traySettingsRevision
+        var list = adapter.tray ? adapter.tray.pinnedIds : null
+        if (!Array.isArray(list))
+            return []
+        return list
+    }
+
+    function isTrayItemPinned(pinKey) {
+        var key = String(pinKey || "").trim()
+        if (key === "")
+            return false
+        var list = root.trayPinnedIds()
+        return list.indexOf(key) >= 0
+    }
+
+    function setTrayItemPinned(pinKey, pinned) {
+        var key = String(pinKey || "").trim()
+        if (key === "" || !adapter.tray)
+            return false
+        var current = Array.isArray(adapter.tray.pinnedIds) ? adapter.tray.pinnedIds.slice() : []
+        var idx = current.indexOf(key)
+        if (pinned) {
+            if (idx >= 0)
+                return false
+            current.push(key)
+        } else {
+            if (idx < 0)
+                return false
+            current.splice(idx, 1)
+        }
+        adapter.tray.pinnedIds = current
+        traySettingsRevision += 1
+        save()
+        return true
+    }
+
+    function toggleTrayItemPinned(pinKey) {
+        var key = String(pinKey || "").trim()
+        if (key === "")
+            return false
+        var next = !root.isTrayItemPinned(key)
+        root.setTrayItemPinned(key, next)
+        return next
     }
 
     function ensureWidgetSettingDefaults(widgetId) {
@@ -626,6 +673,11 @@ QtObject {
                 // media wins on its own. Read by MediaService, set from the
                 // media popup's source list.
                 property string pinnedSource: ""
+            }
+
+            property JsonObject tray: JsonObject {
+                // Normalized StatusNotifierItem pin keys shown directly on the bar.
+                property var pinnedIds: []
             }
 
             // Persisted panel chrome. Defaults match the shipped look, and a

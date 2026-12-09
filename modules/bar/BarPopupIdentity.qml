@@ -19,6 +19,8 @@ Rectangle {
     property string summary
     property real hostWidth: 260
     property bool showClose: false
+    property bool showPin: false
+    property bool pinned: false
     // Foreground fade for replacement slides: icon, texts and close fade
     // while the rail background stays opaque.
     property real foregroundOpacity: 1
@@ -44,6 +46,7 @@ Rectangle {
     // shortcut. Only meaningful together with `animatedText` / `changeFlash`.
     property int announceToken: 0
     signal closeRequested()
+    signal pinToggled()
 
     implicitWidth: hostWidth
     implicitHeight: 48
@@ -112,7 +115,7 @@ Rectangle {
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
         anchors.leftMargin: 18
-        anchors.rightMargin: root.showClose ? 52 : 12
+        anchors.rightMargin: (root.showClose || root.showPin) ? 52 : 12
         spacing: 8
 
         // Icon slot: 16px glyph plus its optional scheme-aware tint. The
@@ -288,6 +291,58 @@ Rectangle {
             onTapped: {
                 closeFlash.restart()
                 root.closeRequested()
+            }
+        }
+    }
+
+    // Optional tray pin/unpin affordance on the header's right edge.
+    Rectangle {
+        id: pinButton
+        objectName: "identityPinButton"
+        width: 32
+        height: 32
+        opacity: root.foregroundOpacity
+        anchors.right: parent.right
+        anchors.rightMargin: 8
+        anchors.verticalCenter: parent.verticalCenter
+        radius: 0
+        visible: root.showPin && !root.showClose
+        enabled: visible
+        color: pinHover.hovered
+            ? LazerTheme.hoverFill
+            : LazerTheme.shade(LazerTheme.hoverFill, 0)
+        scale: pinPress.pressed ? MotionTokens.pressScale : 1
+        Behavior on scale {
+            enabled: !MotionTokens.reducedMotion
+            NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }
+        }
+        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+
+        BarIcon {
+            anchors.centerIn: parent
+            width: 14
+            height: 14
+            source: Qt.resolvedUrl("../lazerbar/icons/pin.svg")
+            tint: root.pinned
+                ? LazerTheme.accentColor
+                : (pinHover.hovered ? LazerTheme.textPrimary : LazerTheme.textMuted)
+        }
+
+        ClickFlash {
+            id: pinFlash
+            anchors.fill: parent
+            radius: 0
+            surfaceColor: LazerTheme.settingsRail
+            glowSpread: LazerTheme.glowReachNarrow
+        }
+
+        HoverHandler { id: pinHover; blocking: false }
+        TapHandler {
+            id: pinPress
+            gesturePolicy: TapHandler.ReleaseWithinBounds
+            onTapped: {
+                pinFlash.restart()
+                root.pinToggled()
             }
         }
     }
