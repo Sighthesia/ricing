@@ -20,7 +20,7 @@ Item {
     signal filterSelected(int index)
     signal closeRequested()
     signal dndToggleRequested()
-    signal markAllReadRequested()
+    signal clearAllRequested()
     signal collapseToggleRequested()
 
     readonly property var filterIcons: ["icons/bell.svg", "icons/chat.svg", "icons/podium.svg"]
@@ -173,7 +173,8 @@ Item {
             labelText: Services.Tr.q("notificationCenter.markAllRead")
             iconSource: "icons/check.svg"
             flashSurface: LazerTheme.settingsRail
-            onActivated: root.markAllReadRequested()
+            // Clearing also retires every card, not only the read state.
+            onActivated: root.clearAllRequested()
         }
 
         // Point the collapse affordance toward the screen edge.

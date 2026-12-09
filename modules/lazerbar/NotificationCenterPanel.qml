@@ -91,9 +91,9 @@ Item {
                 if (root.notificationService)
                     root.notificationService.dndEnabled = !root.notificationService.dndEnabled
             }
-            onMarkAllReadRequested: {
+            onClearAllRequested: {
                 if (root.notificationService)
-                    root.notificationService.markAllRead()
+                    root.notificationService.clearHistory()
             }
             onCollapseToggleRequested: root.toggleRail()
         }

@@ -409,6 +409,20 @@ Singleton {
         historyRevision += 1
     }
 
+    // "All read" clears the history as well as the unread count: the user
+    // expects the cards to leave the center, not just lose their unread mark.
+    function clearHistory() {
+        if (historyList.count <= 0 && popupList.count <= 0)
+            return
+
+        historyList.clear()
+        unreadCount = 0
+        stickyCarouselIndex = 0
+        _refreshDerivedState()
+        historyRevision += 1
+        dismissAllPopups()
+    }
+
     function markAllRead() {
         if (unreadCount <= 0)
             return
