@@ -85,6 +85,40 @@ Item {
     // to the rolling HH:mm forms.
     readonly property bool topOfHour: root.useRollingDigits && root.timeFormat.indexOf("s") < 0
         && (root.now.getMinutes() === 0 || root.now.getMinutes() === 59)
+    // Small second-hand dial shown at the date line's left edge while the
+    // clock is precise to the second. Sized to the subtitle glyphs it sits
+    // beside, so the date line keeps one height with or without it.
+    readonly property bool showSecondDial: root.showSeconds && root.showDate
+    readonly property real secondDialSize: Math.max(8, Math.round(10 * root.monoScale))
+    readonly property real secondDialGap: 4
+    readonly property real secondDialSlotWidth: root.secondDialSize + root.secondDialGap
+    // The hand's angle is cumulative, never wrapped: a binding to
+    // seconds * 6 would spin backwards through the whole dial at each
+    // minute turn, so each tick only adds the seconds elapsed since the
+    // previous one (modulo a minute, which keeps the dial reading true
+    // after a suspend) and the hand keeps turning the same way forever.
+    // Plain values, not bindings: the angle must accumulate imperatively,
+    // and a binding on it would reset it on every tick.
+    property int handSecond: 0
+    property real secondHandAngle: 0
+    property bool handReady: false
+
+    Component.onCompleted: {
+        root.handSecond = root.now.getSeconds()
+        root.secondHandAngle = root.handSecond * 6
+        Qt.callLater(function() { root.handReady = true })
+    }
+
+    function syncSecondHand() {
+        var second = root.now.getSeconds()
+        var delta = (second - root.handSecond + 60) % 60
+        if (delta === 0)
+            return
+        root.handSecond = second
+        root.secondHandAngle += delta * 6
+    }
+
+    onNowChanged: root.syncSecondHand()
 
     function buildHoverIntent() {
         var centerX = 0
@@ -111,7 +145,10 @@ Item {
     implicitWidth: Math.max(timeSlotWidth, showDate ? dateTextWidth : 0) + 10
     implicitHeight: LazerTheme.barWidgetHeight
     readonly property real timeSlotWidth: useRollingDigits ? rollingTime.implicitWidth : timeLabel.implicitWidth
-    readonly property real dateTextWidth: dateLabel.implicitWidth
+    // The dial slot is measured at its target width, like the rolling
+    // seconds pair: the slot's own width animates the reveal, and the
+    // measured width has to track it while the dial is still leaving.
+    readonly property real dateTextWidth: dateLabel.implicitWidth + secondDialSlot.implicitWidth
 
     // Poll every second so minute flips land on time; cheap for two labels.
     Timer {
@@ -206,17 +243,98 @@ Item {
         // network rates, the device name) - which is also what lines the date's
         // digit grid up with the monospace time directly above it. The prose
         // subtitles (an artist, an app name) stay on the UI font.
-        Text {
-            id: dateLabel
+        // Date row: the second-hand dial (while seconds are shown) pinned
+        // to the left edge of the clock column, so its left edge lines up
+        // with the time line's, while the date text stays pinned right.
+        // The dial's slot collapses to zero when seconds are not shown,
+        // so the date keeps its exact old place either way.
+        Item {
+            id: dateRow
 
+            anchors.left: parent.left
             anchors.right: parent.right
             visible: root.showDate
-            text: root.dateText
-            color: LazerTheme.barSubtitle
-            style: Text.Outline
-            styleColor: LazerTheme.barSubtitleOutline
-            font.family: root.monoFamily
-            font.pixelSize: root.datePixelSize
+            implicitWidth: dateLabel.implicitWidth + secondDialSlot.implicitWidth
+            height: Math.max(root.dateLineHeight, dateLabel.implicitHeight)
+
+            // Dial slot: collapsing reveal box, clipped like the rolling
+            // seconds pair, so the dial wipes in instead of the date text
+            // jumping sideways when seconds appear or leave.
+            Item {
+                id: secondDialSlot
+
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                implicitWidth: root.showSecondDial ? root.secondDialSlotWidth : 0
+                width: implicitWidth
+                height: root.dateLineHeight
+                clip: true
+
+                Behavior on implicitWidth {
+                    enabled: !MotionTokens.reducedMotion
+                    NumberAnimation { duration: MotionTokens.medium; easing.type: Easing.OutQuad }
+                }
+
+                // Second-hand dial: subtitle-toned ring, accent hand paced
+                // with the rolling seconds digits (one 300ms flip a second).
+                Item {
+                    id: secondDial
+
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: root.secondDialSize
+                    height: root.secondDialSize
+
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: width / 2
+                        color: LazerTheme.shade(LazerTheme.barSubtitle, 0)
+                        border.width: 1
+                        border.color: LazerTheme.barSubtitle
+                        antialiasing: true
+                    }
+
+                    Rectangle {
+                        id: secondHand
+
+                        width: 1
+                        height: Math.max(2, parent.height / 2 - 1)
+                        x: (parent.width - width) / 2
+                        y: parent.height / 2 - height
+                        transformOrigin: Item.Bottom
+                        rotation: root.secondHandAngle
+                        color: LazerTheme.accentColor
+
+                        Behavior on rotation {
+                            enabled: !MotionTokens.reducedMotion && root.handReady
+                            NumberAnimation {
+                                duration: MotionTokens.clockSecondFlip
+                                easing.type: MotionTokens.clockFlipEasing
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        width: 2.5
+                        height: 2.5
+                        radius: width / 2
+                        anchors.centerIn: parent
+                        color: LazerTheme.accentColor
+                    }
+                }
+            }
+
+            Text {
+                id: dateLabel
+
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                text: root.dateText
+                color: LazerTheme.barSubtitle
+                style: Text.Outline
+                styleColor: LazerTheme.barSubtitleOutline
+                font.family: root.monoFamily
+                font.pixelSize: root.datePixelSize
+            }
         }
 
         FontMetrics {
