@@ -1391,7 +1391,8 @@ Variants {
             color: "transparent"
             WlrLayershell.namespace: "afloat-notification-center"
             WlrLayershell.layer: WlrLayer.Overlay
-            implicitWidth: Math.min(notificationCenterOverlay.requiredWidth, screenScope.modelData.width)
+            implicitWidth: Math.min(LazerTheme.settingsContentWidth
+                + LazerTheme.settingsSidebarExpandedWidth, screenScope.modelData.width)
             implicitHeight: screenScope.modelData.height
             exclusionMode: ExclusionMode.Ignore
             anchors { top: true; bottom: true; right: true }
@@ -1406,7 +1407,13 @@ Variants {
             // Configure the overlay rather than reaching into its lazy panel.
             NotificationCenterOverlay {
                 id: notificationCenterOverlay
-                anchors.fill: parent
+                // The surface keeps the expanded width; only the visible panel
+                // narrows, so collapsing the rail never resizes the layer
+                // surface or commits per frame.
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.right: parent.right
+                width: requiredWidth
                 notificationService: Services.NotificationService
                 uiSettings: Services.SettingsService.ui
                 saveCallback: Services.SettingsService.save
