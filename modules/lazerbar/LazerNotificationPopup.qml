@@ -82,6 +82,26 @@ Item {
     readonly property real glowRadius: entryGlow.radius
     signal dismissRequested
     signal actionRequested(string identifier)
+    // History rows use the same card, but click reads instead of dismissing.
+    signal readRequested()
+    property bool historyMode: false
+    property double metaTimestamp: 0
+    property bool pinned: false
+    property bool selected: false
+    readonly property date metaDate: new Date(root.metaTimestamp)
+    readonly property bool metaToday: {
+        const received = root.metaDate
+        const now = new Date()
+        return received.getFullYear() === now.getFullYear()
+            && received.getMonth() === now.getMonth()
+            && received.getDate() === now.getDate()
+    }
+    readonly property string metaText: root.metaTimestamp > 0
+        ? Qt.formatDateTime(root.metaDate, root.metaToday ? "HH:mm" : "MM-dd HH:mm")
+        : ""
+    Accessible.role: root.historyMode ? Accessible.ListItem : Accessible.StaticText
+    Accessible.name: [root.appName, root.summary, root.body].filter(Boolean).join(" · ")
+    Accessible.onPressAction: if (root.historyMode) root.markRead()
 
     // Speech-bubble placeholder: rounded body plus an angled tail, tinted by
     // bubbleColor so the top-band clip can reuse it with the darker green.
@@ -135,6 +155,13 @@ Item {
     opacity: openState ? 1 : 0
 
     Component.onCompleted: {
+        // History rows enter through their view's add transition; the toast's
+        // own slide/flash/glow belongs to a fresh arrival, not to every row a
+        // scroll or filter recreates.
+        if (root.historyMode) {
+            root.openState = true
+            return
+        }
         // Deferred one turn: the delegate's width/height come from ListView
         // bindings that only resolve during the first layout pass, and the glow
         // pulse needs real geometry to size its ring.
@@ -157,7 +184,7 @@ Item {
     }
 
     // osu LoadComplete FadeInFromZero(200).
-    Behavior on opacity { NumberAnimation { duration: root.reducedMotion ? 0 : 200 } }
+    Behavior on opacity { NumberAnimation { duration: root.reducedMotion ? 0 : MotionTokens.notificationEntryFade } }
 
     function _easeInOutQuart(t) {
         return t < 0.5 ? 8 * t * t * t * t : 1 - Math.pow(-2 * t + 2, 4) / 2
@@ -180,6 +207,19 @@ Item {
 
     // Play the osu fling: random leftward impulse, integrate gravity per
     // frame, fade out on the In curve, then release the model entry.
+    // History actions, routed through the same fling the toast uses.
+    function markRead(): void {
+        if (!root.historyMode || root.closing)
+            return
+        readFlash.restart()
+        root.readRequested()
+    }
+
+    function requestDismiss(): void {
+        if (root.historyMode && !root.closing)
+            root.requestClose(true)
+    }
+
     function requestClose(runFling) {
         if (root.closing)
             return
@@ -271,7 +311,7 @@ Item {
                 property: "x"
                 from: root.width
                 to: 0
-                duration: root.reducedMotion ? 0 : 500
+                duration: root.reducedMotion ? 0 : MotionTokens.notificationEntrySlide
                 easing.type: Easing.OutQuint
             }
 
@@ -341,6 +381,9 @@ Item {
             // first; hover observation lives in cardHover instead.
             MouseArea {
                 id: gesture
+                // History rows live in a scrolling list; vertical drags belong
+                // to the view, so the toast's rubber-band gesture is toast-only.
+                enabled: !root.historyMode
                 anchors.fill: parent
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
 
@@ -409,15 +452,47 @@ Item {
                 anchors.margins: 12
                 spacing: 4
 
-                // App identity line above the payload.
-                Text {
-                    visible: root.appName.length > 0
+                // App identity, pinned mark and history time share one line;
+                // the toast leaves the two optional pieces empty.
+                Item {
                     width: parent.width
-                    text: root.appName
-                    color: LazerTheme.textMuted
-                    font.pixelSize: 11
-                    font.weight: Font.Medium
-                    elide: Text.ElideRight
+                    height: Math.max(appLabel.implicitHeight, metaLabel.implicitHeight, root.pinned ? 12 : 0)
+                    visible: root.appName.length > 0 || root.metaText !== "" || root.pinned
+
+                    Text {
+                        id: appLabel
+                        anchors.left: parent.left
+                        anchors.right: root.pinned ? pinDash.left : (metaLabel.text !== "" ? metaLabel.left : parent.right)
+                        anchors.rightMargin: (root.pinned || metaLabel.text !== "") ? 6 : 0
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: root.appName
+                        color: LazerTheme.textMuted
+                        font.pixelSize: 11
+                        font.weight: Font.Medium
+                        elide: Text.ElideRight
+                    }
+
+                    Rectangle {
+                        id: pinDash
+                        anchors.right: metaLabel.left
+                        anchors.rightMargin: metaLabel.text !== "" ? 6 : 0
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: root.pinned ? 8 : 0
+                        height: 3
+                        radius: 1.5
+                        color: LazerTheme.settingsAccent
+                        opacity: root.pinned ? 1 : 0
+                        Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
+                    }
+
+                    Text {
+                        id: metaLabel
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: root.metaText
+                        color: LazerTheme.textMuted
+                        font.pixelSize: 11
+                    }
                 }
 
                 // Summary as the card title.
@@ -503,6 +578,26 @@ Item {
                 }
             }
 
+            // History rows read on a body tap; the close column keeps removal.
+            Item {
+                id: historyReadTarget
+                anchors.left: parent.left
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.right: closeButton.left
+                visible: root.historyMode
+                enabled: root.historyMode
+                TapHandler { onTapped: root.markRead() }
+            }
+            // The read confirmation stays inside the card and never glows.
+            ClickFlash {
+                id: readFlash
+                anchors.fill: historyReadTarget
+                radius: root.cardRadius
+                surfaceColor: LazerTheme.settingsCard
+                glow: false
+            }
+
             // Close button: 28px column, black@0.15 hover background,
             // muted check turning white on hover.
             Item {
@@ -536,6 +631,19 @@ Item {
                     hoverEnabled: true
                     onClicked: root.requestClose(true)
                 }
+            }
+
+            // Keyboard selection ring, owned by the history view.
+            Rectangle {
+                z: 10
+                anchors.fill: parent
+                enabled: false
+                radius: root.cardRadius
+                color: "transparent"
+                border.color: LazerTheme.settingsAccent
+                border.width: 1.5
+                opacity: root.selected ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
             }
 
             // Entry flash from osu LoadComplete: the whole card (icon and text

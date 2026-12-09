@@ -79,6 +79,7 @@ Item {
     // Keep the title and live unread count in a single square-edged band.
     Rectangle {
         id: titleBand
+        z: 2
         width: root.width
         height: 52
         color: LazerTheme.settingsRail
@@ -138,23 +139,29 @@ Item {
             anchors.bottomMargin: 6
             anchors.leftMargin: 20
             anchors.rightMargin: 20
-            clip: true
-            spacing: 4
+            // The fling has to leave the list, so the view does not clip; the
+            // opaque title band above covers rows scrolled past the top.
+            clip: false
+            spacing: 6
             model: rows
             enabled: root.contentReady && root.interactive
             interactive: enabled
             activeFocusOnTab: enabled
             keyNavigationEnabled: enabled
             boundsBehavior: Flickable.StopAtBounds
-            readonly property NotificationCenterRow selectedRow: currentItem as NotificationCenterRow
+            readonly property LazerNotificationPopup selectedRow: currentItem as LazerNotificationPopup
 
+            // History cards enter like a toast: their own card animation stays
+            // off, and the view owns the slide/fade on model insertion.
             add: Transition {
                 enabled: root._presented && !MotionTokens.reducedMotion
-                NumberAnimation { property: "opacity"; from: 0; to: 1; duration: MotionTokens.fast; easing.type: Easing.OutQuint }
+                NumberAnimation { property: "x"; from: list.width; to: 0; duration: MotionTokens.notificationEntrySlide; easing.type: Easing.OutQuint }
+                NumberAnimation { property: "opacity"; from: 0; to: 1; duration: MotionTokens.notificationEntryFade; easing.type: Easing.OutQuint }
             }
             remove: Transition {
                 enabled: root._presented && !MotionTokens.reducedMotion
-                NumberAnimation { property: "opacity"; to: 0; duration: MotionTokens.fast; easing.type: Easing.InQuad }
+                NumberAnimation { property: "opacity"; to: 0; duration: MotionTokens.fast; easing.type: Easing.InCubic }
+                NumberAnimation { property: "scale"; to: 0.96; duration: MotionTokens.fast; easing.type: Easing.InCubic }
             }
             displaced: Transition {
                 enabled: root._presented && !MotionTokens.reducedMotion
@@ -165,22 +172,28 @@ Item {
                 NumberAnimation { property: "y"; duration: MotionTokens.medium; easing.type: Easing.OutQuint }
             }
 
-            delegate: NotificationCenterRow {
-                id: row
+            // The history row is the toast card with a read/remove contract.
+            delegate: LazerNotificationPopup {
+                id: card
+                // This file is a bound component, so the view's model context
+                // has to be requested explicitly.
+                required property var model
+                required property int index
                 width: list.width
-                height: implicitHeight
-                interactive: list.enabled
-                selected: list.activeFocus && list.currentItem === row
+                historyMode: true
+                appName: model.appName ?? ""
+                summary: model.summary ?? ""
+                body: model.body ?? ""
+                iconSource: model.icon ?? ""
+                metaTimestamp: model.timestamp ?? 0
+                pinned: model.sticky ?? false
+                selected: list.activeFocus && list.currentItem === card
                 onReadRequested: {
-                    list.currentIndex = row.index
+                    list.currentIndex = index
                     root.focusList()
-                    root.notificationService.markRead(row.notificationId)
+                    root.notificationService.markRead(model.notificationId)
                 }
-                onRemoveRequested: {
-                    list.currentIndex = row.index
-                    root.focusList()
-                    root.notificationService.removeHistory(row.notificationId)
-                }
+                onDismissRequested: root.notificationService.removeHistory(model.notificationId)
             }
 
             Keys.onPressed: event => {
@@ -190,7 +203,7 @@ Item {
                     list.selectedRow.markRead()
                     event.accepted = true
                 } else if (event.key === Qt.Key_Delete) {
-                    list.selectedRow.remove()
+                    list.selectedRow.requestDismiss()
                     event.accepted = true
                 }
             }

@@ -1391,8 +1391,11 @@ Variants {
             color: "transparent"
             WlrLayershell.namespace: "afloat-notification-center"
             WlrLayershell.layer: WlrLayer.Overlay
+            // The extra card width on the left is the fling's fly-out reserve;
+            // the mask below still claims only the visible panel.
             implicitWidth: Math.min(LazerTheme.settingsContentWidth
-                + LazerTheme.settingsSidebarExpandedWidth, screenScope.modelData.width)
+                + LazerTheme.settingsSidebarExpandedWidth
+                + LazerTheme.notificationCardWidth, screenScope.modelData.width)
             implicitHeight: screenScope.modelData.height
             exclusionMode: ExclusionMode.Ignore
             anchors { top: true; bottom: true; right: true }

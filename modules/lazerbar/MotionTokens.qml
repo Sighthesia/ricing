@@ -174,6 +174,9 @@ QtObject {
     // A notification flung off the screen, and the spring that pulls it back.
     readonly property int notificationFlingFade: 600
     readonly property int notificationSpringBack: 800
+    // The toast's entry travel: card slides from its own width and fades in.
+    readonly property int notificationEntrySlide: 500
+    readonly property int notificationEntryFade: 200
 
     readonly property var outSoft: [0.22, 1.0, 0.36, 1.0, 1.0, 1.0]
     readonly property var outStd: [0.2, 0.0, 0.0, 1.0, 1.0, 1.0]

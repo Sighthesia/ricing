@@ -31,7 +31,9 @@ Item {
 
     visible: root.blocksDesktop
     enabled: root.blocksDesktop
-    clip: true
+    // The flung card leaves the panel into the owner's left reserve; the
+    // owner window clips the surface, not the overlay.
+    clip: false
     Keys.onEscapePressed: event => { root.closeAndRestoreFocus(); event.accepted = true }
 
     function openFrom(source: Item): void {
