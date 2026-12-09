@@ -437,12 +437,53 @@ Item {
 
     // Sliding active-workspace highlight state (see activeHighlight below).
     property bool _highlightPlaced: false
+    property string _highlightWsId: ""
+    property bool _highlightSwitching: false
     property real _highlightX: 0
     property real _highlightWidth: 0
     property bool _highlightOn: false
 
+    // Smooth scroll viewport state when workspaces exceed barElideBudget.
+    property bool _scrollReady: false
+    property real _manualScrollDelta: 0
+    readonly property real viewportWidth: Math.max(0, root.width - root.cradleInsetWidth)
+    readonly property bool scrollOverflow: workspaceRow.implicitWidth > root.viewportWidth + 0.5
+    readonly property real maxScrollX: Math.max(0, workspaceRow.implicitWidth - root.viewportWidth)
+    property real activeScrollTargetX: 0
+    readonly property real targetScrollX: root.scrollOverflow
+        ? Math.max(0, Math.min(root.maxScrollX, root.activeScrollTargetX + root._manualScrollDelta))
+        : 0
+    property real scrollX: root.targetScrollX
+
+    Behavior on scrollX {
+        enabled: !MotionTokens.reducedMotion && root._scrollReady
+        NumberAnimation {
+            duration: MotionTokens.medium
+            easing.type: Easing.OutQuint
+        }
+    }
+
+    onScrollXChanged: {
+        root.updateHighlight()
+        Qt.callLater(root.updateIndicator)
+    }
+
+    onScrollOverflowChanged: {
+        if (!root.scrollOverflow)
+            root._manualScrollDelta = 0
+    }
+
+    function nudgeScroll(direction) {
+        if (!root.scrollOverflow)
+            return
+        var step = Math.max(80, Math.round(root.viewportWidth * 0.5))
+        var next = Math.max(0, Math.min(root.maxScrollX, root.targetScrollX + direction * step))
+        root._manualScrollDelta = next - root.activeScrollTargetX
+    }
+
     // Track the active square's geometry so one continuous highlight surface
-    // can glide between squares instead of each square popping its own fill.
+    // glides on workspace switches while tracking same-workspace resizes with
+    // zero lag (preventing resize jitter).
     function updateHighlight() {
         if (!workspaceRepeater || workspaceRepeater.count === 0) {
             root._highlightOn = false
@@ -460,7 +501,21 @@ Item {
             root._highlightOn = false
             return
         }
-        const p = item.mapToItem(root, 0, 0)
+        const wsKey = String(item.wsId || "")
+        const switched = root._highlightPlaced && wsKey !== "" && wsKey !== root._highlightWsId
+        if (switched) {
+            root._highlightSwitching = true
+            root._manualScrollDelta = 0
+        } else if (wsKey === root._highlightWsId && root._layoutBusy) {
+            root._highlightSwitching = false
+        }
+        root._highlightWsId = wsKey
+
+        // Keep active workspace centered inside the viewport when overflowing.
+        const itemCenterInRow = item.x + item.width / 2
+        root.activeScrollTargetX = itemCenterInRow - root.viewportWidth / 2
+
+        const p = item.mapToItem(workspaceViewport, 0, 0)
         root._highlightX = p.x
         root._highlightWidth = item.width
         if (!root._highlightOn)
@@ -506,9 +561,6 @@ Item {
         // mark until that exact window exists rather than aiming at a workspace center.
         if (root.focusedWinId !== "" && focusedIndex < 0)
             return
-        // Focus can briefly refer to a workspace outside the visible run.
-        if (focusedIndex < root.elidedRun.start || focusedIndex > root.elidedRun.end)
-            focusedIndex = -1
         const targetIndex = focusedIndex >= 0 ? focusedIndex : activeIndex
         if (targetIndex < 0 || targetIndex >= workspaceRepeater.count) {
             root.indicatorVisible = false
@@ -553,18 +605,21 @@ Item {
 
     onFocusedWinIdChanged: Qt.callLater(root.updateIndicator)
     onWidthChanged: {
+        root.updateHighlight()
         Qt.callLater(root.updateIndicator)
-        Qt.callLater(root.updateHighlight)
     }
     onHeightChanged: Qt.callLater(root.updateIndicator)
 
     Component.onCompleted: {
         root.refreshWindowMap()
-        Qt.callLater(root.updateIndicator)
-        Qt.callLater(root.updateHighlight)
+        Qt.callLater(function() {
+            root.updateHighlight()
+            root.updateIndicator()
+            root._scrollReady = true
+        })
     }
 
-    // Measure every cell, including those the positioner currently skips.
+    // Measure every cell for floor budget while natural width reads the live row directly.
     property int _workspaceDelegatesRevision: 0
     readonly property var workspaceGeometry: {
         root._workspaceDelegatesRevision
@@ -581,23 +636,17 @@ Item {
         return { widths: widths, activeIndex: activeIndex }
     }
     readonly property bool barElides: true
-    readonly property real barNaturalWidth: Bar.WorkspacesElide.elideRun(
-        workspaceGeometry.widths, workspaceGeometry.activeIndex, Infinity,
-        leftMark.implicitWidth, workspaceRow.spacing).width + root.cradleInsetWidth
+    readonly property real barNaturalWidth: workspaceRepeater.count > 0
+        ? workspaceRow.implicitWidth + root.cradleInsetWidth : 0
     readonly property real barFloorWidth: {
         const widths = workspaceGeometry.widths
         const active = workspaceGeometry.activeIndex
         if (!widths.length)
             return 0
-        const marks = (active > 0 ? 1 : 0) + (active < widths.length - 1 ? 1 : 0)
-        return widths[active] + marks * (leftMark.implicitWidth + workspaceRow.spacing) + root.cradleInsetWidth
+        return widths[active] + root.cradleInsetWidth
     }
     property real barElideBudget: Infinity
-    readonly property var elidedRun: Bar.WorkspacesElide.elideRun(
-        workspaceGeometry.widths, workspaceGeometry.activeIndex,
-        Math.max(0, Math.max(barFloorWidth, barElideBudget) - root.cradleInsetWidth),
-        leftMark.implicitWidth, workspaceRow.spacing)
-    readonly property bool barElided: elidedRun.markLeft || elidedRun.markRight
+    readonly property bool barElided: root.scrollOverflow
 
     implicitWidth: Math.max(barFloorWidth, Math.min(barElideBudget, barNaturalWidth))
     implicitHeight: LazerTheme.barWidgetHeight
@@ -642,60 +691,111 @@ Item {
         }
     }
 
-    // Center the fitted run and its overflow marks in the allotted width.
-    Row {
-        id: workspaceRow
+    // Bounded scroll viewport keeping the full bar height so gutter hover
+    // margins survive clipping when workspaces overflow the available budget.
+    Item {
+        id: workspaceViewport
+        objectName: "workspaceViewport"
 
-        anchors.centerIn: parent
-        spacing: LazerTheme.inlineGap
+        x: root.cradleInsetWidth / 2
+        anchors.verticalCenter: parent.verticalCenter
+        width: root.viewportWidth
+        height: LazerTheme.barLiveHeight
+        clip: root.scrollOverflow
 
-        onXChanged: {
-            Qt.callLater(root.updateIndicator)
-            Qt.callLater(root.updateHighlight)
-        }
-        onWidthChanged: Qt.callLater(root.updateIndicator)
+        // Sliding slanted active highlight behind the squares (inside viewport
+        // so it clips cleanly during overflow scrolling).
+        Rectangle {
+            id: activeHighlight
 
-        // Mark the workspaces preceding the first visible cell.
-        Bar.BarOverflowMark {
-            id: leftMark
-            inline: true
-            shown: root.elidedRun.markLeft
-        }
+            z: -1
+            x: root._highlightX
+            y: (parent.height - height) / 2
+            width: root._highlightWidth
+            height: Math.max(24, LazerTheme.barWidgetHeight - 4)
+            visible: root._highlightOn
+            antialiasing: true
+            color: LazerTheme.shade(LazerTheme.accentColor, LazerTheme.lightScheme ? 0.14 : 0.11)
+            transform: Matrix4x4 {
+                matrix: Qt.matrix4x4(
+                    1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * activeHighlight.height / 2,
+                    0, 1, 0, 0,
+                    0, 0, 1, 0,
+                    0, 0, 0, 1)
+            }
 
-        Repeater {
-            id: workspaceRepeater
-            model: Services.NiriService.workspaces
-            onItemAdded: root._workspaceDelegatesRevision++
-            onItemRemoved: root._workspaceDelegatesRevision++
+            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
 
-            // One sharp square per workspace; occupied ones widen into an
-            // app-icon strip while the active one keeps its accent fill.
-            delegate: Item {
-                id: workspaceSquare
-
-                required property int index
-                required property string wsId
-                required property int idx
-                required property bool isActive
-                required property string name
-
-                readonly property var wins: root.winsFor(wsId)
-                readonly property bool hasWindows: root.hasWindowsFor(wsId)
-                readonly property bool hovered: hoverHandler.hovered
-
-                width: Math.max(LazerTheme.barWidgetHeight,
-                    contentRow.implicitWidth + root.cellPadding * 2)
-                height: LazerTheme.barWidgetHeight
-                visible: index >= root.elidedRun.start && index <= root.elidedRun.end
-
-                onXChanged: {
-                    Qt.callLater(root.updateIndicator)
-                    Qt.callLater(root.updateHighlight)
+            Behavior on x {
+                enabled: root._highlightPlaced && root._highlightSwitching && !MotionTokens.reducedMotion
+                NumberAnimation {
+                    duration: MotionTokens.medium
+                    easing.type: Easing.OutQuad
+                    onFinished: root._highlightSwitching = false
                 }
-                onWidthChanged: {
-                    Qt.callLater(root.updateIndicator)
-                    Qt.callLater(root.updateHighlight)
+            }
+            Behavior on width {
+                enabled: root._highlightPlaced && root._highlightSwitching && !MotionTokens.reducedMotion
+                NumberAnimation {
+                    duration: MotionTokens.medium
+                    easing.type: Easing.OutQuad
+                    onFinished: root._highlightSwitching = false
                 }
+            }
+        }
+
+        // Continuous workspace strip; centered when fitting, scrolled smoothly when overflowing.
+        Row {
+            id: workspaceRow
+
+            anchors.verticalCenter: parent.verticalCenter
+            x: root.scrollOverflow
+                ? -root.scrollX
+                : Math.round((workspaceViewport.width - implicitWidth) / 2)
+            spacing: LazerTheme.inlineGap
+
+            onXChanged: {
+                root.updateHighlight()
+                Qt.callLater(root.updateIndicator)
+            }
+            onWidthChanged: {
+                root.updateHighlight()
+                Qt.callLater(root.updateIndicator)
+            }
+
+            Repeater {
+                id: workspaceRepeater
+                model: Services.NiriService.workspaces
+                onItemAdded: root._workspaceDelegatesRevision++
+                onItemRemoved: root._workspaceDelegatesRevision++
+
+                // One sharp square per workspace; occupied ones widen into an
+                // app-icon strip while the active one keeps its accent fill.
+                delegate: Item {
+                    id: workspaceSquare
+
+                    required property int index
+                    required property string wsId
+                    required property int idx
+                    required property bool isActive
+                    required property string name
+
+                    readonly property var wins: root.winsFor(wsId)
+                    readonly property bool hasWindows: root.hasWindowsFor(wsId)
+                    readonly property bool hovered: hoverHandler.hovered
+
+                    width: Math.max(LazerTheme.barWidgetHeight,
+                        contentRow.implicitWidth + root.cellPadding * 2)
+                    height: LazerTheme.barWidgetHeight
+
+                    onXChanged: {
+                        root.updateHighlight()
+                        Qt.callLater(root.updateIndicator)
+                    }
+                    onWidthChanged: {
+                        root.updateHighlight()
+                        Qt.callLater(root.updateIndicator)
+                    }
 
                 // Center of this square in Workspaces coordinates: fallback
                 // target when the focused app icon cannot be resolved.
@@ -969,10 +1069,8 @@ Item {
                             // Reference: MarqueeLabel ghost drop and scan-character reveal.
                             IconImage {
                                 parent: windowIcon.ghostActive ? windowIcon.ghostHost : windowIcon
-                                // A ghost is reparented outside the cell, so it has to
-                                // follow the cell's own elision by hand.
-                                visible: workspaceSquare.index >= root.elidedRun.start
-                                    && workspaceSquare.index <= root.elidedRun.end
+                                // A ghost is reparented outside the cell.
+                                visible: true
                                 enabled: !windowIcon.ghostActive
                                 x: windowIcon.ghostActive ? windowIcon.ghostX : root.iconSpacing
                                 y: windowIcon.ghostActive ? windowIcon.ghostY : 0
@@ -1076,11 +1174,82 @@ Item {
                 }
             }
         }
+        }
 
-        // Mark the workspaces following the last visible cell.
-        Bar.BarOverflowMark {
-            inline: true
-            shown: root.elidedRun.markRight
+        // Left overflow cue: subtle gradient edge + clickable scroll chevron.
+        Rectangle {
+            id: leftOverflowCue
+            objectName: "workspaceLeftOverflow"
+            z: 4
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            width: 22
+            height: Math.max(26, LazerTheme.barWidgetHeight - 4)
+            visible: opacity > 0.01
+            opacity: root.scrollOverflow && root.scrollX > 1 ? 1 : 0
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0.0; color: LazerTheme.barWedgeCradle }
+                GradientStop { position: 0.65; color: LazerTheme.shade(LazerTheme.barWedgeCradle, 0.85) }
+                GradientStop { position: 1.0; color: LazerTheme.shade(LazerTheme.barWedgeCradle, 0) }
+            }
+
+            Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
+
+            Bar.BarIcon {
+                anchors.left: parent.left
+                anchors.leftMargin: 2
+                anchors.verticalCenter: parent.verticalCenter
+                width: 12
+                height: 12
+                source: Qt.resolvedUrl("../../lazerbar/icons/chevron-left.svg")
+                tint: leftCueHover.hovered ? LazerTheme.accentColor : LazerTheme.textMuted
+            }
+
+            HoverHandler { id: leftCueHover; blocking: false }
+            TapHandler {
+                acceptedButtons: Qt.LeftButton
+                gesturePolicy: TapHandler.ReleaseWithinBounds
+                onTapped: root.nudgeScroll(-1)
+            }
+        }
+
+        // Right overflow cue: subtle gradient edge + clickable scroll chevron.
+        Rectangle {
+            id: rightOverflowCue
+            objectName: "workspaceRightOverflow"
+            z: 4
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            width: 22
+            height: Math.max(26, LazerTheme.barWidgetHeight - 4)
+            visible: opacity > 0.01
+            opacity: root.scrollOverflow && root.scrollX < root.maxScrollX - 1 ? 1 : 0
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0.0; color: LazerTheme.shade(LazerTheme.barWedgeCradle, 0) }
+                GradientStop { position: 0.35; color: LazerTheme.shade(LazerTheme.barWedgeCradle, 0.85) }
+                GradientStop { position: 1.0; color: LazerTheme.barWedgeCradle }
+            }
+
+            Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
+
+            Bar.BarIcon {
+                anchors.right: parent.right
+                anchors.rightMargin: 2
+                anchors.verticalCenter: parent.verticalCenter
+                width: 12
+                height: 12
+                source: Qt.resolvedUrl("../../lazerbar/icons/chevron-right.svg")
+                tint: rightCueHover.hovered ? LazerTheme.accentColor : LazerTheme.textMuted
+            }
+
+            HoverHandler { id: rightCueHover; blocking: false }
+            TapHandler {
+                acceptedButtons: Qt.LeftButton
+                gesturePolicy: TapHandler.ReleaseWithinBounds
+                onTapped: root.nudgeScroll(1)
+            }
         }
     }
 
@@ -1116,38 +1285,9 @@ Item {
         // also what keeps the first one a placement rather than a switch.
         targetValid: root.indicatorVisible
         visible: root.indicatorVisible
+            && (!root.scrollOverflow
+                || (root.indicatorCenterX >= root.cradleInsetWidth / 2
+                    && root.indicatorCenterX <= root.width - root.cradleInsetWidth / 2))
         crossAxis: Math.min(LazerTheme.barLevelTop, root.height - 5)
-    }
-
-    // Sliding slanted active highlight behind the squares (z below the row).
-    Rectangle {
-        id: activeHighlight
-
-        z: -1
-        x: root._highlightX
-        y: 2
-        width: root._highlightWidth
-        height: Math.max(24, LazerTheme.barWidgetHeight - 4)
-        visible: root._highlightOn
-        antialiasing: true
-        color: LazerTheme.shade(LazerTheme.accentColor, LazerTheme.lightScheme ? 0.14 : 0.11)
-        transform: Matrix4x4 {
-            matrix: Qt.matrix4x4(
-                1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * activeHighlight.height / 2,
-                0, 1, 0, 0,
-                0, 0, 1, 0,
-                0, 0, 0, 1)
-        }
-
-        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-
-        Behavior on x {
-            enabled: root._highlightPlaced && !MotionTokens.reducedMotion
-            NumberAnimation { duration: MotionTokens.medium; easing.type: Easing.OutQuad }
-        }
-        Behavior on width {
-            enabled: root._highlightPlaced && !MotionTokens.reducedMotion
-            NumberAnimation { duration: MotionTokens.medium; easing.type: Easing.OutQuad }
-        }
     }
 }

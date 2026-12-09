@@ -1026,28 +1026,33 @@ Item {
         anchors.leftMargin: root.leftSidePadding
     }
 
-    // Center section stays centered when clear, and clamps toward the freer side on collision.
+    // Center section stays centered without lag when its own width animates,
+    // and smoothly eases only the collision offset when a side section pushes in.
     SectionRow {
         id: centerRow
         section: "center"
-        x: {
-            var idealX = (root.width - width) / 2
+        readonly property real idealX: (root.width - width) / 2
+        readonly property real targetCollisionShiftX: {
             if (root.layoutEditing)
-                return idealX
+                return 0
             var minX = root.centerLeftEdge
             var maxX = root.centerRightEdge - width
             if (minX > maxX)
-                return (minX + maxX) / 2
-            return Math.max(minX, Math.min(idealX, maxX))
+                return (minX + maxX) / 2 - idealX
+            var clamped = Math.max(minX, Math.min(idealX, maxX))
+            return clamped - idealX
         }
+        property real collisionShiftX: targetCollisionShiftX
 
-        Behavior on x {
+        Behavior on collisionShiftX {
             enabled: !MotionTokens.reducedMotion && !root.layoutEditing && root._centerPositioned
             NumberAnimation {
                 duration: MotionTokens.medium
                 easing.type: Easing.OutQuint
             }
         }
+
+        x: idealX + collisionShiftX
     }
 
     // Right section trails the trailing edge of the bar.
