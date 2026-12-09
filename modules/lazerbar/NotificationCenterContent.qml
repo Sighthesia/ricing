@@ -12,6 +12,9 @@ Item {
     property bool contentReady: false
     property bool interactive: false
     property bool _presented: false
+    property bool _clearingAll: false
+    property var _exitCards: []
+    property int _exitIndex: 0
 
     // Populate before the slide starts so the cards are already there when the
     // panel arrives; subsequent arrivals still use the list's entry transition.
@@ -22,6 +25,29 @@ Item {
 
     function endSession(): void {
         root._presented = false
+    }
+
+    // Retire every visible card with the toast fling, then drop any history
+    // that never had a delegate (offscreen rows) and the visible toasts.
+    function clearAllAnimated(): void {
+        if (root._clearingAll || !root.notificationService)
+            return
+        root._clearingAll = true
+        root._exitCards = []
+        for (let i = 0; i < list.count; ++i) {
+            const item = list.itemAtIndex(i)
+            if (item)
+                root._exitCards.push(item)
+        }
+        root._exitIndex = 0
+        if (root._exitCards.length === 0) {
+            root.notificationService.clearHistory()
+            root._clearingAll = false
+            return
+        }
+        clearStep.stop()
+        clearTail.stop()
+        clearStep.restart()
     }
 
     function focusList(): void {
@@ -229,6 +255,37 @@ Item {
             font.pixelSize: 15
             Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
             Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
+        }
+    }
+
+    // Stagger the visible cards into their flings, then retire the rest once
+    // the last fling has had time to leave.
+    Timer {
+        id: clearStep
+        interval: MotionTokens.settingsSidebarStagger
+        repeat: true
+        onTriggered: {
+            if (root._exitIndex >= root._exitCards.length) {
+                stop()
+                clearTail.restart()
+                return
+            }
+            const card = root._exitCards[root._exitIndex++]
+            if (card)
+                card.requestDismiss()
+        }
+    }
+
+    Timer {
+        id: clearTail
+        interval: MotionTokens.notificationFlingFade + MotionTokens.fast
+        repeat: false
+        onTriggered: {
+            if (root.notificationService)
+                root.notificationService.clearHistory()
+            root._clearingAll = false
+            root._exitCards = []
+            root._exitIndex = 0
         }
     }
 }
