@@ -37,6 +37,9 @@ Item {
     function beginSession(): void {
         root.selectedIndex = 0
         sidebar.sessionActive = true
+        // Fill the list before the owner slides in; do not wait for the focus
+        // delay to decide whether the history is visible.
+        content.beginSession()
     }
 
     function endSession(): void {

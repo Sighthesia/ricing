@@ -13,6 +13,13 @@ Item {
     property bool interactive: false
     property bool _presented: false
 
+    // Populate before the slide starts so the cards are already there when the
+    // panel arrives; subsequent arrivals still use the list's entry transition.
+    function beginSession(): void {
+        root.refreshRows(true, true)
+        root._presented = true
+    }
+
     function endSession(): void {
         root._presented = false
     }
@@ -22,8 +29,8 @@ Item {
             list.forceActiveFocus()
     }
 
-    function refreshRows(resetScroll: bool): void {
-        if (!root.contentReady || !root.notificationService)
+    function refreshRows(resetScroll: bool, allowBeforeReady: bool): void {
+        if (!root.notificationService || (!root.contentReady && allowBeforeReady !== true))
             return
         const index = list.currentIndex
         const id = index >= 0 && index < rows.count ? rows.get(index).notificationId : ""
