@@ -36,27 +36,27 @@ BarPill {
     readonly property string monoFamily: Services.SettingsService.monoFontFamily
     readonly property real monoScale: Services.SettingsService.monoFontScale
     readonly property string primaryPowerText: root.ready ? (root.percentage + "%") : "--%"
-    // Both lines are bounded by construction (a percentage and a four-character
-    // duration), but the pill sizes itself from them: a locale's state word or a
-    // longer duration should shorten the line, never widen the bar.
-    readonly property int readoutMaxWidth: 56
+    // Both lines are bounded by construction (a percentage and a five-character
+    // signed duration), but the pill sizes itself from them: a locale's state
+    // word or a longer duration should shorten the line, never widen the bar.
+    readonly property int readoutMaxWidth: 64
     // Time, never wattage: the bar answers "how long have I got" and "how long
-    // until full". A rate is a popup's reading - it needs a decimal to mean
-    // anything and a sign to say which way, neither of which fits four characters.
+    // until full", and the sign carries the direction (+ to full, - to empty).
+    // A rate is a popup's reading - it needs a decimal to mean anything.
     readonly property string secondaryPowerText: {
         if (!root.ready) return "--"
         if (root.charging) {
             const ttf = Number(Services.BatteryService.timeToFull) || 0
-            return ttf > 0 ? BatteryMetrics.formatDurationCompact(ttf) : "CHG"
+            return ttf > 0 ? BatteryMetrics.formatSignedDurationCompact(ttf, "+") : "CHG"
         }
         if (root.full)
             return "FULL"
         if (root.pluggedIn)
             return "AC"
         // UPower reports seconds; a raw number here read as five digits once it
-        // passed 9999. The bar's slot takes the compact four-character form.
+        // passed 9999. The bar's slot takes the compact signed form.
         const tte = Number(Services.BatteryService.timeToEmpty) || 0
-        return tte > 0 ? BatteryMetrics.formatDurationCompact(tte) : "BAT"
+        return tte > 0 ? BatteryMetrics.formatSignedDurationCompact(tte, "-") : "BAT"
     }
     readonly property string stateLabel: {
         if (!root.ready) return ""
