@@ -226,10 +226,18 @@ Rectangle {
             return
         const previous = root._shownTitle
         root._shownTitle = root.title
-        if (previous === "" || root.title === "")
+        if (previous === "" || root.title === "") {
+            titleText.cancelTransition()
             return
+        }
         if (root.animatedText)
             titleText.transitionFrom(previous, root.title)
+        else
+            // Not a scan change: a takeover by another component. Cancel any
+            // sweep a previous animated intent left on this persistent label,
+            // or its enter row keeps painting the old title over this one
+            // until it retires on its own (~1s) and the right title pops in.
+            titleText.cancelTransition()
     }
 
     onSummaryChanged: {
@@ -237,10 +245,25 @@ Rectangle {
             return
         const previous = root._shownSummary
         root._shownSummary = root.summary
-        if (previous === "" || root.summary === "")
+        if (previous === "" || root.summary === "") {
+            summaryText.cancelTransition()
             return
+        }
         if (root.animatedText)
             summaryText.transitionFrom(previous, root.summary)
+        else
+            summaryText.cancelTransition()
+    }
+
+    // The animatedText binding can land AFTER the title binding in the same
+    // currentIntent swap, so the handlers above may still read the previous
+    // intent's `true` and start a scan for a face that never asked for one.
+    // Leaving the animated regime always cancels, whichever order they land in.
+    onAnimatedTextChanged: {
+        if (!root.animatedText) {
+            titleText.cancelTransition()
+            summaryText.cancelTransition()
+        }
     }
 
     // Persistent-menu close affordance pinned to the header's right edge.

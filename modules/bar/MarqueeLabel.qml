@@ -399,6 +399,20 @@ Item {
         }
     }
 
+    // Tear down an in-flight sweep without starting another one, and hand
+    // the real label straight back. A host whose next text arrives WITHOUT
+    // the scan (a different component taking over the same persistent label)
+    // must call this: otherwise the previous sweep's enter row keeps
+    // painting its characters over the new text — label hidden at opacity 0 —
+    // until its retire timer fires, which reads as the old title showing
+    // first and the correct one popping in its place.
+    function cancelTransition() {
+        root._sweepActive = false
+        enterGuard.stop()
+        _stopSweepRow()
+        _clearGhosts()
+    }
+
     // Play the scan-line transition for a just-applied text change.
     // Both texts are passed explicitly: a live `text:` binding may not have
     // re-evaluated yet when the host's change handler runs, so root.text
