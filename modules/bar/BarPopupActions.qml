@@ -1852,40 +1852,12 @@ Item {
                     }
                 }
 
-                // Clear stays a plain row button under the DND card.
-                Rectangle {
-                    id: clearButton
+                // Clear is a settings action button under the DND card.
+                LazerSettingsActionButton {
                     objectName: "notificationClearButton"
                     width: parent.width
-                    height: 32
-                    radius: 5
-                    color: clearHover.hovered ? LazerTheme.hoverFill : LazerTheme.shade(LazerTheme.hoverFill, 0)
-
-                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-
-                    Text {
-                        anchors.centerIn: parent
-                        text: Services.Tr.q("common.clear")
-                        color: LazerTheme.textPrimary
-                        font.pixelSize: 11
-                        font.bold: true
-                    }
-
-                    ClickFlash {
-                        id: clearButtonFlash
-                        anchors.fill: parent
-                        radius: clearButton.radius
-                    }
-
-                    HoverHandler { id: clearHover }
-                    TapHandler {
-                        objectName: "notificationClearTap"
-                        gesturePolicy: TapHandler.ReleaseWithinBounds
-                        onTapped: {
-                            clearButtonFlash.restart()
-                            root.handleClearNotifications()
-                        }
-                    }
+                    labelText: Services.Tr.q("common.clear")
+                    onActivated: root.handleClearNotifications()
                 }
             }
         }
@@ -2030,7 +2002,7 @@ Item {
             // are different facts - the system stays awake, and only the screen
             // goes dark - and the settings row has room for one of them. Not a
             // LazerSettingsRow for that reason, but the same card, radius, hover
-            // and capsule, so it still reads as a setting.
+            // edge and capsule, so it still reads as a setting.
             Rectangle {
                 id: lidRow
                 objectName: "batteryLidRow"
@@ -2041,8 +2013,12 @@ Item {
                 radius: 6
                 color: lidRowHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
                 opacity: Services.LidService.available ? 1 : MotionTokens.disabledOpacity
+                border.width: lidRowHover.hovered && Services.LidService.available ? 1.5 : 0
+                border.color: LazerTheme.settingsAccent
 
                 Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                Behavior on border.width { NumberAnimation { duration: MotionTokens.fast } }
+                Behavior on border.color { ColorAnimation { duration: MotionTokens.fast } }
                 HoverHandler { id: lidRowHover; blocking: false }
 
                 Column {
@@ -2240,80 +2216,13 @@ Item {
                 // panel's: the list is the content, the refresh action reads as
                 // the foot, and the ring that rides the label is the only
                 // report of scan progress in the panel.
-                Rectangle {
-                    id: btRescanButton
+                LazerSettingsActionButton {
                     objectName: "btRescanButton"
                     width: parent.width
-                    height: 32
-                    radius: 5
                     visible: root.btAvailable && root.btEnabled
-                    color: btRescanHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
-
-                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-
-                    // Leading 14-degree action accent slash.
-                    Rectangle {
-                        id: btRescanSlash
-                        x: 6
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 2.5
-                        height: 14
-                        radius: 1.25
-                        antialiasing: true
-                        color: LazerTheme.accentColor
-                        transform: Matrix4x4 {
-                            matrix: Qt.matrix4x4(
-                                1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * btRescanSlash.height / 2,
-                                0, 1, 0, 0,
-                                0, 0, 1, 0,
-                                0, 0, 0, 1)
-                        }
-                    }
-
-                    // The label is what gets centred, not the ring+label pair.
-                    // The ring holds its slot while idle, so a centred pair
-                    // would leave the text sitting ~11px right of centre for as
-                    // long as no scan is running — "centred" and "does not move
-                    // when a scan starts" only coexist if the ring is laid out
-                    // against the label rather than in front of it.
-                    Text {
-                        id: btRescanLabelItem
-                        objectName: "btRescanLabel"
-                        anchors.centerIn: parent
-                        text: root.btScanning ? Services.Tr.q("common.scanning") : Services.Tr.q("popup.rescan")
-                        color: LazerTheme.textPrimary
-                        font.pixelSize: 11
-                        font.bold: true
-                    }
-
-                    LazerLoadingRing {
-                        objectName: "btScanRing"
-                        width: 16
-                        height: 16
-                        anchors.verticalCenter: parent.verticalCenter
-                        x: btRescanLabelItem.x - 6 - width
-                        // Anchored to the label's edge, so the text does not
-                        // depend on the ring's state at all.
-                        active: root.btScanning
-                        running: active
-                    }
-
-                    ClickFlash {
-                        id: btRescanButtonFlash
-                        anchors.fill: parent
-                        radius: btRescanButton.radius
-                    }
-
-                    HoverHandler { id: btRescanHover }
-                    TapHandler {
-                        objectName: "btRescanTap"
-                        gesturePolicy: TapHandler.ReleaseWithinBounds
-                        enabled: !root.btScanning
-                        onTapped: {
-                            btRescanButtonFlash.restart()
-                            root.handleBluetoothRescan()
-                        }
-                    }
+                    labelText: root.btScanning ? Services.Tr.q("common.scanning") : Services.Tr.q("popup.rescan")
+                    busy: root.btScanning
+                    onActivated: root.handleBluetoothRescan()
                 }
             }
         }
@@ -2732,41 +2641,15 @@ Item {
 
                 // A saved profile with a rejected secret cannot recover on its
                 // own; forgetting it is the only way back to a password prompt.
-                Rectangle {
-                    id: wifiForgetButton
+                LazerSettingsActionButton {
                     objectName: "wifiForgetButton"
                     width: parent.width
-                    height: visible ? 24 : 0
+                    height: visible ? implicitHeight : 0
                     visible: root.wifiError !== "" && root.wifiErrorIsSecret
                         && root.wifiErrorNetworkSaved
-                    radius: 5
-                    color: forgetHover.hovered ? LazerTheme.hoverFill : LazerTheme.shade(LazerTheme.hoverFill, 0)
-
-                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-
-                    Text {
-                        anchors.centerIn: parent
-                        text: Services.Tr.q("popup.network.forgetAndRetry")
-                        color: LazerTheme.textPrimary
-                        font.pixelSize: 10
-                        font.bold: true
-                    }
-
-                    ClickFlash {
-                        id: wifiForgetButtonFlash
-                        anchors.fill: parent
-                        radius: wifiForgetButton.radius
-                    }
-
-                    HoverHandler { id: forgetHover }
-                    TapHandler {
-                        objectName: "wifiForgetTap"
-                        gesturePolicy: TapHandler.ReleaseWithinBounds
-                        onTapped: {
-                            wifiForgetButtonFlash.restart()
-                            root.handleForgetFailed()
-                        }
-                    }
+                    danger: true
+                    labelText: Services.Tr.q("popup.network.forgetAndRetry")
+                    onActivated: root.handleForgetFailed()
                 }
 
                 // Collect credentials only for an unsaved secured network.
@@ -3128,91 +3011,18 @@ Item {
                 // Rescan sits last: the list is the panel's content, and the
                 // refresh action reads as the foot of it. It also carries the
                 // transient state the removed centered line used to show.
-                Rectangle {
-                    id: wifiRescanButton
+                LazerSettingsActionButton {
                     objectName: "wifiRescanButton"
                     width: parent.width
-                    height: 32
-                    radius: 5
                     visible: root.wifiEnabled
-                    color: rescanHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
-
-                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-
-                    // Leading 14-degree action accent slash.
-                    Rectangle {
-                        id: wifiRescanSlash
-                        x: 6
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 2.5
-                        height: 14
-                        radius: 1.25
-                        antialiasing: true
-                        color: LazerTheme.accentColor
-                        transform: Matrix4x4 {
-                            matrix: Qt.matrix4x4(
-                                1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * wifiRescanSlash.height / 2,
-                                0, 1, 0, 0,
-                                0, 0, 1, 0,
-                                0, 0, 0, 1)
-                        }
+                    labelText: {
+                        if (root.wifiConnecting) return Services.Tr.q("common.connecting")
+                        if (root.wifiScanning) return Services.Tr.q("common.scanning")
+                        return Services.Tr.q("popup.rescan")
                     }
-
-                    // Label and ring travel as one centred unit. The ring holds
-                    // its slot while idle so the text does not shift the moment
-                    // a scan starts. The ring rides the label rather than taking
-                    // a row of its own: this button already carries the panel's
-                    // transient state, and a separate status line for the same
-                    // fact is what the foot layout was built to avoid.
-                    Row {
-                        anchors.centerIn: parent
-                        spacing: 6
-
-                        // 16px is deliberate — at that size the ring's triangle
-                        // field is skipped and the arc turns alone, which is what
-                        // a 32px button can carry without reading as speckle.
-                        LazerLoadingRing {
-                            objectName: "wifiScanRing"
-                            width: 16
-                            height: 16
-                            // Stay in the Row at all times. `active` already fades
-                            // the ring, whereas flipping `visible` drops its slot
-                            // and slides the label sideways the moment a scan
-                            // starts — the opposite of what the shared centre
-                            // unit is for.
-                            active: root.wifiScanning && !root.wifiConnecting
-                            running: active
-                        }
-
-                        Text {
-                            objectName: "wifiRescanLabel"
-                            text: {
-                                if (root.wifiConnecting) return Services.Tr.q("common.connecting")
-                                if (root.wifiScanning) return Services.Tr.q("common.scanning")
-                                return Services.Tr.q("popup.rescan")
-                            }
-                            color: LazerTheme.textPrimary
-                            font.pixelSize: 11
-                            font.bold: true
-                        }
-                    }
-
-                    ClickFlash {
-                        id: wifiRescanButtonFlash
-                        anchors.fill: parent
-                        radius: wifiRescanButton.radius
-                    }
-
-                    HoverHandler { id: rescanHover }
-                    TapHandler {
-                        objectName: "wifiRescanTap"
-                        gesturePolicy: TapHandler.ReleaseWithinBounds
-                        enabled: !root.wifiScanning && !root.wifiConnecting
-                        onTapped: {
-                            wifiRescanButtonFlash.restart()
-                            root.handleWifiRescan()
-                        }
-                    }
+                    busy: root.wifiScanning || root.wifiConnecting
+                    ringActive: root.wifiScanning && !root.wifiConnecting
+                    onActivated: root.handleWifiRescan()
                 }
             }
         }

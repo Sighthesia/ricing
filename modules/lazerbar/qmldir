@@ -36,6 +36,7 @@ OsuMusicOverlay 1.0 OsuMusicOverlay.qml
 LazerSettingsRow 1.0 LazerSettingsRow.qml
 LazerSettingsNub 1.0 LazerSettingsNub.qml
 LazerSettingsToggle 1.0 LazerSettingsToggle.qml
+LazerSettingsActionButton 1.0 LazerSettingsActionButton.qml
 LazerSettingsSlider 1.0 LazerSettingsSlider.qml
 LazerSettingsSwatch 1.0 LazerSettingsSwatch.qml
 LazerSettingsChoice 1.0 LazerSettingsChoice.qml
