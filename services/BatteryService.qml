@@ -17,8 +17,16 @@ Singleton {
     readonly property bool available: !!root.primaryDevice && root.isDevicePresent(root.primaryDevice)
     readonly property bool ready: !!root.primaryDevice && root.isDeviceReady(root.primaryDevice)
     readonly property int percentage: root.ready ? root.getPercentage(root.primaryDevice) : 0
-    readonly property bool charging: root.ready && root.isCharging(root.primaryDevice)
-    readonly property bool pluggedIn: root.ready && root.isPluggedIn(root.primaryDevice)
+    // AC presence is the daemon's system-level OnBattery, not the pack state:
+    // Charging/FullyCharged/PendingCharge cycle at the top of charge while
+    // the cable never moves.
+    readonly property bool onAcPower: root.ready && !UPower.onBattery
+    // Latched at 100% on AC and held until 98% or off AC (see _updateFullLatch),
+    // so the top-up cycle cannot flip the bar between CHG and FULL.
+    property bool _fullLatched: false
+    readonly property bool full: root.ready && root._fullLatched
+    readonly property bool charging: root.ready && root.isCharging(root.primaryDevice) && !root.full
+    readonly property bool pluggedIn: root.ready && root.onAcPower && !root.charging
     // UPower reports positive changeRate while charging and negative while discharging.
     readonly property real chargeRate: root.ready ? root.getChargeRate(root.primaryDevice) : 0
     readonly property real dischargeRate: root.ready ? root.getDischargeRate(root.primaryDevice) : 0
@@ -35,9 +43,23 @@ Singleton {
             return "?"
         if (root.charging)
             return "CHG"
+        if (root.full)
+            return "FULL"
         if (root.pluggedIn)
             return "AC"
         return "BAT"
+    }
+
+    onReadyChanged: root._updateFullLatch()
+    onPercentageChanged: root._updateFullLatch()
+    onOnAcPowerChanged: root._updateFullLatch()
+    onPrimaryDeviceChanged: root._updateFullLatch()
+
+    // Raw pack-state changes drive the full latch between percentage steps.
+    Connections {
+        target: root.primaryDevice
+
+        function onStateChanged() { root._updateFullLatch() }
     }
 
     function isDevicePresent(device) {
@@ -89,8 +111,25 @@ Singleton {
         return !!device && device.state === UPowerDeviceState.Charging
     }
 
-    function isPluggedIn(device) {
-        return !!device && (device.state === UPowerDeviceState.FullyCharged
-            || device.state === UPowerDeviceState.PendingCharge)
+    // Full is a latch, not a state read: at 100% the EC cycles
+    // Charging -> FullyCharged -> PendingCharge as it tops the pack up, and
+    // each raw state used to surface as its own word. Enter at 100% on AC,
+    // leave at 98% or off AC, and hold the word in between.
+    function _updateFullLatch() {
+        var device = root.primaryDevice
+        if (!root.ready || !device) {
+            root._fullLatched = false
+            return
+        }
+        if (device.state === UPowerDeviceState.Discharging || UPower.onBattery
+                || root.percentage <= 98) {
+            root._fullLatched = false
+            return
+        }
+        if (root.percentage >= 100
+                && (device.state === UPowerDeviceState.Charging
+                    || device.state === UPowerDeviceState.FullyCharged
+                    || device.state === UPowerDeviceState.PendingCharge))
+            root._fullLatched = true
     }
 }

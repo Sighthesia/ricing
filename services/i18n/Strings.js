@@ -335,6 +335,7 @@ var strings = {
     // ── Bar widget summaries ─────────────────────────────────────────────
     "widget.battery.charging": { zh: "充电中", en: "Charging" },
     "widget.battery.full": { zh: "已充满", en: "Full" },
+    "widget.battery.plugged": { zh: "已接通电源", en: "Plugged in" },
     "widget.battery.critical": { zh: "电量严重不足", en: "Critical" },
     "widget.battery.low": { zh: "电量低", en: "Low" },
     "widget.battery.discharging": { zh: "放电中", en: "Discharging" },

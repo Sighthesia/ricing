@@ -25,6 +25,7 @@ BarPill {
     // Last discrete step that already flashed; -1 until first paint.
     property int _lastFlashStep: -1
     readonly property bool charging: Services.BatteryService.charging
+    readonly property bool full: Services.BatteryService.full
     readonly property bool pluggedIn: Services.BatteryService.pluggedIn
     readonly property bool low: Services.BatteryService.low
     readonly property bool critical: Services.BatteryService.critical
@@ -48,8 +49,10 @@ BarPill {
             const ttf = Number(Services.BatteryService.timeToFull) || 0
             return ttf > 0 ? BatteryMetrics.formatDurationCompact(ttf) : "CHG"
         }
-        if (root.pluggedIn)
+        if (root.full)
             return "FULL"
+        if (root.pluggedIn)
+            return "AC"
         // UPower reports seconds; a raw number here read as five digits once it
         // passed 9999. The bar's slot takes the compact four-character form.
         const tte = Number(Services.BatteryService.timeToEmpty) || 0
@@ -58,7 +61,8 @@ BarPill {
     readonly property string stateLabel: {
         if (!root.ready) return ""
         if (root.charging) return Services.Tr.q("widget.battery.charging")
-        if (root.pluggedIn) return Services.Tr.q("widget.battery.full")
+        if (root.full) return Services.Tr.q("widget.battery.full")
+        if (root.pluggedIn) return Services.Tr.q("widget.battery.plugged")
         if (root.critical) return Services.Tr.q("widget.battery.critical")
         if (root.low) return Services.Tr.q("widget.battery.low")
         return ""
@@ -111,6 +115,7 @@ BarPill {
                 percentage: root.percentage,
                 ready: root.ready,
                 charging: root.charging,
+                full: root.full,
                 pluggedIn: root.pluggedIn,
                 low: root.low,
                 critical: root.critical,

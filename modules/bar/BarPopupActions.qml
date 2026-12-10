@@ -265,6 +265,15 @@ Item {
             return !!payload.pluggedIn
         return false
     }
+    // Service-backed payloads carry the latched full word; an injected
+    // service without it simply never reads full.
+    readonly property bool batteryFull: {
+        if (root.batteryService && root.batteryService.full !== undefined)
+            return !!root.batteryService.full
+        if (payload && payload.full !== undefined)
+            return !!payload.full
+        return false
+    }
     readonly property bool batteryAttention: {
         if (root.batteryService && (root.batteryService.low !== undefined || root.batteryService.critical !== undefined))
             return !!root.batteryService.low || !!root.batteryService.critical
@@ -303,7 +312,7 @@ Item {
         ? root.batteryChargeRate : root.batteryDischargeRate)
     readonly property string batteryTimeLabel: root.batteryChargeMode
         ? Services.Tr.q("popup.battery.timeToFull") : Services.Tr.q("popup.battery.remaining")
-    readonly property string batteryTimeText: root.batteryPluggedIn && !root.batteryCharging
+    readonly property string batteryTimeText: root.batteryFull
         ? Services.Tr.q("widget.battery.full") : BatteryMetrics.formatDuration(root.batteryChargeMode
             ? root.batteryTimeToFull : root.batteryTimeToEmpty)
     readonly property string batteryStateText: {
@@ -311,8 +320,10 @@ Item {
             return Services.Tr.q("common.unknown")
         if (root.batteryCharging)
             return Services.Tr.q("widget.battery.charging")
-        if (root.batteryPluggedIn)
+        if (root.batteryFull)
             return Services.Tr.q("widget.battery.full")
+        if (root.batteryPluggedIn)
+            return Services.Tr.q("widget.battery.plugged")
         if (root.batteryAttention)
             return Services.Tr.q("widget.battery.low")
         return Services.Tr.q("widget.battery.discharging")
