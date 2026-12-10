@@ -27,7 +27,9 @@ Item {
     property string sectionTitle: ""
     property var devices: []
     property var currentDevice: null
-    property int maxVisibleRows: 3
+    // <= 0 lets the outer scroll container own scrolling without nesting.
+    property int maxVisibleRows: 0
+    property bool showHeader: true
     property string emptyText: Services.Tr.q("popup.audio.noDevices")
     property bool sectionVisible: true
     signal deviceActivated(var device)
@@ -46,17 +48,21 @@ Item {
     readonly property int listContentHeight: root.devices && root.devices.length > 0
         ? root.devices.length * rowHeight + (root.devices.length - 1) * rowGap
         : 0
-    readonly property int listViewportHeight: Math.min(listContentHeight,
-        root.maxVisibleRows * rowHeight + (root.maxVisibleRows - 1) * rowGap)
+    readonly property int listViewportHeight: root.maxVisibleRows > 0
+        ? Math.min(listContentHeight,
+            root.maxVisibleRows * rowHeight + (root.maxVisibleRows - 1) * rowGap)
+        : listContentHeight
+    readonly property bool headerShown: root.showHeader || root.sharedPrefix !== ""
+    readonly property int bodyTop: root.headerShown ? sectionHeader.height + sectionHeader.gap : 0
     // The empty line is a sibling of the list, not of it, so a section with no
     // devices still reads as a section rather than collapsing to a bare title.
-    readonly property int emptyLineHeight: root.sectionVisible && root.listViewportHeight === 0 ? 18 : 0
+    readonly property int emptyLineHeight: root.sectionVisible && root.listViewportHeight === 0 ? 28 : 0
 
     implicitWidth: 300
     implicitHeight: root.sectionVisible
-        ? sectionHeader.height + (root.listViewportHeight > 0
-            ? sectionHeader.gap + root.listViewportHeight
-            : (root.emptyLineHeight > 0 ? sectionHeader.gap + root.emptyLineHeight : 0))
+        ? (root.listViewportHeight > 0
+            ? root.bodyTop + root.listViewportHeight
+            : (root.emptyLineHeight > 0 ? root.bodyTop + root.emptyLineHeight : (root.headerShown ? sectionHeader.height : 0)))
         : 0
     height: implicitHeight
     visible: root.sectionVisible
@@ -81,7 +87,8 @@ Item {
         id: sectionHeader
         objectName: root.sectionTitle + "Header"
         width: parent.width
-        height: 16
+        height: root.headerShown ? 16 : 0
+        visible: root.headerShown
         readonly property int gap: 6
 
         // Laid out by hand, not with a Row. Two things make a Row wrong here and
@@ -100,6 +107,7 @@ Item {
         // Small 14-degree section slash echoing the top bar's S1 language.
         Rectangle {
             id: sectionSlash
+            visible: root.showHeader
             x: 2
             y: Math.round((sectionHeader.height - height) / 2)
             width: 2.5
@@ -122,11 +130,12 @@ Item {
         Text {
             id: sectionTitle
             objectName: "audioSectionTitle"
+            visible: root.showHeader
             x: 10
             y: Math.round((sectionHeader.height - height) / 2)
             // The title may claim at most 40% of the row, so a long title elides
             // instead of pushing the scope and the rule off the end.
-            width: Math.max(0, Math.min(implicitWidth, sectionHeader.width * 0.4))
+            width: root.showHeader ? Math.max(0, Math.min(implicitWidth, sectionHeader.width * 0.4)) : 0
             text: root.sectionTitle
             color: LazerTheme.settingsNavInactive
             font.pixelSize: 11
@@ -138,13 +147,13 @@ Item {
         Text {
             id: sectionScope
             objectName: "audioSectionScope"
-            x: sectionTitle.x + sectionTitle.width + 6
+            x: root.showHeader ? sectionTitle.x + sectionTitle.width + 6 : 2
             y: Math.round((sectionHeader.height - height) / 2)
             // Bounded against a CONSTANT, not against the rule's own width. The
             // rule's width depends on its x, which depends on this width - so
             // measuring against it would close the loop all over again.
             width: Math.max(0, Math.min(implicitWidth,
-                sectionHeader.width - x - root.ruleReserve))
+                sectionHeader.width - x - (root.showHeader ? root.ruleReserve : 4)))
             visible: width > 0
             text: root.sharedPrefix
             color: LazerTheme.textMuted
@@ -156,6 +165,7 @@ Item {
         Rectangle {
             id: sectionRule
             objectName: "audioSectionRule"
+            visible: root.showHeader
             x: sectionScope.visible ? sectionScope.x + sectionScope.width + 8
                                     : sectionTitle.x + sectionTitle.width + 8
             y: Math.round((sectionHeader.height - height) / 2)
@@ -174,7 +184,8 @@ Item {
         width: parent.width
         height: root.emptyLineHeight
         visible: root.emptyLineHeight > 0
-        y: sectionHeader.height + sectionHeader.gap
+        y: root.bodyTop
+        horizontalAlignment: root.showHeader ? Text.AlignLeft : Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
         text: root.emptyText
         color: LazerTheme.textMuted
@@ -192,13 +203,13 @@ Item {
         width: parent.width
         height: root.listViewportHeight
         visible: root.listViewportHeight > 0
-        y: sectionHeader.height + sectionHeader.gap
+        y: root.bodyTop
         model: root.devices || []
         spacing: root.rowGap
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         // A list that already fits must not swallow wheel events.
-        interactive: root.listContentHeight > height
+        interactive: root.maxVisibleRows > 0 && root.listContentHeight > height
         cacheBuffer: height * 2
         flickDeceleration: 4000
         maximumFlickVelocity: 200
@@ -233,6 +244,7 @@ Item {
             stateText: deviceRow.valid ? root.deviceLevelLabel(deviceRow.modelData) : ""
             stateObjectName: "audioDeviceLevel"
             stateColor: deviceRow.selected ? LazerTheme.settingsAccent : LazerTheme.textMuted
+            stateFontFamily: Services.SettingsService.monoFontFamily
             selectedBarObjectName: "audioDeviceSelectedBar"
             onActivated: {
                 if (deviceRow.valid)

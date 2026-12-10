@@ -12,6 +12,7 @@ Item {
     property string labelText: ""
     property string stateText: ""
     property color stateColor: LazerTheme.textMuted
+    property string stateFontFamily: ""
     property bool selected: false
     property string iconSource: ""
     property int iconSize: 14
@@ -56,12 +57,12 @@ Item {
             id: selectedWedge
             anchors.top: parent.top
             anchors.bottom: parent.bottom
-            width: 44
+            width: root.stateText !== "" ? Math.max(44, stateTextItem.implicitWidth + 24) : 0
             x: parent.width - width + 6
             radius: 6
             antialiasing: true
             color: LazerTheme.shade(LazerTheme.settingsAccent, LazerTheme.lightScheme ? 0.13 : 0.15)
-            opacity: root.selected ? 1 : 0
+            opacity: root.selected && root.stateText !== "" ? 1 : 0
             transform: Matrix4x4 {
                 matrix: Qt.matrix4x4(
                     1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * selectedWedge.height / 2,
@@ -146,6 +147,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             text: root.stateText
             color: root.stateColor
+            font.family: root.stateFontFamily !== "" ? root.stateFontFamily : nameText.font.family
             font.pixelSize: 10
             maximumLineCount: 1
         }

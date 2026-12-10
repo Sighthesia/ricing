@@ -1196,109 +1196,227 @@ Item {
         spacing: 8
         visible: true
 
-        // Volume content: the master slider and mute, then the two device
-        // lists, then the per-application mixer. One bounded scroll body holds
-        // all three because the panel's height is the layer-shell surface
-        // height - free-growing sections would resize the committed surface on
-        // every hotplug and every stream appearing.
+        // Volume content: pinned master slider + mute, a sharp osu!lazer
+        // segmented tab bar switching Output / Input / Applications, and one
+        // bounded scroll body so there is never nested scrolling.
         Item {
             id: volumeContent
             objectName: "volumeContent"
             width: parent.width
-            height: volumeScroll.height
+            height: volumeRootColumn.implicitHeight
             visible: root.actionKind === "volume"
-            // A section can grow while the panel is open (a device appears, an
-            // app starts playing). The height follows one bounded number, so
-            // the host sees a single geometry change per step rather than a
-            // cascade of per-section ones.
             readonly property real viewportCap: 540
+            readonly property real listViewportCap: 340
+            property string activeTab: "output"
+            readonly property int activeTabIndex: activeTab === "input" ? 1 : (activeTab === "apps" ? 2 : 0)
+            readonly property var tabModel: [
+                { key: "output", label: Services.Tr.q("popup.audio.output"), count: root.audioSinks.length },
+                { key: "input", label: Services.Tr.q("popup.audio.input"), count: root.audioSources.length },
+                { key: "apps", label: Services.Tr.q("popup.audio.applications"), count: root.audioStreams.length }
+            ]
 
-            // Bounded scroll body. `interactive` only when it actually
-            // overflows, so a short panel leaves the wheel to the bar widget's
-            // own volume step instead of trapping it on a dead list.
-            Flickable {
-                id: volumeScroll
-                objectName: "volumeScroll"
+            Column {
+                id: volumeRootColumn
                 width: parent.width
-                height: Math.min(contentHeight, volumeContent.viewportCap)
-                contentWidth: width
-                contentHeight: volumeColumn.implicitHeight
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
-                interactive: contentHeight > height
-                flickDeceleration: 4000
-                maximumFlickVelocity: 200
+                spacing: 8
 
-                Column {
-                    id: volumeColumn
-                    objectName: "volumeColumn"
-                    width: volumeScroll.width
-                    // Wider than the 4px gap inside a list: the space between
-                    // two sections has to read as "a different kind of thing",
-                    // not as one more row of the list above it.
-                    spacing: 12
+                // Master level and mute stay pinned above the segmented list.
+                BarPopupSlider {
+                    id: volumeSlider
+                    objectName: "volumeSlider"
+                    width: parent.width
+                    value: root.volumeValue
+                    muted: root.volumeMuted
+                    label: Services.Tr.q("widget.volume")
+                    showMute: true
+                    onValueCommitted: function(v) { root.handleVolumeValue(v) }
+                    onToggleRequested: root.handleToggleMute()
+                }
 
-                    // Master level and mute: the settings card this panel has
-                    // always opened with. It was briefly restyled into a 38px
-                    // strip to match the list rows below it, and that was a
-                    // mistake - the strip needed a level glyph on the left and a
-                    // mute glyph on the right, so the same speaker appeared twice
-                    // on one row, directly under a panel header that already
-                    // showed a third one. A labelled settings card carries the
-                    // same information with no glyphs at all.
-                    BarPopupSlider {
-                        id: volumeSlider
-                        objectName: "volumeSlider"
-                        width: parent.width
-                        value: root.volumeValue
-                        muted: root.volumeMuted
-                        label: Services.Tr.q("widget.volume")
-                        showMute: true
-                        onValueCommitted: function(v) { root.handleVolumeValue(v) }
-                        onToggleRequested: root.handleToggleMute()
+                // Sharp segmented tab strip with a sliding accent bar underneath.
+                Item {
+                    id: volumeTabBar
+                    objectName: "volumeTabBar"
+                    width: parent.width
+                    height: 30
+                    readonly property real tabWidth: width / 3
+
+                    // Bottom hairline separating tabs from the active list.
+                    Rectangle {
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        height: 1
+                        color: LazerTheme.divider
+                        opacity: 0.7
                     }
 
-                    // Output devices. Tapping a row makes it the default sink.
-                    BarAudioDeviceList {
-                        id: outputDeviceList
-                        objectName: "outputDeviceList"
-                        width: parent.width
-                        sectionTitle: Services.Tr.q("popup.audio.output")
-                        devices: root.audioSinks
-                        currentDevice: root.defaultAudioSinkNode
-                        emptyText: Services.Tr.q("popup.audio.noOutputDevices")
-                        onDeviceActivated: function (device) { root.handleAudioSink(device) }
+                    Repeater {
+                        model: volumeContent.tabModel
+
+                        delegate: Item {
+                            id: volumeTab
+
+                            required property var modelData
+                            required property int index
+
+                            readonly property bool selected: volumeContent.activeTab === modelData.key
+
+                            objectName: "volumeTab_" + modelData.key
+                            x: index * volumeTabBar.tabWidth
+                            width: volumeTabBar.tabWidth
+                            height: volumeTabBar.height
+
+                            // Square hover wash under inactive tabs.
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 0
+                                color: tabHover.hovered && !volumeTab.selected
+                                    ? LazerTheme.settingsRowHover
+                                    : LazerTheme.shade(LazerTheme.settingsRowHover, 0)
+
+                                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                            }
+
+                            Row {
+                                anchors.centerIn: parent
+                                spacing: 4
+
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: volumeTab.modelData.label
+                                    color: volumeTab.selected || tabHover.hovered
+                                        ? LazerTheme.textPrimary : LazerTheme.settingsNavInactive
+                                    font.pixelSize: 11
+                                    font.bold: volumeTab.selected
+
+                                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                                }
+
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    visible: volumeTab.modelData.count > 0
+                                    text: String(volumeTab.modelData.count)
+                                    color: volumeTab.selected ? LazerTheme.accentColor : LazerTheme.textMuted
+                                    font.family: Services.SettingsService.monoFontFamily
+                                    font.pixelSize: Math.round(10 * Services.SettingsService.monoFontScale)
+                                    font.bold: volumeTab.selected
+
+                                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                                }
+                            }
+
+                            ClickFlash {
+                                id: tabFlash
+                                anchors.fill: parent
+                                radius: 0
+                                surfaceColor: LazerTheme.popupBackground
+                            }
+
+                            HoverHandler { id: tabHover }
+                            TapHandler {
+                                onTapped: {
+                                    tabFlash.restart()
+                                    if (volumeContent.activeTab !== volumeTab.modelData.key) {
+                                        volumeContent.activeTab = volumeTab.modelData.key
+                                        audioMixer.closeRoutePicker()
+                                        volumeScroll.contentY = 0
+                                    }
+                                }
+                            }
+                        }
                     }
 
-                    // Input devices, same component so the two pickers cannot
-                    // drift apart in row metrics or selection treatment.
-                    BarAudioDeviceList {
-                        id: inputDeviceList
-                        objectName: "inputDeviceList"
-                        width: parent.width
-                        sectionTitle: Services.Tr.q("popup.audio.input")
-                        devices: root.audioSources
-                        currentDevice: root.defaultAudioSourceNode
-                        emptyText: Services.Tr.q("popup.audio.noInputDevices")
-                        onDeviceActivated: function (device) { root.handleAudioSource(device) }
-                    }
+                    // Sliding accent strip marking the active tab.
+                    Rectangle {
+                        id: volumeTabIndicator
+                        objectName: "volumeTabIndicator"
+                        y: volumeTabBar.height - height
+                        x: volumeContent.activeTabIndex * volumeTabBar.tabWidth + 10
+                        width: Math.max(16, volumeTabBar.tabWidth - 20)
+                        height: LazerTheme.barIndicatorHeight
+                        radius: LazerTheme.barIndicatorRadius
+                        color: LazerTheme.accentColor
 
-                    // Per-application mixer: level, mute and output route.
-                    BarAudioMixer {
-                        id: audioMixer
-                        objectName: "audioMixer"
-                        width: parent.width
-                        streams: root.audioStreams
-                        sinks: root.audioSinks
-                        defaultSink: root.defaultAudioSinkNode
-                        appNameOf: function (stream) { return root.streamAppName(stream) }
-                        mediaNameOf: function (stream) { return root.streamMediaName(stream) }
-                        levelOf: function (stream) { return root.streamLevel(stream) }
-                        mutedOf: function (stream) { return root.streamMuted(stream) }
-                        routeLabelOf: function (stream) { return root.streamRouteLabel(stream) }
-                        streamVolumeSink: function (stream, value) { root.setStreamVolume(stream, value) }
-                        streamMuteSink: function (stream) { root.toggleStreamMute(stream) }
-                        routeMoveSink: function (stream, sink) { root.moveStreamToSink(stream, sink) }
+                        Behavior on x {
+                            enabled: !MotionTokens.reducedMotion
+                            NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }
+                        }
+                    }
+                }
+
+                // Single bounded scroll body for the active tab's list.
+                Flickable {
+                    id: volumeScroll
+                    objectName: "volumeScroll"
+                    width: parent.width
+                    height: Math.min(contentHeight, volumeContent.listViewportCap)
+                    contentWidth: width
+                    contentHeight: volumeColumn.implicitHeight
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    interactive: contentHeight > height
+                    flickDeceleration: 4000
+                    maximumFlickVelocity: 200
+
+                    Column {
+                        id: volumeColumn
+                        objectName: "volumeColumn"
+                        width: volumeScroll.width
+                        spacing: 0
+
+                        // Output devices. Tapping a row makes it the default sink.
+                        BarAudioDeviceList {
+                            id: outputDeviceList
+                            objectName: "outputDeviceList"
+                            width: parent.width
+                            sectionTitle: Services.Tr.q("popup.audio.output")
+                            showHeader: false
+                            maxVisibleRows: 0
+                            sectionVisible: volumeContent.activeTab === "output"
+                            devices: root.audioSinks
+                            currentDevice: root.defaultAudioSinkNode
+                            emptyText: Services.Tr.q("popup.audio.noOutputDevices")
+                            onDeviceActivated: function (device) { root.handleAudioSink(device) }
+                        }
+
+                        // Input devices, same component so the two pickers cannot
+                        // drift apart in row metrics or selection treatment.
+                        BarAudioDeviceList {
+                            id: inputDeviceList
+                            objectName: "inputDeviceList"
+                            width: parent.width
+                            sectionTitle: Services.Tr.q("popup.audio.input")
+                            showHeader: false
+                            maxVisibleRows: 0
+                            sectionVisible: volumeContent.activeTab === "input"
+                            devices: root.audioSources
+                            currentDevice: root.defaultAudioSourceNode
+                            emptyText: Services.Tr.q("popup.audio.noInputDevices")
+                            onDeviceActivated: function (device) { root.handleAudioSource(device) }
+                        }
+
+                        // Per-application mixer: level, mute and output route.
+                        BarAudioMixer {
+                            id: audioMixer
+                            objectName: "audioMixer"
+                            width: parent.width
+                            showHeader: false
+                            maxVisibleRows: 0
+                            visible: volumeContent.activeTab === "apps"
+                            height: visible ? implicitHeight : 0
+                            streams: root.audioStreams
+                            sinks: root.audioSinks
+                            defaultSink: root.defaultAudioSinkNode
+                            appNameOf: function (stream) { return root.streamAppName(stream) }
+                            mediaNameOf: function (stream) { return root.streamMediaName(stream) }
+                            levelOf: function (stream) { return root.streamLevel(stream) }
+                            mutedOf: function (stream) { return root.streamMuted(stream) }
+                            routeLabelOf: function (stream) { return root.streamRouteLabel(stream) }
+                            streamVolumeSink: function (stream, value) { root.setStreamVolume(stream, value) }
+                            streamMuteSink: function (stream) { root.toggleStreamMute(stream) }
+                            routeMoveSink: function (stream, sink) { root.moveStreamToSink(stream, sink) }
+                        }
                     }
                 }
             }
@@ -1870,130 +1988,175 @@ Item {
             height: lidRow.y + lidRow.height
             visible: root.actionKind === "battery"
 
-            // Settings-row card hosts the live battery readout and estimates.
+            readonly property color statusColor: root.batteryChargeMode
+                ? LazerTheme.barPowerAccent
+                : (root.batteryAttention ? LazerTheme.errorColor : LazerTheme.accentColor)
+            readonly property bool showRateRow: !(root.batteryFull && root.batteryChargeRate <= 0)
+            readonly property string monoFamily: Services.SettingsService.monoFontFamily
+            readonly property real monoScale: Services.SettingsService.monoFontScale
+
+            // Static telemetry card holding the readout, level bar, and power estimates.
             Rectangle {
                 id: batteryCard
                 objectName: "batteryCard"
                 width: parent.width
-                height: 116
+                height: batteryCardColumn.implicitHeight + 24
                 radius: 6
-                color: batteryCardHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
-                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-            }
-            HoverHandler { id: batteryCardHover; blocking: false }
+                color: LazerTheme.settingsCard
 
-            Text {
-                objectName: "batteryPctText"
-                anchors.top: parent.top
-                anchors.topMargin: 8
-                anchors.horizontalCenter: parent.horizontalCenter
-                text: root.batteryReady ? root.batteryPct + "%" : "—"
-                color: LazerTheme.textPrimary
-                font.pixelSize: 18
-                font.bold: true
-            }
-
-            Text {
-                objectName: "batteryStateText"
-                anchors.top: parent.top
-                anchors.topMargin: 32
-                anchors.horizontalCenter: parent.horizontalCenter
-                text: root.batteryStateText
-                color: root.batteryCharging ? LazerTheme.osuGreen
-                    : (root.batteryAttention ? LazerTheme.errorColor : LazerTheme.textMuted)
-                font.pixelSize: 10
-            }
-
-            // Charge or discharge rate row. Positioned from the card's own top
-            // rather than from the state label's measured bottom: the card is a
-            // fixed-height surface with known typography, and a sibling-bottom
-            // anchor chain resolved to y=0 here, stacking these rows on top of
-            // the centred percentage.
-            Item {
-                id: batteryRateRow
-                objectName: "batteryRateRow"
-                anchors.left: parent.left
-                anchors.leftMargin: 16
-                anchors.right: parent.right
-                anchors.rightMargin: 16
-                anchors.top: parent.top
-                anchors.topMargin: 52
-                height: 16
-
-                Text {
-                    objectName: "batteryRateLabelText"
+                Column {
+                    id: batteryCardColumn
                     anchors.left: parent.left
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: root.batteryRateLabel
-                    color: LazerTheme.textMuted
-                    font.pixelSize: 10
-                }
-
-                Text {
-                    objectName: "batteryRateValueText"
                     anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: root.batteryReady ? root.batteryRateText : "—"
-                    color: LazerTheme.textPrimary
-                    font.pixelSize: 10
-                }
-            }
-
-            // Remaining or time-to-full estimate row sits above the level bar.
-            Item {
-                id: batteryTimeRow
-                objectName: "batteryTimeRow"
-                anchors.left: parent.left
-                anchors.leftMargin: 16
-                anchors.right: parent.right
-                anchors.rightMargin: 16
-                anchors.top: parent.top
-                anchors.topMargin: 68
-                height: 16
-
-                Text {
-                    objectName: "batteryTimeLabelText"
-                    anchors.left: parent.left
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: root.batteryTimeLabel
-                    color: LazerTheme.textMuted
-                    font.pixelSize: 10
-                }
-
-                Text {
-                    objectName: "batteryTimeValueText"
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: root.batteryReady ? root.batteryTimeText : "—"
-                    color: LazerTheme.textPrimary
-                    font.pixelSize: 10
-                }
-            }
-
-            // Level bar remains the final visual anchor in the expanded card.
-            Rectangle {
-                anchors.bottom: parent.bottom
-                anchors.bottomMargin: 8
-                anchors.horizontalCenter: parent.horizontalCenter
-                width: parent.width - 32
-                height: 4
-                radius: 2
-                antialiasing: true
-                color: Qt.rgba(1, 1, 1, 0.14)
-                clip: true
-
-                Rectangle {
-                    anchors.left: parent.left
                     anchors.top: parent.top
-                    anchors.bottom: parent.bottom
-                    width: parent.width * root.batteryLevel
-                    radius: 2
-                    color: root.batteryCharging ? LazerTheme.osuGreen
-                        : (root.batteryAttention ? LazerTheme.errorColor : LazerTheme.accentColor)
+                    anchors.margins: 12
+                    spacing: 10
 
-                    Behavior on width {
-                        enabled: !MotionTokens.reducedMotion
-                        NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuad }
+                    // Primary percentage on the left, state anchor on the right.
+                    Item {
+                        width: parent.width
+                        height: 28
+
+                        Text {
+                            objectName: "batteryPctText"
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: root.batteryReady ? root.batteryPct + "%" : "—"
+                            color: root.batteryChargeMode ? LazerTheme.barPowerAccent
+                                : (root.batteryAttention ? LazerTheme.errorColor : LazerTheme.textPrimary)
+                            font.family: batteryContent.monoFamily
+                            font.pixelSize: Math.round(24 * batteryContent.monoScale)
+                            font.bold: true
+
+                            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                        }
+
+                        // Status mark and label share the right anchor.
+                        Row {
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 6
+
+                            Rectangle {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 3
+                                height: 11
+                                radius: 1.5
+                                color: batteryContent.statusColor
+                                opacity: root.batteryReady ? 1 : 0.4
+
+                                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                                Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
+                            }
+
+                            Text {
+                                objectName: "batteryStateText"
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: root.batteryStateText
+                                color: root.batteryChargeMode ? LazerTheme.barPowerAccent
+                                    : (root.batteryAttention ? LazerTheme.errorColor : LazerTheme.textMuted)
+                                font.pixelSize: 11
+                                font.weight: Font.DemiBold
+
+                                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                            }
+                        }
+                    }
+
+                    // Charge level bar on the theme track token so light and dark both read.
+                    Rectangle {
+                        objectName: "batteryLevelTrack"
+                        width: parent.width
+                        height: 6
+                        radius: 3
+                        antialiasing: true
+                        color: LazerTheme.settingsTrack
+                        clip: true
+
+                        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+
+                        Rectangle {
+                            objectName: "batteryLevelFill"
+                            anchors.left: parent.left
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            width: parent.width * root.batteryLevel
+                            radius: 3
+                            color: batteryContent.statusColor
+
+                            Behavior on width {
+                                enabled: !MotionTokens.reducedMotion
+                                NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }
+                            }
+                            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                        }
+                    }
+
+                    // Subtle divider between the level overview and live telemetry rows.
+                    Rectangle {
+                        width: parent.width
+                        height: 1
+                        color: LazerTheme.divider
+                        opacity: 0.7
+                    }
+
+                    // Compact monospace telemetry rows.
+                    Column {
+                        width: parent.width
+                        spacing: 4
+
+                        Item {
+                            id: batteryRateRow
+                            objectName: "batteryRateRow"
+                            width: parent.width
+                            height: batteryContent.showRateRow ? 16 : 0
+                            visible: batteryContent.showRateRow
+
+                            Text {
+                                objectName: "batteryRateLabelText"
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: root.batteryRateLabel
+                                color: LazerTheme.textMuted
+                                font.pixelSize: 10
+                            }
+
+                            Text {
+                                objectName: "batteryRateValueText"
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: root.batteryReady ? root.batteryRateText : "—"
+                                color: LazerTheme.textPrimary
+                                font.family: batteryContent.monoFamily
+                                font.pixelSize: Math.round(10 * batteryContent.monoScale)
+                            }
+                        }
+
+                        Item {
+                            id: batteryTimeRow
+                            objectName: "batteryTimeRow"
+                            width: parent.width
+                            height: 16
+
+                            Text {
+                                objectName: "batteryTimeLabelText"
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: root.batteryTimeLabel
+                                color: LazerTheme.textMuted
+                                font.pixelSize: 10
+                            }
+
+                            Text {
+                                objectName: "batteryTimeValueText"
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: root.batteryReady ? root.batteryTimeText : "—"
+                                color: LazerTheme.textPrimary
+                                font.family: batteryContent.monoFamily
+                                font.pixelSize: Math.round(10 * batteryContent.monoScale)
+                            }
+                        }
                     }
                 }
             }

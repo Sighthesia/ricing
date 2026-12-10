@@ -389,6 +389,7 @@ var strings = {
     "popup.audio.systemDefault": { zh: "系统默认", en: "System default" },
     "popup.audio.muted": { zh: "已静音", en: "Muted" },
     "popup.audio.applications": { zh: "应用", en: "Applications" },
+    "popup.audio.reading": { zh: "读取中…", en: "Reading…" },
     "popup.audio.noDevices": { zh: "没有设备", en: "No devices" },
     "popup.audio.mute": { zh: "静音", en: "Mute" },
     "hint.waitingWorkspace": { zh: "等待活动工作区", en: "Waiting for the active workspace" },

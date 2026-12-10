@@ -19,7 +19,9 @@ Item {
     property var streams: []
     property var sinks: []
     property var defaultSink: null
-    property int maxVisibleRows: 4
+    // <= 0 lets the outer scroll container own scrolling without nesting.
+    property int maxVisibleRows: 0
+    property bool showHeader: true
 
     // Service seams.
     property var appNameOf: null
@@ -35,10 +37,14 @@ Item {
     readonly property bool routeMode: routeTarget !== null
     property var routeTarget: null
 
-    readonly property int rowHeight: 48
+    readonly property int streamRowHeight: 54
+    readonly property int sinkRowHeight: 38
+    readonly property int rowHeight: routeMode ? sinkRowHeight : streamRowHeight
     readonly property int rowGap: 4
-    readonly property int headerHeight: 16
+    readonly property int headerHeight: routeMode ? 22 : 16
     readonly property int headerGap: 6
+    readonly property bool headerShown: root.showHeader || root.routeMode
+    readonly property int bodyTop: root.headerShown ? root.headerHeight + root.headerGap : 0
     // Room the header's trailing rule keeps for itself, so the title can size
     // itself without measuring the rule (which is positioned after it).
     readonly property int headerRuleReserve: 44
@@ -49,27 +55,27 @@ Item {
     readonly property int glyphSize: 14
     readonly property int textLeft: cardPadding
     readonly property int muteSize: 20
-    readonly property int routeChipWidth: 104
-    readonly property int valueTextWidth: 30
+    readonly property int routeChipMaxWidth: 112
+    readonly property int valueTextWidth: 34
     // The name column is capped so a long application name cannot push the
-    // mute button off the row.
+    // route chip or mute button off the row.
     readonly property real nameColumnRatio: 0.62
 
     readonly property int listCount: routeMode ? (root.sinks ? root.sinks.length : 0)
                                                : (root.streams ? root.streams.length : 0)
-    readonly property int listViewportRows: Math.min(listCount, maxVisibleRows)
+    readonly property int listViewportRows: maxVisibleRows > 0 ? Math.min(listCount, maxVisibleRows) : listCount
     readonly property int listContentHeight: listCount > 0
         ? listCount * rowHeight + (listCount - 1) * rowGap
         : 0
     readonly property int listViewportHeight: listViewportRows > 0
         ? listViewportRows * rowHeight + (listViewportRows - 1) * rowGap
         : 0
-    readonly property int emptyLineHeight: listViewportHeight === 0 ? 18 : 0
+    readonly property int emptyLineHeight: listViewportHeight === 0 ? 28 : 0
 
     implicitWidth: 320
-    implicitHeight: headerHeight + (listViewportHeight > 0
-        ? headerGap + listViewportHeight
-        : (emptyLineHeight > 0 ? headerGap + emptyLineHeight : 0))
+    implicitHeight: listViewportHeight > 0
+        ? bodyTop + listViewportHeight
+        : (emptyLineHeight > 0 ? bodyTop + emptyLineHeight : (headerShown ? headerHeight : 0))
     height: implicitHeight
 
     function headerTitle() {
@@ -119,7 +125,20 @@ Item {
         id: mixerHeader
         objectName: "mixerHeader"
         width: parent.width
-        height: root.headerHeight
+        height: root.headerShown ? root.headerHeight : 0
+        visible: root.headerShown
+
+        // Hover surface for the interactive back bar in route mode.
+        Rectangle {
+            anchors.fill: parent
+            visible: root.routeMode
+            radius: 4
+            color: headerHover.hovered
+                ? LazerTheme.settingsRowHover
+                : LazerTheme.shade(LazerTheme.settingsRowHover, 0)
+
+            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+        }
 
         // Laid out by hand rather than with a Row, for the same reason as the device
         // list's header: a positioner writes its children's `y`, so
@@ -132,19 +151,21 @@ Item {
         BarIcon {
             id: mixerBackChevron
             objectName: "mixerBackChevron"
-            x: 0
+            x: 4
             y: Math.round((mixerHeader.height - height) / 2)
             width: 12
             height: 12
             visible: root.routeMode
             source: "../lazerbar/icons/chevron-left.svg"
-            tint: LazerTheme.textMuted
+            tint: headerHover.hovered ? LazerTheme.textPrimary : LazerTheme.textMuted
+
+            Behavior on tint { ColorAnimation { duration: MotionTokens.fast } }
         }
 
         // Small 14-degree section slash shown in default mixer mode.
         Rectangle {
             id: mixerSectionSlash
-            visible: !root.routeMode
+            visible: !root.routeMode && root.showHeader
             x: 2
             y: Math.round((mixerHeader.height - height) / 2)
             width: 2.5
@@ -169,10 +190,12 @@ Item {
             width: Math.max(0, Math.min(implicitWidth,
                 mixerHeader.width - x - root.headerRuleReserve))
             text: root.headerTitle()
-            color: LazerTheme.settingsNavInactive
+            color: root.routeMode && headerHover.hovered ? LazerTheme.textPrimary : LazerTheme.settingsNavInactive
             font.pixelSize: 11
             font.weight: Font.DemiBold
             elide: Text.ElideRight
+
+            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
         }
 
         Rectangle {
@@ -206,7 +229,8 @@ Item {
         width: parent.width
         height: root.emptyLineHeight
         visible: root.emptyLineHeight > 0
-        y: root.headerHeight + root.headerGap
+        y: root.bodyTop
+        horizontalAlignment: root.headerShown ? Text.AlignLeft : Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
         text: root.emptyLabel()
         color: LazerTheme.textMuted
@@ -222,12 +246,12 @@ Item {
         width: parent.width
         height: root.listViewportHeight
         visible: root.listViewportHeight > 0
-        y: root.headerHeight + root.headerGap
+        y: root.bodyTop
         model: root.routeMode ? (root.sinks || []) : (root.streams || [])
         spacing: root.rowGap
         clip: true
         boundsBehavior: Flickable.StopAtBounds
-        interactive: root.listContentHeight > height
+        interactive: root.maxVisibleRows > 0 && root.listContentHeight > height
         cacheBuffer: height * 2
         flickDeceleration: 4000
         maximumFlickVelocity: 200
@@ -270,7 +294,7 @@ Item {
 
             objectName: "mixerRow" + streamRow.index
             width: mixerList.width
-            height: root.rowHeight
+            height: root.streamRowHeight
             radius: 6
             color: streamRowHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
 
@@ -278,17 +302,87 @@ Item {
 
             HoverHandler { id: streamRowHover }
 
-            // Identity: the application name, then what it is playing after a
-            // muted separator. The media half is elidable and the name is capped,
-            // so a long title degrades the secondary text rather than the primary
-            // one or the mute button.
+            // Per-application mute on the top-right.
+            LazerSettingsActionButton {
+                id: mixerMute
+                objectName: "mixerMuteButton"
+                x: streamRow.width - root.cardPadding - root.muteSize
+                y: 6
+                width: root.muteSize
+                height: root.muteSize
+                iconSource: Qt.resolvedUrl("icons/" + (streamRow.muted ? "volume-muted.svg" : "volume.svg"))
+                iconSize: root.glyphSize
+                iconColor: streamRow.muted ? LazerTheme.settingsAccent : LazerTheme.textMuted
+                accessibleName: streamRow.muted ? Services.Tr.q("cc.media.unmute") : Services.Tr.q("cc.media.mute")
+                onActivated: {
+                    if (streamRow.valid && typeof root.streamMuteSink === "function")
+                        root.streamMuteSink(streamRow.modelData)
+                }
+            }
+
+            // Route selector chip sits beside mute on the identity line so the
+            // entire second row belongs to the volume slider and readout.
+            Rectangle {
+                id: routeChip
+                objectName: "mixerRouteChip"
+                width: Math.min(root.routeChipMaxWidth, Math.max(48, routeChipLabel.implicitWidth + 22))
+                height: 18
+                x: mixerMute.x - 6 - width
+                y: 7
+                radius: 4
+                enabled: streamRow.routeText !== ""
+                opacity: enabled ? 1 : LazerTheme.settingsDisabledAlpha
+                color: routeChipHover.hovered ? LazerTheme.settingsSelected : LazerTheme.settingsTrack
+
+                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                Behavior on opacity { ColorAnimation { duration: MotionTokens.fast } }
+
+                BarIcon {
+                    id: routeChipGlyph
+                    objectName: "mixerRouteGlyph"
+                    x: 5
+                    y: Math.round((routeChip.height - height) / 2)
+                    width: 9
+                    height: 9
+                    source: "../lazerbar/icons/chevron-right.svg"
+                    tint: routeChipHover.hovered ? LazerTheme.textPrimary : LazerTheme.textMuted
+
+                    Behavior on tint { ColorAnimation { duration: MotionTokens.fast } }
+                }
+
+                Text {
+                    id: routeChipLabel
+                    objectName: "mixerRouteLabel"
+                    x: routeChipGlyph.x + routeChipGlyph.width + 4
+                    y: Math.round((routeChip.height - height) / 2)
+                    width: Math.max(0, routeChip.width - x - 6)
+                    text: streamRow.routeText === "" ? Services.Tr.q("popup.audio.reading") : streamRow.routeText
+                    color: routeChipHover.hovered ? LazerTheme.textPrimary : LazerTheme.textMuted
+                    font.pixelSize: 10
+                    elide: Text.ElideRight
+                    maximumLineCount: 1
+
+                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                }
+
+                function openPicker() { root.openRoutePicker(streamRow.modelData) }
+
+                HoverHandler { id: routeChipHover; enabled: routeChip.enabled }
+                TapHandler {
+                    objectName: "mixerRouteTap" + streamRow.index
+                    enabled: routeChip.enabled
+                    onTapped: routeChip.openPicker()
+                }
+            }
+
+            // Identity: application name and optional media title bounded against the route chip.
             Text {
                 id: mixerAppName
                 objectName: "mixerAppName"
                 x: root.textLeft
-                y: 6
+                y: 9
                 height: 14
-                width: Math.min(implicitWidth, (mixerMute.x - root.textLeft - 8) * root.nameColumnRatio)
+                width: Math.max(0, Math.min(implicitWidth, (routeChip.x - root.textLeft - 8) * root.nameColumnRatio))
                 verticalAlignment: Text.AlignVCenter
                 text: streamRow.valid && typeof root.appNameOf === "function"
                     ? root.appNameOf(streamRow.modelData) : ""
@@ -302,9 +396,9 @@ Item {
             Text {
                 objectName: "mixerMediaName"
                 x: mixerAppName.x + mixerAppName.width + 6
-                y: 6
+                y: 9
                 height: 14
-                width: Math.max(0, mixerMute.x - x - 6)
+                width: Math.max(0, routeChip.x - x - 8)
                 visible: width > 12
                 verticalAlignment: Text.AlignVCenter
                 text: streamRow.mediaText
@@ -314,118 +408,32 @@ Item {
                 maximumLineCount: 1
             }
 
-            // Per-application mute. A glyph button rather than a toggle switch:
-            // the row already carries a slider, and a second control shape on one
-            // row reads as two competing settings.
-            LazerSettingsActionButton {
-                id: mixerMute
-                objectName: "mixerMuteButton"
-                x: streamRow.width - root.cardPadding - root.muteSize
-                y: 4
-                width: root.muteSize
-                height: root.muteSize
-                iconSource: Qt.resolvedUrl("icons/" + (streamRow.muted ? "volume-muted.svg" : "volume.svg"))
-                iconSize: root.glyphSize
-                iconColor: streamRow.muted ? LazerTheme.settingsAccent : LazerTheme.textMuted
-                accessibleName: streamRow.muted ? Services.Tr.q("cc.media.unmute") : Services.Tr.q("cc.media.mute")
-                onActivated: {
-                    if (streamRow.valid && typeof root.streamMuteSink === "function")
-                        root.streamMuteSink(streamRow.modelData)
-                }
-            }
-
-            // Where this application's audio is going. On the control line, next
-            // to the level it is acting on, rather than on the identity line
-            // where it read as a subtitle for the application. An unread route
-            // disables the chip rather than showing a device it cannot vouch for.
-            Rectangle {
-                id: routeChip
-                objectName: "mixerRouteChip"
-                x: streamRow.width - root.cardPadding - root.routeChipWidth
-                y: 26
-                width: root.routeChipWidth
-                height: 18
-                radius: 5
-                enabled: streamRow.routeText !== ""
-                opacity: enabled ? 1 : LazerTheme.settingsDisabledAlpha
-                color: routeChipHover.hovered ? LazerTheme.settingsMenuHover : "transparent"
-
-                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-                Behavior on opacity { ColorAnimation { duration: MotionTokens.fast } }
-
-                // A chevron rather than a speaker: the chip names where this audio
-                // goes, and repeating the speaker glyph the mute button already
-                // uses two inches away said the same thing twice. A pointer is
-                // also the shape osu reserves for direction, so it reads as
-                // "routes to" without needing the word.
-                //
-                // Explicit x rather than a Row: a positioner writes its children's
-                // `y`, so `anchors.verticalCenter` inside one fights it for the
-                // same property and Qt reports a `polish() loop` on every open.
-                BarIcon {
-                    id: routeChipGlyph
-                    objectName: "mixerRouteGlyph"
-                    x: 5
-                    y: Math.round((routeChip.height - height) / 2)
-                    width: 9
-                    height: 9
-                    source: "../lazerbar/icons/chevron-right.svg"
-                    tint: LazerTheme.textMuted
-                }
-
-                Text {
-                    objectName: "mixerRouteLabel"
-                    x: routeChipGlyph.x + routeChipGlyph.width + 4
-                    y: Math.round((routeChip.height - height) / 2)
-                    width: Math.max(0, routeChip.width - x - 5)
-                    // An unread route is stated as such. Naming the default
-                    // device here would be a claim the panel cannot back yet.
-                    text: streamRow.routeText === "" ? "Reading…" : streamRow.routeText
-                    color: LazerTheme.textMuted
-                    font.pixelSize: 10
-                    horizontalAlignment: Text.AlignRight
-                    elide: Text.ElideRight
-                    maximumLineCount: 1
-                }
-
-                function openPicker() { root.openRoutePicker(streamRow.modelData) }
-
-                HoverHandler { id: routeChipHover; enabled: routeChip.enabled }
-                TapHandler {
-                    objectName: "mixerRouteTap" + streamRow.index
-                    enabled: routeChip.enabled
-                    onTapped: routeChip.openPicker()
-                }
-            }
-
-            // Level readout, then the slider to its left - both pinned to the
-            // route chip so the number can never be pushed off the row.
+            // Full-width control line: slider on the left, monospace level on the right.
             Text {
                 id: mixerPercent
                 objectName: "mixerLevelText"
-                x: routeChip.x - 8 - root.valueTextWidth
-                y: 28
+                x: streamRow.width - root.cardPadding - root.valueTextWidth
+                y: 31
                 width: root.valueTextWidth
-                height: 13
+                height: 14
                 verticalAlignment: Text.AlignVCenter
                 horizontalAlignment: Text.AlignRight
                 text: streamRow.valid ? Math.round(streamRow.level * 100) + "%" : ""
                 color: streamRow.muted ? LazerTheme.textMuted : LazerTheme.textPrimary
-                font.pixelSize: 10
+                font.family: Services.SettingsService.monoFontFamily
+                font.pixelSize: Math.round(10 * Services.SettingsService.monoFontScale)
+
+                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
             }
 
             LazerSettingsSlider {
                 id: mixerSlider
                 objectName: "mixerSlider" + streamRow.index
                 x: root.cardPadding
-                y: 24
-                // The settings slider's own width binding falls back to its 220px
-                // implicit width, so an explicit width is what sizes it here.
-                width: Math.max(60, mixerPercent.x - root.cardPadding - 8)
-                // The settings slider is built for a 30px settings row; a mixer
-                // row is denser, so the trough is shortened rather than a second
-                // slider component being invented for this one place.
-                height: 20
+                y: 27
+                width: Math.max(80, mixerPercent.x - root.cardPadding - 8)
+                height: 22
+                opacity: streamRow.muted ? MotionTokens.disabledOpacity : 1
                 from: 0
                 to: 100
                 stepSize: 1
@@ -437,26 +445,8 @@ Item {
                     if (streamRow.valid && typeof root.streamVolumeSink === "function")
                         root.streamVolumeSink(streamRow.modelData, Math.max(0, Math.min(1, Number(next) / 100)))
                 }
-            }
 
-            // Keep the application card's hover emphasis consistent with the master control cards.
-            Rectangle {
-                objectName: "mixerRowHighlight"
-                anchors.fill: parent
-                radius: streamRow.radius
-                color: "transparent"
-                border.width: streamRowHover.hovered ? 1.5 : 0
-                border.color: streamRowHover.hovered ? LazerTheme.settingsAccent : LazerTheme.shade(LazerTheme.settingsAccent, 0)
-                enabled: false
-
-                Behavior on border.width {
-                    enabled: !MotionTokens.reducedMotion
-                    NumberAnimation { duration: MotionTokens.fast }
-                }
-                Behavior on border.color {
-                    enabled: !MotionTokens.reducedMotion
-                    ColorAnimation { duration: MotionTokens.fast }
-                }
+                Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
             }
         }
     }
@@ -484,13 +474,9 @@ Item {
 
             objectName: "mixerSinkRow" + pickerRow.index
             width: mixerList.width
-            height: root.rowHeight
+            height: root.sinkRowHeight
             selected: pickerRow.valid
                 && root.routeText(root.routeTarget) === root.sinkLabel(pickerRow.modelData)
-            iconSource: Qt.resolvedUrl("icons/volume.svg")
-            iconSize: root.glyphSize
-            iconColor: pickerRow.selected ? LazerTheme.settingsAccent : LazerTheme.textMuted
-            glyphObjectName: "mixerSinkGlyph"
             labelText: pickerRow.valid ? root.sinkLabel(pickerRow.modelData) : ""
             nameObjectName: "mixerSinkName"
             stateText: {
