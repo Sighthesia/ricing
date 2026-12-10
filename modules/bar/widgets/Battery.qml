@@ -51,14 +51,8 @@ BarPill {
         }
         if (root.full)
             return "FULL"
-        if (root.pluggedIn) {
-            // On AC but momentarily not Charging (the pending-charge top-up
-            // cycle): the service now passes time-to-full through on AC
-            // power, so an estimate the daemon computed still shows as a
-            // duration instead of the bare AC word.
-            const ttf = Number(Services.BatteryService.timeToFull) || 0
-            return ttf > 0 ? BatteryMetrics.formatSignedDurationCompact(ttf, "+") : "AC"
-        }
+        if (root.pluggedIn)
+            return "AC"
         // UPower reports seconds; a raw number here read as five digits once it
         // passed 9999. The bar's slot takes the compact signed form.
         const tte = Number(Services.BatteryService.timeToEmpty) || 0

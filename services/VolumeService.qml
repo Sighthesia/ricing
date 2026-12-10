@@ -273,23 +273,6 @@ Singleton {
         return VolumeLogic.sinkLabel(entry.sinkName, root.sinks)
     }
 
-    // Id of the sink a stream is routed to, resolved through the same list the
-    // panel shows. Null when the route has not been read or the sink is gone,
-    // which lets a picker fall back to comparing labels.
-    function streamRouteSinkId(stream) {
-        var entry = VolumeLogic.routeFor(root._streamRoutes, stream ? stream.id : null)
-        if (!entry) return null
-        var name = VolumeLogic.text(entry.sinkName)
-        if (name === "") return null
-        var list = root.sinks || []
-        for (var i = 0; i < list.length; i += 1) {
-            var device = list[i]
-            if (device && VolumeLogic.text(device.name) === name)
-                return device.id
-        }
-        return null
-    }
-
     function isDefaultSink(node) {
         return !!node && !!Pipewire.defaultAudioSink && node.id === Pipewire.defaultAudioSink.id
     }

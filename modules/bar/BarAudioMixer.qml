@@ -1,6 +1,5 @@
 import QtQuick
 import "../lazerbar"
-import "../../services/volume/VolumeLogic.js" as VolumeLogic
 import "../../services" as Services
 
 // Per-application mixer for the volume panel: one row per playback stream with
@@ -12,9 +11,6 @@ import "../../services" as Services
 // two surfaces fighting over one region, or one clipped by the panel. Swapping
 // the section's body keeps everything inside the surface that is already there.
 //
-// The list does not scroll here: the popup's one Flickable owns the scroll for
-// the whole body, so every row is rendered and the page moves as one surface.
-//
 // Every service call arrives as an injected function so this file stays free of
 // `services/` imports and drives itself from the calls it is handed.
 Item {
@@ -23,6 +19,7 @@ Item {
     property var streams: []
     property var sinks: []
     property var defaultSink: null
+    property int maxVisibleRows: 4
 
     // Service seams.
     property var appNameOf: null
@@ -30,7 +27,6 @@ Item {
     property var levelOf: null
     property var mutedOf: null
     property var routeLabelOf: null
-    property var routeSinkIdOf: null
     property var streamVolumeSink: null
     property var streamMuteSink: null
     property var routeMoveSink: null
@@ -52,9 +48,8 @@ Item {
     readonly property int cardPadding: 10
     readonly property int glyphSize: 14
     readonly property int textLeft: cardPadding
-    readonly property int muteSize: 24
+    readonly property int muteSize: 20
     readonly property int routeChipWidth: 104
-    readonly property int routeChipHeight: 22
     readonly property int valueTextWidth: 30
     // The name column is capped so a long application name cannot push the
     // mute button off the row.
@@ -62,14 +57,18 @@ Item {
 
     readonly property int listCount: routeMode ? (root.sinks ? root.sinks.length : 0)
                                                : (root.streams ? root.streams.length : 0)
+    readonly property int listViewportRows: Math.min(listCount, maxVisibleRows)
     readonly property int listContentHeight: listCount > 0
         ? listCount * rowHeight + (listCount - 1) * rowGap
         : 0
-    readonly property int emptyLineHeight: listCount === 0 ? 18 : 0
+    readonly property int listViewportHeight: listViewportRows > 0
+        ? listViewportRows * rowHeight + (listViewportRows - 1) * rowGap
+        : 0
+    readonly property int emptyLineHeight: listViewportHeight === 0 ? 18 : 0
 
     implicitWidth: 320
-    implicitHeight: headerHeight + (listContentHeight > 0
-        ? headerGap + listContentHeight
+    implicitHeight: headerHeight + (listViewportHeight > 0
+        ? headerGap + listViewportHeight
         : (emptyLineHeight > 0 ? headerGap + emptyLineHeight : 0))
     height: implicitHeight
 
@@ -93,24 +92,6 @@ Item {
         if (typeof root.routeLabelOf !== "function")
             return ""
         return root.routeLabelOf(stream)
-    }
-
-    // Sink id the stream is routed to, or null while the route is unread.
-    function routeSinkId(stream) {
-        if (typeof root.routeSinkIdOf !== "function")
-            return null
-        var id = root.routeSinkIdOf(stream)
-        return id === undefined ? null : id
-    }
-
-    // The run every sink label shares, hoisted off the route chips for the same
-    // reason the device list hoists it off its rows.
-    readonly property string sharedSinkPrefix: {
-        var labels = []
-        var list = root.sinks || []
-        for (var i = 0; i < list.length; i += 1)
-            labels.push(root.sinkLabel(list[i]))
-        return VolumeLogic.sharedLabelPrefix(labels)
     }
 
     function openRoutePicker(stream) {
@@ -233,21 +214,25 @@ Item {
         elide: Text.ElideRight
     }
 
-    // Application rows, all of them: the popup's single Flickable scrolls the
-    // body, so nothing here owns a viewport or clips.
-    Column {
-        id: mixerRowColumn
+    // Application rows. Bounded so a busy desktop cannot grow the popup's
+    // layer-shell surface without limit; longer lists scroll.
+    ListView {
+        id: mixerList
         objectName: "mixerList"
         width: parent.width
-        height: root.listContentHeight
-        visible: root.listContentHeight > 0
+        height: root.listViewportHeight
+        visible: root.listViewportHeight > 0
         y: root.headerHeight + root.headerGap
+        model: root.routeMode ? (root.sinks || []) : (root.streams || [])
         spacing: root.rowGap
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        interactive: root.listContentHeight > height
+        cacheBuffer: height * 2
+        flickDeceleration: 4000
+        maximumFlickVelocity: 200
 
-        Repeater {
-            model: root.routeMode ? (root.sinks || []) : (root.streams || [])
-            delegate: root.routeMode ? sinkPickerDelegate : streamRowDelegate
-        }
+        delegate: root.routeMode ? sinkPickerDelegate : streamRowDelegate
     }
 
     // One application, on a fixed two-line grid:
@@ -282,14 +267,9 @@ Item {
             readonly property string mediaText: streamRow.valid
                 && typeof root.mediaNameOf === "function" ? root.mediaNameOf(streamRow.modelData) : ""
             readonly property string routeText: streamRow.valid ? root.routeText(streamRow.modelData) : ""
-            // Chip copy with the shared hardware prefix trimmed; the trimmer
-            // falls back to the full label when nothing can be removed.
-            readonly property string routeChipText: streamRow.valid
-                ? VolumeLogic.trimLabelPrefix(root.routeText(streamRow.modelData), root.sharedSinkPrefix)
-                : ""
 
             objectName: "mixerRow" + streamRow.index
-            width: root.width
+            width: mixerList.width
             height: root.rowHeight
             radius: 6
             color: streamRowHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
@@ -341,7 +321,7 @@ Item {
                 id: mixerMute
                 objectName: "mixerMuteButton"
                 x: streamRow.width - root.cardPadding - root.muteSize
-                y: 1
+                y: 4
                 width: root.muteSize
                 height: root.muteSize
                 iconSource: Qt.resolvedUrl("icons/" + (streamRow.muted ? "volume-muted.svg" : "volume.svg"))
@@ -362,9 +342,9 @@ Item {
                 id: routeChip
                 objectName: "mixerRouteChip"
                 x: streamRow.width - root.cardPadding - root.routeChipWidth
-                y: 24
+                y: 26
                 width: root.routeChipWidth
-                height: root.routeChipHeight
+                height: 18
                 radius: 5
                 enabled: streamRow.routeText !== ""
                 opacity: enabled ? 1 : LazerTheme.settingsDisabledAlpha
@@ -400,7 +380,7 @@ Item {
                     width: Math.max(0, routeChip.width - x - 5)
                     // An unread route is stated as such. Naming the default
                     // device here would be a claim the panel cannot back yet.
-                    text: streamRow.routeChipText === "" ? "Reading…" : streamRow.routeChipText
+                    text: streamRow.routeText === "" ? "Reading…" : streamRow.routeText
                     color: LazerTheme.textMuted
                     font.pixelSize: 10
                     horizontalAlignment: Text.AlignRight
@@ -503,21 +483,14 @@ Item {
                 && pickerRow.modelData.id === root.defaultSink.id
 
             objectName: "mixerSinkRow" + pickerRow.index
-            width: root.width
+            width: mixerList.width
             height: root.rowHeight
-            // Selection by sink id: the label is trimmed for display and can
-            // collide between two devices, so the identity is compared where
-            // the route read can supply one. A route that has not resolved an
-            // id falls back to the label, and an empty label never matches.
-            selected: {
-                if (!pickerRow.valid)
-                    return false
-                var routedId = root.routeSinkId(root.routeTarget)
-                if (routedId !== null)
-                    return pickerRow.modelData.id === routedId
-                var routedText = root.routeText(root.routeTarget)
-                return routedText !== "" && routedText === root.sinkLabel(pickerRow.modelData)
-            }
+            selected: pickerRow.valid
+                && root.routeText(root.routeTarget) === root.sinkLabel(pickerRow.modelData)
+            iconSource: Qt.resolvedUrl("icons/volume.svg")
+            iconSize: root.glyphSize
+            iconColor: pickerRow.selected ? LazerTheme.settingsAccent : LazerTheme.textMuted
+            glyphObjectName: "mixerSinkGlyph"
             labelText: pickerRow.valid ? root.sinkLabel(pickerRow.modelData) : ""
             nameObjectName: "mixerSinkName"
             stateText: {

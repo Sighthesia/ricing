@@ -174,11 +174,6 @@ Item {
             return root.volumeService.streamRouteLabel(stream)
         return ""
     }
-    function routeSinkIdOf(stream) {
-        if (root.volumeService && typeof root.volumeService.streamRouteSinkId === "function")
-            return root.volumeService.streamRouteSinkId(stream)
-        return null
-    }
     function setStreamVolume(stream, value) {
         if (payload && typeof payload.onStreamVolume === "function") {
             payload.onStreamVolume(stream, value)
@@ -320,17 +315,6 @@ Item {
     readonly property string batteryTimeText: root.batteryFull
         ? Services.Tr.q("widget.battery.full") : BatteryMetrics.formatDuration(root.batteryChargeMode
             ? root.batteryTimeToFull : root.batteryTimeToEmpty)
-    // The two estimate readings on one muted line. A half with no reading is
-    // dropped rather than printed as a dash, and a full battery has no
-    // time-to-full to report - the state line already says Full.
-    readonly property string batteryInfoText: {
-        var parts = []
-        if (root.batteryRateText !== "—")
-            parts.push(root.batteryRateLabel + " " + root.batteryRateText)
-        if (!root.batteryFull && root.batteryTimeText !== "—")
-            parts.push(root.batteryTimeLabel + " " + root.batteryTimeText)
-        return parts.join(" · ")
-    }
     readonly property string batteryStateText: {
         if (!root.batteryReady)
             return Services.Tr.q("common.unknown")
@@ -1212,60 +1196,31 @@ Item {
         spacing: 8
         visible: true
 
-        // Volume content: the master slider and mute pinned at the top, then the
-        // two device lists and the per-application mixer in the one scroll body.
-        // The panel's height is the layer-shell surface height, so the scroll
-        // body is capped rather than allowed to grow with the graph; the master
-        // stays out of it so the control the panel exists for never scrolls
-        // away.
+        // Volume content: the master slider and mute, then the two device
+        // lists, then the per-application mixer. One bounded scroll body holds
+        // all three because the panel's height is the layer-shell surface
+        // height - free-growing sections would resize the committed surface on
+        // every hotplug and every stream appearing.
         Item {
             id: volumeContent
             objectName: "volumeContent"
             width: parent.width
+            height: volumeScroll.height
             visible: root.actionKind === "volume"
             // A section can grow while the panel is open (a device appears, an
             // app starts playing). The height follows one bounded number, so
             // the host sees a single geometry change per step rather than a
             // cascade of per-section ones.
             readonly property real viewportCap: 540
-            readonly property int masterGap: 12
-            readonly property real masterHeight: volumeSlider.height
-            // What is left of the cap once the pinned master block and its gap
-            // are paid for. Never below 1: a zero-height Flickable would divide
-            // by its own viewport somewhere downstream.
-            readonly property real scrollHeight: Math.max(1, Math.min(
-                volumeColumn.implicitHeight, viewportCap - masterHeight - masterGap))
-            height: masterHeight + masterGap + scrollHeight
 
-            // Master level and mute: the settings card this panel has
-            // always opened with. It was briefly restyled into a 38px
-            // strip to match the list rows below it, and that was a
-            // mistake - the strip needed a level glyph on the left and a
-            // mute glyph on the right, so the same speaker appeared twice
-            // on one row, directly under a panel header that already
-            // showed a third one. A labelled settings card carries the
-            // same information with no glyphs at all.
-            BarPopupSlider {
-                id: volumeSlider
-                objectName: "volumeSlider"
-                width: parent.width
-                value: root.volumeValue
-                muted: root.volumeMuted
-                label: Services.Tr.q("widget.volume")
-                showMute: true
-                onValueCommitted: function(v) { root.handleVolumeValue(v) }
-                onToggleRequested: root.handleToggleMute()
-            }
-
-            // The one scrolling surface of the panel. `interactive` only when it
-            // actually overflows, so a short panel leaves the wheel to the bar
-            // widget's own volume step instead of trapping it on a dead list.
+            // Bounded scroll body. `interactive` only when it actually
+            // overflows, so a short panel leaves the wheel to the bar widget's
+            // own volume step instead of trapping it on a dead list.
             Flickable {
                 id: volumeScroll
                 objectName: "volumeScroll"
                 width: parent.width
-                y: volumeContent.masterHeight + volumeContent.masterGap
-                height: volumeContent.scrollHeight
+                height: Math.min(contentHeight, volumeContent.viewportCap)
                 contentWidth: width
                 contentHeight: volumeColumn.implicitHeight
                 clip: true
@@ -1282,6 +1237,26 @@ Item {
                     // two sections has to read as "a different kind of thing",
                     // not as one more row of the list above it.
                     spacing: 12
+
+                    // Master level and mute: the settings card this panel has
+                    // always opened with. It was briefly restyled into a 38px
+                    // strip to match the list rows below it, and that was a
+                    // mistake - the strip needed a level glyph on the left and a
+                    // mute glyph on the right, so the same speaker appeared twice
+                    // on one row, directly under a panel header that already
+                    // showed a third one. A labelled settings card carries the
+                    // same information with no glyphs at all.
+                    BarPopupSlider {
+                        id: volumeSlider
+                        objectName: "volumeSlider"
+                        width: parent.width
+                        value: root.volumeValue
+                        muted: root.volumeMuted
+                        label: Services.Tr.q("widget.volume")
+                        showMute: true
+                        onValueCommitted: function(v) { root.handleVolumeValue(v) }
+                        onToggleRequested: root.handleToggleMute()
+                    }
 
                     // Output devices. Tapping a row makes it the default sink.
                     BarAudioDeviceList {
@@ -1304,7 +1279,6 @@ Item {
                         sectionTitle: Services.Tr.q("popup.audio.input")
                         devices: root.audioSources
                         currentDevice: root.defaultAudioSourceNode
-                        isInput: true
                         emptyText: Services.Tr.q("popup.audio.noInputDevices")
                         onDeviceActivated: function (device) { root.handleAudioSource(device) }
                     }
@@ -1322,7 +1296,6 @@ Item {
                         levelOf: function (stream) { return root.streamLevel(stream) }
                         mutedOf: function (stream) { return root.streamMuted(stream) }
                         routeLabelOf: function (stream) { return root.streamRouteLabel(stream) }
-                        routeSinkIdOf: function (stream) { return root.routeSinkIdOf(stream) }
                         streamVolumeSink: function (stream, value) { root.setStreamVolume(stream, value) }
                         streamMuteSink: function (stream) { root.toggleStreamMute(stream) }
                         routeMoveSink: function (stream, sink) { root.moveStreamToSink(stream, sink) }
@@ -1889,7 +1862,7 @@ Item {
             }
         }
 
-        // Battery content: one status block and the lid policy under it.
+        // Battery content: percentage, power metrics, state, and level bar.
         Item {
             id: batteryContent
             objectName: "batteryContent"
@@ -1897,210 +1870,133 @@ Item {
             height: lidRow.y + lidRow.height
             visible: root.actionKind === "battery"
 
-            // Card height comes from its content, so a battery with no rate or
-            // estimate reads shorter instead of leaving a blank band under the
-            // last line. The lid row is anchored to the card's bottom and
-            // follows on its own.
+            // Settings-row card hosts the live battery readout and estimates.
             Rectangle {
                 id: batteryCard
                 objectName: "batteryCard"
                 width: parent.width
-                // The card's height is the head row, the optional info line and
-                // the segment scale plus the 6px column gaps and the 12px inset
-                // on both sides. Summed from the parts rather than read from the
-                // column's `implicitHeight`: a positioner only reports that once
-                // it has laid out again, and the info line appears after the
-                // first layout - the card would grow a frame late, or not at all
-                // in a surface that is not painting.
-                height: 24 + batteryHeadRow.height + 6
-                    + (batteryInfoLine.visible ? batteryInfoLine.height + 6 : 0)
-                    + batterySegmentBar.height
+                height: 116
                 radius: 6
                 color: batteryCardHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
                 Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+            }
+            HoverHandler { id: batteryCardHover; blocking: false }
 
-                Column {
-                    id: batteryBody
-                    objectName: "batteryBody"
-                    // Width and top only: the column owns its own height, and the
-                    // card measures that. Anchoring all four edges would make the
-                    // card's height and the column's height each other's input,
-                    // and Qt breaks that loop by freezing the column at the size
-                    // it had when its first child was still hidden.
+            Text {
+                objectName: "batteryPctText"
+                anchors.top: parent.top
+                anchors.topMargin: 8
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: root.batteryReady ? root.batteryPct + "%" : "—"
+                color: LazerTheme.textPrimary
+                font.pixelSize: 18
+                font.bold: true
+            }
+
+            Text {
+                objectName: "batteryStateText"
+                anchors.top: parent.top
+                anchors.topMargin: 32
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: root.batteryStateText
+                color: root.batteryCharging ? LazerTheme.osuGreen
+                    : (root.batteryAttention ? LazerTheme.errorColor : LazerTheme.textMuted)
+                font.pixelSize: 10
+            }
+
+            // Charge or discharge rate row. Positioned from the card's own top
+            // rather than from the state label's measured bottom: the card is a
+            // fixed-height surface with known typography, and a sibling-bottom
+            // anchor chain resolved to y=0 here, stacking these rows on top of
+            // the centred percentage.
+            Item {
+                id: batteryRateRow
+                objectName: "batteryRateRow"
+                anchors.left: parent.left
+                anchors.leftMargin: 16
+                anchors.right: parent.right
+                anchors.rightMargin: 16
+                anchors.top: parent.top
+                anchors.topMargin: 52
+                height: 16
+
+                Text {
+                    objectName: "batteryRateLabelText"
                     anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.batteryRateLabel
+                    color: LazerTheme.textMuted
+                    font.pixelSize: 10
+                }
+
+                Text {
+                    objectName: "batteryRateValueText"
                     anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.batteryReady ? root.batteryRateText : "—"
+                    color: LazerTheme.textPrimary
+                    font.pixelSize: 10
+                }
+            }
+
+            // Remaining or time-to-full estimate row sits above the level bar.
+            Item {
+                id: batteryTimeRow
+                objectName: "batteryTimeRow"
+                anchors.left: parent.left
+                anchors.leftMargin: 16
+                anchors.right: parent.right
+                anchors.rightMargin: 16
+                anchors.top: parent.top
+                anchors.topMargin: 68
+                height: 16
+
+                Text {
+                    objectName: "batteryTimeLabelText"
+                    anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.batteryTimeLabel
+                    color: LazerTheme.textMuted
+                    font.pixelSize: 10
+                }
+
+                Text {
+                    objectName: "batteryTimeValueText"
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.batteryReady ? root.batteryTimeText : "—"
+                    color: LazerTheme.textPrimary
+                    font.pixelSize: 10
+                }
+            }
+
+            // Level bar remains the final visual anchor in the expanded card.
+            Rectangle {
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 8
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: parent.width - 32
+                height: 4
+                radius: 2
+                antialiasing: true
+                color: Qt.rgba(1, 1, 1, 0.14)
+                clip: true
+
+                Rectangle {
+                    anchors.left: parent.left
                     anchors.top: parent.top
-                    anchors.margins: 12
-                    spacing: 6
+                    anchors.bottom: parent.bottom
+                    width: parent.width * root.batteryLevel
+                    radius: 2
+                    color: root.batteryCharging ? LazerTheme.osuGreen
+                        : (root.batteryAttention ? LazerTheme.errorColor : LazerTheme.accentColor)
 
-                    // Charge state reads as a battery, not as a bar: outline,
-                    // nub and a fill whose width is the level. Both the fill
-                    // width and its colour are transitions, so a step arrives as
-                    // a move rather than a jump.
-                    //
-                    // The row is measured from its two text lines rather than
-                    // from the readout column's implicit height: a Column only
-                    // reports that after it has laid out again, and this row is
-                    // what the card's own height is summed from.
-                    Row {
-                        id: batteryHeadRow
-                        width: parent.width
-                        height: batteryPctLine.implicitHeight
-                            + batteryStateLine.implicitHeight + batteryReadout.spacing
-                        spacing: 10
-
-                        // The slot takes the row's height and the glyph centres
-                        // inside it: a Row writes its children's `y`, so the
-                        // glyph's own centering offset would fight the
-                        // positioner for the same property.
-                        Item {
-                            width: 30
-                            height: batteryHeadRow.height
-
-                            Item {
-                            id: batteryGlyph
-                            objectName: "batteryGlyph"
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 30
-                            height: 16
-
-                            Rectangle {
-                                id: batteryGlyphBody
-                                width: 26
-                                height: 16
-                                radius: 3
-                                antialiasing: true
-                                color: "transparent"
-                                border.width: 1.5
-                                border.color: LazerTheme.textMuted
-
-                                Rectangle {
-                                    id: batteryGlyphFill
-                                    x: 2
-                                    y: 2
-                                    height: parent.height - 4
-                                    radius: 1.5
-                                    antialiasing: true
-                                    width: Math.max(0, (parent.width - 4)
-                                        * (root.batteryReady ? root.batteryLevel : 0))
-                                    color: root.batteryCharging ? LazerTheme.osuGreen
-                                        : (root.batteryAttention ? LazerTheme.errorColor : LazerTheme.accentColor)
-
-                                    Behavior on width {
-                                        enabled: !MotionTokens.reducedMotion
-                                        NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuad }
-                                    }
-                                    Behavior on color {
-                                        enabled: !MotionTokens.reducedMotion
-                                        ColorAnimation { duration: MotionTokens.fast }
-                                    }
-                                }
-                            }
-
-                            // Terminal nub, the one detail that says "battery"
-                            // rather than "progress bar".
-                            Rectangle {
-                                x: batteryGlyphBody.width + 1
-                                y: Math.round((parent.height - height) / 2)
-                                width: 3
-                                height: 8
-                                radius: 1
-                                antialiasing: true
-                                color: LazerTheme.textMuted
-                            }
-                            }
-                        }
-
-                        // Percentage over its state word, the two facts the old
-                        // centred layout stacked in the middle of the card.
-                        Column {
-                            id: batteryReadout
-                            width: Math.max(0, batteryHeadRow.width - batteryGlyph.width - batteryHeadRow.spacing)
-                            spacing: 0
-
-                            Text {
-                                id: batteryPctLine
-                                objectName: "batteryPctText"
-                                width: parent.width
-                                text: root.batteryReady ? root.batteryPct + "%" : "—"
-                                color: root.batteryAttention ? LazerTheme.errorColor : LazerTheme.textPrimary
-                                font.pixelSize: 26
-                                font.bold: true
-                                elide: Text.ElideRight
-                                maximumLineCount: 1
-                            }
-
-                            Text {
-                                id: batteryStateLine
-                                objectName: "batteryStateText"
-                                width: parent.width
-                                text: root.batteryStateText
-                                color: root.batteryCharging ? LazerTheme.osuGreen
-                                    : (root.batteryAttention ? LazerTheme.errorColor : LazerTheme.textMuted)
-                                font.pixelSize: 10
-                                elide: Text.ElideRight
-                                maximumLineCount: 1
-                            }
-                        }
-                    }
-
-                    // Rate and estimate on one line. Absent readings are dropped
-                    // rather than printed as dashes, and a line with nothing to
-                    // say takes no space in the column.
-                    Text {
-                        id: batteryInfoLine
-                        objectName: "batteryInfoText"
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        visible: text !== ""
-                        text: root.batteryInfoText
-                        color: LazerTheme.textMuted
-                        font.pixelSize: 10
-                        elide: Text.ElideRight
-                        maximumLineCount: 1
-                    }
-
-                    // Segmented level scale: ten steps read as a coarse gauge at
-                    // this size, where a continuous 4px bar read as a progress
-                    // line for something that was not progressing.
-                    Row {
-                        id: batterySegmentBar
-                        objectName: "batterySegmentBar"
-                        width: parent.width
-                        height: 6
-                        spacing: 3
-
-                        readonly property int filledCount: root.batteryReady
-                            ? Math.round(root.batteryPct / 10) : 0
-                        readonly property real segmentWidth: Math.max(0,
-                            (width - spacing * 9) / 10)
-
-                        Repeater {
-                            model: 10
-
-                            delegate: Rectangle {
-                                required property int index
-
-                                objectName: "batterySegment" + index
-                                width: batterySegmentBar.segmentWidth
-                                height: batterySegmentBar.height
-                                radius: 1.5
-                                antialiasing: true
-                                color: index < batterySegmentBar.filledCount
-                                    ? (root.batteryCharging ? LazerTheme.osuGreen
-                                        : (root.batteryAttention ? LazerTheme.errorColor : LazerTheme.accentColor))
-                                    : Qt.rgba(1, 1, 1, 0.14)
-
-                                Behavior on color {
-                                    enabled: !MotionTokens.reducedMotion
-                                    ColorAnimation { duration: MotionTokens.fast }
-                                }
-                            }
-                        }
+                    Behavior on width {
+                        enabled: !MotionTokens.reducedMotion
+                        NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuad }
                     }
                 }
             }
-            HoverHandler { id: batteryCardHover; blocking: false }
 
             // Lid policy: two lines, because the switch's promise and its price
             // are different facts - the system stays awake, and only the screen
