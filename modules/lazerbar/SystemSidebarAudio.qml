@@ -1,9 +1,10 @@
 import QtQuick
+import QtQuick.Effects
 import "../../services" as Services
 import "../../services/volume/VolumeLogic.js" as VolumeLogic
 
 // Right system sidebar audio page: master output/input controls, device pickers,
-// and per-application playback mixer with inline output routing.
+// and per-application playback mixer with single-clock tab and route drawer slides.
 Item {
     id: root
 
@@ -13,7 +14,20 @@ Item {
     property bool activePage: false
 
     property string activeTab: "output"
+    property string _outgoingTab: ""
+    property bool _tabSwapActive: false
+    property real tabSlideProgress: 1
+    property int tabSlideSign: 1
+    readonly property real tabSlideDistance: Math.max(tabViewport.width, 320)
+
     property var routeTarget: null
+    property var _displayRouteTarget: null
+    property bool _routeSwapActive: false
+    property real routeSlideProgress: 1
+    property int routeSlideSign: 1
+    readonly property bool routeMode: routeTarget !== null
+    readonly property real routeSlideDistance: Math.max(appsPageHost.width, 320)
+
     property var _polledService: null
 
     readonly property string monoFamily: Services.SettingsService.monoFontFamily
@@ -26,12 +40,116 @@ Item {
     readonly property var sinks: root.volumeService && root.volumeService.sinks ? root.volumeService.sinks : []
     readonly property var sources: root.volumeService && root.volumeService.sources ? root.volumeService.sources : []
     readonly property var streams: root.volumeService && root.volumeService.streams ? root.volumeService.streams : []
-    readonly property int activeTabIndex: activeTab === "input" ? 1 : (activeTab === "apps" ? 2 : 0)
+    readonly property int activeTabIndex: tabIndexOf(activeTab)
     readonly property var tabModel: [
         { key: "output", label: Services.Tr.q("popup.audio.output"), count: root.sinks.length },
         { key: "input", label: Services.Tr.q("popup.audio.input"), count: root.sources.length },
         { key: "apps", label: Services.Tr.q("popup.audio.applications"), count: root.streams.length }
     ]
+
+    function tabIndexOf(key) {
+        return key === "input" ? 1 : (key === "apps" ? 2 : 0)
+    }
+
+    function tabVisible(key) {
+        return root.activeTab === key || root._outgoingTab === key
+    }
+
+    function tabX(key) {
+        if (!root._tabSwapActive)
+            return 0
+        if (root.activeTab === key)
+            return root.tabSlideSign * root.tabSlideDistance * (1 - root.tabSlideProgress)
+        if (root._outgoingTab === key)
+            return -root.tabSlideSign * root.tabSlideDistance * root.tabSlideProgress
+        return 0
+    }
+
+    function tabOpacity(key) {
+        if (!root._tabSwapActive)
+            return root.activeTab === key ? 1 : 0
+        if (root.activeTab === key)
+            return root.tabSlideProgress
+        if (root._outgoingTab === key)
+            return 1 - root.tabSlideProgress
+        return 0
+    }
+
+    function switchTab(nextKey) {
+        if (nextKey === root.activeTab && root._outgoingTab === "")
+            return
+        if (root.tabSlideProgress < 1) {
+            tabSlideMotion.stop()
+            root.tabSlideProgress = 1
+        }
+        root.tabSlideSign = root.tabIndexOf(nextKey) >= root.tabIndexOf(root.activeTab) ? 1 : -1
+        if (MotionTokens.reducedMotion) {
+            root._tabSwapActive = false
+            root._outgoingTab = ""
+            root.activeTab = nextKey
+            root.tabSlideProgress = 1
+            if (nextKey !== "apps")
+                root.resetRoutePickerImmediate()
+            return
+        }
+        root._tabSwapActive = true
+        root.tabSlideProgress = 0
+        root._outgoingTab = root.activeTab
+        root.activeTab = nextKey
+        tabSlideMotion.restart()
+    }
+
+    function openRoutePicker(stream) {
+        if (!stream || root.streamRouteLabel(stream) === "")
+            return
+        if (root.routeMode && root.routeTarget === stream && !root._routeSwapActive)
+            return
+        if (root.routeSlideProgress < 1) {
+            routeSlideMotion.stop()
+            root.routeSlideProgress = 1
+        }
+        root._displayRouteTarget = stream
+        root.routeSlideSign = 1
+        routeScroll.contentY = 0
+        if (MotionTokens.reducedMotion) {
+            root._routeSwapActive = false
+            root.routeTarget = stream
+            root.routeSlideProgress = 1
+            return
+        }
+        root._routeSwapActive = true
+        root.routeSlideProgress = 0
+        root.routeTarget = stream
+        routeSlideMotion.restart()
+    }
+
+    function closeRoutePicker() {
+        if (!root.routeMode && !root._routeSwapActive)
+            return
+        if (root.routeSlideProgress < 1) {
+            routeSlideMotion.stop()
+            root.routeSlideProgress = 1
+        }
+        if (root.routeTarget !== null)
+            root._displayRouteTarget = root.routeTarget
+        root.routeSlideSign = -1
+        if (MotionTokens.reducedMotion) {
+            root.resetRoutePickerImmediate()
+            return
+        }
+        root._routeSwapActive = true
+        root.routeSlideProgress = 0
+        root.routeTarget = null
+        routeSlideMotion.restart()
+    }
+
+    function resetRoutePickerImmediate() {
+        routeSlideMotion.stop()
+        root.routeTarget = null
+        root._displayRouteTarget = null
+        root._routeSwapActive = false
+        root.routeSlideProgress = 1
+    }
 
     function syncRoutePolling() {
         var shouldPoll = root.activePage && root.interactive && !!root.volumeService
@@ -55,18 +173,32 @@ Item {
     }
 
     function beginSession() {
-        root.routeTarget = null
+        tabSlideMotion.stop()
+        root._outgoingTab = ""
+        root._tabSwapActive = false
+        root.tabSlideProgress = 1
+        root.resetRoutePickerImmediate()
         root.syncRoutePolling()
     }
 
     function endSession() {
-        root.routeTarget = null
+        tabSlideMotion.stop()
+        root._outgoingTab = ""
+        root._tabSwapActive = false
+        root.tabSlideProgress = 1
+        root.resetRoutePickerImmediate()
         root.stopRoutePolling()
     }
 
     function focusPrimary() {
-        if (root.interactive && root.contentReady)
-            scrollView.forceActiveFocus()
+        if (!root.interactive || !root.contentReady)
+            return
+        if (root.activeTab === "input")
+            inputScroll.forceActiveFocus()
+        else if (root.activeTab === "apps")
+            (root.routeMode ? routeScroll : streamsScroll).forceActiveFocus()
+        else
+            outputScroll.forceActiveFocus()
     }
 
     function deviceLabel(node) {
@@ -127,12 +259,49 @@ Item {
 
     onActivePageChanged: {
         if (!activePage)
-            root.routeTarget = null
+            root.resetRoutePickerImmediate()
         root.syncRoutePolling()
     }
     onInteractiveChanged: root.syncRoutePolling()
     onVolumeServiceChanged: root.syncRoutePolling()
     Component.onDestruction: root.stopRoutePolling()
+
+    // Single clock driving horizontal tab transitions.
+    NumberAnimation {
+        id: tabSlideMotion
+        target: root
+        property: "tabSlideProgress"
+        from: 0
+        to: 1
+        duration: MotionTokens.reducedMotion ? 0 : MotionTokens.slow
+        easing.type: Easing.OutCubic
+        onFinished: {
+            if (root.tabSlideProgress >= 1) {
+                root._outgoingTab = ""
+                root._tabSwapActive = false
+                if (root.activeTab !== "apps")
+                    root.resetRoutePickerImmediate()
+            }
+        }
+    }
+
+    // Single clock driving the applications <-> route picker drill-down drawer.
+    NumberAnimation {
+        id: routeSlideMotion
+        target: root
+        property: "routeSlideProgress"
+        from: 0
+        to: 1
+        duration: MotionTokens.reducedMotion ? 0 : MotionTokens.slow
+        easing.type: Easing.OutCubic
+        onFinished: {
+            if (root.routeSlideProgress >= 1) {
+                root._routeSwapActive = false
+                if (!root.routeMode)
+                    root._displayRouteTarget = null
+            }
+        }
+    }
 
     // Full-height panel backing matching the settings surface.
     Rectangle {
@@ -257,9 +426,7 @@ Item {
                     enabled: root.interactive
                     onTapped: {
                         tabFlash.restart()
-                        root.activeTab = audioTab.modelData.key
-                        root.routeTarget = null
-                        scrollView.contentY = 0
+                        root.switchTab(audioTab.modelData.key)
                     }
                 }
             }
@@ -279,7 +446,7 @@ Item {
         }
     }
 
-    // Main scrollable section surface.
+    // Main section surface hosting the sliding tab viewport.
     Rectangle {
         id: section
         anchors.top: tabBand.bottom
@@ -289,26 +456,34 @@ Item {
         color: LazerTheme.settingsSection
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
 
-        Flickable {
-            id: scrollView
+        // Clipped viewport so horizontal tab slides stay inside the content column.
+        Item {
+            id: tabViewport
             anchors.fill: parent
-            anchors.margins: 12
-            contentWidth: width
-            contentHeight: activeColumn.implicitHeight
             clip: true
-            boundsBehavior: Flickable.StopAtBounds
-            interactive: root.interactive && contentHeight > height
 
-            Column {
-                id: activeColumn
-                width: scrollView.width
-                spacing: 10
+            // Output tab: master output controls and sink picker.
+            Flickable {
+                id: outputScroll
+                x: root.tabX("output")
+                y: 0
+                width: tabViewport.width
+                height: tabViewport.height
+                visible: root.tabVisible("output")
+                opacity: root.tabOpacity("output")
+                enabled: root.interactive && root.activeTab === "output"
+                contentWidth: width
+                contentHeight: outputColumn.implicitHeight + 24
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                interactive: enabled && contentHeight > height
 
-                // Output master controls and hardware sink list.
                 Column {
-                    width: parent.width
+                    id: outputColumn
+                    x: 12
+                    y: 12
+                    width: outputScroll.width - 24
                     spacing: 6
-                    visible: root.activeTab === "output"
 
                     LazerSettingsRow {
                         width: parent.width
@@ -356,7 +531,7 @@ Item {
                         delegate: LazerSelectableRow {
                             id: sinkRow
                             required property var modelData
-                            width: activeColumn.width
+                            width: outputColumn.width
                             height: 40
                             selected: root.isDefaultSink(sinkRow.modelData)
                             labelText: root.deviceLabel(sinkRow.modelData)
@@ -367,12 +542,30 @@ Item {
                         }
                     }
                 }
+            }
 
-                // Input master controls and hardware source list.
+            // Input tab: master input controls and source picker.
+            Flickable {
+                id: inputScroll
+                x: root.tabX("input")
+                y: 0
+                width: tabViewport.width
+                height: tabViewport.height
+                visible: root.tabVisible("input")
+                opacity: root.tabOpacity("input")
+                enabled: root.interactive && root.activeTab === "input"
+                contentWidth: width
+                contentHeight: inputColumn.implicitHeight + 24
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                interactive: enabled && contentHeight > height
+
                 Column {
-                    width: parent.width
+                    id: inputColumn
+                    x: 12
+                    y: 12
+                    width: inputScroll.width - 24
                     spacing: 6
-                    visible: root.activeTab === "input"
 
                     LazerSettingsRow {
                         width: parent.width
@@ -420,7 +613,7 @@ Item {
                         delegate: LazerSelectableRow {
                             id: sourceRow
                             required property var modelData
-                            width: activeColumn.width
+                            width: inputColumn.width
                             height: 40
                             selected: root.isDefaultSource(sourceRow.modelData)
                             labelText: root.deviceLabel(sourceRow.modelData)
@@ -431,211 +624,310 @@ Item {
                         }
                     }
                 }
+            }
 
-                // Per-application playback mixer and inline route picker.
-                Column {
-                    width: parent.width
-                    spacing: 6
-                    visible: root.activeTab === "apps"
+            // Applications tab hosting the sliding mixer <-> route picker drawer.
+            Item {
+                id: appsPageHost
+                x: root.tabX("apps")
+                y: 0
+                width: tabViewport.width
+                height: tabViewport.height
+                visible: root.tabVisible("apps")
+                opacity: root.tabOpacity("apps")
+                enabled: root.interactive && root.activeTab === "apps"
+                clip: true
 
-                    // Inline route picker header + sink rows when choosing an app's output.
-                    Item {
-                        width: parent.width
-                        height: 28
-                        visible: root.routeTarget !== null
+                // Per-application playback streams list.
+                Flickable {
+                    id: streamsScroll
+                    x: !root._routeSwapActive ? 0
+                        : (!root.routeMode
+                            ? root.routeSlideSign * root.routeSlideDistance * (1 - root.routeSlideProgress)
+                            : -root.routeSlideSign * root.routeSlideDistance * root.routeSlideProgress)
+                    y: 0
+                    width: appsPageHost.width
+                    height: appsPageHost.height
+                    visible: !root.routeMode || root._routeSwapActive
+                    opacity: !root._routeSwapActive ? (!root.routeMode ? 1 : 0)
+                        : (!root.routeMode ? root.routeSlideProgress : 1 - root.routeSlideProgress)
+                    enabled: appsPageHost.enabled && !root.routeMode
+                    contentWidth: width
+                    contentHeight: streamsColumn.implicitHeight + 24
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    interactive: enabled && contentHeight > height
 
-                        Rectangle {
-                            anchors.fill: parent
-                            radius: 4
-                            color: routeBackHover.hovered
-                                ? LazerTheme.settingsRowHover
-                                : LazerTheme.shade(LazerTheme.settingsRowHover, 0)
-                            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-                        }
-
-                        Image {
-                            id: backChevron
-                            x: 6
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 12
-                            height: 12
-                            source: "icons/chevron-left.svg"
-                            opacity: routeBackHover.hovered ? 1 : 0.7
-                        }
+                    Column {
+                        id: streamsColumn
+                        x: 12
+                        y: 12
+                        width: streamsScroll.width - 24
+                        spacing: 6
 
                         Text {
-                            x: 24
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: parent.width - 32
-                            text: root.routeTarget
-                                ? Services.Tr.q("popup.audio.outputFor", { name: root.streamAppName(root.routeTarget) })
-                                : ""
-                            color: routeBackHover.hovered ? LazerTheme.textPrimary : LazerTheme.settingsNavInactive
+                            width: parent.width
+                            height: visible ? 36 : 0
+                            visible: root.streams.length === 0
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                            text: Services.Tr.q("popup.audio.nothingPlaying")
+                            color: LazerTheme.textMuted
                             font.pixelSize: 12
-                            font.weight: Font.DemiBold
-                            elide: Text.ElideRight
-                            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
                         }
 
-                        HoverHandler { id: routeBackHover; enabled: root.routeTarget !== null }
-                        TapHandler {
-                            enabled: root.routeTarget !== null
-                            onTapped: root.routeTarget = null
-                        }
-                    }
+                        Repeater {
+                            model: root.streams
 
-                    Repeater {
-                        model: root.routeTarget !== null ? root.sinks : []
+                            delegate: Rectangle {
+                                id: streamCard
+                                required property var modelData
+                                readonly property real level: root.streamLevel(streamCard.modelData)
+                                readonly property bool muted: root.streamMuted(streamCard.modelData)
+                                readonly property string routeText: root.streamRouteLabel(streamCard.modelData)
+                                readonly property string mediaText: root.streamMediaName(streamCard.modelData)
 
-                        delegate: LazerSelectableRow {
-                            id: routeSinkRow
-                            required property var modelData
-                            width: activeColumn.width
-                            height: 40
-                            selected: root.routeTarget !== null
-                                && root.streamRouteLabel(root.routeTarget) === root.deviceLabel(routeSinkRow.modelData)
-                            labelText: root.deviceLabel(routeSinkRow.modelData)
-                            stateText: routeSinkRow.selected
-                                ? Services.Tr.q("popup.audio.current")
-                                : (root.isDefaultSink(routeSinkRow.modelData) ? Services.Tr.q("popup.audio.systemDefault") : "")
-                            stateColor: routeSinkRow.selected ? LazerTheme.settingsAccent : LazerTheme.textMuted
-                            onActivated: {
-                                if (root.volumeService && root.routeTarget)
-                                    root.volumeService.moveStreamToSink(root.routeTarget, routeSinkRow.modelData)
-                                root.routeTarget = null
-                            }
-                        }
-                    }
-
-                    Text {
-                        width: parent.width
-                        height: visible ? 36 : 0
-                        visible: root.routeTarget === null && root.streams.length === 0
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                        text: Services.Tr.q("popup.audio.nothingPlaying")
-                        color: LazerTheme.textMuted
-                        font.pixelSize: 12
-                    }
-
-                    Repeater {
-                        model: root.routeTarget === null ? root.streams : []
-
-                        delegate: Rectangle {
-                            id: streamCard
-                            required property var modelData
-                            readonly property real level: root.streamLevel(streamCard.modelData)
-                            readonly property bool muted: root.streamMuted(streamCard.modelData)
-                            readonly property string routeText: root.streamRouteLabel(streamCard.modelData)
-                            readonly property string mediaText: root.streamMediaName(streamCard.modelData)
-
-                            width: activeColumn.width
-                            height: 58
-                            radius: 6
-                            color: streamHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
-                            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-
-                            HoverHandler { id: streamHover }
-
-                            LazerSettingsActionButton {
-                                id: appMuteBtn
-                                x: streamCard.width - 10 - 22
-                                y: 6
-                                width: 22
-                                height: 22
-                                iconSource: Qt.resolvedUrl("../bar/icons/" + (streamCard.muted ? "volume-muted.svg" : "volume.svg"))
-                                iconSize: 14
-                                iconColor: streamCard.muted ? LazerTheme.settingsAccent : LazerTheme.textMuted
-                                accessibleName: streamCard.muted ? Services.Tr.q("cc.media.unmute") : Services.Tr.q("cc.media.mute")
-                                onActivated: if (root.volumeService) root.volumeService.toggleStreamMute(streamCard.modelData)
-                            }
-
-                            Rectangle {
-                                id: appRouteChip
-                                width: Math.min(126, Math.max(52, appRouteLabel.implicitWidth + 16))
-                                height: 20
-                                x: appMuteBtn.x - 6 - width
-                                y: 7
-                                radius: 4
-                                enabled: streamCard.routeText !== ""
-                                opacity: enabled ? 1 : LazerTheme.settingsDisabledAlpha
-                                color: routeChipHover.hovered ? LazerTheme.settingsSelected : LazerTheme.settingsTrack
+                                width: streamsColumn.width
+                                height: 58
+                                radius: 6
+                                color: streamHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
                                 Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-                                Behavior on opacity { ColorAnimation { duration: MotionTokens.fast } }
+
+                                HoverHandler { id: streamHover }
+
+                                LazerSettingsActionButton {
+                                    id: appMuteBtn
+                                    x: streamCard.width - 10 - 22
+                                    y: 6
+                                    width: 22
+                                    height: 22
+                                    iconSource: Qt.resolvedUrl("../bar/icons/" + (streamCard.muted ? "volume-muted.svg" : "volume.svg"))
+                                    iconSize: 14
+                                    iconColor: streamCard.muted ? LazerTheme.settingsAccent : LazerTheme.textMuted
+                                    accessibleName: streamCard.muted ? Services.Tr.q("cc.media.unmute") : Services.Tr.q("cc.media.mute")
+                                    onActivated: if (root.volumeService) root.volumeService.toggleStreamMute(streamCard.modelData)
+                                }
+
+                                Rectangle {
+                                    id: appRouteChip
+                                    width: Math.min(126, Math.max(52, appRouteLabel.implicitWidth + 16))
+                                    height: 20
+                                    x: appMuteBtn.x - 6 - width
+                                    y: 7
+                                    radius: 4
+                                    enabled: streamCard.routeText !== ""
+                                    opacity: enabled ? 1 : LazerTheme.settingsDisabledAlpha
+                                    color: routeChipHover.hovered ? LazerTheme.settingsSelected : LazerTheme.settingsTrack
+                                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                                    Behavior on opacity { ColorAnimation { duration: MotionTokens.fast } }
+
+                                    Text {
+                                        id: appRouteLabel
+                                        anchors.centerIn: parent
+                                        width: Math.min(implicitWidth, appRouteChip.width - 12)
+                                        text: streamCard.routeText === "" ? Services.Tr.q("popup.audio.reading") : streamCard.routeText
+                                        color: routeChipHover.hovered ? LazerTheme.textPrimary : LazerTheme.textMuted
+                                        font.pixelSize: 10
+                                        elide: Text.ElideRight
+                                        maximumLineCount: 1
+                                        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                                    }
+
+                                    ClickFlash {
+                                        id: routeChipFlash
+                                        anchors.fill: parent
+                                        radius: 4
+                                        surfaceColor: LazerTheme.settingsCard
+                                    }
+
+                                    HoverHandler { id: routeChipHover; enabled: appRouteChip.enabled }
+                                    TapHandler {
+                                        enabled: appRouteChip.enabled
+                                        onTapped: {
+                                            routeChipFlash.restart()
+                                            root.openRoutePicker(streamCard.modelData)
+                                        }
+                                    }
+                                }
 
                                 Text {
-                                    id: appRouteLabel
-                                    anchors.centerIn: parent
-                                    width: Math.min(implicitWidth, appRouteChip.width - 12)
-                                    text: streamCard.routeText === "" ? Services.Tr.q("popup.audio.reading") : streamCard.routeText
-                                    color: routeChipHover.hovered ? LazerTheme.textPrimary : LazerTheme.textMuted
-                                    font.pixelSize: 10
+                                    id: appNameText
+                                    x: 10
+                                    y: 9
+                                    width: Math.max(0, Math.min(implicitWidth, (appRouteChip.x - 18) * 0.65))
+                                    text: root.streamAppName(streamCard.modelData)
+                                    color: LazerTheme.textPrimary
+                                    font.pixelSize: 12
+                                    font.bold: true
                                     elide: Text.ElideRight
                                     maximumLineCount: 1
+                                }
+
+                                Text {
+                                    x: appNameText.x + appNameText.width + 6
+                                    y: 10
+                                    width: Math.max(0, appRouteChip.x - x - 8)
+                                    visible: width > 12 && streamCard.mediaText !== ""
+                                    text: streamCard.mediaText
+                                    color: LazerTheme.textMuted
+                                    font.pixelSize: 11
+                                    elide: Text.ElideRight
+                                    maximumLineCount: 1
+                                }
+
+                                Text {
+                                    id: appPctText
+                                    x: streamCard.width - 10 - 36
+                                    y: 34
+                                    width: 36
+                                    horizontalAlignment: Text.AlignRight
+                                    text: Math.round(streamCard.level * 100) + "%"
+                                    color: streamCard.muted ? LazerTheme.textMuted : LazerTheme.textPrimary
+                                    font.family: root.monoFamily
+                                    font.pixelSize: Math.round(10 * root.monoScale)
                                     Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
                                 }
 
-                                HoverHandler { id: routeChipHover; enabled: appRouteChip.enabled }
-                                TapHandler {
-                                    enabled: appRouteChip.enabled
-                                    onTapped: root.routeTarget = streamCard.modelData
+                                LazerSettingsSlider {
+                                    x: 10
+                                    y: 30
+                                    width: Math.max(80, appPctText.x - 18)
+                                    height: 22
+                                    opacity: streamCard.muted ? MotionTokens.disabledOpacity : 1
+                                    from: 0
+                                    to: 100
+                                    stepSize: 1
+                                    suffix: "%"
+                                    value: Math.round(streamCard.level * 100)
+                                    onValueModified: function(next) {
+                                        if (root.volumeService)
+                                            root.volumeService.setStreamVolume(streamCard.modelData, Math.max(0, Math.min(1, Number(next) / 100)))
+                                    }
+                                    Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
                                 }
                             }
+                        }
+                    }
+                }
 
-                            Text {
-                                id: appNameText
-                                x: 10
-                                y: 9
-                                width: Math.max(0, Math.min(implicitWidth, (appRouteChip.x - 18) * 0.65))
-                                text: root.streamAppName(streamCard.modelData)
-                                color: LazerTheme.textPrimary
-                                font.pixelSize: 12
-                                font.bold: true
-                                elide: Text.ElideRight
-                                maximumLineCount: 1
-                            }
+                // Inline output sink picker drawer for a selected stream.
+                Flickable {
+                    id: routeScroll
+                    x: !root._routeSwapActive ? 0
+                        : (root.routeMode
+                            ? root.routeSlideSign * root.routeSlideDistance * (1 - root.routeSlideProgress)
+                            : -root.routeSlideSign * root.routeSlideDistance * root.routeSlideProgress)
+                    y: 0
+                    width: appsPageHost.width
+                    height: appsPageHost.height
+                    visible: root.routeMode || root._routeSwapActive
+                    opacity: !root._routeSwapActive ? (root.routeMode ? 1 : 0)
+                        : (root.routeMode ? root.routeSlideProgress : 1 - root.routeSlideProgress)
+                    enabled: appsPageHost.enabled && root.routeMode
+                    contentWidth: width
+                    contentHeight: routeColumn.implicitHeight + 24
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    interactive: enabled && contentHeight > height
 
-                            Text {
-                                x: appNameText.x + appNameText.width + 6
-                                y: 10
-                                width: Math.max(0, appRouteChip.x - x - 8)
-                                visible: width > 12 && streamCard.mediaText !== ""
-                                text: streamCard.mediaText
-                                color: LazerTheme.textMuted
-                                font.pixelSize: 11
-                                elide: Text.ElideRight
-                                maximumLineCount: 1
-                            }
+                    Column {
+                        id: routeColumn
+                        x: 12
+                        y: 12
+                        width: routeScroll.width - 24
+                        spacing: 6
 
-                            Text {
-                                id: appPctText
-                                x: streamCard.width - 10 - 36
-                                y: 34
-                                width: 36
-                                horizontalAlignment: Text.AlignRight
-                                text: Math.round(streamCard.level * 100) + "%"
-                                color: streamCard.muted ? LazerTheme.textMuted : LazerTheme.textPrimary
-                                font.family: root.monoFamily
-                                font.pixelSize: Math.round(10 * root.monoScale)
+                        Item {
+                            id: routeBackRow
+                            width: parent.width
+                            height: 30
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 4
+                                color: routeBackHover.hovered
+                                    ? LazerTheme.settingsRowHover
+                                    : LazerTheme.shade(LazerTheme.settingsRowHover, 0)
                                 Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
                             }
 
-                            LazerSettingsSlider {
-                                x: 10
-                                y: 30
-                                width: Math.max(80, appPctText.x - 18)
-                                height: 22
-                                opacity: streamCard.muted ? MotionTokens.disabledOpacity : 1
-                                from: 0
-                                to: 100
-                                stepSize: 1
-                                suffix: "%"
-                                value: Math.round(streamCard.level * 100)
-                                onValueModified: function(next) {
-                                    if (root.volumeService)
-                                        root.volumeService.setStreamVolume(streamCard.modelData, Math.max(0, Math.min(1, Number(next) / 100)))
+                            Item {
+                                id: backChevronWrap
+                                x: 8
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 12
+                                height: 12
+
+                                Image {
+                                    id: backChevronImg
+                                    anchors.fill: parent
+                                    source: "icons/chevron-left.svg"
+                                    fillMode: Image.PreserveAspectFit
+                                    visible: false
                                 }
-                                Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
+
+                                MultiEffect {
+                                    anchors.fill: backChevronImg
+                                    source: backChevronImg
+                                    colorization: 1
+                                    colorizationColor: routeBackHover.hovered ? LazerTheme.textPrimary : LazerTheme.settingsNavInactive
+                                    Behavior on colorizationColor { ColorAnimation { duration: MotionTokens.fast } }
+                                }
+                            }
+
+                            Text {
+                                x: 26
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: parent.width - 34
+                                readonly property var activeTarget: root.routeTarget || root._displayRouteTarget
+                                text: activeTarget
+                                    ? Services.Tr.q("popup.audio.outputFor", { name: root.streamAppName(activeTarget) })
+                                    : ""
+                                color: routeBackHover.hovered ? LazerTheme.textPrimary : LazerTheme.settingsNavInactive
+                                font.pixelSize: 12
+                                font.weight: Font.DemiBold
+                                elide: Text.ElideRight
+                                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                            }
+
+                            ClickFlash {
+                                id: routeBackFlash
+                                anchors.fill: parent
+                                radius: 4
+                                surfaceColor: LazerTheme.settingsSection
+                            }
+
+                            HoverHandler { id: routeBackHover; enabled: routeScroll.enabled }
+                            TapHandler {
+                                enabled: routeScroll.enabled
+                                onTapped: {
+                                    routeBackFlash.restart()
+                                    root.closeRoutePicker()
+                                }
+                            }
+                        }
+
+                        Repeater {
+                            model: root.sinks
+
+                            delegate: LazerSelectableRow {
+                                id: routeSinkRow
+                                required property var modelData
+                                readonly property var activeTarget: root.routeTarget || root._displayRouteTarget
+                                width: routeColumn.width
+                                height: 40
+                                selected: activeTarget !== null
+                                    && root.streamRouteLabel(activeTarget) === root.deviceLabel(routeSinkRow.modelData)
+                                labelText: root.deviceLabel(routeSinkRow.modelData)
+                                stateText: routeSinkRow.selected
+                                    ? Services.Tr.q("popup.audio.current")
+                                    : (root.isDefaultSink(routeSinkRow.modelData) ? Services.Tr.q("popup.audio.systemDefault") : "")
+                                stateColor: routeSinkRow.selected ? LazerTheme.settingsAccent : LazerTheme.textMuted
+                                onActivated: {
+                                    if (root.volumeService && root.routeTarget)
+                                        root.volumeService.moveStreamToSink(root.routeTarget, routeSinkRow.modelData)
+                                    root.closeRoutePicker()
+                                }
                             }
                         }
                     }

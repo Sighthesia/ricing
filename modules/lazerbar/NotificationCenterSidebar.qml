@@ -168,61 +168,119 @@ Item {
         }
     }
 
-    // Keep page-specific actions above the same bottom collapse slot as settings.
+    // Keep page-specific actions above the same bottom collapse slot as settings,
+    // folding slot spacing into animated heights so page changes glide smoothly.
     Column {
         width: root.width
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 12
-        spacing: 4
+        spacing: 0
 
-        // Notifications page: DND toggle and bulk clear.
-        RailActionButton {
+        // Notifications page: DND toggle.
+        Item {
+            id: dndSlot
+            readonly property bool activeSlot: root.selectedIndex === 0
             width: root.width
-            height: visible ? 40 : 0
-            visible: root.selectedIndex === 0
-            interactive: root.interactive && visible
-            active: root.dndEnabled
-            labelText: Services.Tr.q(root.dndEnabled ? "popup.notifications.dndOn" : "popup.notifications.dndOff")
-            iconSource: root.dndEnabled ? "icons/bell-off.svg" : "icons/bell.svg"
-            flashSurface: LazerTheme.settingsRail
-            onActivated: root.dndToggleRequested()
+            height: activeSlot ? 44 : 0
+            visible: activeSlot || height > 0.5
+            opacity: activeSlot ? 1 : 0
+            clip: !activeSlot || height < 43.5
+            Behavior on height {
+                enabled: !MotionTokens.reducedMotion
+                NumberAnimation { duration: MotionTokens.slow; easing.type: Easing.OutQuint }
+            }
+            Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
+
+            RailActionButton {
+                width: root.width
+                height: 40
+                interactive: root.interactive && dndSlot.activeSlot
+                active: root.dndEnabled
+                labelText: Services.Tr.q(root.dndEnabled ? "popup.notifications.dndOn" : "popup.notifications.dndOff")
+                iconSource: root.dndEnabled ? "icons/bell-off.svg" : "icons/bell.svg"
+                flashSurface: LazerTheme.settingsRail
+                onActivated: root.dndToggleRequested()
+            }
         }
 
-        RailActionButton {
+        // Notifications page: bulk clear.
+        Item {
+            id: clearSlot
+            readonly property bool activeSlot: root.selectedIndex === 0
             width: root.width
-            height: visible ? 40 : 0
-            visible: root.selectedIndex === 0
-            interactive: root.interactive && visible
-            labelText: Services.Tr.q("notificationCenter.markAllRead")
-            iconSource: "icons/check.svg"
-            flashSurface: LazerTheme.settingsRail
-            onActivated: root.clearAllRequested()
+            height: activeSlot ? 44 : 0
+            visible: activeSlot || height > 0.5
+            opacity: activeSlot ? 1 : 0
+            clip: !activeSlot || height < 43.5
+            Behavior on height {
+                enabled: !MotionTokens.reducedMotion
+                NumberAnimation { duration: MotionTokens.slow; easing.type: Easing.OutQuint }
+            }
+            Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
+
+            RailActionButton {
+                width: root.width
+                height: 40
+                interactive: root.interactive && clearSlot.activeSlot
+                labelText: Services.Tr.q("notificationCenter.markAllRead")
+                iconSource: "icons/check.svg"
+                flashSurface: LazerTheme.settingsRail
+                onActivated: root.clearAllRequested()
+            }
         }
 
         // Network page: quick Wi-Fi rescan.
-        RailActionButton {
+        Item {
+            id: netScanSlot
+            readonly property bool activeSlot: root.selectedIndex === 2
             width: root.width
-            height: visible ? 40 : 0
-            visible: root.selectedIndex === 2
-            interactive: root.interactive && visible
-            active: root.networkScanning
-            labelText: Services.Tr.q(root.networkScanning ? "common.scanning" : "popup.rescan")
-            iconSource: "icons/search.svg"
-            flashSurface: LazerTheme.settingsRail
-            onActivated: root.networkScanRequested()
+            height: activeSlot ? 44 : 0
+            visible: activeSlot || height > 0.5
+            opacity: activeSlot ? 1 : 0
+            clip: !activeSlot || height < 43.5
+            Behavior on height {
+                enabled: !MotionTokens.reducedMotion
+                NumberAnimation { duration: MotionTokens.slow; easing.type: Easing.OutQuint }
+            }
+            Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
+
+            RailActionButton {
+                width: root.width
+                height: 40
+                interactive: root.interactive && netScanSlot.activeSlot
+                active: root.networkScanning
+                labelText: Services.Tr.q(root.networkScanning ? "common.scanning" : "popup.rescan")
+                iconSource: "icons/search.svg"
+                flashSurface: LazerTheme.settingsRail
+                onActivated: root.networkScanRequested()
+            }
         }
 
         // Bluetooth page: quick device scan.
-        RailActionButton {
+        Item {
+            id: btScanSlot
+            readonly property bool activeSlot: root.selectedIndex === 3
             width: root.width
-            height: visible ? 40 : 0
-            visible: root.selectedIndex === 3
-            interactive: root.interactive && visible
-            active: root.bluetoothScanning
-            labelText: Services.Tr.q(root.bluetoothScanning ? "common.scanning" : "cc.bluetooth.scan")
-            iconSource: "icons/search.svg"
-            flashSurface: LazerTheme.settingsRail
-            onActivated: root.bluetoothScanRequested()
+            height: activeSlot ? 44 : 0
+            visible: activeSlot || height > 0.5
+            opacity: activeSlot ? 1 : 0
+            clip: !activeSlot || height < 43.5
+            Behavior on height {
+                enabled: !MotionTokens.reducedMotion
+                NumberAnimation { duration: MotionTokens.slow; easing.type: Easing.OutQuint }
+            }
+            Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
+
+            RailActionButton {
+                width: root.width
+                height: 40
+                interactive: root.interactive && btScanSlot.activeSlot
+                active: root.bluetoothScanning
+                labelText: Services.Tr.q(root.bluetoothScanning ? "common.scanning" : "cc.bluetooth.scan")
+                iconSource: "icons/search.svg"
+                flashSurface: LazerTheme.settingsRail
+                onActivated: root.bluetoothScanRequested()
+            }
         }
 
         // Point the collapse affordance toward the screen edge.

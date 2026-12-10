@@ -2,7 +2,7 @@ import QtQuick
 import "NotificationCenterLogic.js" as Logic
 
 // Mirror the settings composition while keeping the rail against the right edge,
-// hosting Notifications, Audio, Network, and Bluetooth pages.
+// hosting Notifications, Audio, Network, and Bluetooth pages with directional transitions.
 Item {
     id: root
 
@@ -18,11 +18,19 @@ Item {
     property string activePage: "notifications"
     readonly property int selectedIndex: Logic.pageIndex(root.activePage)
 
+    // Single-clock directional vertical page switch matching the rail order.
+    property string _currentPage: "notifications"
+    property string _outgoingPage: ""
+    property bool _pageSwapActive: false
+    property real pageSlideProgress: 1
+    property int pageSlideSign: 1
+    readonly property real pageSlideTravel: 44
+
     readonly property bool sidebarExpanded: !root.uiSettings || root.uiSettings.notificationCenterSidebarExpanded !== false
     property real collapseProgress: root.sidebarExpanded ? 1 : 0
     readonly property real panelWidth: width
-    readonly property real sidebarWidth: Math.min(panelWidth, LazerTheme.settingsSidebarContractedWidth
-        + (LazerTheme.settingsSidebarExpandedWidth - LazerTheme.settingsSidebarContractedWidth) * collapseProgress)
+    readonly property real sidebarWidth: LazerTheme.settingsSidebarContractedWidth
+        + (LazerTheme.settingsSidebarExpandedWidth - LazerTheme.settingsSidebarContractedWidth) * collapseProgress
     readonly property real contentWidth: LazerTheme.settingsContentWidth
     readonly property real contentStartX: panelWidth * 2 - contentWidth
     readonly property real slideProgress: MotionTokens.reducedMotion ? 1 : root.progress
@@ -37,9 +45,67 @@ Item {
     focus: root.interactive
     activeFocusOnTab: root.interactive
 
+    function _snapToPage(page): void {
+        const normalized = Logic.pages[Logic.pageIndex(page)]
+        pageSlideMotion.stop()
+        root._currentPage = normalized
+        root._outgoingPage = ""
+        root._pageSwapActive = false
+        root.pageSlideProgress = 1
+    }
+
+    function _syncPageTransition(nextPage, animate): void {
+        const normalized = Logic.pages[Logic.pageIndex(nextPage)]
+        if (normalized === root._currentPage && root._outgoingPage === "")
+            return
+        if (!animate || MotionTokens.reducedMotion) {
+            root._snapToPage(normalized)
+            return
+        }
+        if (root.pageSlideProgress < 1) {
+            pageSlideMotion.stop()
+            root.pageSlideProgress = 1
+        }
+        const fromIdx = Logic.pageIndex(root._currentPage)
+        const toIdx = Logic.pageIndex(normalized)
+        root.pageSlideSign = toIdx >= fromIdx ? 1 : -1
+        root._outgoingPage = root._currentPage
+        root._currentPage = normalized
+        root._pageSwapActive = true
+        root.pageSlideProgress = 0
+        pageSlideMotion.restart()
+    }
+
+    function pageVisible(key): bool {
+        return root._currentPage === key || root._outgoingPage === key
+    }
+
+    function pageY(key): real {
+        if (!root._pageSwapActive)
+            return 0
+        if (root._currentPage === key)
+            return root.pageSlideSign * root.pageSlideTravel * (1 - root.pageSlideProgress)
+        if (root._outgoingPage === key)
+            return -root.pageSlideSign * root.pageSlideTravel * root.pageSlideProgress
+        return 0
+    }
+
+    function pageOpacity(key): real {
+        if (!root._pageSwapActive)
+            return root._currentPage === key ? 1 : 0
+        if (root._currentPage === key)
+            return Math.min(1, root.pageSlideProgress * 1.45)
+        if (root._outgoingPage === key)
+            return Math.max(0, 1 - root.pageSlideProgress * 1.6)
+        return 0
+    }
+
     function beginSession(initialPage): void {
-        if (initialPage && Logic.pages.indexOf(String(initialPage)) >= 0)
-            root.activePage = String(initialPage)
+        const target = initialPage && Logic.pages.indexOf(String(initialPage)) >= 0
+            ? String(initialPage) : root.activePage
+        root._snapToPage(target)
+        if (root.activePage !== target)
+            root.activePageSelected(target)
         sidebar.sessionActive = true
         notificationsPage.beginSession()
         audioPage.beginSession()
@@ -48,6 +114,7 @@ Item {
     }
 
     function endSession(): void {
+        root._snapToPage(root._currentPage)
         notificationsPage.endSession()
         audioPage.endSession()
         networkPage.endSession()
@@ -57,8 +124,9 @@ Item {
 
     function selectPage(page): void {
         const normalized = Logic.pages[Logic.pageIndex(page)]
-        root.activePage = normalized
         root.activePageSelected(normalized)
+        if (root.activePage !== normalized)
+            root.activePage = normalized
         root.focusList()
     }
 
@@ -81,9 +149,29 @@ Item {
             root.saveCallback()
     }
 
+    onActivePageChanged: root._syncPageTransition(root.activePage, root.interactive)
+    Component.onCompleted: root._snapToPage(root.activePage)
+
     Behavior on collapseProgress {
         enabled: !MotionTokens.reducedMotion && root.interactive
         NumberAnimation { duration: MotionTokens.settingsSidebarCollapse; easing.type: Easing.OutQuint }
+    }
+
+    // One clock drives both outgoing and incoming pages during a rail switch.
+    NumberAnimation {
+        id: pageSlideMotion
+        target: root
+        property: "pageSlideProgress"
+        from: 0
+        to: 1
+        duration: MotionTokens.reducedMotion ? 0 : MotionTokens.page
+        easing.type: Easing.OutQuint
+        onFinished: {
+            if (root.pageSlideProgress >= 1) {
+                root._outgoingPage = ""
+                root._pageSwapActive = false
+            }
+        }
     }
 
     // Keep the rail leading the slide; both layers start outside the panel.
@@ -135,71 +223,78 @@ Item {
             onCollapseToggleRequested: root.toggleRail()
         }
 
-        // Page host without clipping so flung notification cards can leave to the left reserve.
+        // Page host clips only while swapping so settled notification flings leave freely.
         contentData: Item {
             id: pageStack
             z: 0
             width: root.contentWidth
             height: root.height
-            clip: false
+            clip: root._pageSwapActive
+
+            // Solid panel backing prevents transparency flash during page crossfade.
+            Rectangle {
+                anchors.fill: parent
+                color: LazerTheme.settingsPanel
+                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+            }
 
             NotificationCenterContent {
                 id: notificationsPage
-                anchors.fill: parent
+                x: 0
+                y: root.pageY("notifications")
+                width: pageStack.width
+                height: pageStack.height
+                z: root._currentPage === "notifications" ? 2 : 1
                 notificationService: root.notificationService
-                interactive: root.interactive && root.activePage === "notifications"
+                interactive: root.interactive && root._currentPage === "notifications"
                 contentReady: root.contentReady
-                opacity: root.activePage === "notifications" ? 1 : 0
-                visible: opacity > 0
-                Behavior on opacity {
-                    enabled: !MotionTokens.reducedMotion
-                    NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutCubic }
-                }
+                opacity: root.pageOpacity("notifications")
+                visible: root.pageVisible("notifications")
             }
 
             SystemSidebarAudio {
                 id: audioPage
-                anchors.fill: parent
+                x: 0
+                y: root.pageY("audio")
+                width: pageStack.width
+                height: pageStack.height
+                z: root._currentPage === "audio" ? 2 : 1
                 volumeService: root.volumeService
-                interactive: root.interactive && root.activePage === "audio"
+                interactive: root.interactive && root._currentPage === "audio"
                 contentReady: root.contentReady
-                activePage: root.activePage === "audio"
-                opacity: root.activePage === "audio" ? 1 : 0
-                visible: opacity > 0
-                Behavior on opacity {
-                    enabled: !MotionTokens.reducedMotion
-                    NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutCubic }
-                }
+                activePage: root._currentPage === "audio"
+                opacity: root.pageOpacity("audio")
+                visible: root.pageVisible("audio")
             }
 
             SystemSidebarNetwork {
                 id: networkPage
-                anchors.fill: parent
+                x: 0
+                y: root.pageY("network")
+                width: pageStack.width
+                height: pageStack.height
+                z: root._currentPage === "network" ? 2 : 1
                 networkService: root.networkService
-                interactive: root.interactive && root.activePage === "network"
+                interactive: root.interactive && root._currentPage === "network"
                 contentReady: root.contentReady
-                activePage: root.activePage === "network"
-                opacity: root.activePage === "network" ? 1 : 0
-                visible: opacity > 0
-                Behavior on opacity {
-                    enabled: !MotionTokens.reducedMotion
-                    NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutCubic }
-                }
+                activePage: root._currentPage === "network"
+                opacity: root.pageOpacity("network")
+                visible: root.pageVisible("network")
             }
 
             SystemSidebarBluetooth {
                 id: bluetoothPage
-                anchors.fill: parent
+                x: 0
+                y: root.pageY("bluetooth")
+                width: pageStack.width
+                height: pageStack.height
+                z: root._currentPage === "bluetooth" ? 2 : 1
                 bluetoothService: root.bluetoothService
-                interactive: root.interactive && root.activePage === "bluetooth"
+                interactive: root.interactive && root._currentPage === "bluetooth"
                 contentReady: root.contentReady
-                activePage: root.activePage === "bluetooth"
-                opacity: root.activePage === "bluetooth" ? 1 : 0
-                visible: opacity > 0
-                Behavior on opacity {
-                    enabled: !MotionTokens.reducedMotion
-                    NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutCubic }
-                }
+                activePage: root._currentPage === "bluetooth"
+                opacity: root.pageOpacity("bluetooth")
+                visible: root.pageVisible("bluetooth")
             }
         }
     }

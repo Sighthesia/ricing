@@ -88,8 +88,8 @@ Item {
         x: 60
         anchors.verticalCenter: parent.verticalCenter
         text: root.label
-        width: root.badgeText === "" ? implicitWidth : Math.max(0, root.width - x - 12 - (badge.implicitWidth + 6) * root.badgeProgress)
-        elide: root.badgeText === "" ? Text.ElideNone : Text.ElideRight
+        width: Math.max(0, root.width - x - 12 - (root.badgeText === "" ? 0 : (badge.implicitWidth + 6) * root.badgeProgress))
+        elide: Text.ElideRight
         color: root.selected ? LazerTheme.textPrimary : (hoverHandler.hovered ? LazerTheme.textPrimary : LazerTheme.settingsNavInactive)
         font.pixelSize: 14
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }

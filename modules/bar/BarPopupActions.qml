@@ -1195,11 +1195,6 @@ Item {
             payload.onHintWindow(target)
     }
 
-    function openInSidebar(page) {
-        var screen = root.payload && root.payload.screenName ? String(root.payload.screenName) : ""
-        NotificationCenterBridge.requestOpen(screen, null, page)
-    }
-
     // Root content container; always visible when actionKind is known.
     Column {
         id: contentColumn
@@ -1538,13 +1533,6 @@ Item {
                             routeMoveSink: function (stream, sink) { root.moveStreamToSink(stream, sink) }
                         }
                     }
-                }
-
-                LazerSettingsActionButton {
-                    objectName: "volumeOpenSidebarButton"
-                    width: parent.width
-                    labelText: Services.Tr.q("sidebar.openInSidebar")
-                    onActivated: root.openInSidebar("audio")
                 }
             }
         }
@@ -2357,7 +2345,7 @@ Item {
             id: bluetoothContent
             objectName: "bluetoothContent"
             width: parent.width
-            height: btOpenSidebarButton.y + btOpenSidebarButton.height
+            height: btBodyDrawer.y + btBodyDrawer.height
             visible: root.actionKind === "bluetooth"
 
             LazerSettingsRow {
@@ -2465,15 +2453,6 @@ Item {
                     }
                 }
             }
-
-            LazerSettingsActionButton {
-                id: btOpenSidebarButton
-                objectName: "btOpenSidebarButton"
-                width: parent.width
-                y: btBodyDrawer.y + btBodyDrawer.height + 8
-                labelText: Services.Tr.q("sidebar.openInSidebar")
-                onActivated: root.openInSidebar("bluetooth")
-            }
         }
 
         // Network content: redesigned live link card + conditional Wi-Fi / Wired
@@ -2482,7 +2461,7 @@ Item {
             id: networkContent
             objectName: "networkContent"
             width: parent.width
-            height: networkOpenSidebarButton.y + networkOpenSidebarButton.height
+            height: networkPageHost.y + networkPageHost.height
             visible: root.actionKind === "network"
 
             readonly property string monoFamily: Services.SettingsService.monoFontFamily
@@ -3397,15 +3376,6 @@ Item {
                         }
                     }
                 }
-            }
-
-            LazerSettingsActionButton {
-                id: networkOpenSidebarButton
-                objectName: "networkOpenSidebarButton"
-                width: parent.width
-                y: networkPageHost.y + networkPageHost.height + 8
-                labelText: Services.Tr.q("sidebar.openInSidebar")
-                onActivated: root.openInSidebar("network")
             }
         }
 

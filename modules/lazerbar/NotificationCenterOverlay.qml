@@ -44,7 +44,7 @@ Item {
         const normalized = page && page !== "" ? page : "notifications"
         root.activePage = normalized
         if (root.panel)
-            root.panel.selectPage(normalized)
+            root.panel.focusList()
     }
 
     function openFrom(source: Item): void {

@@ -178,6 +178,21 @@ PanelWindow {
     signal actionRequested(string action)
     signal closeRequested()
 
+    function _sidebarPageForIntent(intentObj) {
+        if (!intentObj)
+            return ""
+        var kind = String(intentObj.actionKind || "")
+        if (kind === "volume")
+            return "audio"
+        if (kind === "network")
+            return "network"
+        if (kind === "bluetooth")
+            return "bluetooth"
+        if (kind === "notifications")
+            return "notifications"
+        return ""
+    }
+
     // Stop the volume panel's process-backed route poll as the popup closes.
     // Driven from here rather than from the body because a body cannot see the
     // host hide the whole surface: its own `visible` stays true through a close,
@@ -3281,6 +3296,8 @@ PanelWindow {
                                     && String(root.currentIntent.actionKind || "") === "tray"
                                     && root.currentIntent.payload
                                     && String(root.currentIntent.payload.pinKey || "") !== ""
+                                showSidebar: root._sidebarPageForIntent(root.currentIntent) !== ""
+                                sidebarAccessibleName: Services.Tr.q("sidebar.openInSidebar")
                                 pinned: {
                                     Services.SettingsService.traySettingsRevision
                                     if (!showPin)
@@ -3297,6 +3314,17 @@ PanelWindow {
                                     var nowPinned = Services.SettingsService.toggleTrayItemPinned(key)
                                     if (!nowPinned)
                                         root.dismissAnimated()
+                                }
+                                onSidebarRequested: {
+                                    var page = root._sidebarPageForIntent(root.currentIntent)
+                                    if (page === "")
+                                        return
+                                    var screen = root.currentIntent && root.currentIntent.screenName
+                                        ? String(root.currentIntent.screenName)
+                                        : (root.currentIntent && root.currentIntent.payload
+                                            && root.currentIntent.payload.screenName
+                                            ? String(root.currentIntent.payload.screenName) : "")
+                                    NotificationCenterBridge.requestOpen(screen, null, page)
                                 }
                             }
 
@@ -3327,6 +3355,7 @@ PanelWindow {
                                 summary: root._transitionOutgoingIntent ? (root._transitionOutgoingIntent.summary || "") : ""
                                 hostWidth: root.outgoingFaceWidth
                                 showClose: false
+                                showSidebar: root._sidebarPageForIntent(root._transitionOutgoingIntent) !== ""
                                 // Where the light lands is a property of the rail, not
                                 // of which face it is, so the leaving rail names the
                                 // same layer. It announces nothing today (its intent is

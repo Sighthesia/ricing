@@ -21,6 +21,8 @@ Rectangle {
     property bool showClose: false
     property bool showPin: false
     property bool pinned: false
+    property bool showSidebar: false
+    property string sidebarAccessibleName: ""
     // Foreground fade for replacement slides: icon, texts and close fade
     // while the rail background stays opaque.
     property real foregroundOpacity: 1
@@ -47,6 +49,7 @@ Rectangle {
     property int announceToken: 0
     signal closeRequested()
     signal pinToggled()
+    signal sidebarRequested()
 
     implicitWidth: hostWidth
     implicitHeight: 48
@@ -115,7 +118,7 @@ Rectangle {
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
         anchors.leftMargin: 18
-        anchors.rightMargin: (root.showClose || root.showPin) ? 52 : 12
+        anchors.rightMargin: (root.showClose || root.showPin || root.showSidebar) ? 52 : 12
         spacing: 8
 
         // Icon slot: 16px glyph plus its optional scheme-aware tint. The
@@ -366,6 +369,58 @@ Rectangle {
             onTapped: {
                 pinFlash.restart()
                 root.pinToggled()
+            }
+        }
+    }
+
+    // Optional open-in-sidebar affordance pinned to the header's right edge.
+    Rectangle {
+        id: sidebarButton
+        objectName: "identitySidebarButton"
+        width: 32
+        height: 32
+        opacity: root.foregroundOpacity
+        anchors.right: parent.right
+        anchors.rightMargin: 8
+        anchors.verticalCenter: parent.verticalCenter
+        radius: 0
+        visible: root.showSidebar && !root.showClose && !root.showPin
+        enabled: visible
+        Accessible.role: Accessible.Button
+        Accessible.name: root.sidebarAccessibleName
+        color: sidebarHover.hovered
+            ? LazerTheme.hoverFill
+            : LazerTheme.shade(LazerTheme.hoverFill, 0)
+        scale: sidebarPress.pressed ? MotionTokens.pressScale : 1
+        Behavior on scale {
+            enabled: !MotionTokens.reducedMotion
+            NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }
+        }
+        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+
+        BarIcon {
+            anchors.centerIn: parent
+            width: 14
+            height: 14
+            source: Qt.resolvedUrl("../lazerbar/icons/sidebar-right.svg")
+            tint: sidebarHover.hovered ? LazerTheme.textPrimary : LazerTheme.textMuted
+        }
+
+        ClickFlash {
+            id: sidebarFlash
+            anchors.fill: parent
+            radius: 0
+            surfaceColor: LazerTheme.settingsRail
+            glowSpread: LazerTheme.glowReachNarrow
+        }
+
+        HoverHandler { id: sidebarHover; blocking: false }
+        TapHandler {
+            id: sidebarPress
+            gesturePolicy: TapHandler.ReleaseWithinBounds
+            onTapped: {
+                sidebarFlash.restart()
+                root.sidebarRequested()
             }
         }
     }
