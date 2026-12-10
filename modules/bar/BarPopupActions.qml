@@ -31,12 +31,14 @@ Item {
         root.syncRoutePolling()
     }
     onPayloadChanged: {
+        root.rememberNetworkService()
         if (root.actionKind === "network")
             root.refreshWifi()
         root.syncRoutePolling()
     }
     onVisibleChanged: root.syncRoutePolling()
     Component.onCompleted: {
+        root.rememberNetworkService()
         if (root.actionKind === "network")
             root.refreshWifi()
         root.syncRoutePolling()
@@ -372,7 +374,17 @@ Item {
         })
         return arr.slice(0, 6)
     }
-    readonly property var networkService: payload && payload.networkService ? payload.networkService : null
+    // The last service a network payload bound. Another kind's payload carries
+    // no networkService, so without this the hidden drawers read a dead radio
+    // and collapse to zero height — the Wi-Fi list then re-expands on every
+    // return from another hover menu.
+    property var _lastNetworkService: null
+    readonly property var networkService: payload && payload.networkService ? payload.networkService : root._lastNetworkService
+
+    function rememberNetworkService() {
+        if (payload && payload.networkService)
+            root._lastNetworkService = payload.networkService
+    }
     property var pendingWifiNetwork: null
     property string wifiPassword: ""
     // The Wi-Fi password row owns the keyboard while it is open; the popup
