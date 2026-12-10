@@ -12,6 +12,7 @@ Item {
     property bool contentReady: false
     property bool activePage: false
     property real waveProgress: 1
+    property int waveDirection: 1
 
     property string activeTab: "paired"
     property string _outgoingTab: ""
@@ -221,6 +222,9 @@ Item {
         width: root.width
         height: 34
         opacity: Logic.staggerEase(root.waveProgress, 0)
+        transform: Translate {
+            y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 0, 14)
+        }
         readonly property real tabWidth: width / 2
 
         Repeater {
@@ -324,9 +328,10 @@ Item {
             Item {
                 width: parent.width
                 height: btPowerRow.height
-                opacity: Logic.staggerEase(root.waveProgress, 0)
+                opacity: Logic.staggerEase(root.waveProgress, 1)
                 transform: Translate {
-                    x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 0, 16)
+                    x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 1, 20)
+                    y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 1, 28)
                 }
 
                 LazerSettingsRow {
@@ -370,9 +375,10 @@ Item {
                     currentValue: root.discoverable
                     opacity: (discoverableDrawer.targetHeight > 0
                         ? Math.min(1, discoverableDrawer.height / Math.min(discoverableDrawer.targetHeight, 44))
-                        : Math.min(1, discoverableDrawer.height / 44)) * Logic.staggerEase(root.waveProgress, 1)
+                        : Math.min(1, discoverableDrawer.height / 44)) * Logic.staggerEase(root.waveProgress, 2)
                     transform: Translate {
-                        x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 1, 16)
+                        x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 2, 20)
+                        y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 2, 28)
                     }
 
                     LazerSettingsToggle {
@@ -483,9 +489,10 @@ Item {
                                 required property int index
                                 width: pairedColumn.width
                                 height: 40
-                                opacity: Logic.staggerEase(root.waveProgress, 2 + pairedWrap.index)
+                                opacity: Logic.staggerEase(root.waveProgress, 3 + pairedWrap.index)
                                 transform: Translate {
-                                    x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 2 + pairedWrap.index, 16)
+                                    x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 3 + pairedWrap.index, 20)
+                                    y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 3 + pairedWrap.index, 28)
                                 }
 
                                 LazerSelectableRow {
@@ -520,10 +527,11 @@ Item {
                         LazerSettingsActionButton {
                             id: pairedScanBtn
                             width: parent.width
-                            readonly property int waveSlot: 2 + Math.min(4, root.pairedDevices.length)
+                            readonly property int waveSlot: 3 + Math.min(3, root.pairedDevices.length)
                             opacity: Logic.staggerEase(root.waveProgress, pairedScanBtn.waveSlot)
                             transform: Translate {
-                                x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, pairedScanBtn.waveSlot, 16)
+                                x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, pairedScanBtn.waveSlot, 20)
+                                y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, pairedScanBtn.waveSlot, 28)
                             }
                             labelText: root.scanning ? Services.Tr.q("common.scanning") : Services.Tr.q("cc.bluetooth.scanForDevices")
                             busy: root.scanning
@@ -596,9 +604,10 @@ Item {
                                 required property int index
                                 width: nearbyColumn.width
                                 height: 40
-                                opacity: Logic.staggerEase(root.waveProgress, 2 + nearbyWrap.index)
+                                opacity: Logic.staggerEase(root.waveProgress, 3 + nearbyWrap.index)
                                 transform: Translate {
-                                    x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 2 + nearbyWrap.index, 16)
+                                    x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 3 + nearbyWrap.index, 20)
+                                    y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 3 + nearbyWrap.index, 28)
                                 }
 
                                 LazerSelectableRow {
@@ -616,10 +625,11 @@ Item {
                         LazerSettingsActionButton {
                             id: nearbyScanBtn
                             width: parent.width
-                            readonly property int waveSlot: 2 + Math.min(4, root.nearbyDevices.length)
+                            readonly property int waveSlot: 3 + Math.min(3, root.nearbyDevices.length)
                             opacity: Logic.staggerEase(root.waveProgress, nearbyScanBtn.waveSlot)
                             transform: Translate {
-                                x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, nearbyScanBtn.waveSlot, 16)
+                                x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, nearbyScanBtn.waveSlot, 20)
+                                y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, nearbyScanBtn.waveSlot, 28)
                             }
                             labelText: root.scanning ? Services.Tr.q("common.scanning") : Services.Tr.q("cc.bluetooth.scanForDevices")
                             busy: root.scanning

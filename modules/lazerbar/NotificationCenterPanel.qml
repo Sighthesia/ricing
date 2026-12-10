@@ -20,10 +20,11 @@ Item {
     property string activePage: "notifications"
     readonly property int selectedIndex: Logic.pageIndex(root.activePage)
 
-    // Pinned-chrome page switch state: fast outgoing fade + single-clock stagger wave.
+    // Pinned-chrome page switch state: directional exit + 600ms stagger wave.
     property string _currentPage: "notifications"
     property string _outgoingPage: ""
     property string _outgoingTitle: ""
+    property int pageSlideSign: 1
     property real outgoingFade: 0
     property real titleSwapProgress: 1
     property real incomingWaveProgress: 1
@@ -120,6 +121,9 @@ Item {
         outgoingFadeMotion.stop()
         titleSwapMotion.stop()
         waveMotion.stop()
+        const fromIdx = Logic.pageIndex(root._currentPage)
+        const toIdx = Logic.pageIndex(normalized)
+        root.pageSlideSign = toIdx >= fromIdx ? 1 : -1
         root._outgoingTitle = root.titleForPage(root._currentPage)
         root._outgoingPage = root._currentPage
         root._currentPage = normalized
@@ -141,6 +145,14 @@ Item {
         if (root._outgoingPage === key)
             return root.outgoingFade
         return 0
+    }
+
+    function pageY(key): real {
+        if (MotionTokens.reducedMotion)
+            return titleBand.height
+        if (root._outgoingPage === key && root._currentPage !== key)
+            return titleBand.height - root.pageSlideSign * 36 * (1 - root.outgoingFade)
+        return titleBand.height
     }
 
     function waveForPage(key): real {
@@ -204,44 +216,44 @@ Item {
         NumberAnimation { duration: MotionTokens.settingsSidebarCollapse; easing.type: Easing.OutQuint }
     }
 
-    // Short outgoing content fade so old rows clear cleanly ahead of the incoming wave.
+    // Directional outgoing page exit so the previous level visibly clears.
     NumberAnimation {
         id: outgoingFadeMotion
         target: root
         property: "outgoingFade"
         from: 1
         to: 0
-        duration: MotionTokens.reducedMotion ? 0 : MotionTokens.fast
-        easing.type: Easing.OutQuad
+        duration: MotionTokens.reducedMotion ? 0 : MotionTokens.medium
+        easing.type: Easing.OutCubic
         onFinished: {
             if (root.outgoingFade <= 0.001)
                 root._outgoingPage = ""
         }
     }
 
-    // Crisp title crossfade + nudge inside the pinned title band.
+    // Directional vertical title swap inside the pinned title band.
     NumberAnimation {
         id: titleSwapMotion
         target: root
         property: "titleSwapProgress"
         from: 0
         to: 1
-        duration: MotionTokens.reducedMotion ? 0 : MotionTokens.medium
-        easing.type: Easing.OutQuint
+        duration: MotionTokens.reducedMotion ? 0 : MotionTokens.page
+        easing.type: Easing.OutCubic
         onFinished: {
             if (root.titleSwapProgress >= 1)
                 root._outgoingTitle = ""
         }
     }
 
-    // Single-clock stagger wave shared across every sidebar page's visible rows.
+    // Single-clock 600ms stagger wave matching the settings slide rhythm.
     NumberAnimation {
         id: waveMotion
         target: root
         property: "incomingWaveProgress"
         from: 0
         to: 1
-        duration: MotionTokens.reducedMotion ? 0 : MotionTokens.beatWave
+        duration: MotionTokens.reducedMotion ? 0 : MotionTokens.settingsSlide
         easing.type: Easing.Linear
     }
 
@@ -346,24 +358,28 @@ Item {
                 clip: true
                 Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
 
-                // Outgoing page title fades left as the incoming title arrives.
+                // Outgoing page title glides away vertically matching the rail direction.
                 Text {
                     visible: root._outgoingTitle !== "" && opacity > 0.01
-                    x: 16 - (MotionTokens.reducedMotion ? 0 : 6 * root.titleSwapProgress)
+                    x: 16
                     anchors.verticalCenter: parent.verticalCenter
+                    anchors.verticalCenterOffset: MotionTokens.reducedMotion
+                        ? 0 : -root.pageSlideSign * 18 * root.titleSwapProgress
                     width: Math.max(0, statusReadout.x - 26)
                     text: root._outgoingTitle
                     color: LazerTheme.textPrimary
-                    opacity: Math.max(0, 1 - root.titleSwapProgress * 1.4)
+                    opacity: Math.max(0, 1 - root.titleSwapProgress * 1.6)
                     font.pixelSize: 16
                     font.weight: Font.DemiBold
                     elide: Text.ElideRight
                 }
 
-                // Incoming page title slides gently from the rail side.
+                // Incoming page title glides into place vertically matching the rail direction.
                 Text {
-                    x: 16 + (MotionTokens.reducedMotion ? 0 : 10 * (1 - root.titleSwapProgress))
+                    x: 16
                     anchors.verticalCenter: parent.verticalCenter
+                    anchors.verticalCenterOffset: MotionTokens.reducedMotion
+                        ? 0 : root.pageSlideSign * 18 * (1 - root.titleSwapProgress)
                     width: Math.max(0, statusReadout.x - 26)
                     text: root.titleForPage(root._currentPage)
                     color: LazerTheme.textPrimary
@@ -379,12 +395,14 @@ Item {
                     anchors.right: parent.right
                     anchors.rightMargin: 16
                     anchors.verticalCenter: parent.verticalCenter
+                    anchors.verticalCenterOffset: MotionTokens.reducedMotion
+                        ? 0 : root.pageSlideSign * 10 * (1 - root.titleSwapProgress)
                     width: Math.min(implicitWidth, 180)
                     horizontalAlignment: Text.AlignRight
                     text: root.statusTextForPage(root._currentPage)
                     color: root.statusColorForPage(root._currentPage)
                     opacity: root.titleSwapProgress
-                    font.family: root._currentPage === "audio" ? root.monoFamily : undefined
+                    font.family: root._currentPage === "audio" ? root.monoFamily : ""
                     font.pixelSize: root._currentPage === "audio"
                         ? Math.round(12 * root.monoScale) : 12
                     elide: Text.ElideRight
@@ -396,7 +414,7 @@ Item {
             NotificationCenterContent {
                 id: notificationsPage
                 x: 0
-                y: titleBand.height
+                y: root.pageY("notifications")
                 width: pageStack.width
                 height: pageStack.height - titleBand.height
                 z: root._currentPage === "notifications" ? 2 : 1
@@ -404,6 +422,7 @@ Item {
                 interactive: root.interactive && root._currentPage === "notifications"
                 contentReady: root.contentReady
                 waveProgress: root.waveForPage("notifications")
+                waveDirection: root.pageSlideSign
                 opacity: root.pageOpacity("notifications")
                 visible: root.pageVisible("notifications")
             }
@@ -411,7 +430,7 @@ Item {
             SystemSidebarAudio {
                 id: audioPage
                 x: 0
-                y: titleBand.height
+                y: root.pageY("audio")
                 width: pageStack.width
                 height: pageStack.height - titleBand.height
                 z: root._currentPage === "audio" ? 2 : 1
@@ -420,6 +439,7 @@ Item {
                 contentReady: root.contentReady
                 activePage: root._currentPage === "audio"
                 waveProgress: root.waveForPage("audio")
+                waveDirection: root.pageSlideSign
                 opacity: root.pageOpacity("audio")
                 visible: root.pageVisible("audio")
             }
@@ -427,7 +447,7 @@ Item {
             SystemSidebarNetwork {
                 id: networkPage
                 x: 0
-                y: titleBand.height
+                y: root.pageY("network")
                 width: pageStack.width
                 height: pageStack.height - titleBand.height
                 z: root._currentPage === "network" ? 2 : 1
@@ -436,6 +456,7 @@ Item {
                 contentReady: root.contentReady
                 activePage: root._currentPage === "network"
                 waveProgress: root.waveForPage("network")
+                waveDirection: root.pageSlideSign
                 opacity: root.pageOpacity("network")
                 visible: root.pageVisible("network")
             }
@@ -443,7 +464,7 @@ Item {
             SystemSidebarBluetooth {
                 id: bluetoothPage
                 x: 0
-                y: titleBand.height
+                y: root.pageY("bluetooth")
                 width: pageStack.width
                 height: pageStack.height - titleBand.height
                 z: root._currentPage === "bluetooth" ? 2 : 1
@@ -452,6 +473,7 @@ Item {
                 contentReady: root.contentReady
                 activePage: root._currentPage === "bluetooth"
                 waveProgress: root.waveForPage("bluetooth")
+                waveDirection: root.pageSlideSign
                 opacity: root.pageOpacity("bluetooth")
                 visible: root.pageVisible("bluetooth")
             }

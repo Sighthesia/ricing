@@ -12,6 +12,7 @@ Item {
     property bool contentReady: false
     property bool interactive: false
     property real waveProgress: 1
+    property int waveDirection: 1
     property bool _presented: false
     property bool _clearingAll: false
     property var _exitCards: []
@@ -120,6 +121,9 @@ Item {
         Item {
             anchors.fill: parent
             opacity: Logic.staggerEase(root.waveProgress, 0)
+            transform: Translate {
+                y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 0, 14)
+            }
 
             Rectangle {
                 anchors.left: parent.left
@@ -284,10 +288,12 @@ Item {
                 required property int index
                 width: list.width
                 historyMode: true
-                opacity: card.openState ? Logic.staggerEase(root.waveProgress, card.index) : 0
+                opacity: card.openState ? Logic.staggerEase(root.waveProgress, 1 + card.index) : 0
                 transform: Translate {
                     x: MotionTokens.reducedMotion || root.waveProgress >= 1
-                        ? 0 : Logic.staggerOffset(root.waveProgress, card.index, 16)
+                        ? 0 : Logic.staggerOffset(root.waveProgress, 1 + card.index, 20)
+                    y: MotionTokens.reducedMotion || root.waveProgress >= 1
+                        ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 1 + card.index, 28)
                 }
                 appName: model.appName ?? ""
                 summary: model.summary ?? ""
@@ -324,7 +330,10 @@ Item {
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap
             visible: opacity > 0
-            opacity: rows.count === 0 ? Logic.staggerEase(root.waveProgress, 0) : 0
+            opacity: rows.count === 0 ? Logic.staggerEase(root.waveProgress, 1) : 0
+            transform: Translate {
+                y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 1, 20)
+            }
             text: Services.Tr.q("notificationCenter.empty." + root.filter)
             color: LazerTheme.textMuted
             font.pixelSize: 15

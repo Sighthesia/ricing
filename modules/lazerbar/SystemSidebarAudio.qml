@@ -14,6 +14,7 @@ Item {
     property bool contentReady: false
     property bool activePage: false
     property real waveProgress: 1
+    property int waveDirection: 1
 
     property string activeTab: "output"
     property string _outgoingTab: ""
@@ -312,6 +313,9 @@ Item {
         width: root.width
         height: 34
         opacity: Logic.staggerEase(root.waveProgress, 0)
+        transform: Translate {
+            y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 0, 14)
+        }
         readonly property real tabWidth: width / 3
 
         Repeater {
@@ -428,8 +432,11 @@ Item {
                 Item {
                     width: parent.width
                     height: outputVolRow.height
-                    opacity: Logic.staggerEase(root.waveProgress, 0)
-                    transform: Translate { x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 0, 16) }
+                    opacity: Logic.staggerEase(root.waveProgress, 1)
+                    transform: Translate {
+                        x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 1, 20)
+                        y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 1, 28)
+                    }
 
                     LazerSettingsRow {
                         id: outputVolRow
@@ -454,8 +461,11 @@ Item {
                 Item {
                     width: parent.width
                     height: outputMuteRow.height
-                    opacity: Logic.staggerEase(root.waveProgress, 1)
-                    transform: Translate { x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 1, 16) }
+                    opacity: Logic.staggerEase(root.waveProgress, 2)
+                    transform: Translate {
+                        x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 2, 20)
+                        y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 2, 28)
+                    }
 
                     LazerSettingsRow {
                         id: outputMuteRow
@@ -474,7 +484,7 @@ Item {
                     width: parent.width
                     height: visible ? 28 : 0
                     visible: root.sinks.length === 0
-                    opacity: Logic.staggerEase(root.waveProgress, 2)
+                    opacity: Logic.staggerEase(root.waveProgress, 3)
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                     text: Services.Tr.q("popup.audio.noOutputDevices")
@@ -491,9 +501,10 @@ Item {
                         required property int index
                         width: outputColumn.width
                         height: 40
-                        opacity: Logic.staggerEase(root.waveProgress, 2 + sinkWrap.index)
+                        opacity: Logic.staggerEase(root.waveProgress, 3 + sinkWrap.index)
                         transform: Translate {
-                            x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 2 + sinkWrap.index, 16)
+                            x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 3 + sinkWrap.index, 20)
+                            y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 3 + sinkWrap.index, 28)
                         }
 
                         LazerSelectableRow {
@@ -537,8 +548,11 @@ Item {
                 Item {
                     width: parent.width
                     height: inputVolRow.height
-                    opacity: Logic.staggerEase(root.waveProgress, 0)
-                    transform: Translate { x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 0, 16) }
+                    opacity: Logic.staggerEase(root.waveProgress, 1)
+                    transform: Translate {
+                        x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 1, 20)
+                        y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 1, 28)
+                    }
 
                     LazerSettingsRow {
                         id: inputVolRow
@@ -563,8 +577,11 @@ Item {
                 Item {
                     width: parent.width
                     height: inputMuteRow.height
-                    opacity: Logic.staggerEase(root.waveProgress, 1)
-                    transform: Translate { x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 1, 16) }
+                    opacity: Logic.staggerEase(root.waveProgress, 2)
+                    transform: Translate {
+                        x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 2, 20)
+                        y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 2, 28)
+                    }
 
                     LazerSettingsRow {
                         id: inputMuteRow
@@ -583,7 +600,7 @@ Item {
                     width: parent.width
                     height: visible ? 28 : 0
                     visible: root.sources.length === 0
-                    opacity: Logic.staggerEase(root.waveProgress, 2)
+                    opacity: Logic.staggerEase(root.waveProgress, 3)
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                     text: Services.Tr.q("popup.audio.noInputDevices")
@@ -600,9 +617,10 @@ Item {
                         required property int index
                         width: inputColumn.width
                         height: 40
-                        opacity: Logic.staggerEase(root.waveProgress, 2 + sourceWrap.index)
+                        opacity: Logic.staggerEase(root.waveProgress, 3 + sourceWrap.index)
                         transform: Translate {
-                            x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 2 + sourceWrap.index, 16)
+                            x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 3 + sourceWrap.index, 20)
+                            y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 3 + sourceWrap.index, 28)
                         }
 
                         LazerSelectableRow {
@@ -686,9 +704,10 @@ Item {
                             width: streamsColumn.width
                             height: 58
                             radius: 6
-                            opacity: Logic.staggerEase(root.waveProgress, streamCard.index)
+                            opacity: Logic.staggerEase(root.waveProgress, 1 + streamCard.index)
                             transform: Translate {
-                                x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, streamCard.index, 16)
+                                x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 1 + streamCard.index, 20)
+                                y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 1 + streamCard.index, 28)
                             }
                             color: streamHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
                             Behavior on color { ColorAnimation { duration: MotionTokens.fast } }

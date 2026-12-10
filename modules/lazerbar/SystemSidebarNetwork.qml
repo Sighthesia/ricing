@@ -13,6 +13,7 @@ Item {
     property bool contentReady: false
     property bool activePage: false
     property real waveProgress: 1
+    property int waveDirection: 1
 
     property string activeTab: "wifi"
     property string _outgoingTab: ""
@@ -276,6 +277,9 @@ Item {
         width: root.width
         height: 34
         opacity: Logic.staggerEase(root.waveProgress, 0)
+        transform: Translate {
+            y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 0, 14)
+        }
         readonly property real tabWidth: width / 2
 
         Repeater {
@@ -391,9 +395,10 @@ Item {
                 color: LazerTheme.settingsCard
                 opacity: (linkDetailsDrawer.targetHeight > 0
                     ? Math.min(1, linkDetailsDrawer.height / Math.min(linkDetailsDrawer.targetHeight, 48))
-                    : Math.min(1, linkDetailsDrawer.height / 48)) * Logic.staggerEase(root.waveProgress, 0)
+                    : Math.min(1, linkDetailsDrawer.height / 48)) * Logic.staggerEase(root.waveProgress, 1)
                 transform: Translate {
-                    x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 0, 16)
+                    x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 1, 20)
+                    y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 1, 28)
                 }
                 Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
 
@@ -554,9 +559,10 @@ Item {
                     Item {
                         width: parent.width
                         height: wifiToggleRow.height
-                        opacity: Logic.staggerEase(root.waveProgress, root.linkSlotOffset)
+                        opacity: Logic.staggerEase(root.waveProgress, 1 + root.linkSlotOffset)
                         transform: Translate {
-                            x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, root.linkSlotOffset, 16)
+                            x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 1 + root.linkSlotOffset, 20)
+                            y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 1 + root.linkSlotOffset, 28)
                         }
 
                         LazerSettingsRow {
@@ -800,12 +806,13 @@ Item {
                                     required property var modelData
                                     required property int index
                                     readonly property bool canForget: !!(modelData && modelData.existing === true)
-                                    readonly property int waveSlot: root.linkSlotOffset + 1 + wifiRowWrap.index
+                                    readonly property int waveSlot: 2 + root.linkSlotOffset + wifiRowWrap.index
                                     width: wifiBodyColumn.width
                                     height: 40
                                     opacity: Logic.staggerEase(root.waveProgress, wifiRowWrap.waveSlot)
                                     transform: Translate {
-                                        x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, wifiRowWrap.waveSlot, 16)
+                                        x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, wifiRowWrap.waveSlot, 20)
+                                        y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, wifiRowWrap.waveSlot, 28)
                                     }
 
                                     LazerSelectableRow {
@@ -849,10 +856,11 @@ Item {
                             LazerSettingsActionButton {
                                 id: wifiRescanBtn
                                 width: parent.width
-                                readonly property int waveSlot: root.linkSlotOffset + 1 + Math.min(5, root.wifiList.length)
+                                readonly property int waveSlot: 2 + root.linkSlotOffset + Math.min(4, root.wifiList.length)
                                 opacity: Logic.staggerEase(root.waveProgress, wifiRescanBtn.waveSlot)
                                 transform: Translate {
-                                    x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, wifiRescanBtn.waveSlot, 16)
+                                    x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, wifiRescanBtn.waveSlot, 20)
+                                    y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, wifiRescanBtn.waveSlot, 28)
                                 }
                                 labelText: {
                                     if (root.wifiConnecting) return Services.Tr.q("common.connecting")
@@ -912,14 +920,15 @@ Item {
                             id: wiredCard
                             required property var modelData
                             required property int index
-                            readonly property int waveSlot: root.linkSlotOffset + wiredCard.index
+                            readonly property int waveSlot: 1 + root.linkSlotOffset + wiredCard.index
                             width: wiredColumn.width
                             height: wiredCol.implicitHeight + 16
                             radius: 6
                             color: LazerTheme.settingsCard
                             opacity: Logic.staggerEase(root.waveProgress, wiredCard.waveSlot)
                             transform: Translate {
-                                x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, wiredCard.waveSlot, 16)
+                                x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, wiredCard.waveSlot, 20)
+                                y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, wiredCard.waveSlot, 28)
                             }
                             Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
 
