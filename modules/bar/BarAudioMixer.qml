@@ -36,15 +36,21 @@ Item {
     // "mixer" lists the applications; "route" picks an output for one of them.
     readonly property bool routeMode: routeTarget !== null
     property var routeTarget: null
+    // Retained target while the route drawer slides back out so the header and
+    // selected row do not go blank mid-transition.
+    property var _displayRouteTarget: null
+    property real _routeFromHeight: 0
+    property bool _routeSwapActive: false
+    property real routeSlideProgress: 1
+    property int routeSlideSign: 1
+    readonly property real routeSlideDistance: Math.max(mixerPageHost.width, 260)
 
     readonly property int streamRowHeight: 54
     readonly property int sinkRowHeight: 38
-    readonly property int rowHeight: routeMode ? sinkRowHeight : streamRowHeight
     readonly property int rowGap: 4
-    readonly property int headerHeight: routeMode ? 22 : 16
+    readonly property int headerHeight: 16
+    readonly property int routeHeaderHeight: 24
     readonly property int headerGap: 6
-    readonly property bool headerShown: root.showHeader || root.routeMode
-    readonly property int bodyTop: root.headerShown ? root.headerHeight + root.headerGap : 0
     // Room the header's trailing rule keeps for itself, so the title can size
     // itself without measuring the rule (which is positioned after it).
     readonly property int headerRuleReserve: 44
@@ -61,35 +67,40 @@ Item {
     // route chip or mute button off the row.
     readonly property real nameColumnRatio: 0.62
 
-    readonly property int listCount: routeMode ? (root.sinks ? root.sinks.length : 0)
-                                               : (root.streams ? root.streams.length : 0)
-    readonly property int listViewportRows: maxVisibleRows > 0 ? Math.min(listCount, maxVisibleRows) : listCount
-    readonly property int listContentHeight: listCount > 0
-        ? listCount * rowHeight + (listCount - 1) * rowGap
-        : 0
-    readonly property int listViewportHeight: listViewportRows > 0
-        ? listViewportRows * rowHeight + (listViewportRows - 1) * rowGap
-        : 0
-    readonly property int emptyLineHeight: listViewportHeight === 0 ? 28 : 0
+    readonly property int streamsCount: root.streams ? root.streams.length : 0
+    readonly property int streamsViewportRows: maxVisibleRows > 0 ? Math.min(streamsCount, maxVisibleRows) : streamsCount
+    readonly property int streamsContentHeight: streamsCount > 0
+        ? streamsCount * streamRowHeight + (streamsCount - 1) * rowGap : 0
+    readonly property int streamsViewportHeight: streamsViewportRows > 0
+        ? streamsViewportRows * streamRowHeight + (streamsViewportRows - 1) * rowGap : 0
+    readonly property int streamsEmptyHeight: streamsViewportHeight === 0 ? 28 : 0
+    readonly property int streamsPageHeight: (root.showHeader ? headerHeight + headerGap : 0)
+        + (streamsViewportHeight > 0 ? streamsViewportHeight : streamsEmptyHeight)
+
+    readonly property int sinksCount: root.sinks ? root.sinks.length : 0
+    readonly property int sinksViewportRows: maxVisibleRows > 0 ? Math.min(sinksCount, maxVisibleRows) : sinksCount
+    readonly property int sinksContentHeight: sinksCount > 0
+        ? sinksCount * sinkRowHeight + (sinksCount - 1) * rowGap : 0
+    readonly property int sinksViewportHeight: sinksViewportRows > 0
+        ? sinksViewportRows * sinkRowHeight + (sinksViewportRows - 1) * rowGap : 0
+    readonly property int sinksEmptyHeight: sinksViewportHeight === 0 ? 28 : 0
+    readonly property int routePageHeight: routeHeaderHeight + headerGap
+        + (sinksViewportHeight > 0 ? sinksViewportHeight : sinksEmptyHeight)
+
+    readonly property real activePageHeight: root.routeMode ? root.routePageHeight : root.streamsPageHeight
+    readonly property real pageClipHeight: !root._routeSwapActive
+        ? root.activePageHeight
+        : root._routeFromHeight + (root.activePageHeight - root._routeFromHeight) * root.routeSlideProgress
 
     implicitWidth: 320
-    implicitHeight: listViewportHeight > 0
-        ? bodyTop + listViewportHeight
-        : (emptyLineHeight > 0 ? bodyTop + emptyLineHeight : (headerShown ? headerHeight : 0))
+    implicitHeight: root.pageClipHeight
     height: implicitHeight
 
-    function headerTitle() {
-        if (!routeMode)
-            return Services.Tr.q("popup.audio.applications")
-        var name = typeof root.appNameOf === "function" ? root.appNameOf(routeTarget) : ""
+    function routeHeaderTitle() {
+        var target = root.routeTarget || root._displayRouteTarget
+        var name = target && typeof root.appNameOf === "function" ? root.appNameOf(target) : ""
         return name === "" ? Services.Tr.q("popup.audio.output")
                            : Services.Tr.q("popup.audio.outputFor", { name: name })
-    }
-
-    function emptyLabel() {
-        if (routeMode)
-            return Services.Tr.q("popup.audio.noOutputDevices")
-        return Services.Tr.q("popup.audio.nothingPlaying")
     }
 
     // Route label for one stream; empty means the route has not been read yet,
@@ -103,11 +114,55 @@ Item {
     function openRoutePicker(stream) {
         if (routeText(stream) === "")
             return
+        if (root.routeMode && root.routeTarget === stream && !root._routeSwapActive)
+            return
+        if (root.routeSlideProgress < 1) {
+            routeSlideMotion.stop()
+            root.routeSlideProgress = 1
+        }
+        root._routeFromHeight = root.pageClipHeight
+        root._displayRouteTarget = stream
+        root.routeSlideSign = 1
+        if (MotionTokens.reducedMotion) {
+            root._routeSwapActive = false
+            root.routeTarget = stream
+            root.routeSlideProgress = 1
+            return
+        }
+        root._routeSwapActive = true
+        root.routeSlideProgress = 0
         root.routeTarget = stream
+        routeSlideMotion.restart()
     }
 
     function closeRoutePicker() {
+        if (!root.routeMode && !root._routeSwapActive)
+            return
+        if (root.routeSlideProgress < 1) {
+            routeSlideMotion.stop()
+            root.routeSlideProgress = 1
+        }
+        root._routeFromHeight = root.pageClipHeight
+        root.routeSlideSign = -1
+        if (MotionTokens.reducedMotion) {
+            root._routeSwapActive = false
+            root.routeTarget = null
+            root._displayRouteTarget = null
+            root.routeSlideProgress = 1
+            return
+        }
+        root._routeSwapActive = true
+        root.routeSlideProgress = 0
         root.routeTarget = null
+        routeSlideMotion.restart()
+    }
+
+    function resetRoutePickerImmediate() {
+        routeSlideMotion.stop()
+        root._routeSwapActive = false
+        root.routeTarget = null
+        root._displayRouteTarget = null
+        root.routeSlideProgress = 1
     }
 
     function sinkLabel(device) {
@@ -119,144 +174,231 @@ Item {
         return device.name == null ? "" : String(device.name)
     }
 
-    // Section header. In route mode it doubles as the way back, so the picker
-    // never strands the user in a list with no exit.
+    // Clipped drawer host sliding between the per-app list and the route picker.
     Item {
-        id: mixerHeader
-        objectName: "mixerHeader"
+        id: mixerPageHost
         width: parent.width
-        height: root.headerShown ? root.headerHeight : 0
-        visible: root.headerShown
+        height: root.pageClipHeight
+        clip: true
 
-        // Hover surface for the interactive back bar in route mode.
-        Rectangle {
-            anchors.fill: parent
-            visible: root.routeMode
-            radius: 4
-            color: headerHover.hovered
-                ? LazerTheme.settingsRowHover
-                : LazerTheme.shade(LazerTheme.settingsRowHover, 0)
-
-            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-        }
-
-        // Laid out by hand rather than with a Row, for the same reason as the device
-        // list's header: a positioner writes its children's `y`, so
-        // `anchors.verticalCenter` on those same children fights it for the same
-        // property, and Qt reports a `polish() loop` on every panel open.
-
-        // Back affordance, present only while the route picker is showing -
-        // and a pointer rather than a speaker, so it never reads as a second
-        // copy of the mute button sitting right below it.
-        BarIcon {
-            id: mixerBackChevron
-            objectName: "mixerBackChevron"
-            x: 4
-            y: Math.round((mixerHeader.height - height) / 2)
-            width: 12
-            height: 12
-            visible: root.routeMode
-            source: "../lazerbar/icons/chevron-left.svg"
-            tint: headerHover.hovered ? LazerTheme.textPrimary : LazerTheme.textMuted
-
-            Behavior on tint { ColorAnimation { duration: MotionTokens.fast } }
-        }
-
-        // Small 14-degree section slash shown in default mixer mode.
-        Rectangle {
-            id: mixerSectionSlash
-            visible: !root.routeMode && root.showHeader
-            x: 2
-            y: Math.round((mixerHeader.height - height) / 2)
-            width: 2.5
-            height: 11
-            radius: 1.25
-            antialiasing: true
-            color: LazerTheme.accentColor
-            transform: Matrix4x4 {
-                matrix: Qt.matrix4x4(
-                    1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * mixerSectionSlash.height / 2,
-                    0, 1, 0, 0,
-                    0, 0, 1, 0,
-                    0, 0, 0, 1)
+        NumberAnimation {
+            id: routeSlideMotion
+            target: root
+            property: "routeSlideProgress"
+            from: 0
+            to: 1
+            duration: MotionTokens.reducedMotion ? 0 : MotionTokens.slow
+            easing.type: Easing.OutCubic
+            onFinished: {
+                if (root.routeSlideProgress >= 1) {
+                    root._routeSwapActive = false
+                    if (!root.routeMode)
+                        root._displayRouteTarget = null
+                }
             }
         }
 
-        Text {
-            id: mixerHeaderTitle
-            objectName: "mixerHeaderTitle"
-            x: mixerBackChevron.visible ? mixerBackChevron.x + mixerBackChevron.width + 6 : 10
-            y: Math.round((mixerHeader.height - height) / 2)
-            width: Math.max(0, Math.min(implicitWidth,
-                mixerHeader.width - x - root.headerRuleReserve))
-            text: root.headerTitle()
-            color: root.routeMode && headerHover.hovered ? LazerTheme.textPrimary : LazerTheme.settingsNavInactive
-            font.pixelSize: 11
-            font.weight: Font.DemiBold
-            elide: Text.ElideRight
+        // Default mixer page: optional section header + per-application rows.
+        Item {
+            id: streamsPage
+            width: mixerPageHost.width
+            height: root.streamsPageHeight
+            y: 0
+            x: !root.routeMode
+                ? root.routeSlideSign * root.routeSlideDistance * (1 - root.routeSlideProgress)
+                : -root.routeSlideSign * root.routeSlideDistance * root.routeSlideProgress
+            opacity: !root.routeMode ? root.routeSlideProgress : (1 - root.routeSlideProgress)
+            visible: !root.routeMode || root._routeSwapActive
+            enabled: !root.routeMode
 
-            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+            Item {
+                id: mixerStaticHeader
+                width: parent.width
+                height: root.showHeader ? root.headerHeight : 0
+                visible: root.showHeader
+
+                Rectangle {
+                    id: mixerSectionSlash
+                    x: 2
+                    y: Math.round((mixerStaticHeader.height - height) / 2)
+                    width: 2.5
+                    height: 11
+                    radius: 1.25
+                    antialiasing: true
+                    color: LazerTheme.accentColor
+                    transform: Matrix4x4 {
+                        matrix: Qt.matrix4x4(
+                            1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * mixerSectionSlash.height / 2,
+                            0, 1, 0, 0,
+                            0, 0, 1, 0,
+                            0, 0, 0, 1)
+                    }
+                }
+
+                Text {
+                    id: mixerStaticTitle
+                    x: 10
+                    y: Math.round((mixerStaticHeader.height - height) / 2)
+                    width: Math.max(0, Math.min(implicitWidth, mixerStaticHeader.width - x - root.headerRuleReserve))
+                    text: Services.Tr.q("popup.audio.applications")
+                    color: LazerTheme.settingsNavInactive
+                    font.pixelSize: 11
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                }
+
+                Rectangle {
+                    x: mixerStaticTitle.x + mixerStaticTitle.width + 8
+                    width: Math.max(0, mixerStaticHeader.width - x)
+                    y: Math.round((mixerStaticHeader.height - height) / 2)
+                    height: 1
+                    color: LazerTheme.divider
+                    opacity: 0.7
+                }
+            }
+
+            Text {
+                id: mixerEmptyText
+                objectName: "mixerEmptyText"
+                width: parent.width
+                height: root.streamsEmptyHeight
+                visible: root.streamsEmptyHeight > 0
+                y: root.showHeader ? root.headerHeight + root.headerGap : 0
+                horizontalAlignment: root.showHeader ? Text.AlignLeft : Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+                text: Services.Tr.q("popup.audio.nothingPlaying")
+                color: LazerTheme.textMuted
+                font.pixelSize: 11
+                elide: Text.ElideRight
+            }
+
+            ListView {
+                id: mixerList
+                objectName: "mixerList"
+                width: parent.width
+                height: root.streamsViewportHeight
+                visible: root.streamsViewportHeight > 0
+                y: root.showHeader ? root.headerHeight + root.headerGap : 0
+                model: root.streams || []
+                spacing: root.rowGap
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                interactive: root.maxVisibleRows > 0 && root.streamsContentHeight > height
+                cacheBuffer: height * 2
+                flickDeceleration: 4000
+                maximumFlickVelocity: 200
+                delegate: streamRowDelegate
+            }
         }
 
-        Rectangle {
-            objectName: "mixerHeaderRule"
-            x: mixerHeaderTitle.x + mixerHeaderTitle.width + 8
-            width: Math.max(0, mixerHeader.width - x)
-            y: Math.round((mixerHeader.height - height) / 2)
-            height: 1
-            color: LazerTheme.divider
-            opacity: 0.7
-        }
-
-        function goBack() { root.closeRoutePicker() }
-
-        HoverHandler {
-            id: headerHover
+        // Route picker sub-page: back bar + output sink list.
+        Item {
+            id: routePage
+            width: mixerPageHost.width
+            height: root.routePageHeight
+            y: 0
+            x: root.routeMode
+                ? root.routeSlideSign * root.routeSlideDistance * (1 - root.routeSlideProgress)
+                : -root.routeSlideSign * root.routeSlideDistance * root.routeSlideProgress
+            opacity: root.routeMode ? root.routeSlideProgress : (1 - root.routeSlideProgress)
+            visible: root.routeMode || root._routeSwapActive
             enabled: root.routeMode
+
+            Item {
+                id: mixerHeader
+                objectName: "mixerHeader"
+                width: parent.width
+                height: root.routeHeaderHeight
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: 4
+                    color: headerHover.hovered
+                        ? LazerTheme.settingsRowHover
+                        : LazerTheme.shade(LazerTheme.settingsRowHover, 0)
+
+                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                }
+
+                BarIcon {
+                    id: mixerBackChevron
+                    objectName: "mixerBackChevron"
+                    x: 4
+                    y: Math.round((mixerHeader.height - height) / 2)
+                    width: 12
+                    height: 12
+                    source: "../lazerbar/icons/chevron-left.svg"
+                    tint: headerHover.hovered ? LazerTheme.textPrimary : LazerTheme.textMuted
+
+                    Behavior on tint { ColorAnimation { duration: MotionTokens.fast } }
+                }
+
+                Text {
+                    id: mixerHeaderTitle
+                    objectName: "mixerHeaderTitle"
+                    x: mixerBackChevron.x + mixerBackChevron.width + 6
+                    y: Math.round((mixerHeader.height - height) / 2)
+                    width: Math.max(0, Math.min(implicitWidth, mixerHeader.width - x - root.headerRuleReserve))
+                    text: root.routeHeaderTitle()
+                    color: headerHover.hovered ? LazerTheme.textPrimary : LazerTheme.settingsNavInactive
+                    font.pixelSize: 11
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+
+                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                }
+
+                Rectangle {
+                    objectName: "mixerHeaderRule"
+                    x: mixerHeaderTitle.x + mixerHeaderTitle.width + 8
+                    width: Math.max(0, mixerHeader.width - x)
+                    y: Math.round((mixerHeader.height - height) / 2)
+                    height: 1
+                    color: LazerTheme.divider
+                    opacity: 0.7
+                }
+
+                function goBack() { root.closeRoutePicker() }
+
+                HoverHandler { id: headerHover; enabled: root.routeMode }
+                TapHandler {
+                    objectName: "mixerHeaderTap"
+                    enabled: root.routeMode
+                    onTapped: mixerHeader.goBack()
+                }
+            }
+
+            Text {
+                width: parent.width
+                height: root.sinksEmptyHeight
+                visible: root.sinksEmptyHeight > 0
+                y: root.routeHeaderHeight + root.headerGap
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+                text: Services.Tr.q("popup.audio.noOutputDevices")
+                color: LazerTheme.textMuted
+                font.pixelSize: 11
+                elide: Text.ElideRight
+            }
+
+            ListView {
+                id: mixerSinkList
+                objectName: "mixerSinkList"
+                width: parent.width
+                height: root.sinksViewportHeight
+                visible: root.sinksViewportHeight > 0
+                y: root.routeHeaderHeight + root.headerGap
+                model: root.sinks || []
+                spacing: root.rowGap
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                interactive: root.maxVisibleRows > 0 && root.sinksContentHeight > height
+                cacheBuffer: height * 2
+                flickDeceleration: 4000
+                maximumFlickVelocity: 200
+                delegate: sinkPickerDelegate
+            }
         }
-        TapHandler {
-            objectName: "mixerHeaderTap"
-            enabled: root.routeMode
-            onTapped: mixerHeader.goBack()
-        }
-    }
-
-    // Empty-state line. "Nothing is playing" is a claim about the graph, not
-    // about a search, so it is safe to state outright.
-    Text {
-        id: mixerEmptyText
-        objectName: "mixerEmptyText"
-        width: parent.width
-        height: root.emptyLineHeight
-        visible: root.emptyLineHeight > 0
-        y: root.bodyTop
-        horizontalAlignment: root.headerShown ? Text.AlignLeft : Text.AlignHCenter
-        verticalAlignment: Text.AlignVCenter
-        text: root.emptyLabel()
-        color: LazerTheme.textMuted
-        font.pixelSize: 11
-        elide: Text.ElideRight
-    }
-
-    // Application rows. Bounded so a busy desktop cannot grow the popup's
-    // layer-shell surface without limit; longer lists scroll.
-    ListView {
-        id: mixerList
-        objectName: "mixerList"
-        width: parent.width
-        height: root.listViewportHeight
-        visible: root.listViewportHeight > 0
-        y: root.bodyTop
-        model: root.routeMode ? (root.sinks || []) : (root.streams || [])
-        spacing: root.rowGap
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
-        interactive: root.maxVisibleRows > 0 && root.listContentHeight > height
-        cacheBuffer: height * 2
-        flickDeceleration: 4000
-        maximumFlickVelocity: 200
-
-        delegate: root.routeMode ? sinkPickerDelegate : streamRowDelegate
     }
 
     // One application, on a fixed two-line grid:
@@ -473,10 +615,10 @@ Item {
                 && pickerRow.modelData.id === root.defaultSink.id
 
             objectName: "mixerSinkRow" + pickerRow.index
-            width: mixerList.width
+            width: mixerSinkList.width
             height: root.sinkRowHeight
             selected: pickerRow.valid
-                && root.routeText(root.routeTarget) === root.sinkLabel(pickerRow.modelData)
+                && root.routeText(root.routeTarget || root._displayRouteTarget) === root.sinkLabel(pickerRow.modelData)
             labelText: pickerRow.valid ? root.sinkLabel(pickerRow.modelData) : ""
             nameObjectName: "mixerSinkName"
             stateText: {

@@ -1197,8 +1197,8 @@ Item {
         visible: true
 
         // Volume content: pinned master slider + mute, a sharp osu!lazer
-        // segmented tab bar switching Output / Input / Applications, and one
-        // bounded scroll body so there is never nested scrolling.
+        // segmented tab bar switching Output / Input / Applications with
+        // single-clock drawer slide + height interpolation.
         Item {
             id: volumeContent
             objectName: "volumeContent"
@@ -1208,12 +1208,106 @@ Item {
             readonly property real viewportCap: 540
             readonly property real listViewportCap: 340
             property string activeTab: "output"
-            readonly property int activeTabIndex: activeTab === "input" ? 1 : (activeTab === "apps" ? 2 : 0)
+            property string _outgoingTab: ""
+            property real _tabFromHeight: 0
+            property bool _tabSwapActive: false
+            property real tabSlideProgress: 1
+            property int tabSlideSign: 1
+            readonly property real tabSlideDistance: Math.max(volumeScroll.width, 260)
+            readonly property int activeTabIndex: tabIndexOf(activeTab)
             readonly property var tabModel: [
                 { key: "output", label: Services.Tr.q("popup.audio.output"), count: root.audioSinks.length },
                 { key: "input", label: Services.Tr.q("popup.audio.input"), count: root.audioSources.length },
                 { key: "apps", label: Services.Tr.q("popup.audio.applications"), count: root.audioStreams.length }
             ]
+
+            function tabIndexOf(key) {
+                return key === "input" ? 1 : (key === "apps" ? 2 : 0)
+            }
+
+            function naturalTabContentHeight(key) {
+                if (key === "input") return inputDeviceList.implicitHeight
+                if (key === "apps") return audioMixer.implicitHeight
+                return outputDeviceList.implicitHeight
+            }
+
+            readonly property real activeTabContentHeight: naturalTabContentHeight(activeTab)
+            readonly property real activeTabViewportHeight: Math.min(activeTabContentHeight, listViewportCap)
+            readonly property real tabClipHeight: !_tabSwapActive
+                ? activeTabViewportHeight
+                : _tabFromHeight + (activeTabViewportHeight - _tabFromHeight) * tabSlideProgress
+
+            function tabVisible(key) {
+                return activeTab === key || _outgoingTab === key
+            }
+
+            function tabX(key) {
+                if (activeTab === key)
+                    return tabSlideSign * tabSlideDistance * (1 - tabSlideProgress)
+                if (_outgoingTab === key)
+                    return -tabSlideSign * tabSlideDistance * tabSlideProgress
+                return 0
+            }
+
+            function tabOpacity(key) {
+                if (activeTab === key) return tabSlideProgress
+                if (_outgoingTab === key) return 1 - tabSlideProgress
+                return 0
+            }
+
+            function switchTab(nextKey) {
+                if (nextKey === activeTab && _outgoingTab === "")
+                    return
+                if (tabSlideProgress < 1) {
+                    volumeTabMotion.stop()
+                    tabSlideProgress = 1
+                }
+                _tabFromHeight = volumeScroll.height
+                tabSlideSign = tabIndexOf(nextKey) >= tabIndexOf(activeTab) ? 1 : -1
+                volumeScroll.contentY = 0
+                if (MotionTokens.reducedMotion) {
+                    _tabSwapActive = false
+                    _outgoingTab = ""
+                    activeTab = nextKey
+                    tabSlideProgress = 1
+                    if (nextKey !== "apps")
+                        audioMixer.resetRoutePickerImmediate()
+                    return
+                }
+                _tabSwapActive = true
+                tabSlideProgress = 0
+                _outgoingTab = activeTab
+                activeTab = nextKey
+                volumeTabMotion.restart()
+            }
+
+            onVisibleChanged: {
+                if (!visible) {
+                    volumeTabMotion.stop()
+                    _outgoingTab = ""
+                    _tabSwapActive = false
+                    tabSlideProgress = 1
+                    audioMixer.resetRoutePickerImmediate()
+                }
+            }
+
+            NumberAnimation {
+                id: volumeTabMotion
+                target: volumeContent
+                property: "tabSlideProgress"
+                from: 0
+                to: 1
+                duration: MotionTokens.reducedMotion ? 0 : MotionTokens.slow
+                easing.type: Easing.OutCubic
+                onFinished: {
+                    if (volumeContent.tabSlideProgress >= 1) {
+                        volumeContent._outgoingTab = ""
+                        volumeContent._tabSwapActive = false
+                        if (volumeContent.activeTab !== "apps")
+                            audioMixer.resetRoutePickerImmediate()
+                    }
+                }
+            }
 
             Column {
                 id: volumeRootColumn
@@ -1317,11 +1411,7 @@ Item {
                             TapHandler {
                                 onTapped: {
                                     tabFlash.restart()
-                                    if (volumeContent.activeTab !== volumeTab.modelData.key) {
-                                        volumeContent.activeTab = volumeTab.modelData.key
-                                        audioMixer.closeRoutePicker()
-                                        volumeScroll.contentY = 0
-                                    }
+                                    volumeContent.switchTab(volumeTab.modelData.key)
                                 }
                             }
                         }
@@ -1345,35 +1435,40 @@ Item {
                     }
                 }
 
-                // Single bounded scroll body for the active tab's list.
+                // Single bounded scroll body whose height interpolates with the drawer slide.
                 Flickable {
                     id: volumeScroll
                     objectName: "volumeScroll"
                     width: parent.width
-                    height: Math.min(contentHeight, volumeContent.listViewportCap)
+                    height: volumeContent.tabClipHeight
                     contentWidth: width
-                    contentHeight: volumeColumn.implicitHeight
+                    contentHeight: volumeContent.activeTabContentHeight
                     clip: true
                     boundsBehavior: Flickable.StopAtBounds
-                    interactive: contentHeight > height
+                    interactive: !volumeContent._tabSwapActive && contentHeight > height
                     flickDeceleration: 4000
                     maximumFlickVelocity: 200
 
-                    Column {
+                    Item {
                         id: volumeColumn
                         objectName: "volumeColumn"
                         width: volumeScroll.width
-                        spacing: 0
+                        height: Math.max(volumeScroll.height, volumeScroll.contentHeight)
 
                         // Output devices. Tapping a row makes it the default sink.
                         BarAudioDeviceList {
                             id: outputDeviceList
                             objectName: "outputDeviceList"
                             width: parent.width
+                            y: 0
+                            x: volumeContent.tabX("output")
+                            opacity: volumeContent.tabOpacity("output")
                             sectionTitle: Services.Tr.q("popup.audio.output")
                             showHeader: false
                             maxVisibleRows: 0
-                            sectionVisible: volumeContent.activeTab === "output"
+                            sectionVisible: true
+                            visible: volumeContent.tabVisible("output")
+                            enabled: volumeContent.activeTab === "output"
                             devices: root.audioSinks
                             currentDevice: root.defaultAudioSinkNode
                             emptyText: Services.Tr.q("popup.audio.noOutputDevices")
@@ -1386,10 +1481,15 @@ Item {
                             id: inputDeviceList
                             objectName: "inputDeviceList"
                             width: parent.width
+                            y: 0
+                            x: volumeContent.tabX("input")
+                            opacity: volumeContent.tabOpacity("input")
                             sectionTitle: Services.Tr.q("popup.audio.input")
                             showHeader: false
                             maxVisibleRows: 0
-                            sectionVisible: volumeContent.activeTab === "input"
+                            sectionVisible: true
+                            visible: volumeContent.tabVisible("input")
+                            enabled: volumeContent.activeTab === "input"
                             devices: root.audioSources
                             currentDevice: root.defaultAudioSourceNode
                             emptyText: Services.Tr.q("popup.audio.noInputDevices")
@@ -1401,10 +1501,13 @@ Item {
                             id: audioMixer
                             objectName: "audioMixer"
                             width: parent.width
+                            y: 0
+                            x: volumeContent.tabX("apps")
+                            opacity: volumeContent.tabOpacity("apps")
                             showHeader: false
                             maxVisibleRows: 0
-                            visible: volumeContent.activeTab === "apps"
-                            height: visible ? implicitHeight : 0
+                            visible: volumeContent.tabVisible("apps")
+                            enabled: volumeContent.activeTab === "apps"
                             streams: root.audioStreams
                             sinks: root.audioSinks
                             defaultSink: root.defaultAudioSinkNode
@@ -2225,104 +2328,145 @@ Item {
             }
         }
 
-        // Bluetooth content: power/scan toggles plus the device list.
+        // Bluetooth content: power toggle with a smoothly expanding device drawer.
         Item {
             id: bluetoothContent
             objectName: "bluetoothContent"
             width: parent.width
-            height: btColumn.height
+            height: btBodyDrawer.y + btBodyDrawer.height
             visible: root.actionKind === "bluetooth"
 
-            Column {
-                id: btColumn
-                objectName: "btColumn"
+            LazerSettingsRow {
+                id: btPowerRow
+                objectName: "btPowerRow"
                 width: parent.width
-                spacing: 8
+                labelText: Services.Tr.q("widget.bluetooth")
+                currentValue: root.btEnabled
 
-                LazerSettingsRow {
-                    id: btPowerRow
-                    objectName: "btPowerRow"
+                LazerSettingsToggle {
+                    id: btPowerToggle
+                    objectName: "btPowerToggle"
+                    checked: root.btEnabled
+                    onToggled: function(next) { root.handleBluetoothPower(next) }
+                }
+            }
+
+            Text {
+                id: btNoAdapterText
+                width: parent.width
+                y: btPowerRow.height + 8
+                height: visible ? implicitHeight : 0
+                horizontalAlignment: Text.AlignHCenter
+                visible: !root.btAvailable
+                text: Services.Tr.q("cc.bluetooth.noAdapter")
+                color: LazerTheme.textMuted
+                font.pixelSize: 11
+            }
+
+            // Clipped drawer smoothly expands and collapses when Bluetooth turns on/off
+            // or when scanned devices arrive.
+            Item {
+                id: btBodyDrawer
+                objectName: "btBodyDrawer"
+                width: parent.width
+                y: btPowerRow.height + (btNoAdapterText.visible ? btNoAdapterText.height + 8 : 0)
+                readonly property bool open: root.btAvailable && root.btEnabled
+                readonly property real targetHeight: open ? btColumn.implicitHeight + 8 : 0
+                height: targetHeight
+                visible: open || height > 0.5
+                clip: true
+
+                Behavior on height {
+                    enabled: !MotionTokens.reducedMotion
+                    NumberAnimation { duration: MotionTokens.slow; easing.type: Easing.OutCubic }
+                }
+
+                Column {
+                    id: btColumn
+                    objectName: "btColumn"
+                    y: 8
                     width: parent.width
-                    labelText: Services.Tr.q("widget.bluetooth")
-                    currentValue: root.btEnabled
+                    spacing: 8
+                    opacity: btBodyDrawer.targetHeight > 0
+                        ? Math.min(1, btBodyDrawer.height / Math.min(btBodyDrawer.targetHeight, 48))
+                        : Math.min(1, btBodyDrawer.height / 48)
 
-                    LazerSettingsToggle {
-                        id: btPowerToggle
-                        objectName: "btPowerToggle"
-                        checked: root.btEnabled
-                        onToggled: function(next) { root.handleBluetoothPower(next) }
+                    // Empty-state line, and a claim about results rather than about
+                    // progress: "no devices found" would be a claim about a search
+                    // that has not finished, so a live scan states the fact here
+                    // instead.
+                    Text {
+                        objectName: "btEmptyText"
+                        width: parent.width
+                        horizontalAlignment: Text.AlignHCenter
+                        visible: root.btAvailable && root.btEnabled
+                            && root.btDeviceList.length === 0
+                        text: root.btScanning ? Services.Tr.q("common.scanning") : Services.Tr.q("popup.bluetooth.noDevices")
+                        color: LazerTheme.textMuted
+                        font.pixelSize: 11
                     }
-                }
 
-                Text {
-                    width: parent.width
-                    horizontalAlignment: Text.AlignHCenter
-                    visible: !root.btAvailable
-                    text: Services.Tr.q("cc.bluetooth.noAdapter")
-                    color: LazerTheme.textMuted
-                    font.pixelSize: 11
-                }
+                    Repeater {
+                        id: btRepeater
+                        model: root.btAvailable && root.btEnabled ? root.btDeviceList : []
 
-                // Empty-state line, and a claim about results rather than about
-                // progress: "no devices found" would be a claim about a search
-                // that has not finished, so a live scan states the fact here
-                // instead. The ring is not — scan progress is reported in one
-                // place only, the foot, as it is for the network panel.
-                Text {
-                    objectName: "btEmptyText"
-                    width: parent.width
-                    horizontalAlignment: Text.AlignHCenter
-                    visible: root.btAvailable && root.btEnabled
-                        && root.btDeviceList.length === 0
-                    text: root.btScanning ? Services.Tr.q("common.scanning") : Services.Tr.q("popup.bluetooth.noDevices")
-                    color: LazerTheme.textMuted
-                    font.pixelSize: 11
-                }
+                        delegate: LazerSelectableRow {
+                            id: btDeviceRow
 
-                Repeater {
-                    id: btRepeater
-                    model: root.btAvailable && root.btEnabled ? root.btDeviceList : []
+                            required property var modelData
+                            required property int index
 
-                    delegate: LazerSelectableRow {
-                        id: btDeviceRow
-
-                        required property var modelData
-                        required property int index
-
-                        objectName: "btDeviceRow" + index
-                        width: btColumn.width
-                        height: 36
-                        selected: !!(btDeviceRow.modelData && btDeviceRow.modelData.connected)
-                        labelText: root.btDeviceName(btDeviceRow.modelData)
-                        stateText: root.btDeviceStatus(btDeviceRow.modelData)
-                        stateColor: btDeviceRow.selected ? LazerTheme.settingsAccent : LazerTheme.textMuted
-                        onActivated: root.handleBluetoothDeviceTap(btDeviceRow.modelData)
+                            objectName: "btDeviceRow" + index
+                            width: btColumn.width
+                            height: 36
+                            selected: !!(btDeviceRow.modelData && btDeviceRow.modelData.connected)
+                            labelText: root.btDeviceName(btDeviceRow.modelData)
+                            stateText: root.btDeviceStatus(btDeviceRow.modelData)
+                            stateColor: btDeviceRow.selected ? LazerTheme.settingsAccent : LazerTheme.textMuted
+                            onActivated: root.handleBluetoothDeviceTap(btDeviceRow.modelData)
+                        }
                     }
-                }
 
-                // Foot refresh, the same shape and contract as the network
-                // panel's: the list is the content, the refresh action reads as
-                // the foot, and the ring that rides the label is the only
-                // report of scan progress in the panel.
-                LazerSettingsActionButton {
-                    objectName: "btRescanButton"
-                    width: parent.width
-                    visible: root.btAvailable && root.btEnabled
-                    labelText: root.btScanning ? Services.Tr.q("common.scanning") : Services.Tr.q("popup.rescan")
-                    busy: root.btScanning
-                    onActivated: root.handleBluetoothRescan()
+                    // Foot refresh, the same shape and contract as the network
+                    // panel's: the list is the content, the refresh action reads as
+                    // the foot, and the ring that rides the label is the only
+                    // report of scan progress in the panel.
+                    LazerSettingsActionButton {
+                        objectName: "btRescanButton"
+                        width: parent.width
+                        visible: root.btAvailable && root.btEnabled
+                        labelText: root.btScanning ? Services.Tr.q("common.scanning") : Services.Tr.q("popup.rescan")
+                        busy: root.btScanning
+                        onActivated: root.handleBluetoothRescan()
+                    }
                 }
             }
         }
 
-        // Network content: wired ports, wi-fi power, status, rescan, plus
-        // the wireless network list.
+        // Network content: redesigned live link card + conditional Wi-Fi / Wired
+        // segmented drawer tabs + smooth Wi-Fi list expand/collapse.
         Item {
             id: networkContent
             objectName: "networkContent"
             width: parent.width
-            height: wifiColumn.height
+            height: networkPageHost.y + networkPageHost.height
             visible: root.actionKind === "network"
+
+            readonly property string monoFamily: Services.SettingsService.monoFontFamily
+            readonly property real monoScale: Services.SettingsService.monoFontScale
+            readonly property bool hasWired: root.wiredVisibleGroups.length > 0
+            property string activeTab: "wifi"
+            property string _outgoingTab: ""
+            property real _tabFromHeight: 0
+            property bool _tabSwapActive: false
+            property real tabSlideProgress: 1
+            property int tabSlideSign: 1
+            readonly property real tabSlideDistance: Math.max(networkPageHost.width, 260)
+            readonly property int activeTabIndex: activeTab === "wired" && hasWired ? 1 : 0
+            readonly property var tabModel: [
+                { key: "wifi", label: Services.Tr.q("popup.network.title"), count: root.wifiEnabled ? root.wifiList.length : 0 },
+                { key: "wired", label: Services.Tr.q("common.wired"), count: root.wiredVisibleGroups.length }
+            ]
 
             // Row metrics for the bounded network list.
             readonly property int wifiRowHeight: 36
@@ -2335,656 +2479,890 @@ Item {
             readonly property int wifiListViewportHeight: Math.min(wifiListContentHeight,
                 wifiMaxVisibleRows * wifiRowHeight + (wifiMaxVisibleRows - 1) * wifiRowGap)
 
-            Column {
-                id: wifiColumn
-                objectName: "wifiColumn"
-                width: parent.width
-                spacing: 8
+            readonly property real activeTabHeight: activeTab === "wired" && hasWired
+                ? wiredPage.implicitHeight : wifiPage.height
+            readonly property real pageClipHeight: !_tabSwapActive
+                ? activeTabHeight
+                : _tabFromHeight + (activeTabHeight - _tabFromHeight) * tabSlideProgress
 
-                // The live link's own addressing, straight under the identity rail
-                // that already names it — so the rail says which link, and this
-                // card says what it came up with. It used to sit above the
-                // refresh action as bare text on the section face, which read as
-                // a stray footnote: the foot of this panel belongs to the list
-                // and the action that refreshes it.
+            function tabIndexOf(key) { return key === "wired" ? 1 : 0 }
+            function tabVisible(key) {
+                if (key === "wired" && !hasWired) return false
+                return activeTab === key || _outgoingTab === key
+            }
+            function tabX(key) {
+                if (activeTab === key)
+                    return tabSlideSign * tabSlideDistance * (1 - tabSlideProgress)
+                if (_outgoingTab === key)
+                    return -tabSlideSign * tabSlideDistance * tabSlideProgress
+                return 0
+            }
+            function tabOpacity(key) {
+                if (activeTab === key) return tabSlideProgress
+                if (_outgoingTab === key) return 1 - tabSlideProgress
+                return 0
+            }
+            function switchTab(nextKey) {
+                if (nextKey === "wired" && !hasWired) return
+                if (nextKey === activeTab && _outgoingTab === "") return
+                if (tabSlideProgress < 1) {
+                    networkTabMotion.stop()
+                    tabSlideProgress = 1
+                }
+                _tabFromHeight = networkPageHost.height
+                tabSlideSign = tabIndexOf(nextKey) >= tabIndexOf(activeTab) ? 1 : -1
+                if (MotionTokens.reducedMotion) {
+                    _tabSwapActive = false
+                    _outgoingTab = ""
+                    activeTab = nextKey
+                    tabSlideProgress = 1
+                    return
+                }
+                _tabSwapActive = true
+                tabSlideProgress = 0
+                _outgoingTab = activeTab
+                activeTab = nextKey
+                networkTabMotion.restart()
+            }
+
+            onHasWiredChanged: {
+                if (!hasWired && activeTab === "wired") {
+                    networkTabMotion.stop()
+                    _outgoingTab = ""
+                    _tabSwapActive = false
+                    tabSlideProgress = 1
+                    activeTab = "wifi"
+                }
+            }
+            onVisibleChanged: {
+                if (!visible) {
+                    networkTabMotion.stop()
+                    _outgoingTab = ""
+                    _tabSwapActive = false
+                    tabSlideProgress = 1
+                }
+            }
+
+            NumberAnimation {
+                id: networkTabMotion
+                target: networkContent
+                property: "tabSlideProgress"
+                from: 0
+                to: 1
+                duration: MotionTokens.reducedMotion ? 0 : MotionTokens.slow
+                easing.type: Easing.OutCubic
+                onFinished: {
+                    if (networkContent.tabSlideProgress >= 1) {
+                        networkContent._outgoingTab = ""
+                        networkContent._tabSwapActive = false
+                    }
+                }
+            }
+
+            // Smoothly collapsing/expanding container for the active link's addressing.
+            Item {
+                id: linkDetailsDrawer
+                width: parent.width
+                y: 0
+                readonly property real targetHeight: root.linkDetailsVisible ? linkDetails.height + 8 : 0
+                height: targetHeight
+                visible: root.linkDetailsVisible || height > 0.5
+                clip: true
+
+                Behavior on height {
+                    enabled: !MotionTokens.reducedMotion
+                    NumberAnimation { duration: MotionTokens.slow; easing.type: Easing.OutCubic }
+                }
+
                 Rectangle {
                     id: linkDetails
                     objectName: "linkDetails"
                     width: parent.width
-                    height: visible ? linkDetailsColumn.height + 16 : 0
-                    // Collapse by height, not by visibility alone: a Column
-                    // measures an invisible child at its full geometry, so a
-                    // hidden card would still hold its slot.
-                    visible: root.linkDetailsVisible
+                    height: linkDetailsColumn.implicitHeight + 20
                     radius: 6
                     color: LazerTheme.settingsCard
+                    opacity: linkDetailsDrawer.targetHeight > 0
+                        ? Math.min(1, linkDetailsDrawer.height / Math.min(linkDetailsDrawer.targetHeight, 48))
+                        : Math.min(1, linkDetailsDrawer.height / 48)
 
                     Column {
                         id: linkDetailsColumn
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.margins: 10
+                        spacing: 6
 
-                        y: 8
-                        width: parent.width
-                        spacing: 1
-
-                        // The port the numbers belong to. The rail above names
-                        // the profile, so this is the only place the interface
-                        // appears — and it is what tells two links apart when
-                        // both a wired and a wireless one are up.
-                        Text {
-                            id: linkDetailsCaption
-                            objectName: "linkDetailsCaption"
-                            width: parent.width - 20
-                            x: 10
-                            height: 12
-                            text: String((root.linkDetails || {}).device || "")
-                            color: LazerTheme.textMuted
-                            font.pixelSize: 9
-                            elide: Text.ElideRight
-                            maximumLineCount: 1
-                        }
-
-                        // Label left, value right — the battery card's readout
-                        // contract, so the pair reads as the same kind of thing
-                        // everywhere in this shell.
+                        // Interface identity on the left, live link status on the right.
                         Item {
-                            id: linkIpRow
-                            objectName: "linkIpRow"
-                            width: parent.width - 20
-                            x: 10
-                            height: 14
-
-                            Text {
-                                id: linkIpLabelText
-                                objectName: "linkIpLabelText"
-                                anchors.left: parent.left
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: Services.Tr.q("popup.network.ipAddress")
-                                color: LazerTheme.textMuted
-                                font.pixelSize: 10
-                            }
-
-                            Text {
-                                objectName: "linkIpValueText"
-                                anchors.right: parent.right
-                                anchors.verticalCenter: parent.verticalCenter
-                                anchors.left: linkIpLabelText.right
-                                anchors.leftMargin: 8
-                                horizontalAlignment: Text.AlignRight
-                                text: String((root.linkDetails || {}).ip4 || "") || "—"
-                                color: LazerTheme.textPrimary
-                                font.pixelSize: 10
-                                elide: Text.ElideLeft
-                                maximumLineCount: 1
-                            }
-                        }
-
-                        Item {
-                            id: linkGatewayRow
-                            objectName: "linkGatewayRow"
-                            width: parent.width - 20
-                            x: 10
-                            height: 14
-
-                            Text {
-                                id: linkGatewayLabelText
-                                objectName: "linkGatewayLabelText"
-                                anchors.left: parent.left
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: Services.Tr.q("popup.network.gateway")
-                                color: LazerTheme.textMuted
-                                font.pixelSize: 10
-                            }
-
-                            Text {
-                                objectName: "linkGatewayValueText"
-                                anchors.right: parent.right
-                                anchors.verticalCenter: parent.verticalCenter
-                                anchors.left: linkGatewayLabelText.right
-                                anchors.leftMargin: 8
-                                horizontalAlignment: Text.AlignRight
-                                text: String((root.linkDetails || {}).gateway || "") || "—"
-                                color: LazerTheme.textPrimary
-                                font.pixelSize: 10
-                                elide: Text.ElideLeft
-                                maximumLineCount: 1
-                            }
-                        }
-
-                        Item {
-                            id: linkDnsRow
-                            objectName: "linkDnsRow"
-                            width: parent.width - 20
-                            x: 10
-                            height: 14
-
-                            Text {
-                                id: linkDnsLabelText
-                                objectName: "linkDnsLabelText"
-                                anchors.left: parent.left
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: Services.Tr.q("popup.network.dns")
-                                color: LazerTheme.textMuted
-                                font.pixelSize: 10
-                            }
-
-                            Text {
-                                objectName: "linkDnsValueText"
-                                anchors.right: parent.right
-                                anchors.verticalCenter: parent.verticalCenter
-                                anchors.left: linkDnsLabelText.right
-                                anchors.leftMargin: 8
-                                horizontalAlignment: Text.AlignRight
-                                text: {
-                                    var dns = (root.linkDetails || {}).dns
-                                    if (!dns || dns.length === 0)
-                                        return "—"
-                                    return dns.join(", ")
-                                }
-                                color: LazerTheme.textPrimary
-                                font.pixelSize: 10
-                                elide: Text.ElideLeft
-                                maximumLineCount: 1
-                            }
-                        }
-                    }
-                }
-
-                // Wired ports, one card per interface, each listing the saved
-                // profiles that belong to it. The card is the port — its name
-                // and its link state; the rows inside are the profiles, because
-                // a profile is the thing a tap acts on. This replaces a static
-                // card that could only report a link that was already up.
-                Repeater {
-                    id: wiredGroupRepeater
-                    objectName: "wiredGroupRepeater"
-                    model: root.wiredVisibleGroups
-
-                    delegate: Rectangle {
-                        id: wiredGroupCard
-
-                        required property var modelData
-                        required property int index
-
-                        objectName: "wiredGroupCard" + wiredGroupCard.index
-                        width: wifiColumn.width
-                        // The column already owns the only 8px inset. Matching
-                        // the card height to that offset prevents an extra foot
-                        // of empty space below the final wired profile row.
-                        height: wiredGroupColumn.height + 8
-                        radius: 6
-                        color: LazerTheme.settingsCard
-
-                        Column {
-                            id: wiredGroupColumn
-
-                            y: 8
                             width: parent.width
-                            spacing: 4
+                            height: 16
 
-                            // Port header: the interface and what its link is
-                            // doing. The name elides rather than pushing the
-                            // state word off the card.
-                            Item {
-                                id: wiredPortHeader
-                                objectName: "wiredPortHeader" + wiredGroupCard.index
-                                width: parent.width
-                                height: 16
+                            Row {
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 6
+
+                                Rectangle {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 3
+                                    height: 10
+                                    radius: 1.5
+                                    color: LazerTheme.osuGreen
+                                }
 
                                 Text {
-                                    id: wiredPortNameText
-                                    objectName: "wiredPortNameText" + wiredGroupCard.index
-                                    anchors.left: parent.left
-                                    anchors.leftMargin: 10
+                                    id: linkDetailsCaption
+                                    objectName: "linkDetailsCaption"
                                     anchors.verticalCenter: parent.verticalCenter
-                                    width: parent.width - 20 - 96
-                                    text: String(wiredGroupCard.modelData.device || "") !== ""
-                                        ? String(wiredGroupCard.modelData.device)
-                                        : Services.Tr.q("popup.network.otherProfiles")
+                                    width: Math.min(implicitWidth, linkDetailsColumn.width - 76)
+                                    text: String((root.linkDetails || {}).device || "")
                                     color: LazerTheme.textPrimary
-                                    font.pixelSize: 11
+                                    font.family: networkContent.monoFamily
+                                    font.pixelSize: Math.round(11 * networkContent.monoScale)
                                     font.bold: true
                                     elide: Text.ElideRight
                                     maximumLineCount: 1
                                 }
+                            }
+
+                            Text {
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: Services.Tr.q("common.connected")
+                                color: LazerTheme.osuGreen
+                                font.pixelSize: 10
+                                font.weight: Font.DemiBold
+                            }
+                        }
+
+                        Rectangle {
+                            width: parent.width
+                            height: 1
+                            color: LazerTheme.divider
+                            opacity: 0.7
+                        }
+
+                        // Compact monospace addressing rows matching the battery card contract.
+                        Column {
+                            width: parent.width
+                            spacing: 3
+
+                            Item {
+                                id: linkIpRow
+                                objectName: "linkIpRow"
+                                width: parent.width
+                                height: 15
 
                                 Text {
-                                    id: wiredPortStateText
-                                    objectName: "wiredPortStateText" + wiredGroupCard.index
-                                    anchors.right: parent.right
-                                    anchors.rightMargin: 10
+                                    id: linkIpLabelText
+                                    objectName: "linkIpLabelText"
+                                    anchors.left: parent.left
                                     anchors.verticalCenter: parent.verticalCenter
-                                    text: root.wiredPortState(wiredGroupCard.modelData).text
-                                    color: root.wiredPortStateColor(
-                                        root.wiredPortState(wiredGroupCard.modelData).tone)
+                                    text: Services.Tr.q("popup.network.ipAddress")
+                                    color: LazerTheme.textMuted
                                     font.pixelSize: 10
                                 }
+
+                                Text {
+                                    objectName: "linkIpValueText"
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.left: linkIpLabelText.right
+                                    anchors.leftMargin: 8
+                                    horizontalAlignment: Text.AlignRight
+                                    text: String((root.linkDetails || {}).ip4 || "") || "—"
+                                    color: LazerTheme.textPrimary
+                                    font.family: networkContent.monoFamily
+                                    font.pixelSize: Math.round(10 * networkContent.monoScale)
+                                    elide: Text.ElideLeft
+                                    maximumLineCount: 1
+                                }
                             }
 
-                            // One row per saved profile on this port.
-                            Repeater {
-                                id: wiredProfileRepeater
-                                model: wiredGroupCard.modelData.profiles || []
+                            Item {
+                                id: linkGatewayRow
+                                objectName: "linkGatewayRow"
+                                width: parent.width
+                                height: 15
 
-                                delegate: Rectangle {
-                                    id: wiredProfileRow
+                                Text {
+                                    id: linkGatewayLabelText
+                                    objectName: "linkGatewayLabelText"
+                                    anchors.left: parent.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: Services.Tr.q("popup.network.gateway")
+                                    color: LazerTheme.textMuted
+                                    font.pixelSize: 10
+                                }
 
-                                    required property var modelData
-                                    required property int index
+                                Text {
+                                    objectName: "linkGatewayValueText"
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.left: linkGatewayLabelText.right
+                                    anchors.leftMargin: 8
+                                    horizontalAlignment: Text.AlignRight
+                                    text: String((root.linkDetails || {}).gateway || "") || "—"
+                                    color: LazerTheme.textPrimary
+                                    font.family: networkContent.monoFamily
+                                    font.pixelSize: Math.round(10 * networkContent.monoScale)
+                                    elide: Text.ElideLeft
+                                    maximumLineCount: 1
+                                }
+                            }
 
-                                    objectName: "wiredProfileRow" + wiredGroupCard.index
-                                        + "_" + wiredProfileRow.index
-                                    width: wiredGroupColumn.width
-                                    // Leave balanced space around the centered two-line
-                                    // identity while keeping the action on this row axis.
-                                    height: 36
-                                    radius: 6
-                                    color: wiredProfileHover.hovered
-                                        ? LazerTheme.settingsCardHover : LazerTheme.shade(LazerTheme.settingsCardHover, 0)
+                            Item {
+                                id: linkDnsRow
+                                objectName: "linkDnsRow"
+                                width: parent.width
+                                height: 15
 
-                                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                                Text {
+                                    id: linkDnsLabelText
+                                    objectName: "linkDnsLabelText"
+                                    anchors.left: parent.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: Services.Tr.q("popup.network.dns")
+                                    color: LazerTheme.textMuted
+                                    font.pixelSize: 10
+                                }
 
-                                    // Slanted 14-degree active accent anchor for the running profile.
-                                    Rectangle {
-                                        id: wiredActiveSlash
-                                        x: 5
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        width: 2.5
-                                        height: 18
-                                        radius: 1.25
-                                        antialiasing: true
-                                        color: wiredProfileRow.modelData.active
-                                            ? LazerTheme.settingsAccent : LazerTheme.shade(LazerTheme.settingsAccent, 0)
-                                        transform: Matrix4x4 {
-                                            matrix: Qt.matrix4x4(
-                                                1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * wiredActiveSlash.height / 2,
-                                                0, 1, 0, 0,
-                                                0, 0, 1, 0,
-                                                0, 0, 0, 1)
-                                        }
-
-                                        Behavior on color {
-                                            ColorAnimation { duration: MotionTokens.fast }
-                                        }
+                                Text {
+                                    objectName: "linkDnsValueText"
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.left: linkDnsLabelText.right
+                                    anchors.leftMargin: 8
+                                    horizontalAlignment: Text.AlignRight
+                                    text: {
+                                        var dns = (root.linkDetails || {}).dns
+                                        if (!dns || dns.length === 0)
+                                            return "—"
+                                        return dns.join(", ")
                                     }
-
-                                    // Keep the two-line profile identity centered on the same
-                                    // row axis as its action and active indicator.
-                                    Item {
-                                        id: wiredProfileTextBlock
-                                        anchors.left: parent.left
-                                        anchors.leftMargin: 14
-                                        anchors.right: wiredProfileStateText.left
-                                        anchors.rightMargin: 6
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        height: 26
-
-                                        Text {
-                                            id: wiredProfileNameText
-                                            objectName: "wiredProfileNameText"
-                                                + wiredGroupCard.index + "_" + wiredProfileRow.index
-                                            anchors.left: parent.left
-                                            anchors.right: parent.right
-                                            anchors.top: parent.top
-                                            height: 14
-                                            text: String(wiredProfileRow.modelData.name || "")
-                                            color: LazerTheme.textPrimary
-                                            font.pixelSize: 11
-                                            font.bold: true
-                                            elide: Text.ElideRight
-                                            maximumLineCount: 1
-                                        }
-
-                                        Text {
-                                            id: wiredProfileMetaText
-                                            objectName: "wiredProfileMetaText"
-                                                + wiredGroupCard.index + "_" + wiredProfileRow.index
-                                            anchors.left: parent.left
-                                            anchors.right: parent.right
-                                            anchors.top: wiredProfileNameText.bottom
-                                            height: 12
-                                            text: root.wiredProfileMeta(wiredProfileRow.modelData)
-                                            color: LazerTheme.textMuted
-                                            font.pixelSize: 9
-                                            elide: Text.ElideRight
-                                            maximumLineCount: 1
-                                        }
-                                    }
-
-                                    // What a tap will do, stated on the row
-                                    // rather than left to be read off the border.
-                                    Text {
-                                        id: wiredProfileStateText
-                                        objectName: "wiredProfileStateText"
-                                            + wiredGroupCard.index + "_" + wiredProfileRow.index
-                                        anchors.right: parent.right
-                                        anchors.rightMargin: 10
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        readonly property bool busy: root.wiredActivating
-                                                === String(wiredProfileRow.modelData.uuid || "")
-                                            || root.wiredDeactivating
-                                                === String(wiredProfileRow.modelData.uuid || "")
-                                        text: {
-                                            var uuid = String(wiredProfileRow.modelData.uuid || "")
-                                            if (root.wiredActivating === uuid)
-                                                return Services.Tr.q("common.connecting")
-                                            if (root.wiredDeactivating === uuid)
-                                                return Services.Tr.q("popup.network.disconnecting")
-                                            return wiredProfileRow.modelData.active
-                                                ? Services.Tr.q("common.disconnect") : Services.Tr.q("common.connect")
-                                        }
-                                        color: wiredProfileStateText.busy
-                                            ? LazerTheme.settingsAccent
-                                            : (wiredProfileRow.modelData.active
-                                                ? LazerTheme.osuGreen : LazerTheme.textMuted)
-                                        font.pixelSize: 10
-                                    }
-
-                                    ClickFlash {
-                                        id: wiredProfileFlash
-                                        anchors.fill: parent
-                                        radius: 6
-                                        surfaceColor: LazerTheme.settingsCard
-                                    }
-
-                                    HoverHandler { id: wiredProfileHover }
-                                    TapHandler {
-                                        objectName: "wiredProfileTap"
-                                            + wiredGroupCard.index + "_" + wiredProfileRow.index
-                                        gesturePolicy: TapHandler.ReleaseWithinBounds
-                                        // One attempt at a time: a second tap on
-                                        // the row that is already moving would be
-                                        // a second nmcli run fighting the first.
-                                        enabled: !wiredProfileStateText.busy
-                                        onTapped: {
-                                            wiredProfileFlash.restart()
-                                            root.handleWiredProfileTap(wiredProfileRow.modelData)
-                                        }
-                                    }
+                                    color: LazerTheme.textPrimary
+                                    font.family: networkContent.monoFamily
+                                    font.pixelSize: Math.round(10 * networkContent.monoScale)
+                                    elide: Text.ElideLeft
+                                    maximumLineCount: 1
                                 }
                             }
                         }
                     }
                 }
+            }
 
-                LazerSettingsRow {
-                    id: wifiPowerRow
-                    objectName: "wifiPowerRow"
-                    width: parent.width
-                    labelText: Services.Tr.q("popup.network.title")
-                    currentValue: root.wifiEnabled
+            // Conditional Wi-Fi / Wired segmented tab bar, hidden when no wired ports exist.
+            Item {
+                id: networkTabBar
+                objectName: "networkTabBar"
+                width: parent.width
+                y: linkDetailsDrawer.height
+                height: networkContent.hasWired ? 30 : 0
+                visible: networkContent.hasWired
+                readonly property real tabWidth: width / 2
 
-                    LazerSettingsToggle {
-                        id: wifiPowerToggle
-                        objectName: "wifiPowerToggle"
-                        checked: root.wifiEnabled
-                        onToggled: function(next) { root.handleWifiPower(next) }
-                    }
-                }
-
-                Text {
-                    objectName: "wifiErrorText"
-                    width: parent.width
-                    horizontalAlignment: Text.AlignHCenter
-                    visible: root.wifiError !== ""
-                    // Leave room for the recovery affordance when one shows.
-                    height: root.wifiError === "" ? 0
-                        : (root.wifiErrorIsSecret && root.wifiErrorNetworkSaved ? 30 : 24)
-                    text: Services.Tr.q(root.wifiError)
-                    color: LazerTheme.errorColor
-                    font.pixelSize: 10
-                    wrapMode: Text.Wrap
-                    maximumLineCount: 2
-                    elide: Text.ElideRight
-                    verticalAlignment: Text.AlignVCenter
-                }
-
-                // A saved profile with a rejected secret cannot recover on its
-                // own; forgetting it is the only way back to a password prompt.
-                LazerSettingsActionButton {
-                    objectName: "wifiForgetButton"
-                    width: parent.width
-                    height: visible ? implicitHeight : 0
-                    visible: root.wifiError !== "" && root.wifiErrorIsSecret
-                        && root.wifiErrorNetworkSaved
-                    danger: true
-                    labelText: Services.Tr.q("popup.network.forgetAndRetry")
-                    onActivated: root.handleForgetFailed()
-                }
-
-                // Collect credentials only for an unsaved secured network.
-                //
-                // Same shape as the lock screen's auth control: one 48px card
-                // at settingsChoiceRadius on the control surface, a hairline
-                // divider border, a glyph at the 16px inset, and a two-button
-                // action pair at the right edge. The prompt used to be a lifted
-                // white card with word buttons, which read as neither the lock
-                // control nor its sibling row cards.
-                //
-                // The card also grows in rather than appearing: a bare
-                // `visible` flip popped a 48px control into the column and
-                // pushed the list down in one frame. Height carries the open and
-                // close (the column reflows through it, so nothing else has to
-                // animate), the contents ride a separate progress so they are
-                // never painted outside the card's own clip.
-                //
-                // `visible` therefore may NOT follow the prompt directly: the
-                // instant it flips, the item stops painting and the collapse has
-                // nowhere to play. It rides the animated height instead, so the
-                // card unmounts on the frame its collapse reaches zero - the
-                // only signal that is actually the end of the motion.
                 Rectangle {
-                    id: wifiPasswordPanel
-                    objectName: "wifiPasswordPanel"
-                    width: parent.width
-                    readonly property bool promptOpen: root.pendingWifiNetwork !== null
-                    height: promptOpen ? 48 : 0
-                    visible: promptOpen || height > 0.5
-                    radius: 5
-                    color: LazerTheme.settingsControlSurface
-                    // The field card is the focus owner, so the control's own
-                    // ring states the same fact the caret does.
-                    border.width: wifiPasswordInput.activeFocus ? 2 : 1
-                    border.color: wifiPasswordInput.activeFocus
-                        ? LazerTheme.focusRing : LazerTheme.divider
-                    clip: true
-
-                    // 0 while collapsed, 1 while open: the contents fade and
-                    // slide up from the card's own bottom edge as it grows.
-                    readonly property real revealProgress:
-                        Math.max(0, Math.min(1, height / 48))
-
-                    Behavior on height {
-                        enabled: !MotionTokens.reducedMotion
-                        NumberAnimation { duration: MotionTokens.medium; easing.type: Easing.OutQuint }
-                    }
-                    Behavior on border.width {
-                        NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }
-                    }
-                    Behavior on border.color { ColorAnimation { duration: MotionTokens.fast } }
-
-                    // The whole contents layer, so one progress drives the glyph,
-                    // the editor and both buttons.
-                    Item {
-                        id: wifiPasswordContents
-                        anchors.fill: parent
-                        opacity: wifiPasswordPanel.revealProgress
-                        // Reduced motion has no travel and no fade to ride.
-                        y: MotionTokens.reducedMotion
-                            ? 0 : (1 - wifiPasswordPanel.revealProgress) * 8
-
-                        // Key glyph at the lock control's own inset, tinted from the
-                        // same white source through MultiEffect.
-                        Item {
-                            id: wifiPasswordGlyphSlot
-                            anchors.left: parent.left
-                            anchors.leftMargin: 16
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 18
-                            height: 18
-
-                            Image {
-                                id: wifiPasswordGlyphSource
-                                anchors.fill: parent
-                                source: Qt.resolvedUrl("../lazerbar/icons/lock.svg")
-                                fillMode: Image.PreserveAspectFit
-                                visible: false
-                            }
-
-                            MultiEffect {
-                                anchors.fill: wifiPasswordGlyphSource
-                                source: wifiPasswordGlyphSource
-                                colorization: 1
-                                colorizationColor: LazerTheme.settingsAccent
-                            }
-                        }
-
-                        // osu password masks: the field owns its bullets, caret and
-                        // colour; this host keeps only text, geometry and submit.
-                        OsuPasswordField {
-                            id: wifiPasswordInput
-                            objectName: "wifiPasswordInput"
-                            anchors.left: wifiPasswordGlyphSlot.right
-                            anchors.leftMargin: 12
-                            anchors.right: wifiPasswordConnect.left
-                            anchors.rightMargin: 8
-                            anchors.verticalCenter: parent.verticalCenter
-                            height: 32
-                            text: root.wifiPassword
-                            clip: true
-                            // osu fades its caret to white; on this control that is
-                            // the same ink the accent glyph cannot provide, so the
-                            // bar takes the readable text colour instead.
-                            caretColor: LazerTheme.textPrimary
-
-                            onTextChanged: root.wifiPassword = text
-                            Keys.onReturnPressed: root.submitWifiPassword()
-                            Keys.onEnterPressed: root.submitWifiPassword()
-                        }
-
-                        // Placeholder sits on the editor's own baseline so the empty
-                        // state names the field instead of showing a bare caret.
-                        Text {
-                            anchors.left: wifiPasswordInput.left
-                            anchors.verticalCenter: wifiPasswordInput.verticalCenter
-                            readonly property bool shouldShow:
-                                root.wifiPassword === "" && !wifiPasswordInput.activeFocus
-                            visible: opacity > 0
-                            opacity: shouldShow ? 1 : 0
-                            text: Services.Tr.q("popup.network.password")
-                            color: LazerTheme.textMuted
-                            font.pixelSize: 11
-
-                            Behavior on opacity {
-                                enabled: !MotionTokens.reducedMotion
-                                NumberAnimation { duration: MotionTokens.placeholderFade; easing.type: Easing.OutQuad }
-                            }
-                        }
-
-                        // Confirm: a check, not the word. The button keeps its slot
-                        // while the secret is empty so the pair never shifts.
-                        LazerSettingsActionButton {
-                            id: wifiPasswordConnect
-                            objectName: "wifiPasswordConnect"
-                            anchors.right: wifiPasswordCancel.left
-                            anchors.rightMargin: 2
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 32
-                            height: 32
-                            enabled: root.wifiPassword !== ""
-                            iconSource: Qt.resolvedUrl("../lazerbar/icons/check.svg")
-                            iconSize: 16
-                            iconColor: LazerTheme.osuGreen
-                            onActivated: root.submitWifiPassword()
-                        }
-
-                        // Dismiss the credential prompt without changing network state.
-                        LazerSettingsActionButton {
-                            id: wifiPasswordCancel
-                            objectName: "wifiPasswordCancel"
-                            anchors.right: parent.right
-                            anchors.rightMargin: 8
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 32
-                            height: 32
-                            iconSource: Qt.resolvedUrl("../lazerbar/icons/close.svg")
-                            iconSize: 16
-                            iconColor: LazerTheme.textMuted
-                            onActivated: root.cancelWifiPassword()
-                        }
-                    }
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    height: 1
+                    color: LazerTheme.divider
+                    opacity: 0.7
                 }
 
-                // Bounded, scrollable row area. The panel has to stay inside
-                // the popup's geometry budget, but the list must still reach
-                // every network the radio reported — six hardcoded rows left
-                // the rest of a dense band unreachable.
-                ListView {
-                    id: wifiListView
-                    objectName: "wifiListView"
-                    width: parent.width
-                    height: root.wifiEnabled ? networkContent.wifiListViewportHeight : 0
-                    visible: root.wifiEnabled && count > 0
-                    model: root.wifiEnabled ? root.wifiList : []
-                    spacing: networkContent.wifiRowGap
-                    clip: true
-                    boundsBehavior: Flickable.StopAtBounds
-                    // A list that already fits must not swallow wheel events;
-                    // an overlong one scrolls, without a fling that would keep
-                    // the panel moving after the pointer has left it.
-                    interactive: networkContent.wifiListContentHeight > height
-                    cacheBuffer: height * 2
-                    flickDeceleration: 4000
-                    maximumFlickVelocity: 200
+                Repeater {
+                    model: networkContent.tabModel
 
-                    delegate: LazerSelectableRow {
-                        id: wifiNetRow
+                    delegate: Item {
+                        id: netTab
 
                         required property var modelData
                         required property int index
 
-                        objectName: "wifiNetRow" + wifiNetRow.index
-                        width: wifiListView.width
-                        height: networkContent.wifiRowHeight
-                        selected: !!(wifiNetRow.modelData && wifiNetRow.modelData.connected)
-                        labelText: wifiNetRow.modelData ? String(wifiNetRow.modelData.ssid || "") : ""
-                        // The row is the only place a network is named, so
-                        // the in-flight attempt is reported here rather than
-                        // in a separate centered status line. Otherwise the
-                        // readout is the numbers the row is scanned for:
-                        // strength and rate, not a word about strength.
-                        stateText: {
-                            var data = wifiNetRow.modelData
-                            if (!data) return ""
-                            if (root.wifiConnecting
-                                    && root.wifiConnectingTo === String(data.ssid || ""))
-                                return Services.Tr.q("common.connecting")
-                            return root.wifiRowMeta(data)
+                        readonly property bool selected: networkContent.activeTab === modelData.key
+
+                        objectName: "networkTab_" + modelData.key
+                        x: index * networkTabBar.tabWidth
+                        width: networkTabBar.tabWidth
+                        height: networkTabBar.height
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 0
+                            color: netTabHover.hovered && !netTab.selected
+                                ? LazerTheme.settingsRowHover
+                                : LazerTheme.shade(LazerTheme.settingsRowHover, 0)
+
+                            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
                         }
-                        stateColor: wifiNetRow.modelData && wifiNetRow.modelData.connected
-                            ? LazerTheme.osuGreen
-                            : (root.wifiConnecting
-                                && root.wifiConnectingTo === String((wifiNetRow.modelData || {}).ssid || "")
-                                ? LazerTheme.settingsAccent : LazerTheme.textMuted)
-                        onActivated: root.handleNetworkTap(wifiNetRow.modelData)
+
+                        Row {
+                            anchors.centerIn: parent
+                            spacing: 4
+
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: netTab.modelData.label
+                                color: netTab.selected || netTabHover.hovered
+                                    ? LazerTheme.textPrimary : LazerTheme.settingsNavInactive
+                                font.pixelSize: 11
+                                font.bold: netTab.selected
+
+                                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                            }
+
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                visible: netTab.modelData.count > 0
+                                text: String(netTab.modelData.count)
+                                color: netTab.selected ? LazerTheme.accentColor : LazerTheme.textMuted
+                                font.family: networkContent.monoFamily
+                                font.pixelSize: Math.round(10 * networkContent.monoScale)
+                                font.bold: netTab.selected
+
+                                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                            }
+                        }
+
+                        ClickFlash {
+                            id: netTabFlash
+                            anchors.fill: parent
+                            radius: 0
+                            surfaceColor: LazerTheme.popupBackground
+                        }
+
+                        HoverHandler { id: netTabHover }
+                        TapHandler {
+                            onTapped: {
+                                netTabFlash.restart()
+                                networkContent.switchTab(netTab.modelData.key)
+                            }
+                        }
                     }
                 }
 
+                Rectangle {
+                    id: networkTabIndicator
+                    objectName: "networkTabIndicator"
+                    y: networkTabBar.height - height
+                    x: networkContent.activeTabIndex * networkTabBar.tabWidth + 10
+                    width: Math.max(16, networkTabBar.tabWidth - 20)
+                    height: LazerTheme.barIndicatorHeight
+                    radius: LazerTheme.barIndicatorRadius
+                    color: LazerTheme.accentColor
 
-                // Rescan sits last: the list is the panel's content, and the
-                // refresh action reads as the foot of it. It also carries the
-                // transient state the removed centered line used to show.
-                LazerSettingsActionButton {
-                    objectName: "wifiRescanButton"
-                    width: parent.width
-                    visible: root.wifiEnabled
-                    labelText: {
-                        if (root.wifiConnecting) return Services.Tr.q("common.connecting")
-                        if (root.wifiScanning) return Services.Tr.q("common.scanning")
-                        return Services.Tr.q("popup.rescan")
+                    Behavior on x {
+                        enabled: !MotionTokens.reducedMotion
+                        NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }
                     }
-                    busy: root.wifiScanning || root.wifiConnecting
-                    ringActive: root.wifiScanning && !root.wifiConnecting
-                    onActivated: root.handleWifiRescan()
+                }
+            }
+
+            // Clipped drawer host sliding between Wi-Fi and Wired pages.
+            Item {
+                id: networkPageHost
+                objectName: "networkPageHost"
+                width: parent.width
+                y: linkDetailsDrawer.height + (networkContent.hasWired ? networkTabBar.height + 8 : 0)
+                height: networkContent.pageClipHeight
+                clip: true
+
+                // Wi-Fi page: power toggle, errors/password prompt, and smooth list drawer.
+                Item {
+                    id: wifiPage
+                    objectName: "wifiColumn"
+                    width: networkPageHost.width
+                    height: wifiBodyDrawer.y + wifiBodyDrawer.height
+                    y: 0
+                    x: networkContent.tabX("wifi")
+                    opacity: networkContent.tabOpacity("wifi")
+                    visible: networkContent.tabVisible("wifi")
+                    enabled: networkContent.activeTab === "wifi"
+
+                    Column {
+                        id: wifiHeaderColumn
+                        width: parent.width
+                        spacing: 8
+
+                        LazerSettingsRow {
+                            id: wifiPowerRow
+                            objectName: "wifiPowerRow"
+                            width: parent.width
+                            labelText: Services.Tr.q("popup.network.title")
+                            currentValue: root.wifiEnabled
+
+                            LazerSettingsToggle {
+                                id: wifiPowerToggle
+                                objectName: "wifiPowerToggle"
+                                checked: root.wifiEnabled
+                                onToggled: function(next) { root.handleWifiPower(next) }
+                            }
+                        }
+
+                        Text {
+                            objectName: "wifiErrorText"
+                            width: parent.width
+                            horizontalAlignment: Text.AlignHCenter
+                            visible: root.wifiError !== ""
+                            height: root.wifiError === "" ? 0
+                                : (root.wifiErrorIsSecret && root.wifiErrorNetworkSaved ? 30 : 24)
+                            text: Services.Tr.q(root.wifiError)
+                            color: LazerTheme.errorColor
+                            font.pixelSize: 10
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 2
+                            elide: Text.ElideRight
+                            verticalAlignment: Text.AlignVCenter
+                        }
+
+                        // A saved profile with a rejected secret cannot recover on its
+                        // own; forgetting it is the only way back to a password prompt.
+                        LazerSettingsActionButton {
+                            objectName: "wifiForgetButton"
+                            width: parent.width
+                            height: visible ? implicitHeight : 0
+                            visible: root.wifiError !== "" && root.wifiErrorIsSecret
+                                && root.wifiErrorNetworkSaved
+                            danger: true
+                            labelText: Services.Tr.q("popup.network.forgetAndRetry")
+                            onActivated: root.handleForgetFailed()
+                        }
+
+                        // Collect credentials only for an unsaved secured network.
+                        Rectangle {
+                            id: wifiPasswordPanel
+                            objectName: "wifiPasswordPanel"
+                            width: parent.width
+                            readonly property bool promptOpen: root.pendingWifiNetwork !== null
+                            height: promptOpen ? 48 : 0
+                            visible: promptOpen || height > 0.5
+                            radius: 5
+                            color: LazerTheme.settingsControlSurface
+                            border.width: wifiPasswordInput.activeFocus ? 2 : 1
+                            border.color: wifiPasswordInput.activeFocus
+                                ? LazerTheme.focusRing : LazerTheme.divider
+                            clip: true
+
+                            readonly property real revealProgress:
+                                Math.max(0, Math.min(1, height / 48))
+
+                            Behavior on height {
+                                enabled: !MotionTokens.reducedMotion
+                                NumberAnimation { duration: MotionTokens.medium; easing.type: Easing.OutQuint }
+                            }
+                            Behavior on border.width {
+                                NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }
+                            }
+                            Behavior on border.color { ColorAnimation { duration: MotionTokens.fast } }
+
+                            Item {
+                                id: wifiPasswordContents
+                                anchors.fill: parent
+                                opacity: wifiPasswordPanel.revealProgress
+                                y: MotionTokens.reducedMotion
+                                    ? 0 : (1 - wifiPasswordPanel.revealProgress) * 8
+
+                                Item {
+                                    id: wifiPasswordGlyphSlot
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: 16
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 18
+                                    height: 18
+
+                                    Image {
+                                        id: wifiPasswordGlyphSource
+                                        anchors.fill: parent
+                                        source: Qt.resolvedUrl("../lazerbar/icons/lock.svg")
+                                        fillMode: Image.PreserveAspectFit
+                                        visible: false
+                                    }
+
+                                    MultiEffect {
+                                        anchors.fill: wifiPasswordGlyphSource
+                                        source: wifiPasswordGlyphSource
+                                        colorization: 1
+                                        colorizationColor: LazerTheme.settingsAccent
+                                    }
+                                }
+
+                                OsuPasswordField {
+                                    id: wifiPasswordInput
+                                    objectName: "wifiPasswordInput"
+                                    anchors.left: wifiPasswordGlyphSlot.right
+                                    anchors.leftMargin: 12
+                                    anchors.right: wifiPasswordConnect.left
+                                    anchors.rightMargin: 8
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    height: 32
+                                    text: root.wifiPassword
+                                    clip: true
+                                    caretColor: LazerTheme.textPrimary
+
+                                    onTextChanged: root.wifiPassword = text
+                                    Keys.onReturnPressed: root.submitWifiPassword()
+                                    Keys.onEnterPressed: root.submitWifiPassword()
+                                }
+
+                                Text {
+                                    anchors.left: wifiPasswordInput.left
+                                    anchors.verticalCenter: wifiPasswordInput.verticalCenter
+                                    readonly property bool shouldShow:
+                                        root.wifiPassword === "" && !wifiPasswordInput.activeFocus
+                                    visible: opacity > 0
+                                    opacity: shouldShow ? 1 : 0
+                                    text: Services.Tr.q("popup.network.password")
+                                    color: LazerTheme.textMuted
+                                    font.pixelSize: 11
+
+                                    Behavior on opacity {
+                                        enabled: !MotionTokens.reducedMotion
+                                        NumberAnimation { duration: MotionTokens.placeholderFade; easing.type: Easing.OutQuad }
+                                    }
+                                }
+
+                                LazerSettingsActionButton {
+                                    id: wifiPasswordConnect
+                                    objectName: "wifiPasswordConnect"
+                                    anchors.right: wifiPasswordCancel.left
+                                    anchors.rightMargin: 2
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 32
+                                    height: 32
+                                    enabled: root.wifiPassword !== ""
+                                    iconSource: Qt.resolvedUrl("../lazerbar/icons/check.svg")
+                                    iconSize: 16
+                                    iconColor: LazerTheme.osuGreen
+                                    onActivated: root.submitWifiPassword()
+                                }
+
+                                LazerSettingsActionButton {
+                                    id: wifiPasswordCancel
+                                    objectName: "wifiPasswordCancel"
+                                    anchors.right: parent.right
+                                    anchors.rightMargin: 8
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 32
+                                    height: 32
+                                    iconSource: Qt.resolvedUrl("../lazerbar/icons/close.svg")
+                                    iconSize: 16
+                                    iconColor: LazerTheme.textMuted
+                                    onActivated: root.cancelWifiPassword()
+                                }
+                            }
+                        }
+                    }
+
+                    // Clipped drawer smoothly expands and collapses the Wi-Fi list and rescan footer.
+                    Item {
+                        id: wifiBodyDrawer
+                        objectName: "wifiBodyDrawer"
+                        width: parent.width
+                        y: wifiHeaderColumn.implicitHeight
+                        readonly property bool open: root.wifiEnabled
+                        readonly property real targetHeight: open ? wifiBodyColumn.implicitHeight + 8 : 0
+                        height: targetHeight
+                        visible: open || height > 0.5
+                        clip: true
+
+                        Behavior on height {
+                            enabled: !MotionTokens.reducedMotion
+                            NumberAnimation { duration: MotionTokens.slow; easing.type: Easing.OutCubic }
+                        }
+
+                        Column {
+                            id: wifiBodyColumn
+                            y: 8
+                            width: parent.width
+                            spacing: 8
+                            opacity: wifiBodyDrawer.targetHeight > 0
+                                ? Math.min(1, wifiBodyDrawer.height / Math.min(wifiBodyDrawer.targetHeight, 48))
+                                : Math.min(1, wifiBodyDrawer.height / 48)
+
+                            Text {
+                                objectName: "wifiEmptyText"
+                                width: parent.width
+                                horizontalAlignment: Text.AlignHCenter
+                                visible: root.wifiEnabled && root.wifiList.length === 0
+                                text: root.wifiScanning
+                                    ? Services.Tr.q("common.scanning")
+                                    : Services.Tr.q("cc.network.noNetworks")
+                                color: LazerTheme.textMuted
+                                font.pixelSize: 11
+                            }
+
+                            // Bounded, scrollable row area.
+                            ListView {
+                                id: wifiListView
+                                objectName: "wifiListView"
+                                width: parent.width
+                                height: root.wifiEnabled ? networkContent.wifiListViewportHeight : 0
+                                visible: root.wifiEnabled && count > 0
+                                model: root.wifiEnabled ? root.wifiList : []
+                                spacing: networkContent.wifiRowGap
+                                clip: true
+                                boundsBehavior: Flickable.StopAtBounds
+                                interactive: networkContent.wifiListContentHeight > height
+                                cacheBuffer: height * 2
+                                flickDeceleration: 4000
+                                maximumFlickVelocity: 200
+
+                                delegate: LazerSelectableRow {
+                                    id: wifiNetRow
+
+                                    required property var modelData
+                                    required property int index
+
+                                    objectName: "wifiNetRow" + wifiNetRow.index
+                                    width: wifiListView.width
+                                    height: networkContent.wifiRowHeight
+                                    selected: !!(wifiNetRow.modelData && wifiNetRow.modelData.connected)
+                                    labelText: wifiNetRow.modelData ? String(wifiNetRow.modelData.ssid || "") : ""
+                                    stateText: {
+                                        var data = wifiNetRow.modelData
+                                        if (!data) return ""
+                                        if (root.wifiConnecting
+                                                && root.wifiConnectingTo === String(data.ssid || ""))
+                                            return Services.Tr.q("common.connecting")
+                                        return root.wifiRowMeta(data)
+                                    }
+                                    stateFontFamily: networkContent.monoFamily
+                                    stateColor: wifiNetRow.modelData && wifiNetRow.modelData.connected
+                                        ? LazerTheme.osuGreen
+                                        : (root.wifiConnecting
+                                            && root.wifiConnectingTo === String((wifiNetRow.modelData || {}).ssid || "")
+                                            ? LazerTheme.settingsAccent : LazerTheme.textMuted)
+                                    onActivated: root.handleNetworkTap(wifiNetRow.modelData)
+                                }
+                            }
+
+                            LazerSettingsActionButton {
+                                objectName: "wifiRescanButton"
+                                width: parent.width
+                                visible: root.wifiEnabled
+                                labelText: {
+                                    if (root.wifiConnecting) return Services.Tr.q("common.connecting")
+                                    if (root.wifiScanning) return Services.Tr.q("common.scanning")
+                                    return Services.Tr.q("popup.rescan")
+                                }
+                                busy: root.wifiScanning || root.wifiConnecting
+                                ringActive: root.wifiScanning && !root.wifiConnecting
+                                onActivated: root.handleWifiRescan()
+                            }
+                        }
+                    }
+                }
+
+                // Wired page: one card per interface listing its saved profiles.
+                Column {
+                    id: wiredPage
+                    objectName: "wiredPage"
+                    width: networkPageHost.width
+                    spacing: 8
+                    y: 0
+                    x: networkContent.tabX("wired")
+                    opacity: networkContent.tabOpacity("wired")
+                    visible: networkContent.tabVisible("wired")
+                    enabled: networkContent.activeTab === "wired"
+
+                    Repeater {
+                        id: wiredGroupRepeater
+                        objectName: "wiredGroupRepeater"
+                        model: root.wiredVisibleGroups
+
+                        delegate: Rectangle {
+                            id: wiredGroupCard
+
+                            required property var modelData
+                            required property int index
+
+                            objectName: "wiredGroupCard" + wiredGroupCard.index
+                            width: wiredPage.width
+                            height: wiredGroupColumn.height + 8
+                            radius: 6
+                            color: LazerTheme.settingsCard
+
+                            Column {
+                                id: wiredGroupColumn
+
+                                y: 8
+                                width: parent.width
+                                spacing: 4
+
+                                Item {
+                                    id: wiredPortHeader
+                                    objectName: "wiredPortHeader" + wiredGroupCard.index
+                                    width: parent.width
+                                    height: 16
+
+                                    Text {
+                                        id: wiredPortNameText
+                                        objectName: "wiredPortNameText" + wiredGroupCard.index
+                                        anchors.left: parent.left
+                                        anchors.leftMargin: 10
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: parent.width - 20 - 96
+                                        text: String(wiredGroupCard.modelData.device || "") !== ""
+                                            ? String(wiredGroupCard.modelData.device)
+                                            : Services.Tr.q("popup.network.otherProfiles")
+                                        color: LazerTheme.textPrimary
+                                        font.family: networkContent.monoFamily
+                                        font.pixelSize: Math.round(11 * networkContent.monoScale)
+                                        font.bold: true
+                                        elide: Text.ElideRight
+                                        maximumLineCount: 1
+                                    }
+
+                                    Text {
+                                        id: wiredPortStateText
+                                        objectName: "wiredPortStateText" + wiredGroupCard.index
+                                        anchors.right: parent.right
+                                        anchors.rightMargin: 10
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: root.wiredPortState(wiredGroupCard.modelData).text
+                                        color: root.wiredPortStateColor(
+                                            root.wiredPortState(wiredGroupCard.modelData).tone)
+                                        font.pixelSize: 10
+                                    }
+                                }
+
+                                Repeater {
+                                    id: wiredProfileRepeater
+                                    model: wiredGroupCard.modelData.profiles || []
+
+                                    delegate: Rectangle {
+                                        id: wiredProfileRow
+
+                                        required property var modelData
+                                        required property int index
+
+                                        objectName: "wiredProfileRow" + wiredGroupCard.index
+                                            + "_" + wiredProfileRow.index
+                                        width: wiredGroupColumn.width
+                                        height: 36
+                                        radius: 6
+                                        color: wiredProfileHover.hovered
+                                            ? LazerTheme.settingsCardHover : LazerTheme.shade(LazerTheme.settingsCardHover, 0)
+
+                                        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+
+                                        Rectangle {
+                                            id: wiredActiveSlash
+                                            x: 5
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: 2.5
+                                            height: 18
+                                            radius: 1.25
+                                            antialiasing: true
+                                            color: wiredProfileRow.modelData.active
+                                                ? LazerTheme.settingsAccent : LazerTheme.shade(LazerTheme.settingsAccent, 0)
+                                            transform: Matrix4x4 {
+                                                matrix: Qt.matrix4x4(
+                                                    1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * wiredActiveSlash.height / 2,
+                                                    0, 1, 0, 0,
+                                                    0, 0, 1, 0,
+                                                    0, 0, 0, 1)
+                                            }
+
+                                            Behavior on color {
+                                                ColorAnimation { duration: MotionTokens.fast }
+                                            }
+                                        }
+
+                                        Item {
+                                            id: wiredProfileTextBlock
+                                            anchors.left: parent.left
+                                            anchors.leftMargin: 14
+                                            anchors.right: wiredProfileStateText.left
+                                            anchors.rightMargin: 6
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            height: 26
+
+                                            Text {
+                                                id: wiredProfileNameText
+                                                objectName: "wiredProfileNameText"
+                                                    + wiredGroupCard.index + "_" + wiredProfileRow.index
+                                                anchors.left: parent.left
+                                                anchors.right: parent.right
+                                                anchors.top: parent.top
+                                                height: 14
+                                                text: String(wiredProfileRow.modelData.name || "")
+                                                color: LazerTheme.textPrimary
+                                                font.pixelSize: 11
+                                                font.bold: true
+                                                elide: Text.ElideRight
+                                                maximumLineCount: 1
+                                            }
+
+                                            Text {
+                                                id: wiredProfileMetaText
+                                                objectName: "wiredProfileMetaText"
+                                                    + wiredGroupCard.index + "_" + wiredProfileRow.index
+                                                anchors.left: parent.left
+                                                anchors.right: parent.right
+                                                anchors.top: wiredProfileNameText.bottom
+                                                height: 12
+                                                text: root.wiredProfileMeta(wiredProfileRow.modelData)
+                                                color: LazerTheme.textMuted
+                                                font.family: networkContent.monoFamily
+                                                font.pixelSize: Math.round(9 * networkContent.monoScale)
+                                                elide: Text.ElideRight
+                                                maximumLineCount: 1
+                                            }
+                                        }
+
+                                        Text {
+                                            id: wiredProfileStateText
+                                            objectName: "wiredProfileStateText"
+                                                + wiredGroupCard.index + "_" + wiredProfileRow.index
+                                            anchors.right: parent.right
+                                            anchors.rightMargin: 10
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            readonly property bool busy: root.wiredActivating
+                                                    === String(wiredProfileRow.modelData.uuid || "")
+                                                || root.wiredDeactivating
+                                                    === String(wiredProfileRow.modelData.uuid || "")
+                                            text: {
+                                                var uuid = String(wiredProfileRow.modelData.uuid || "")
+                                                if (root.wiredActivating === uuid)
+                                                    return Services.Tr.q("common.connecting")
+                                                if (root.wiredDeactivating === uuid)
+                                                    return Services.Tr.q("popup.network.disconnecting")
+                                                return wiredProfileRow.modelData.active
+                                                    ? Services.Tr.q("common.disconnect") : Services.Tr.q("common.connect")
+                                            }
+                                            color: wiredProfileStateText.busy
+                                                ? LazerTheme.settingsAccent
+                                                : (wiredProfileRow.modelData.active
+                                                    ? LazerTheme.osuGreen : LazerTheme.textMuted)
+                                            font.pixelSize: 10
+                                        }
+
+                                        ClickFlash {
+                                            id: wiredProfileFlash
+                                            anchors.fill: parent
+                                            radius: 6
+                                            surfaceColor: LazerTheme.settingsCard
+                                        }
+
+                                        HoverHandler { id: wiredProfileHover }
+                                        TapHandler {
+                                            objectName: "wiredProfileTap"
+                                                + wiredGroupCard.index + "_" + wiredProfileRow.index
+                                            gesturePolicy: TapHandler.ReleaseWithinBounds
+                                            enabled: !wiredProfileStateText.busy
+                                            onTapped: {
+                                                wiredProfileFlash.restart()
+                                                root.handleWiredProfileTap(wiredProfileRow.modelData)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
