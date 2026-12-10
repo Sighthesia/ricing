@@ -3,60 +3,66 @@ import "../lazerbar"
 import "../../services/volume/VolumeLogic.js" as VolumeLogic
 import "../../services" as Services
 
-// One direction of the audio device picker: a section header over a bounded list
-// of device rows, the current one carrying a left accent band. Shared by the
+// One direction of the audio device picker: a section header over the list of
+// device rows, the current one carrying a left accent band. Shared by the
 // output and the input section so the two cannot drift apart.
 //
 // Two things here exist because of what the real device names look like, not
 // because of taste:
 //
-//   - Rows carry the panel's glyph column, so every label in the panel starts on
-//     the same vertical line as the master row's and the mixer rows'.
+//   - Rows carry no glyph: the section title already says which direction the
+//     list is, and a repeated icon on every row said the same thing three times.
 //   - A list whose names share a leading run ("Ryzen HD Audio Controller ...")
 //     hoists that run into the header once. On a three-microphone machine the
 //     shared prefix pushed "Speaker" / "Microphone" / "Digital" - the only words
 //     that tell the rows apart - past the end of every row.
 //
-// The list is bounded rather than free-growing because the popup's height IS
-// the layer-shell surface height: an unbounded list would resize the committed
-// surface on every hotplug. More devices than rows scroll, like the network
-// panel's list.
+// This section does not scroll on its own: the popup's one Flickable owns the
+// scroll for the whole body, so every row is rendered and the page moves as a
+// single surface. A single-device section folds to its title row on its own,
+// which is the common case on a laptop and keeps that case from spending a
+// full row on a choice that has only one answer.
 Item {
     id: root
 
     property string sectionTitle: ""
     property var devices: []
     property var currentDevice: null
-    property int maxVisibleRows: 3
+    property bool isInput: false
     property string emptyText: Services.Tr.q("popup.audio.noDevices")
     property bool sectionVisible: true
     signal deviceActivated(var device)
 
     readonly property int rowHeight: 38
     readonly property int rowGap: 4
-    // 10px inset, no glyph column. Rows here carry no icon on purpose: the
-    // section title already says which direction the list is, and a speaker or
-    // microphone repeated on the title and on every row underneath it read as
-    // three copies of the same fact.
+    // 10px inset, no glyph column.
     readonly property int cardPadding: 10
     // Room the header's trailing rule keeps for itself, so the hoisted scope text
     // can size itself without measuring the rule (which is positioned after it).
     readonly property int ruleReserve: 36
+    readonly property int chevronSize: 10
 
     readonly property int listContentHeight: root.devices && root.devices.length > 0
-        ? root.devices.length * rowHeight + (root.devices.length - 1) * rowGap
+        ? root.devices.length * root.rowHeight + (root.devices.length - 1) * root.rowGap
         : 0
-    readonly property int listViewportHeight: Math.min(listContentHeight,
-        root.maxVisibleRows * rowHeight + (root.maxVisibleRows - 1) * rowGap)
     // The empty line is a sibling of the list, not of it, so a section with no
     // devices still reads as a section rather than collapsing to a bare title.
-    readonly property int emptyLineHeight: root.sectionVisible && root.listViewportHeight === 0 ? 18 : 0
+    readonly property int emptyLineHeight: root.sectionVisible && root.listContentHeight === 0 ? 18 : 0
+
+    // One device is not a choice: fold the section to its title row. The
+    // binding is the default; the header tap below breaks it, and a change in
+    // the foldable state restores that default.
+    readonly property bool foldable: root.devices !== null && root.devices !== undefined
+        && root.devices.length === 1
+    property bool _folded: root.foldable
+    onFoldableChanged: root._folded = root.foldable
+    readonly property bool collapsed: root.foldable && root._folded
 
     implicitWidth: 300
     implicitHeight: root.sectionVisible
-        ? sectionHeader.height + (root.listViewportHeight > 0
-            ? sectionHeader.gap + root.listViewportHeight
-            : (root.emptyLineHeight > 0 ? sectionHeader.gap + root.emptyLineHeight : 0))
+        ? sectionHeader.height + (root.collapsed ? 0 : (root.listContentHeight > 0
+            ? sectionHeader.gap + root.listContentHeight
+            : (root.emptyLineHeight > 0 ? sectionHeader.gap + root.emptyLineHeight : 0)))
         : 0
     height: implicitHeight
     visible: root.sectionVisible
@@ -116,9 +122,7 @@ Item {
             }
         }
 
-        // The title is the only thing naming the direction. It used to carry a
-        // speaker or microphone glyph as well, which was the same word twice in
-        // one place.
+        // The title is the only thing naming the direction.
         Text {
             id: sectionTitle
             objectName: "audioSectionTitle"
@@ -134,20 +138,26 @@ Item {
             elide: Text.ElideRight
         }
 
-        // The hoisted hardware prefix, stated once instead of on every row.
+        // The hoisted hardware prefix, stated once instead of on every row. A
+        // folded section names the one device it holds instead: the prefix is
+        // empty for a single label, and an empty scope would leave the only
+        // controllable thing in the section unnamed.
         Text {
             id: sectionScope
             objectName: "audioSectionScope"
             x: sectionTitle.x + sectionTitle.width + 6
             y: Math.round((sectionHeader.height - height) / 2)
-            // Bounded against a CONSTANT, not against the rule's own width. The
+            // Bounded against CONSTANTS, not against the rule's own width. The
             // rule's width depends on its x, which depends on this width - so
             // measuring against it would close the loop all over again.
             width: Math.max(0, Math.min(implicitWidth,
-                sectionHeader.width - x - root.ruleReserve))
+                sectionHeader.width - x - root.ruleReserve
+                - (root.foldable ? root.chevronSize + 6 : 0)))
             visible: width > 0
-            text: root.sharedPrefix
-            color: LazerTheme.textMuted
+            text: root.collapsed
+                ? (root.labels.length > 0 ? String(root.labels[0]) : "")
+                : root.sharedPrefix
+            color: root.collapsed ? LazerTheme.textPrimary : LazerTheme.textMuted
             font.pixelSize: 11
             elide: Text.ElideRight
         }
@@ -163,6 +173,26 @@ Item {
             height: 1
             color: LazerTheme.divider
             opacity: 0.7
+        }
+
+        // Fold affordance, only when there is something to fold. It sits past
+        // the rule's reserve so the scope never has to measure it.
+        BarIcon {
+            objectName: "audioSectionChevron"
+            x: sectionHeader.width - width
+            y: Math.round((sectionHeader.height - height) / 2)
+            width: root.chevronSize
+            height: root.chevronSize
+            visible: root.foldable
+            source: root.collapsed ? "../lazerbar/icons/chevron-right.svg"
+                                   : "../lazerbar/icons/chevron-down.svg"
+            tint: LazerTheme.textMuted
+        }
+
+        TapHandler {
+            objectName: "audioSectionFoldTap"
+            enabled: root.foldable
+            onTapped: root._folded = !root._folded
         }
     }
 
@@ -182,61 +212,72 @@ Item {
         elide: Text.ElideRight
     }
 
-    // Bounded, scrollable row area.
-    ListView {
-        id: deviceList
+    // Every row, laid into the popup's one scrolling column.
+    Column {
+        id: deviceRows
         // Scoped by section so the two instances are addressable apart: the
         // output and input pickers are the same component, and a shared
         // objectName left only the first one findable by tests and probes.
         objectName: root.sectionTitle + "DeviceListView"
         width: parent.width
-        height: root.listViewportHeight
-        visible: root.listViewportHeight > 0
+        height: root.collapsed ? 0 : root.listContentHeight
+        visible: !root.collapsed && root.listContentHeight > 0
         y: sectionHeader.height + sectionHeader.gap
-        model: root.devices || []
         spacing: root.rowGap
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
-        // A list that already fits must not swallow wheel events.
-        interactive: root.listContentHeight > height
-        cacheBuffer: height * 2
-        flickDeceleration: 4000
-        maximumFlickVelocity: 200
 
-        delegate: LazerSelectableRow {
-            id: deviceRow
+        Repeater {
+            model: root.devices || []
 
-            required property var modelData
-            required property int index
+            delegate: LazerSelectableRow {
+                id: deviceRow
 
-            // A device unplugged while the panel is open hands this delegate an
-            // undefined role for a frame; every derived read is gated so that
-            // frame paints an empty card instead of logging a warning per field.
-            readonly property bool valid: deviceRow.modelData !== undefined && deviceRow.modelData !== null
+                required property var modelData
+                required property int index
 
-            objectName: "audioDeviceRow" + deviceRow.index
-            width: deviceList.width
-            height: root.rowHeight
-            // The selected row is a brightness step plus the accent band,
-            // not an accent-coloured fill: a saturated card would out-shout
-            // the master row it sits under.
-            selected: deviceRow.valid
-                && root.currentDevice !== null
-                && root.currentDevice !== undefined
-                && deviceRow.modelData.id === root.currentDevice.id
-            labelText: deviceRow.valid
-                ? VolumeLogic.trimLabelPrefix(root.deviceName(deviceRow.modelData), root.sharedPrefix)
-                : ""
-            nameObjectName: "audioDeviceName"
-            // Level readout doubles as the mute state: a muted device shows
-            // the word rather than a number that would still claim a level.
-            stateText: deviceRow.valid ? root.deviceLevelLabel(deviceRow.modelData) : ""
-            stateObjectName: "audioDeviceLevel"
-            stateColor: deviceRow.selected ? LazerTheme.settingsAccent : LazerTheme.textMuted
-            selectedBarObjectName: "audioDeviceSelectedBar"
-            onActivated: {
-                if (deviceRow.valid)
-                    root.deviceActivated(deviceRow.modelData)
+                // A device unplugged while the panel is open hands this delegate
+                // an undefined role for a frame; every derived read is gated so
+                // that frame paints an empty card instead of logging a warning
+                // per field.
+                readonly property bool valid: deviceRow.modelData !== undefined && deviceRow.modelData !== null
+                readonly property bool muted: deviceRow.valid && deviceRow.modelData.audio
+                    && deviceRow.modelData.audio.muted === true
+
+                objectName: "audioDeviceRow" + deviceRow.index
+                width: root.width
+                height: root.rowHeight
+                // The selected row is a brightness step plus the accent band,
+                // not an accent-coloured fill: a saturated card would out-shout
+                // the master row it sits under.
+                selected: deviceRow.valid
+                    && root.currentDevice !== null
+                    && root.currentDevice !== undefined
+                    && deviceRow.modelData.id === root.currentDevice.id
+                labelText: deviceRow.valid
+                    ? VolumeLogic.trimLabelPrefix(root.deviceName(deviceRow.modelData), root.sharedPrefix)
+                    : ""
+                nameObjectName: "audioDeviceName"
+                // One state word per row. "Current" says the device is the one
+                // in use; a muted device says so instead of a level that would
+                // still claim an input. Only an input keeps a live level, since
+                // that is the one number an output row cannot show.
+                stateText: {
+                    if (!deviceRow.valid)
+                        return ""
+                    if (deviceRow.selected)
+                        return Services.Tr.q("popup.audio.current")
+                    if (deviceRow.muted)
+                        return Services.Tr.q("popup.audio.muted")
+                    if (root.isInput)
+                        return root.deviceLevelLabel(deviceRow.modelData)
+                    return ""
+                }
+                stateObjectName: "audioDeviceLevel"
+                stateColor: deviceRow.selected ? LazerTheme.settingsAccent : LazerTheme.textMuted
+                selectedBarObjectName: "audioDeviceSelectedBar"
+                onActivated: {
+                    if (deviceRow.valid)
+                        root.deviceActivated(deviceRow.modelData)
+                }
             }
         }
     }
