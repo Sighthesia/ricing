@@ -1,7 +1,7 @@
 .pragma library
 
-// The launcher owns the wave and its embedded control-center overview.
-// Settings, music and the notification center have dedicated owners.
+// The launcher owns the wave surface.
+// Settings, music and the right system sidebar have dedicated owners.
 
 var targets = ["settings", "music", "launcher", "notifications"]
 var waveTargets = ["launcher"]

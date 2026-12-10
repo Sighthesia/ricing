@@ -1,6 +1,12 @@
 .pragma library
 
 var filters = ["all", "unread", "sticky"]
+var pages = ["notifications", "audio", "network", "bluetooth"]
+
+function pageIndex(page) {
+    var idx = pages.indexOf(String(page || ""))
+    return idx >= 0 ? idx : 0
+}
 
 // Project service history into plain rows; the service remains the only writer.
 function rowsFor(history, filter) {

@@ -135,6 +135,17 @@ var strings = {
     "notificationCenter.empty.sticky": { zh: "没有置顶通知", en: "No pinned notifications" },
     "notificationCenter.markAllRead": { zh: "全部已读", en: "Mark all read" },
     "notificationCenter.remove": { zh: "移除通知", en: "Remove notification" },
+    "sidebar.audio": { zh: "音频", en: "Audio" },
+    "sidebar.openInSidebar": { zh: "在侧边栏打开", en: "Open in sidebar" },
+    "sidebar.audio.outputVolume": { zh: "输出音量", en: "Output volume" },
+    "sidebar.audio.inputVolume": { zh: "输入音量", en: "Input volume" },
+    "sidebar.audio.inputMute": { zh: "输入静音", en: "Mute input" },
+    "sidebar.bluetooth.discoverable": { zh: "可被发现", en: "Discoverable" },
+    "sidebar.bluetooth.pairedDevices": { zh: "已配对设备", en: "Paired devices" },
+    "sidebar.bluetooth.nearbyDevices": { zh: "附近设备", en: "Nearby devices" },
+    "sidebar.bluetooth.remove": { zh: "移除", en: "Remove" },
+    "sidebar.network.saved": { zh: "已保存", en: "Saved" },
+    "sidebar.network.forget": { zh: "忘记", en: "Forget" },
 
     // ── Launcher ─────────────────────────────────────────────────────────
     "launcher.title": { zh: "启动器", en: "Launcher" },

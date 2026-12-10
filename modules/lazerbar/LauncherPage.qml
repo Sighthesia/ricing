@@ -8,31 +8,10 @@ import "../../services" as Services
 // search rail, mode sidebar data with prefix rewriting, service-driven result
 // list, and explicit loading / empty / error / retry states. All session
 // state flows through the injected session; the page never owns launcher data.
-//
-// The control center is the FOURTH rail entry's view of this same content area,
-// not a sibling Wave route: one page, one content area, one selection semantic.
-// See `controlCenterActive` below for why that is a page-local flag rather than
-// a session mode.
 Item {
     id: root
     objectName: "launcherPage"
     property double _born: Date.now()
-
-    // --- Injected service seams for the control-center view ---
-    //
-    // The control center is the one thing on this page that reports system state,
-    // so its services are injected rather than imported, exactly like the session
-    // below: production binds Services.* singletons at the surface owner edge and
-    // a test passes fakes. Every one defaults to null, which is a defined state -
-    // the overview renders its explicit unavailable/optional states for a missing
-    // service instead of throwing. This file still imports no service.
-    property var networkService: null
-    property var bluetoothService: null
-    property var volumeService: null
-    property var mediaService: null
-    property var batteryService: null
-    property var notificationService: null
-    property var weatherService: null
 
     // Session contract: any object exposing the observable LauncherService
     // state (visible, query, mode, results, loading, error, selectedIndex)
@@ -170,70 +149,10 @@ Item {
     readonly property var sectionEntries: [
         { id: "apps", label: Services.Tr.q("launcher.apps"), icon: "icons/apps.svg" },
         { id: "clipboard", label: Services.Tr.q("launcher.clipboard"), icon: "icons/clipboard.svg" },
-        { id: "shortcuts", label: Services.Tr.q("launcher.shortcuts"), icon: "icons/keyboard.svg" },
-        // Temporarily hidden: control center launcher entry.
-// { id: "control-center", label: "Control Center", icon: "icons/control-center.svg", section: "footer" }
+        { id: "shortcuts", label: Services.Tr.q("launcher.shortcuts"), icon: "icons/keyboard.svg" }
     ]
     readonly property string activeMode: root.session && root.session.mode != null ? String(root.session.mode) : ""
-    // Chrome-facing selection: the view on screen, not just the query mode.
-    // While the control center owns the content area the rail/page-bar
-    // selection follows it, so the shared accent strip can land on its entry.
-    readonly property string activeSectionId: root.controlCenterActive
-            ? root.controlCenterEntryId : root.activeMode
-    readonly property string controlCenterEntryId: "control-center"
-
-    // The control center is a retained view inside this page, not a launcher
-    // mode or a second wave route. Keeping the flag local preserves the query
-    // and caret while the content area changes owner.
-    property bool controlCenterActive: false
-    property bool controlCenterBuilt: false
-    readonly property Item controlCenterItem: controlCenterLoader.item
-
-    function openControlCenter() {
-        if (root.controlCenterActive)
-            return false
-        root.controlCenterActive = true
-        controlCenterFocusTimer.restart()
-        return true
-    }
-
-    function closeControlCenter() {
-        if (!root.controlCenterActive)
-            return false
-        root.controlCenterActive = false
-        root.dismissControlCenterDetail()
-        controlCenterFocusTimer.restart()
-        resultsView.syncSelectionFrame()
-        return true
-    }
-
-    Timer {
-        id: controlCenterFocusTimer
-        interval: 0
-        repeat: false
-        onTriggered: root.controlCenterActive
-                ? root.handOverControlCenterFocus() : root.focusSearch()
-    }
-
-    function dismissControlCenterDetail() {
-        var view = root.controlCenterItem
-        if (view && view.detailActive === true
-                && typeof view.closeSubPage === "function")
-            view.closeSubPage()
-        return true
-    }
-
-    function handOverControlCenterFocus() {
-        if (!root.controlCenterActive)
-            return false
-        var view = root.controlCenterItem
-        if (view && typeof view.focusDefault === "function") {
-            view.focusDefault()
-            return true
-        }
-        root.forceActiveFocus()
-        return true
-    }
+    readonly property string activeSectionId: root.activeMode
 
     // Normalized free-text portion of the query; rows fold themselves against
     // it exactly like settings rows do under a search filter.
@@ -314,7 +233,6 @@ Item {
     // stack came back exactly as it was, inset card and all.
     property string chromeLayout: "blocks"
     readonly property bool insetQuery: root.chromeLayout !== "rail"
-    readonly property bool chromeVisible: !root.controlCenterActive
 
     // Row currently carrying the shared focus frame; pure var property so
     // imperative updates are safe under the qs engine.
@@ -393,14 +311,6 @@ Item {
                 // else can ever hand that row a fresh one.
                 root.rearmFailedThumbs()
                 root.rearmFailedIcons()
-                // The control center view dies with the surface that showed it.
-                // The page is retained across closes, so without this a reopen
-                // would land on the control center - which is not what any open
-                // asked for, since the query survives but the VIEW is not
-                // session state. `controlCenterBuilt` deliberately stays: the view
-                // stays constructed, it just is not on screen.
-                root.dismissControlCenterDetail()
-                root.controlCenterActive = false
             }
         }
         function onSelectedIndexChanged() {
@@ -450,13 +360,6 @@ Item {
     // Fallback key handling for focus held by the page itself or by rows;
     // the search field handles its own keys first and stops propagation.
     Keys.onPressed: event => {
-        // Input isolation. The control-center view has its own controls and its
-        // own key handling, and the launcher's editor is INVISIBLE while the view
-        // is up - so an arrow key landing here must not move a selection the user
-        // cannot see, and Return must not execute a row behind the view. Escape
-        // is the one exception: it is the press that leaves the view.
-        if (root.controlCenterActive && event.key !== Qt.Key_Escape)
-            return
         switch (event.key) {
         case Qt.Key_Up:
             event.accepted = root.navigateSelection(-1)
@@ -492,14 +395,6 @@ Item {
     // section the chrome selects, not for the rail it used to be drawn in —
     // both layouts route through here, so the name has to cover both.
     function handleSectionSelected(id) {
-        if (id === "control-center") {
-            root.openControlCenter()
-            return
-        }
-        // A filter chosen while the control center is up replaces the view, in
-        // this order: leave the view first, so the mode handler's own focus
-        // hand-back lands on a visible editor.
-        root.closeControlCenter()
         root.handleModeSelected(id)
     }
 
@@ -544,12 +439,6 @@ Item {
         var service = root.session
         if (!service)
             return
-        // Same isolation as navigateSelection, and for the same reason: the
-        // editor and the preview pane each bind Return to this directly. Executing
-        // a row behind the control center would launch an application the user
-        // cannot see they picked.
-        if (root.controlCenterActive)
-            return
         var current = service.results && service.selectedIndex >= 0
                 ? service.results[service.selectedIndex] : null
         // A session command never runs from here directly; the cover above this
@@ -590,15 +479,6 @@ Item {
     function navigateSelection(direction) {
         if (!root.session)
             return false
-        // Input isolation, enforced here rather than only at the key handler. The
-        // search editor, the preview pane and the page itself each register their
-        // own arrow bindings and each calls this function, so a guard in
-        // `Keys.onPressed` alone would leave the editor's own binding able to move
-        // a selection the user cannot see - which is reachable in the one turn
-        // between the view going up and the focus hand-back landing, measured
-        // rather than assumed.
-        if (root.controlCenterActive)
-            return false
         // Keyboard navigation reclaims the preview: a resting mouse would
         // otherwise keep the hovered row previewed while the highlight moves.
         root.clearHover(root._hoveredResult)
@@ -636,15 +516,6 @@ Item {
     // Splitting these across handlers is how a press ends up consumed by a page
     // that has already spent it. The page never tears down its own session.
     function handleEscape() {
-        if (root.controlCenterActive) {
-            var view = root.controlCenterItem
-            // A mounted detail page consumes the press. Asking it FIRST is what
-            // makes step 2 reachable at all: the overview declines, and declining
-            // is the signal that the view itself is what leaves.
-            if (view && typeof view.handleBack === "function" && view.handleBack() !== false)
-                return true
-            return root.closeControlCenter()
-        }
         if (!root.session)
             return false
         var esc = LauncherLogic.escapeAction(root.session.query)
@@ -655,29 +526,11 @@ Item {
         return false
     }
 
-    // The page's half of the wave host's back contract, read by the host when a
-    // press reaches it rather than this page's own key handler. Both halves or
-    // neither: advertising a back step with no handler would take every press
-    // and do nothing with it, and this page - not the host - is the authority.
-    // While the control center is up the answer is always `true`, because
-    // `handleEscape()` then has a step it can always take.
-    readonly property bool canGoBack: root.controlCenterActive
+    readonly property bool canGoBack: false
     function handleBack() { return root.handleEscape() }
 
     function focusSearch() {
-        // Same contract as the reclaim timer above: a prewarmed page must never
-        // steal keyboard ownership. Without this guard the retained page
-        // focuses its invisible editor when the session turns visible, which Qt
-        // answers by clearing the window's active focus — the visible
-        // launcher then opens with no focused search box, and Escape reaches
-        // nothing at all.
         if (!root.enabled)
-            return
-        // The editor is hidden while the control center view is up, and Qt answers
-        // a focus request on an invisible item with a refusal. Focusing it anyway
-        // would leave the view with no keyboard owner at all, which is how a
-        // sidebar selection ends up with a dead Escape.
-        if (root.controlCenterActive)
             return
         searchSurface.focusEditor()
     }
@@ -1072,10 +925,6 @@ Item {
     Item {
         id: queryColumn
         objectName: "launcherQueryColumn"
-        // The launcher's own query surface. It yields the content area to the
-        // control-center view, which paints its own header in the same space.
-        visible: root.chromeVisible
-        enabled: root.chromeVisible
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
@@ -1785,12 +1634,7 @@ Item {
         anchors.rightMargin: root.insetQuery ? 14 : 8
         anchors.bottom: parent.bottom
         width: parent.width / 2
-        // Gated on the launcher chrome as well as on a selection: the pane is a
-        // preview OF the launcher's list, so it cannot stay on screen when the
-        // control center owns the content area. `shown` keeps its own meaning -
-        // "there is a result to preview" - so the anchors that read it below are
-        // unaffected by the view switch.
-        visible: root.chromeVisible && shown
+        visible: shown
         color: LazerTheme.settingsCard
         radius: 6
         clip: true
@@ -1994,11 +1838,7 @@ Item {
                 ? (root.insetQuery ? 14 : 12)
                 : (root.insetQuery ? 14 : 8)
         clip: true
-        // The list yields the content area to the control center. It is hidden,
-        // not collapsed: its geometry and its delegates stay exactly as they
-        // were, so returning to a launcher view shows the same rows in the same
-        // places with the same selection.
-        visible: root.chromeVisible && !root.sessionLoading && !root.sessionError
+        visible: !root.sessionLoading && !root.sessionError
         contentWidth: width
         contentHeight: resultsColumn.height + listFooter.height
         // The decode queue ranks rows against this viewport, so every shape
@@ -2364,11 +2204,7 @@ Item {
         id: loadingSurface
         objectName: "launcherLoadingSurface"
         anchors.fill: resultsView
-        // Part of the launcher chrome: a spinner over the control center would
-        // report a search that is not running. `sessionLoading` itself is
-        // unchanged, so a background refresh landing while the view is up does
-        // not clear this latch on the way back.
-        visible: root.chromeVisible && root.sessionLoading
+        visible: root.sessionLoading
         radius: 0
         color: "transparent"
 
@@ -2411,7 +2247,7 @@ Item {
     Item {
         id: emptyStateHost
         anchors.fill: resultsView
-        visible: root.chromeVisible && root.sessionEmpty
+        visible: root.sessionEmpty
 
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
@@ -2430,7 +2266,7 @@ Item {
     Item {
         id: errorStateHost
         anchors.fill: resultsView
-        visible: root.chromeVisible && root.sessionError
+        visible: root.sessionError
 
         Column {
             anchors.horizontalCenter: parent.horizontalCenter
@@ -2499,61 +2335,4 @@ Item {
     // `active` latches on the first build (see `controlCenterBuilt`) so a control
     // center is constructed once per page and then survives every switch back to
     // a launcher view - the same retention contract the host's route page has.
-    Loader {
-        id: controlCenterLoader
-        objectName: "launcherControlCenter"
-        anchors.fill: parent
-        // The request OR the latch: the first open asks for it, and the latch
-        // keeps it afterwards. `active: controlCenterBuilt` alone would deadlock -
-        // a Loader that is never active can never load, so the latch that its own
-        // onLoaded sets would never be reached.
-        active: root.controlCenterActive || root.controlCenterBuilt
-        visible: root.controlCenterActive
-        // Input belongs to whatever is on top. Without this a card under the
-        // control center's first frame would still answer a click meant for the
-        // launcher list behind it - and, while the view is up, the launcher list's
-        // own invisible rows would claim keys meant for the controls.
-        enabled: root.controlCenterActive
-        sourceComponent: controlCenterComponent
-        onLoaded: {
-            root.controlCenterBuilt = true
-            // The focus hand-off asked for by `openControlCenter` may have run
-            // before this item existed - the Loader is asynchronous, and on the
-            // FIRST open it always is. Asking again here is what makes the first
-            // open hand the keyboard over exactly like every later one; without it
-            // the view would come up with no keyboard owner at all.
-            if (root.controlCenterActive)
-                root.handOverControlCenterFocus()
-        }
-    }
-
-    // Loaded BY PATH, not by type name. `ControlCenter` is a type from this
-    // module, so naming it here forces the whole control-center subtree into
-    // every launch's compilation pass even though nobody has opened it. A
-    // string source is resolved on the frame the Loader actually activates, so
-    // the five view files are compiled the first time the rail entry is used
-    // instead of on every boot.
-    Component {
-        id: controlCenterComponent
-        Loader {
-            source: "ControlCenter.qml"
-            onLoaded: {
-                if (!item)
-                    return
-                item.networkService = root.networkService
-                item.bluetoothService = root.bluetoothService
-                item.volumeService = root.volumeService
-                item.mediaService = root.mediaService
-                item.batteryService = root.batteryService
-                item.notificationService = root.notificationService
-                item.weatherService = root.weatherService
-            }
-        }
-    }
-
-    // Test and shell seams: the mounted view, and the switch's own observable
-    // edge so a test can assert what the rail actually did rather than inferring
-    // it from a re-render.
-    readonly property bool controlCenterVisible: controlCenterLoader.visible
-        && controlCenterLoader.item !== null
 }

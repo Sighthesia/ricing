@@ -19,6 +19,7 @@ Item {
     // Populate before the slide starts so the cards are already there when the
     // panel arrives; subsequent arrivals still use the list's entry transition.
     function beginSession(): void {
+        root.filter = "all"
         root.refreshRows(true, true)
         root._presented = true
     }
@@ -147,10 +148,119 @@ Item {
         }
     }
 
+    // Segmented filter strip (All / Unread / Pinned) pinned directly below the title band.
+    Rectangle {
+        id: filterBand
+        z: 2
+        anchors.top: titleBand.bottom
+        width: root.width
+        height: 34
+        color: LazerTheme.settingsRail
+        readonly property real tabWidth: width / Logic.filters.length
+        readonly property int activeFilterIndex: Math.max(0, Logic.filters.indexOf(root.filter))
+        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: 1
+            color: LazerTheme.divider
+            opacity: 0.7
+        }
+
+        Repeater {
+            model: Logic.filters
+
+            delegate: Item {
+                id: filterTab
+                required property int index
+                required property string modelData
+                readonly property bool selected: root.filter === filterTab.modelData
+                readonly property int count: {
+                    if (!root.notificationService)
+                        return 0
+                    if (filterTab.modelData === "unread")
+                        return root.notificationService.unreadCount
+                    if (filterTab.modelData === "sticky")
+                        return root.notificationService.stickyList.count
+                    return root.notificationService.historyList.count
+                }
+                x: filterTab.index * filterBand.tabWidth
+                width: filterBand.tabWidth
+                height: filterBand.height
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: 0
+                    color: filterTabHover.hovered && !filterTab.selected
+                        ? LazerTheme.settingsRowHover
+                        : LazerTheme.shade(LazerTheme.settingsRowHover, 0)
+                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                }
+
+                Row {
+                    anchors.centerIn: parent
+                    spacing: 4
+
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: Services.Tr.q("notificationCenter.filter." + filterTab.modelData)
+                        color: filterTab.selected || filterTabHover.hovered
+                            ? LazerTheme.textPrimary : LazerTheme.settingsNavInactive
+                        font.pixelSize: 11
+                        font.bold: filterTab.selected
+                        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                    }
+
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: filterTab.count > 0
+                        text: String(filterTab.count)
+                        color: filterTab.selected ? LazerTheme.accentColor : LazerTheme.textMuted
+                        font.family: Services.SettingsService.monoFontFamily
+                        font.pixelSize: Math.round(10 * Services.SettingsService.monoFontScale)
+                        font.bold: filterTab.selected
+                        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                    }
+                }
+
+                ClickFlash {
+                    id: filterTabFlash
+                    anchors.fill: parent
+                    radius: 0
+                    surfaceColor: LazerTheme.settingsRail
+                }
+
+                HoverHandler { id: filterTabHover; enabled: root.interactive }
+                TapHandler {
+                    enabled: root.interactive
+                    onTapped: {
+                        filterTabFlash.restart()
+                        root.filter = filterTab.modelData
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            y: filterBand.height - height
+            x: filterBand.activeFilterIndex * filterBand.tabWidth + 12
+            width: Math.max(16, filterBand.tabWidth - 24)
+            height: LazerTheme.barIndicatorHeight
+            radius: LazerTheme.barIndicatorRadius
+            color: LazerTheme.accentColor
+            Behavior on x {
+                enabled: !MotionTokens.reducedMotion
+                NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }
+            }
+        }
+    }
+
     // Group the cards on a single settings section surface.
     Rectangle {
         id: section
-        anchors.top: titleBand.bottom
+        anchors.top: filterBand.bottom
         anchors.bottom: parent.bottom
         anchors.left: parent.left
         anchors.right: parent.right

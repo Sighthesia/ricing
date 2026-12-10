@@ -3,7 +3,7 @@ import QtQuick
 import "NotificationCenterLogic.js" as Logic
 import "../../services" as Services
 
-// Hold the filters and persistent actions on the screen-side rail.
+// Hold the right system sidebar's top-level pages and page-specific rail actions.
 Item {
     id: root
 
@@ -12,27 +12,52 @@ Item {
     property bool interactive: false
     property bool sessionActive: false
     property int selectedIndex: 0
-    property int historyCount: 0
     property int unreadCount: 0
-    property int stickyCount: 0
+    property int audioStreamCount: 0
+    property int bluetoothConnectedCount: 0
     property bool dndEnabled: false
+    property bool networkScanning: false
+    property bool bluetoothScanning: false
 
-    signal filterSelected(int index)
+    signal pageSelected(int index)
     signal closeRequested()
     signal dndToggleRequested()
     signal clearAllRequested()
+    signal networkScanRequested()
+    signal bluetoothScanRequested()
     signal collapseToggleRequested()
 
-    readonly property var filterIcons: ["icons/bell.svg", "icons/chat.svg", "icons/podium.svg"]
+    readonly property var pageIcons: [
+        "icons/bell.svg",
+        "../bar/icons/volume.svg",
+        "../bar/icons/wifi.svg",
+        "../bar/icons/bluetooth.svg"
+    ]
 
-    function focusFilter(index: int): void {
-        const item = filters.itemAt(index)
-        if (item && root.interactive)
-            item.forceActiveFocus()
+    function labelFor(page: string): string {
+        if (page === "audio")
+            return Services.Tr.q("sidebar.audio")
+        if (page === "network")
+            return Services.Tr.q("widget.network")
+        if (page === "bluetooth")
+            return Services.Tr.q("widget.bluetooth")
+        return Services.Tr.q("widget.notifications")
     }
 
-    function countFor(index: int): int {
-        return index === 0 ? root.historyCount : index === 1 ? root.unreadCount : root.stickyCount
+    function badgeFor(index: int): string {
+        if (index === 0)
+            return root.unreadCount > 0 ? String(root.unreadCount) : ""
+        if (index === 1)
+            return root.audioStreamCount > 0 ? String(root.audioStreamCount) : ""
+        if (index === 3)
+            return root.bluetoothConnectedCount > 0 ? String(root.bluetoothConnectedCount) : ""
+        return ""
+    }
+
+    function focusPage(index: int): void {
+        const item = navRepeater.itemAt(index)
+        if (item && root.interactive)
+            item.forceActiveFocus()
     }
 
     // Paint an unbroken rail above the moving content background.
@@ -42,7 +67,7 @@ Item {
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
     }
 
-    // Carry the settings selection wake between filter rows.
+    // Carry the settings selection wake between page rows.
     TrailIndicator {
         id: selection
         z: 2
@@ -73,27 +98,26 @@ Item {
         onActivated: root.closeRequested()
     }
 
-    // Stagger the three filter entries on the same clock as settings navigation.
+    // Stagger the four page entries on the same clock as settings navigation.
     Column {
-        id: filterColumn
+        id: pageColumn
         x: 10
         y: 62
         width: Math.max(0, root.width - 20)
         spacing: 4
 
         Repeater {
-            id: filters
-            model: Logic.filters
+            id: navRepeater
+            model: Logic.pages
 
-            // Keep the selection and count in the existing settings navigation item.
             LazerSettingsNavItem {
                 id: nav
                 required property int index
                 required property string modelData
-                width: filterColumn.width
-                label: Services.Tr.q("notificationCenter.filter." + nav.modelData)
-                badgeText: String(root.countFor(nav.index))
-                iconSource: root.filterIcons[nav.index]
+                width: pageColumn.width
+                label: root.labelFor(nav.modelData)
+                badgeText: root.badgeFor(nav.index)
+                iconSource: root.pageIcons[nav.index]
                 expanded: root.expanded
                 expansionProgress: root.expansionProgress
                 appearOpacity: 0
@@ -101,11 +125,11 @@ Item {
                 sharedSelectionIndicator: selection
                 flashSurface: LazerTheme.settingsRail
                 interactive: root.interactive && appearOpacity > 0
-                onActivated: root.filterSelected(nav.index)
+                onActivated: root.pageSelected(nav.index)
                 onMoveRequested: direction => {
-                    const next = Math.max(0, Math.min(filters.count - 1, nav.index + direction))
-                    root.filterSelected(next)
-                    root.focusFilter(next)
+                    const next = Math.max(0, Math.min(navRepeater.count - 1, nav.index + direction))
+                    root.pageSelected(next)
+                    root.focusPage(next)
                 }
 
                 function syncEntrance(): void {
@@ -116,7 +140,6 @@ Item {
                         nav.appearOpacity = root.sessionActive ? 1 : 0
                 }
 
-                // Follow the rail's open session without owning its slide.
                 Connections {
                     target: root
                     function onSessionActiveChanged() { nav.syncEntrance() }
@@ -129,7 +152,6 @@ Item {
                     }
                 }
 
-                // Reveal each item after its index's share of the settings cascade.
                 SequentialAnimation {
                     id: entrance
                     PauseAnimation { duration: nav.index * MotionTokens.settingsSidebarStagger }
@@ -146,18 +168,19 @@ Item {
         }
     }
 
-    // Keep notification actions above the same bottom collapse slot as settings.
+    // Keep page-specific actions above the same bottom collapse slot as settings.
     Column {
         width: root.width
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 12
         spacing: 4
 
-        // Share the hover popup's DND state.
+        // Notifications page: DND toggle and bulk clear.
         RailActionButton {
             width: root.width
-            height: 40
-            interactive: root.interactive
+            height: visible ? 40 : 0
+            visible: root.selectedIndex === 0
+            interactive: root.interactive && visible
             active: root.dndEnabled
             labelText: Services.Tr.q(root.dndEnabled ? "popup.notifications.dndOn" : "popup.notifications.dndOff")
             iconSource: root.dndEnabled ? "icons/bell-off.svg" : "icons/bell.svg"
@@ -165,16 +188,41 @@ Item {
             onActivated: root.dndToggleRequested()
         }
 
-        // Leave bulk read status control with the user, not the open action.
         RailActionButton {
             width: root.width
-            height: 40
-            interactive: root.interactive
+            height: visible ? 40 : 0
+            visible: root.selectedIndex === 0
+            interactive: root.interactive && visible
             labelText: Services.Tr.q("notificationCenter.markAllRead")
             iconSource: "icons/check.svg"
             flashSurface: LazerTheme.settingsRail
-            // Clearing also retires every card, not only the read state.
             onActivated: root.clearAllRequested()
+        }
+
+        // Network page: quick Wi-Fi rescan.
+        RailActionButton {
+            width: root.width
+            height: visible ? 40 : 0
+            visible: root.selectedIndex === 2
+            interactive: root.interactive && visible
+            active: root.networkScanning
+            labelText: Services.Tr.q(root.networkScanning ? "common.scanning" : "popup.rescan")
+            iconSource: "icons/search.svg"
+            flashSurface: LazerTheme.settingsRail
+            onActivated: root.networkScanRequested()
+        }
+
+        // Bluetooth page: quick device scan.
+        RailActionButton {
+            width: root.width
+            height: visible ? 40 : 0
+            visible: root.selectedIndex === 3
+            interactive: root.interactive && visible
+            active: root.bluetoothScanning
+            labelText: Services.Tr.q(root.bluetoothScanning ? "common.scanning" : "cc.bluetooth.scan")
+            iconSource: "icons/search.svg"
+            flashSurface: LazerTheme.settingsRail
+            onActivated: root.bluetoothScanRequested()
         }
 
         // Point the collapse affordance toward the screen edge.

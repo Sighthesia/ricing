@@ -59,7 +59,8 @@ BarPill {
     // Opt-in hover intent for BarPopupHost.
     hoverIntentEnabled: true
 
-    onClicked: NotificationCenterBridge.requestOpen(root.screenName, root)
+    onClicked: NotificationCenterBridge.requestOpen(root.screenName, root, "notifications")
+    onMiddleClicked: Services.NotificationService.dndEnabled = !Services.NotificationService.dndEnabled
     activeFocusOnTab: true
     Accessible.role: Accessible.Button
     Accessible.name: Services.Tr.q("widget.notifications")

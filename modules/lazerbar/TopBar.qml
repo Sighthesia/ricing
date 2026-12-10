@@ -133,16 +133,6 @@ Variants {
                 id: launcherSurface; anchors.fill: parent
                 coordinator: overlayCoordinator
                 session: Services.LauncherService
-                // Owner edge for the control-center view, same as the
-                // production bar: injected here so this surface never imports a
-                // service and the route page stays fake-injectable.
-                networkService: Services.NetworkService
-                bluetoothService: Services.BluetoothService
-                volumeService: Services.VolumeService
-                mediaService: Services.MediaService
-                batteryService: Services.BatteryService
-                notificationService: Services.NotificationService
-                weatherService: Services.WeatherService
             }
         }
 

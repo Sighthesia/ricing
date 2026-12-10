@@ -71,7 +71,8 @@ BarPill {
     // Opt-in hover intent for BarPopupHost.
     hoverIntentEnabled: true
 
-    onClicked: {
+    onClicked: NotificationCenterBridge.requestOpen(root.screenName, root, "bluetooth")
+    onMiddleClicked: {
         if (root.available) Services.BluetoothService.setBluetoothEnabled(!root.adapterEnabled)
     }
 
@@ -112,6 +113,7 @@ BarPill {
             actionKind: "bluetooth",
             anchorX: centerX,
             payload: {
+                screenName: root.screenName,
                 bluetoothService: Services.BluetoothService
             }
         }

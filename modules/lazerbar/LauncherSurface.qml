@@ -19,27 +19,6 @@ Item {
     // Owning serialization coordinator; null keeps the stack self-contained.
     property var coordinator: null
 
-    // --- Injected services for the control-center view ---
-    //
-    // The control center is a VIEW inside the launcher page rather than a route on
-    // this surface, so its services are injected rather than imported: the bar
-    // that mounts this surface passes the Services.* singletons in production, and
-    // a test passes fakes. That keeps this file loadable by the component suite
-    // with no Quickshell module, and keeps the launcher page the only place that
-    // knows what a card reads.
-    //
-    // Every one defaults to null, which is a defined state rather than a broken
-    // one: the page renders its explicit unavailable/optional states for a
-    // missing service instead of throwing. Battery stays read-only and weather
-    // stays optional - both are forwarded here unchanged and the view decides
-    // what an absent service means.
-    property var networkService: null
-    property var bluetoothService: null
-    property var volumeService: null
-    property var mediaService: null
-    property var batteryService: null
-    property var notificationService: null
-    property var weatherService: null
     // Session actions (log out, sleep, reboot, shut down) travel through this
     // surface: it owns both the full-screen confirmation cover and the service
     // call, so a destructive command never reaches the page's execute path.
@@ -402,11 +381,7 @@ Item {
         }
     }
 
-    // Route components for every route this surface serves. The wave has ONE
-    // route: the launcher page, which owns the control-center view inside its
-    // content area. Registering a route is still the entire wiring - the host
-    // selects by route name and keeps one retained Loader across them - so
-    // adding a real second route later needs no change here.
+    // Route components for every route this surface serves.
     readonly property var routeComponents: ({
         "launcher": launcherPageComponent
     })
@@ -425,17 +400,6 @@ Item {
             onExitFlingRequested: spec => root.spawnExitCard(spec)
             onSessionActionRequested: (actionId, requiresConfirmation) =>
                     root.handleSessionAction(actionId, requiresConfirmation)
-            // The control center's services reach it through this page, which is
-            // where its Loader lives. Forwarded unchanged, so the overview and a
-            // mounted detail sub-page can never describe two different instances
-            // of one service.
-            networkService: root.networkService
-            bluetoothService: root.bluetoothService
-            volumeService: root.volumeService
-            mediaService: root.mediaService
-            batteryService: root.batteryService
-            notificationService: root.notificationService
-            weatherService: root.weatherService
         }
     }
 

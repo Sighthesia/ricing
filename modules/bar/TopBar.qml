@@ -909,16 +909,25 @@ Variants {
             }
         }
 
-        // Deliver a bell request only to its own screen (or the first output).
+        // Deliver a right-sidebar request only to its own screen (or the first output).
         Connections {
             target: NotificationCenterBridge
-            function onOpenRequested(requestedScreen, opener) {
+            function onOpenRequested(requestedScreen, opener, page) {
                 if (Services.DesktopStandby.standby)
                     return
                 if (requestedScreen ? requestedScreen !== screenScope.screenName
                                     : Quickshell.screens[0] !== screenScope.modelData)
                     return
+                var targetPage = page && String(page) !== "" ? String(page) : "notifications"
                 popupHost.requestAnimatedClose()
+                if (notificationCenterOverlay.interactive) {
+                    if (notificationCenterOverlay.activePage === targetPage)
+                        overlayCoordinator.request("notifications", opener)
+                    else
+                        notificationCenterOverlay.selectPage(targetPage)
+                    return
+                }
+                notificationCenterOverlay.activePage = targetPage
                 overlayCoordinator.request("notifications", opener)
             }
         }
@@ -1331,19 +1340,6 @@ Variants {
                         ? screenScope.barReservation : 0
                 insetBottom: launcherSurface.confirmActive && !screenScope.atTop
                         ? screenScope.barReservation : 0
-                // Owner edge for the control-center view: the same singletons
-                // the bar's own popups read, so the overview, its same-surface
-                // sub-pages and the bar can never disagree about one service
-                // instance. Media is MediaService rather than
-                // MediaControlService because this route needs the transport
-                // actions the latter does not own.
-                networkService: Services.NetworkService
-                bluetoothService: Services.BluetoothService
-                volumeService: Services.VolumeService
-                mediaService: Services.MediaService
-                batteryService: Services.BatteryService
-                notificationService: Services.NotificationService
-                weatherService: Services.WeatherService
             }
         }
 
@@ -1430,6 +1426,9 @@ Variants {
                 anchors.right: parent.right
                 width: requiredWidth
                 notificationService: Services.NotificationService
+                volumeService: Services.VolumeService
+                networkService: Services.NetworkService
+                bluetoothService: Services.BluetoothService
                 uiSettings: Services.SettingsService.ui
                 saveCallback: Services.SettingsService.save
                 onClosed: {

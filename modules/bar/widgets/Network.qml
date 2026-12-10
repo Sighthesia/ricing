@@ -87,7 +87,8 @@ BarPill {
     // Opt-in hover intent for BarPopupHost.
     hoverIntentEnabled: true
 
-    onClicked: Services.NetworkService.setWifiEnabled(!root.wifiEnabled)
+    onClicked: NotificationCenterBridge.requestOpen(root.screenName, root, "network")
+    onMiddleClicked: Services.NetworkService.setWifiEnabled(!root.wifiEnabled)
 
     // Square while it shows one glyph; content-width like the media pill once
     // the rates take the right-hand column.
@@ -231,6 +232,7 @@ BarPill {
             actionKind: "network",
             anchorX: centerX,
             payload: {
+                screenName: root.screenName,
                 networkService: Services.NetworkService
             }
         }

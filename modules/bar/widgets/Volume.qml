@@ -38,7 +38,8 @@ BarPill {
     // Opt-in hover intent for BarPopupHost.
     hoverIntentEnabled: true
 
-    onClicked: Services.VolumeService.toggleSinkMute()
+    onClicked: NotificationCenterBridge.requestOpen(root.screenName, root, "audio")
+    onMiddleClicked: Services.VolumeService.toggleSinkMute()
 
     // The square at rest is this pill's identity, so it is the floor rather than
     // the width itself: a revealed readout grows the pill, a folded one leaves
@@ -73,6 +74,7 @@ BarPill {
             actionKind: "volume",
             anchorX: centerX,
             payload: {
+                screenName: root.screenName,
                 volume: Services.VolumeService.sinkVolume,
                 muted: Services.VolumeService.sinkMuted,
                 volumeService: Services.VolumeService,

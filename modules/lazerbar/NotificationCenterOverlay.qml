@@ -6,8 +6,12 @@ Item {
     id: root
 
     property var notificationService: null
+    property var volumeService: null
+    property var networkService: null
+    property var bluetoothService: null
     property var uiSettings: null
     property var saveCallback: null
+    property string activePage: "notifications"
     property string phase: "closed"
     readonly property bool interactive: root.phase === "opening" || root.phase === "open"
     readonly property bool blocksDesktop: root.phase !== "closed"
@@ -36,6 +40,13 @@ Item {
     clip: false
     Keys.onEscapePressed: event => { root.closeAndRestoreFocus(); event.accepted = true }
 
+    function selectPage(page: string): void {
+        const normalized = page && page !== "" ? page : "notifications"
+        root.activePage = normalized
+        if (root.panel)
+            root.panel.selectPage(normalized)
+    }
+
     function openFrom(source: Item): void {
         if (root.interactive || root._openPending)
             return
@@ -56,7 +67,7 @@ Item {
     function beginOpen(): void {
         root._openPending = false
         panelMotion.stop()
-        root.panel.beginSession()
+        root.panel.beginSession(root.activePage)
         root.phase = "opening"
         if (MotionTokens.reducedMotion) {
             root.finishOpen()
@@ -156,10 +167,15 @@ Item {
             NotificationCenterPanel {
                 anchors.fill: parent
                 notificationService: root.notificationService
+                volumeService: root.volumeService
+                networkService: root.networkService
+                bluetoothService: root.bluetoothService
                 uiSettings: root.uiSettings
                 saveCallback: root.saveCallback
+                activePage: root.activePage
                 interactive: root.interactive
                 progress: root.progress
+                onActivePageSelected: page => root.activePage = page
                 onCloseRequested: root.closeAndRestoreFocus()
             }
         }
