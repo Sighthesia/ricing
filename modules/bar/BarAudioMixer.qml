@@ -317,35 +317,20 @@ Item {
             // Per-application mute. A glyph button rather than a toggle switch:
             // the row already carries a slider, and a second control shape on one
             // row reads as two competing settings.
-            Rectangle {
+            LazerSettingsActionButton {
                 id: mixerMute
                 objectName: "mixerMuteButton"
                 x: streamRow.width - root.cardPadding - root.muteSize
                 y: 4
                 width: root.muteSize
                 height: root.muteSize
-                radius: 5
-                color: mixerMuteHover.hovered ? LazerTheme.settingsMenuHover : "transparent"
-
-                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-
-                BarIcon {
-                    anchors.centerIn: parent
-                    width: root.glyphSize
-                    height: root.glyphSize
-                    source: Qt.resolvedUrl("icons/" + (streamRow.muted ? "volume-muted.svg" : "volume.svg"))
-                    tint: streamRow.muted ? LazerTheme.settingsAccent : LazerTheme.textMuted
-                }
-
-                function toggleMute() {
+                iconSource: Qt.resolvedUrl("icons/" + (streamRow.muted ? "volume-muted.svg" : "volume.svg"))
+                iconSize: root.glyphSize
+                iconColor: streamRow.muted ? LazerTheme.settingsAccent : LazerTheme.textMuted
+                accessibleName: streamRow.muted ? Services.Tr.q("cc.media.unmute") : Services.Tr.q("cc.media.mute")
+                onActivated: {
                     if (streamRow.valid && typeof root.streamMuteSink === "function")
                         root.streamMuteSink(streamRow.modelData)
-                }
-
-                HoverHandler { id: mixerMuteHover }
-                TapHandler {
-                    objectName: "mixerMuteTap" + streamRow.index
-                    onTapped: mixerMute.toggleMute()
                 }
             }
 

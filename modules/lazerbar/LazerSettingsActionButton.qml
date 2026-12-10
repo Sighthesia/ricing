@@ -1,10 +1,11 @@
 import QtQuick
+import QtQuick.Effects
 
-// Momentary commands (rescan, clear, forget-and-retry) as settings cards:
-// the LazerSettingsRow surface with a centered button label, so an action
-// reads as a button while a setting reads as a row. Height follows
-// osu!lazer's button tier (40px); the flash, press and disabled language
-// is the settings panel's own.
+// Momentary commands as settings cards: the LazerSettingsRow surface with
+// a centered label or glyph, so an action reads as a button while a
+// setting reads as a row. Full-width hosts take the 40px button tier;
+// smaller hosts set their own height and the radius follows at a quarter
+// of it. The flash, press and disabled language is the settings panel's own.
 Item {
     id: root
 
@@ -15,9 +16,23 @@ Item {
     // without showing the ring (e.g. connecting vs scanning).
     property bool ringActive: root.busy
     property bool danger: false
+    // Glyph-only chips leave `labelText` empty and set the icon instead;
+    // hosts with both get the glyph at the label's left shoulder.
+    property string iconSource: ""
+    property int iconSize: 14
+    property color iconColor: LazerTheme.textPrimary
+    property real iconOpacity: 1
+    property int labelPixelSize: 11
+    property string accessibleName: ""
+    // ClickFlash reach; -1 keeps the shared default.
+    property real glowSpread: -1
+    // Chips nested inside a hover-observing row pass false so the row's
+    // own hover state survives over the button.
+    property bool hoverBlocking: true
     signal activated()
 
-    readonly property real cardRadius: 6
+    // Row-tier buttons clamp to the settings card radius; chips scale down.
+    readonly property real cardRadius: Math.max(4, Math.min(6, root.height * 0.25))
     readonly property bool hovered: hoverHandler.hovered
     readonly property bool pressed: tapHandler.pressed
     readonly property Item labelTextItem: labelItem
@@ -30,7 +45,7 @@ Item {
     implicitHeight: 40
     width: implicitWidth
     height: implicitHeight
-    opacity: root.enabled ? 1 : MotionTokens.disabledOpacity
+    opacity: root.enabled ? 1 : LazerTheme.settingsDisabledAlpha
     scale: tapHandler.pressed ? MotionTokens.pressScale : 1
     Behavior on scale {
         enabled: !MotionTokens.reducedMotion
@@ -38,7 +53,7 @@ Item {
     }
     activeFocusOnTab: root.enabled && !root.busy
     Accessible.role: Accessible.Button
-    Accessible.name: root.labelText
+    Accessible.name: root.accessibleName !== "" ? root.accessibleName : root.labelText
 
     onEnabledChanged: {
         if (!root.enabled && activeFocus)
@@ -90,20 +105,46 @@ Item {
     Text {
         id: labelItem
         anchors.centerIn: parent
+        visible: root.labelText !== ""
         text: root.labelText
         color: root.danger ? LazerTheme.errorColor : LazerTheme.textPrimary
-        font.pixelSize: 11
+        font.pixelSize: root.labelPixelSize
         font.bold: true
     }
 
-    // Report the running state at the label's shoulder.
+    // Glyph source stays hidden; the effect beside it carries the paint,
+    // tinted to the caller's state color.
+    Image {
+        id: glyphSource
+        z: 1
+        width: root.iconSize
+        height: root.iconSize
+        anchors.verticalCenter: parent.verticalCenter
+        x: root.labelText !== "" ? labelItem.x - 6 - width : (root.width - width) / 2
+        source: root.iconSource
+        fillMode: Image.PreserveAspectFit
+        visible: false
+    }
+
+    // Recolor the glyph to the host's state color.
+    MultiEffect {
+        z: 1
+        anchors.fill: glyphSource
+        source: glyphSource
+        colorization: 1
+        colorizationColor: root.iconColor
+        opacity: root.iconOpacity
+        Behavior on colorizationColor { ColorAnimation { duration: MotionTokens.fast } }
+    }
+
+    // Report the running state at the content's shoulder.
     LazerLoadingRing {
         id: ring
         z: 1
         width: 16
         height: 16
         anchors.verticalCenter: parent.verticalCenter
-        x: labelItem.x - 6 - width
+        x: (root.iconSource !== "" ? glyphSource.x : labelItem.x) - 6 - width
         active: root.ringActive
         running: active
     }
@@ -115,12 +156,14 @@ Item {
         anchors.fill: card
         radius: card.radius
         surfaceColor: LazerTheme.settingsCard
+        glowSpread: root.glowSpread >= 0 ? root.glowSpread : LazerTheme.glowReach
     }
 
     // Own hover and taps locally so a host card never steals them.
     HoverHandler {
         id: hoverHandler
         enabled: root.enabled
+        blocking: root.hoverBlocking
     }
     TapHandler {
         id: tapHandler

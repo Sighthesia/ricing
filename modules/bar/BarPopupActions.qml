@@ -2783,7 +2783,7 @@ Item {
 
                         // Confirm: a check, not the word. The button keeps its slot
                         // while the secret is empty so the pair never shifts.
-                        Rectangle {
+                        LazerSettingsActionButton {
                             id: wifiPasswordConnect
                             objectName: "wifiPasswordConnect"
                             anchors.right: wifiPasswordCancel.left
@@ -2791,51 +2791,15 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             width: 32
                             height: 32
-                            radius: 5
-                            color: connectHover.hovered ? LazerTheme.hoverFill : LazerTheme.shade(LazerTheme.hoverFill, 0)
                             enabled: root.wifiPassword !== ""
-                            opacity: enabled ? 1 : LazerTheme.settingsDisabledAlpha
-
-                            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-                            Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
-
-                            Image {
-                                id: connectGlyphSource
-                                anchors.centerIn: parent
-                                width: 16
-                                height: 16
-                                source: Qt.resolvedUrl("../lazerbar/icons/check.svg")
-                                fillMode: Image.PreserveAspectFit
-                                visible: false
-                            }
-
-                            MultiEffect {
-                                anchors.fill: connectGlyphSource
-                                source: connectGlyphSource
-                                colorization: 1
-                                colorizationColor: LazerTheme.osuGreen
-                            }
-
-                    ClickFlash {
-                        id: wifiPasswordPanelFlash
-                        anchors.fill: parent
-                        radius: wifiPasswordPanel.radius
-                    }
-
-                            HoverHandler { id: connectHover; enabled: wifiPasswordConnect.enabled }
-                            TapHandler {
-                                objectName: "wifiPasswordConnectTap"
-                                gesturePolicy: TapHandler.ReleaseWithinBounds
-                                enabled: wifiPasswordConnect.enabled
-                                onTapped: {
-                            wifiPasswordPanelFlash.restart()
-                            root.submitWifiPassword()
-                        }
-                            }
+                            iconSource: Qt.resolvedUrl("../lazerbar/icons/check.svg")
+                            iconSize: 16
+                            iconColor: LazerTheme.osuGreen
+                            onActivated: root.submitWifiPassword()
                         }
 
                         // Dismiss the credential prompt without changing network state.
-                        Rectangle {
+                        LazerSettingsActionButton {
                             id: wifiPasswordCancel
                             objectName: "wifiPasswordCancel"
                             anchors.right: parent.right
@@ -2843,37 +2807,10 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             width: 32
                             height: 32
-                            radius: 5
-                            color: cancelHover.hovered ? LazerTheme.hoverFill : LazerTheme.shade(LazerTheme.hoverFill, 0)
-
-                            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-
-                            Image {
-                                id: cancelGlyphSource
-                                anchors.centerIn: parent
-                                width: 16
-                                height: 16
-                                source: Qt.resolvedUrl("../lazerbar/icons/close.svg")
-                                fillMode: Image.PreserveAspectFit
-                                visible: false
-                            }
-
-                            MultiEffect {
-                                anchors.fill: cancelGlyphSource
-                                source: cancelGlyphSource
-                                colorization: 1
-                                colorizationColor: LazerTheme.textMuted
-                            }
-
-                            HoverHandler { id: cancelHover }
-                            TapHandler {
-                                objectName: "wifiPasswordCancelTap"
-                                gesturePolicy: TapHandler.ReleaseWithinBounds
-                                onTapped: {
-                            wifiPasswordPanelFlash.restart()
-                            root.cancelWifiPassword()
-                        }
-                            }
+                            iconSource: Qt.resolvedUrl("../lazerbar/icons/close.svg")
+                            iconSize: 16
+                            iconColor: LazerTheme.textMuted
+                            onActivated: root.cancelWifiPassword()
                         }
                     }
                 }

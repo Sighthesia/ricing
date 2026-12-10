@@ -89,7 +89,7 @@ Item {
                     { delta: 1, glyph: "\u203A" },
                 ]
 
-                delegate: Rectangle {
+                delegate: LazerSettingsActionButton {
                     id: stepButton
 
                     required property var modelData
@@ -98,30 +98,13 @@ Item {
                     x: stepButton.modelData.delta < 0 ? parent.width - 56 : parent.width - 26
                     width: 26
                     height: 26
-                    radius: 5
-                    color: stepHover.hovered ? LazerTheme.settingsResetSurfaceHover
-                                             : LazerTheme.settingsResetSurface
-
-                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-
-                    Text {
-                        anchors.centerIn: parent
-                        text: stepButton.modelData.glyph
-                        color: LazerTheme.textPrimary
-                        font.pixelSize: 16
-                    }
-
-                    HoverHandler {
-                        id: stepHover
-                    }
-
-                    TapHandler {
-                        onTapped: {
-                            var stepped = Calendar.stepMonth(root.viewYear, root.viewMonth,
-                                                             stepButton.modelData.delta)
-                            root.viewYear = stepped.year
-                            root.viewMonth = stepped.month
-                        }
+                    labelText: stepButton.modelData.glyph
+                    labelPixelSize: 16
+                    onActivated: {
+                        var stepped = Calendar.stepMonth(root.viewYear, root.viewMonth,
+                                                         stepButton.modelData.delta)
+                        root.viewYear = stepped.year
+                        root.viewMonth = stepped.month
                     }
                 }
             }

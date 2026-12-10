@@ -327,44 +327,18 @@ Item {
                 color: LazerTheme.settingsCard
             }
 
-            Item {
+            LazerSettingsActionButton {
                 id: backButton
 
                 width: 32
                 height: parent.height
                 anchors.left: parent.left
-
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.margins: 2
-                    radius: 5
-                    color: backHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.shade(LazerTheme.settingsCardHover, 0)
-                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-                }
-
-                BarIcon {
-                    anchors.centerIn: parent
-                    width: 16
-                    height: 16
-                    source: Qt.resolvedUrl("../lazerbar/icons/chevron-left.svg")
-                    tint: LazerTheme.textPrimary
-                }
-
-                ClickFlash {
-                    id: backFlash
-                    anchors.fill: parent
-                    anchors.margins: 2
-                    radius: 5
-                }
-
-                HoverHandler { id: backHover; blocking: false }
-                TapHandler {
-                    gesturePolicy: TapHandler.ReleaseWithinBounds
-                    onTapped: {
-                        backFlash.restart()
-                        root.closePage()
-                    }
-                }
+                iconSource: Qt.resolvedUrl("../lazerbar/icons/chevron-left.svg")
+                iconSize: 16
+                iconColor: LazerTheme.textPrimary
+                accessibleName: Services.Tr.q("settings.back")
+                hoverBlocking: false
+                onActivated: root.closePage()
             }
 
             Text {

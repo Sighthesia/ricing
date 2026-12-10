@@ -200,56 +200,20 @@ Item {
             }
 
             // Back button returns to the folded tray list.
-            Item {
+            Lazer.LazerSettingsActionButton {
                 id: backButton
                 objectName: "trayDrawerBackButton"
                 width: 32
                 height: parent.height
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
-
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.margins: 2
-                    radius: 4
-                    color: backHover.hovered
-                        ? Lazer.LazerTheme.hoverFill
-                        : Lazer.LazerTheme.shade(Lazer.LazerTheme.hoverFill, 0)
-                    scale: backTap.pressed ? Lazer.MotionTokens.pressScale : 1
-
-                    Behavior on color { ColorAnimation { duration: Lazer.MotionTokens.fast } }
-                    Behavior on scale {
-                        enabled: !Lazer.MotionTokens.reducedMotion
-                        NumberAnimation { duration: Lazer.MotionTokens.fast; easing.type: Easing.OutQuint }
-                    }
-
-                    Lazer.ClickFlash {
-                        id: backFlash
-                        anchors.fill: parent
-                        radius: 4
-                        surfaceColor: Lazer.LazerTheme.settingsCard
-                        glowSpread: Lazer.LazerTheme.glowReachNarrow
-                    }
-
-                    BarIcon {
-                        anchors.centerIn: parent
-                        width: 14
-                        height: 14
-                        source: Qt.resolvedUrl("../lazerbar/icons/chevron-left.svg")
-                        tint: backHover.hovered ? Lazer.LazerTheme.textPrimary : Lazer.LazerTheme.textMuted
-                    }
-                }
-
-                HoverHandler { id: backHover; blocking: false }
-                TapHandler {
-                    id: backTap
-                    acceptedButtons: Qt.LeftButton
-                    gesturePolicy: TapHandler.ReleaseWithinBounds
-                    onTapped: {
-                        backFlash.restart()
-                        root.returnToList()
-                    }
-                }
+                iconSource: Qt.resolvedUrl("../lazerbar/icons/chevron-left.svg")
+                iconSize: 14
+                iconColor: backButton.hovered ? Lazer.LazerTheme.textPrimary : Lazer.LazerTheme.textMuted
+                glowSpread: Lazer.LazerTheme.glowReachNarrow
+                hoverBlocking: false
+                accessibleName: Services.Tr.q("tray.back")
+                onActivated: root.returnToList()
             }
 
             // Selected item icon and title.
@@ -285,58 +249,21 @@ Item {
             }
 
             // Pin button on the menu subpage header.
-            Item {
+            Lazer.LazerSettingsActionButton {
                 id: headerPinBtn
                 width: 32
                 height: parent.height
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
                 visible: pageHeader.selectedPinKey !== ""
-
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.margins: 2
-                    radius: 4
-                    color: headerPinHover.hovered
-                        ? Lazer.LazerTheme.hoverFill
-                        : Lazer.LazerTheme.shade(Lazer.LazerTheme.hoverFill, 0)
-                    scale: headerPinTap.pressed ? Lazer.MotionTokens.pressScale : 1
-
-                    Behavior on color { ColorAnimation { duration: Lazer.MotionTokens.fast } }
-                    Behavior on scale {
-                        enabled: !Lazer.MotionTokens.reducedMotion
-                        NumberAnimation { duration: Lazer.MotionTokens.fast; easing.type: Easing.OutQuint }
-                    }
-
-                    Lazer.ClickFlash {
-                        id: headerPinFlash
-                        anchors.fill: parent
-                        radius: 4
-                        surfaceColor: Lazer.LazerTheme.settingsCard
-                        glowSpread: Lazer.LazerTheme.glowReachNarrow
-                    }
-
-                    BarIcon {
-                        anchors.centerIn: parent
-                        width: 14
-                        height: 14
-                        source: Qt.resolvedUrl("../lazerbar/icons/pin.svg")
-                        tint: pageHeader.selectedPinned
-                            ? Lazer.LazerTheme.accentColor
-                            : (headerPinHover.hovered ? Lazer.LazerTheme.textPrimary : Lazer.LazerTheme.textMuted)
-                    }
-                }
-
-                HoverHandler { id: headerPinHover; blocking: false }
-                TapHandler {
-                    id: headerPinTap
-                    acceptedButtons: Qt.LeftButton
-                    gesturePolicy: TapHandler.ReleaseWithinBounds
-                    onTapped: {
-                        headerPinFlash.restart()
-                        Services.SettingsService.toggleTrayItemPinned(pageHeader.selectedPinKey)
-                    }
-                }
+                iconSource: Qt.resolvedUrl("../lazerbar/icons/pin.svg")
+                iconSize: 14
+                iconColor: pageHeader.selectedPinned
+                    ? Lazer.LazerTheme.accentColor
+                    : (headerPinBtn.hovered ? Lazer.LazerTheme.textPrimary : Lazer.LazerTheme.textMuted)
+                glowSpread: Lazer.LazerTheme.glowReachNarrow
+                hoverBlocking: false
+                onActivated: Services.SettingsService.toggleTrayItemPinned(pageHeader.selectedPinKey)
             }
         }
 
@@ -515,101 +442,35 @@ Item {
                                     anchors.verticalCenter: parent.verticalCenter
                                     spacing: 2
 
-                                    Rectangle {
+                                    Lazer.LazerSettingsActionButton {
                                         id: pinBtn
                                         objectName: "trayDrawerPinButton"
                                         width: 28
                                         height: 28
-                                        radius: 4
                                         visible: entryRow.pinKey !== ""
-                                        color: pinHover.hovered
-                                            ? Lazer.LazerTheme.hoverFill
-                                            : Lazer.LazerTheme.shade(Lazer.LazerTheme.hoverFill, 0)
-                                        scale: pinTap.pressed ? Lazer.MotionTokens.pressScale : 1
-
-                                        Behavior on color { ColorAnimation { duration: Lazer.MotionTokens.fast } }
-                                        Behavior on scale {
-                                            enabled: !Lazer.MotionTokens.reducedMotion
-                                            NumberAnimation { duration: Lazer.MotionTokens.fast; easing.type: Easing.OutQuint }
-                                        }
-
-                                        Lazer.ClickFlash {
-                                            id: pinFlash
-                                            anchors.fill: parent
-                                            radius: 4
-                                            surfaceColor: Lazer.LazerTheme.settingsCard
-                                            glowSpread: Lazer.LazerTheme.glowReachNarrow
-                                        }
-
-                                        BarIcon {
-                                            anchors.centerIn: parent
-                                            width: 14
-                                            height: 14
-                                            source: Qt.resolvedUrl("../lazerbar/icons/pin.svg")
-                                            tint: entryRow.isPinned
-                                                ? Lazer.LazerTheme.accentColor
-                                                : (pinHover.hovered ? Lazer.LazerTheme.textPrimary : Lazer.LazerTheme.textMuted)
-                                            opacity: entryRow.isPinned ? 1 : (pinHover.hovered ? 0.95 : 0.72)
-
-                                            Behavior on opacity { NumberAnimation { duration: Lazer.MotionTokens.fast } }
-                                        }
-
-                                        HoverHandler { id: pinHover; blocking: false }
-                                        TapHandler {
-                                            id: pinTap
-                                            acceptedButtons: Qt.LeftButton
-                                            gesturePolicy: TapHandler.ReleaseWithinBounds
-                                            onTapped: {
-                                                pinFlash.restart()
-                                                Services.SettingsService.toggleTrayItemPinned(entryRow.pinKey)
-                                            }
-                                        }
+                                        iconSource: Qt.resolvedUrl("../lazerbar/icons/pin.svg")
+                                        iconSize: 14
+                                        iconColor: entryRow.isPinned
+                                            ? Lazer.LazerTheme.accentColor
+                                            : (pinBtn.hovered ? Lazer.LazerTheme.textPrimary : Lazer.LazerTheme.textMuted)
+                                        iconOpacity: entryRow.isPinned ? 1 : (pinBtn.hovered ? 0.95 : 0.72)
+                                        glowSpread: Lazer.LazerTheme.glowReachNarrow
+                                        hoverBlocking: false
+                                        onActivated: Services.SettingsService.toggleTrayItemPinned(entryRow.pinKey)
                                     }
 
-                                    Rectangle {
+                                    Lazer.LazerSettingsActionButton {
                                         id: menuBtn
                                         objectName: "trayDrawerMenuButton"
                                         width: 28
                                         height: 28
-                                        radius: 4
                                         visible: entryRow.hasMenu
-                                        color: menuHover.hovered
-                                            ? Lazer.LazerTheme.hoverFill
-                                            : Lazer.LazerTheme.shade(Lazer.LazerTheme.hoverFill, 0)
-                                        scale: menuTap.pressed ? Lazer.MotionTokens.pressScale : 1
-
-                                        Behavior on color { ColorAnimation { duration: Lazer.MotionTokens.fast } }
-                                        Behavior on scale {
-                                            enabled: !Lazer.MotionTokens.reducedMotion
-                                            NumberAnimation { duration: Lazer.MotionTokens.fast; easing.type: Easing.OutQuint }
-                                        }
-
-                                        Lazer.ClickFlash {
-                                            id: menuFlash
-                                            anchors.fill: parent
-                                            radius: 4
-                                            surfaceColor: Lazer.LazerTheme.settingsCard
-                                            glowSpread: Lazer.LazerTheme.glowReachNarrow
-                                        }
-
-                                        BarIcon {
-                                            anchors.centerIn: parent
-                                            width: 14
-                                            height: 14
-                                            source: Qt.resolvedUrl("../lazerbar/icons/chevron-right.svg")
-                                            tint: menuHover.hovered ? Lazer.LazerTheme.textPrimary : Lazer.LazerTheme.textMuted
-                                        }
-
-                                        HoverHandler { id: menuHover; blocking: false }
-                                        TapHandler {
-                                            id: menuTap
-                                            acceptedButtons: Qt.LeftButton
-                                            gesturePolicy: TapHandler.ReleaseWithinBounds
-                                            onTapped: {
-                                                menuFlash.restart()
-                                                root.openItemMenu(entryRow.modelData)
-                                            }
-                                        }
+                                        iconSource: Qt.resolvedUrl("../lazerbar/icons/chevron-right.svg")
+                                        iconSize: 14
+                                        iconColor: menuBtn.hovered ? Lazer.LazerTheme.textPrimary : Lazer.LazerTheme.textMuted
+                                        glowSpread: Lazer.LazerTheme.glowReachNarrow
+                                        hoverBlocking: false
+                                        onActivated: root.openItemMenu(entryRow.modelData)
                                     }
                                 }
                             }
