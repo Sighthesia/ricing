@@ -52,6 +52,11 @@ Item {
     property color markColor: "transparent"
     // Optional horizontal shear matching osu!lazer slanted bar geometry.
     property real slantShear: 0
+    // Halo reach of the switch blink. A host boxed in on the cross axis (the
+    // bar's section row clips at the bar's own bottom edge, one spread below
+    // the mark) passes its real room here, so the glow's gradient finishes
+    // inside the clip instead of being cut by it.
+    property real glowSpread: 6
     // The surface the switch blink's light lands on; a host that knows its own
     // field passes it so the halo reads as that field brightening.
     property color flashSurface: "transparent"
@@ -337,7 +342,7 @@ Item {
         // click tier cannot lift the strip enough to read (`markTickPeak`).
         washPeak: LazerTheme.markTickPeak
         surfaceColor: root.flashSurface
-        glowSpread: 6
+        glowSpread: root.glowSpread
 
         // The light belongs to the same gesture as the wake, so it runs on the
         // tail's clock rather than the click's. On the click clock it is a fifth of

@@ -1329,6 +1329,16 @@ Item {
     // bar glyph so it aligns with the volume/battery/brightness bars. Its
     // width is owned by the dual-speed edge tracker below.
     readonly property int indicatorBarWidth: LazerTheme.barWidgetHeight - 16
+    readonly property real indicatorCrossAxis: Math.min(LazerTheme.barLevelTop, root.height - 5)
+    // Room between the indicator's underside and the section row's clipped
+    // bottom edge (the row is barLiveHeight tall; this widget is centred in
+    // it by one gutter). The blink's halo must finish inside that room: at
+    // the default spread it reached the clip exactly, so its last gradient
+    // step was cut flat at the bar's bottom edge instead of fading out.
+    // One pixel is held back for the halo's overlap under the host edge.
+    readonly property real indicatorGlowSpread: Math.max(0, Math.min(6,
+        LazerTheme.barWidgetGutter + root.height - root.indicatorCrossAxis
+        - LazerTheme.barIndicatorHeight - 1))
     // Identity of the current indicator target (focused window or active
     // workspace); lets the indicator tell genuine switches from re-anchors.
     property string indicatorTargetKey: ""
@@ -1359,6 +1369,7 @@ Item {
             && (!root.scrollOverflow
                 || (root.indicatorCenterX >= root.cradleInsetWidth / 2
                     && root.indicatorCenterX <= root.width - root.cradleInsetWidth / 2))
-        crossAxis: Math.min(LazerTheme.barLevelTop, root.height - 5)
+        crossAxis: root.indicatorCrossAxis
+        glowSpread: root.indicatorGlowSpread
     }
 }
