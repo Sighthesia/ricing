@@ -1329,12 +1329,7 @@ Item {
     // bar glyph so it aligns with the volume/battery/brightness bars. Its
     // width is owned by the dual-speed edge tracker below.
     readonly property int indicatorBarWidth: LazerTheme.barWidgetHeight - 16
-    // Two pixels above the shared level line: the cradle and highlight behind
-    // the squares end one pixel below the strip's underside there, so the
-    // strip's bottom edge and theirs merge into one line and the strip reads
-    // as sliced by the inner rectangle. Lifting it clear by two separates
-    // the edges without moving the cradle that backs the squares.
-    readonly property real indicatorCrossAxis: Math.min(LazerTheme.barLevelTop, root.height - 5) - 2
+    readonly property real indicatorCrossAxis: Math.min(LazerTheme.barLevelTop, root.height - 5)
     // Room between the indicator's underside and the section row's clipped
     // bottom edge (the row is barLiveHeight tall; this widget is centred in
     // it by one gutter). The blink's halo must finish inside that room: at
