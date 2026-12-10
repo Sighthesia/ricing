@@ -506,8 +506,6 @@ Item {
         if (switched) {
             root._highlightSwitching = true
             root._manualScrollDelta = 0
-        } else if (wsKey === root._highlightWsId && root._layoutBusy) {
-            root._highlightSwitching = false
         }
         root._highlightWsId = wsKey
 
@@ -522,6 +520,23 @@ Item {
             root._highlightOn = true
         if (!root._highlightPlaced)
             root._highlightPlaced = true
+        root.settleHighlightSwitching()
+    }
+
+    // End a workspace-switch glide only once it has actually landed. Clearing
+    // the flag on the first same-workspace update instead (the old layout-busy
+    // branch) disabled the Behaviors mid-flight, so a switch that coincided
+    // with icon layout snapped the highlight the rest of the way. Landing is
+    // also what covers a switch whose target barely moves and a reduced-motion
+    // jump: neither runs an animation to finish, so onFinished never fires.
+    function settleHighlightSwitching() {
+        if (!root._highlightSwitching)
+            return
+        if (highlightXMotion.running || highlightWidthMotion.running)
+            return
+        if (Math.abs(activeHighlight.x - root._highlightX) < 0.5
+            && Math.abs(activeHighlight.width - root._highlightWidth) < 0.5)
+            root._highlightSwitching = false
     }
 
     // Slide the single indicator to the focused app icon when there is one,
@@ -729,17 +744,21 @@ Item {
             Behavior on x {
                 enabled: root._highlightPlaced && root._highlightSwitching && !MotionTokens.reducedMotion
                 NumberAnimation {
+                    id: highlightXMotion
+
                     duration: MotionTokens.medium
                     easing.type: Easing.OutQuad
-                    onFinished: root._highlightSwitching = false
+                    onFinished: root.settleHighlightSwitching()
                 }
             }
             Behavior on width {
                 enabled: root._highlightPlaced && root._highlightSwitching && !MotionTokens.reducedMotion
                 NumberAnimation {
+                    id: highlightWidthMotion
+
                     duration: MotionTokens.medium
                     easing.type: Easing.OutQuad
-                    onFinished: root._highlightSwitching = false
+                    onFinished: root.settleHighlightSwitching()
                 }
             }
         }
@@ -902,14 +921,17 @@ Item {
                     implicitHeight: root.rowHeight
 
                     // Active workspace numeral wears a solid slanted accent badge
-                    // echoing the active kitty tab underneath.
+                    // echoing the active kitty tab underneath. The slot keeps the
+                    // active width in both states: widening it only on activation
+                    // shoved this square's icons and every following square by
+                    // the difference in one frame, so the switch read as a jump
+                    // next to the gliding highlight. Reserved in advance, the
+                    // slot never moves; only the badge and ink change state.
                     Item {
                         id: numberSlot
 
                         anchors.verticalCenter: parent.verticalCenter
-                        width: workspaceSquare.isActive
-                            ? Math.max(22, workspaceNumber.implicitWidth + 12)
-                            : Math.max(12, workspaceNumber.implicitWidth + 2)
+                        width: Math.max(22, workspaceNumber.implicitWidth + 12)
                         height: root.rowHeight
 
                         onWidthChanged: {
@@ -933,7 +955,16 @@ Item {
                                     0, 0, 0, 1)
                             }
 
-                            Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
+                            // One clock with the sliding highlight and the TrailIndicator
+                            // head below (medium/OutQuad): the badge lands exactly when
+                            // the surface under it does, instead of popping in over a
+                            // highlight that is still travelling.
+                            Behavior on opacity {
+                                NumberAnimation {
+                                    duration: MotionTokens.medium
+                                    easing.type: Easing.OutQuad
+                                }
+                            }
                             Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
                         }
 
@@ -947,7 +978,12 @@ Item {
                             font.pixelSize: 12
                             font.bold: true
 
-                            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                            Behavior on color {
+                                ColorAnimation {
+                                    duration: MotionTokens.medium
+                                    easing.type: Easing.OutQuad
+                                }
+                            }
                         }
                     }
 
