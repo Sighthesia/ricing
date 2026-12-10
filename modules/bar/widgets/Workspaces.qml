@@ -802,6 +802,16 @@ Item {
                     readonly property var wins: root.winsFor(wsId)
                     readonly property bool hasWindows: root.hasWindowsFor(wsId)
                     readonly property bool hovered: hoverHandler.hovered
+                    // True once this delegate has been placed, so the numeral's
+                    // activation blink answers switches only — never the resting
+                    // state it was born into, exactly like the indicator below.
+                    property bool _placed: false
+
+                    Component.onCompleted: workspaceSquare._placed = true
+                    onIsActiveChanged: {
+                        if (workspaceSquare.isActive && workspaceSquare._placed)
+                            numeralFlash.restart()
+                    }
 
                     width: Math.max(LazerTheme.barWidgetHeight,
                         contentRow.implicitWidth + root.cellPadding * 2)
@@ -983,6 +993,31 @@ Item {
                                     duration: MotionTokens.medium
                                     easing.type: Easing.OutQuad
                                 }
+                            }
+                        }
+
+                        // Activation blink, on the indicator's own tier: same wash,
+                        // peak, tail clock and halo as TrailIndicator's switch blink,
+                        // so the numeral and the mark below it light as one event.
+                        // Restarted by isActive rising; ClickFlash owns reduced motion.
+                        ClickFlash {
+                            id: numeralFlash
+
+                            anchors.fill: parent
+                            radius: 0
+                            antialiasing: true
+                            color: LazerTheme.flashWash
+                            washPeak: LazerTheme.markTickPeak
+                            surfaceColor: LazerTheme.barSurface
+                            flashDuration: MotionTokens.slow * 2
+                            flashEasing: Easing.OutSine
+                            glowSpread: 6
+                            transform: Matrix4x4 {
+                                matrix: Qt.matrix4x4(
+                                    1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * numeralFlash.height / 2,
+                                    0, 1, 0, 0,
+                                    0, 0, 1, 0,
+                                    0, 0, 0, 1)
                             }
                         }
                     }
