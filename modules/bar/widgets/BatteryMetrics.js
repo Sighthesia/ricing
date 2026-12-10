@@ -49,8 +49,8 @@ function formatDurationCompact(seconds) {
     return (hours / 24).toFixed(1) + "d"
 }
 
-// Signed compact form for the bar's secondary line: "+" counts down to full,
-// "-" counts down to empty. Five characters at most.
+// Signed compact form for the bar's secondary line: "+" counts down to full.
+// Five characters at most.
 function formatSignedDurationCompact(seconds, sign) {
     var value = Number(seconds)
     if (!isFinite(value) || value <= 0)
