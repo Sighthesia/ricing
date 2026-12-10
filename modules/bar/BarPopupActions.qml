@@ -1826,85 +1826,37 @@ Item {
             id: notificationsContent
             objectName: "notificationsContent"
             width: parent.width
-            height: 52
+            height: notificationsColumn.height
             visible: root.actionKind === "notifications"
 
-            // Card hosts both notification actions.
-            Rectangle {
-                objectName: "notificationsCard"
-                anchors.fill: parent
-                radius: 6
-                color: notificationsCardHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
-                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-            }
-            HoverHandler { id: notificationsCardHover; blocking: false }
+            // The DND row's own list gap separates it from the clear button.
+            Column {
+                id: notificationsColumn
+                width: parent.width
+                spacing: 0
 
-            Row {
-                anchors.centerIn: parent
-                spacing: 8
+                // DND is the volume mute row: a settings card with the toggle
+                // on the right; the label names the setting, not its state.
+                LazerSettingsRow {
+                    id: dndRow
+                    objectName: "notificationDndRow"
+                    width: parent.width
+                    labelText: Services.Tr.q("settings.dnd")
+                    currentValue: root.notificationDnd
 
-                Rectangle {
-                    id: dndButton
-                    objectName: "notificationDndButton"
-                    width: 76
-                    height: 32
-                    radius: 5
-                    clip: true
-                    color: root.notificationDnd ? LazerTheme.settingsSelected : (dndHover.hovered ? LazerTheme.hoverFill : LazerTheme.shade(LazerTheme.hoverFill, 0))
-
-                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-
-                    // Slanted 14-degree active anchor when DND is enabled.
-                    Rectangle {
-                        id: dndActiveSlash
-                        x: 5
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 2.5
-                        height: 16
-                        radius: 1.25
-                        antialiasing: true
-                        color: LazerTheme.settingsAccent
-                        opacity: root.notificationDnd ? 1 : 0
-                        transform: Matrix4x4 {
-                            matrix: Qt.matrix4x4(
-                                1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * dndActiveSlash.height / 2,
-                                0, 1, 0, 0,
-                                0, 0, 1, 0,
-                                0, 0, 0, 1)
-                        }
-
-                        Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
-                    }
-
-                    Text {
-                        anchors.centerIn: parent
-                        text: root.notificationDnd ? Services.Tr.q("popup.notifications.dndOn") : Services.Tr.q("popup.notifications.dndOff")
-                        color: LazerTheme.textPrimary
-                        font.pixelSize: 11
-                        font.bold: true
-                    }
-
-                    ClickFlash {
-                        id: dndButtonFlash
-                        anchors.fill: parent
-                        radius: dndButton.radius
-                    }
-
-                    HoverHandler { id: dndHover }
-                    TapHandler {
-                        objectName: "notificationDndTap"
-                        gesturePolicy: TapHandler.ReleaseWithinBounds
-                        onTapped: {
-                            dndButtonFlash.restart()
-                            root.handleToggleDnd()
-                        }
+                    LazerSettingsToggle {
+                        id: dndToggle
+                        objectName: "notificationDndButton"
+                        checked: root.notificationDnd
+                        onToggled: root.handleToggleDnd()
                     }
                 }
 
+                // Clear stays a plain row button under the DND card.
                 Rectangle {
                     id: clearButton
                     objectName: "notificationClearButton"
-                    width: 76
+                    width: parent.width
                     height: 32
                     radius: 5
                     color: clearHover.hovered ? LazerTheme.hoverFill : LazerTheme.shade(LazerTheme.hoverFill, 0)

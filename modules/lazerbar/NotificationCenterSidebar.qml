@@ -153,7 +153,7 @@ Item {
         anchors.bottomMargin: 12
         spacing: 4
 
-        // Share the hover popup's DND state and vocabulary.
+        // Share the hover popup's DND state.
         RailActionButton {
             width: root.width
             height: 40
