@@ -346,10 +346,35 @@ QtObject {
 
     function trayPinnedIds() {
         root.traySettingsRevision
-        var list = adapter.tray ? adapter.tray.pinnedIds : null
-        if (!Array.isArray(list))
+        var raw = adapter.tray ? adapter.tray.pinnedIds : null
+        if (Array.isArray(raw))
+            return raw.filter(function(k) { return String(k || "").trim() !== "" })
+        if (typeof raw !== "string" || raw === "")
             return []
-        return list
+        return raw.split("\n").map(function(k) { return String(k).trim() })
+            .filter(function(k) { return k !== "" })
+    }
+
+    // Legacy settings files stored tray.pinnedIds as a JSON array. A var array
+    // inside a nested JsonObject is written but never loaded back (verified:
+    // the adapter comes up empty while the file still holds the keys), so the
+    // live form is a newline-joined string and old files migrate on load.
+    function migrateTrayPinnedIds() {
+        var rawText = ""
+        try { rawText = String(settingsFile.text()) } catch (e) { return false }
+        if (rawText === "")
+            return false
+        var parsed = null
+        try { parsed = JSON.parse(rawText) } catch (e2) { return false }
+        var legacy = parsed && parsed.tray ? parsed.tray.pinnedIds : null
+        if (!Array.isArray(legacy) || legacy.length === 0)
+            return false
+        var keys = legacy.map(function(k) { return String(k || "").trim() })
+            .filter(function(k) { return k !== "" })
+        if (keys.length === 0 || keys.join("\n") === String(adapter.tray.pinnedIds || ""))
+            return false
+        adapter.tray.pinnedIds = keys.join("\n")
+        return true
     }
 
     function isTrayItemPinned(pinKey) {
@@ -364,7 +389,7 @@ QtObject {
         var key = String(pinKey || "").trim()
         if (key === "" || !adapter.tray)
             return false
-        var current = Array.isArray(adapter.tray.pinnedIds) ? adapter.tray.pinnedIds.slice() : []
+        var current = root.trayPinnedIds()
         var idx = current.indexOf(key)
         if (pinned) {
             if (idx >= 0)
@@ -375,7 +400,7 @@ QtObject {
                 return false
             current.splice(idx, 1)
         }
-        adapter.tray.pinnedIds = current
+        adapter.tray.pinnedIds = current.join("\n")
         traySettingsRevision += 1
         save()
         return true
@@ -533,8 +558,11 @@ QtObject {
             root.settingsReady = true
             root.ensureWidgetSettingDefaults("clock")
             root.ensureWidgetSettingDefaults("active-window")
-            if (root.migrateClockTimeFormat())
+            if (root.migrateClockTimeFormat() || root.migrateTrayPinnedIds())
                 root.save()
+            // Settings just became readable: let tray membership re-derive
+            // instead of trusting any sync that raced this load.
+            root.traySettingsRevision += 1
             root._bumpWidgetSettingsRevision()
         }
         onLoadFailed: error => {
@@ -676,8 +704,11 @@ QtObject {
             }
 
             property JsonObject tray: JsonObject {
-                // Normalized StatusNotifierItem pin keys shown directly on the bar.
-                property var pinnedIds: []
+                // Normalized StatusNotifierItem pin keys shown directly on the
+                // bar, newline-joined: a var array in a nested JsonObject is
+                // written but never read back, which silently dropped every
+                // pin on restart. See migrateTrayPinnedIds.
+                property string pinnedIds: ""
             }
 
             // Persisted panel chrome. Defaults match the shipped look, and a
