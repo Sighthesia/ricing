@@ -1,8 +1,9 @@
 import QtQuick
+import "NotificationCenterLogic.js" as Logic
 import "../../services" as Services
 
-// Right system sidebar Bluetooth page: adapter power/discoverable drawers,
-// smooth device-list reveal, and single-clock Paired / Nearby tab slides.
+// Right system sidebar Bluetooth page: chromeless view under pinned panel header,
+// with adapter drawers, Paired / Nearby sliding tabs, and stagger-wave entrance.
 Item {
     id: root
 
@@ -10,6 +11,7 @@ Item {
     property bool interactive: false
     property bool contentReady: false
     property bool activePage: false
+    property real waveProgress: 1
 
     property string activeTab: "paired"
     property string _outgoingTab: ""
@@ -212,71 +214,14 @@ Item {
         }
     }
 
-    // Full-height panel backing matching the settings surface.
-    Rectangle {
-        anchors.fill: parent
-        color: LazerTheme.settingsPanel
-        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-    }
-
-    // Square-edged title band with live connection count.
-    Rectangle {
-        id: titleBand
-        z: 2
-        width: root.width
-        height: 52
-        color: LazerTheme.settingsRail
-        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-
-        Text {
-            anchors.left: parent.left
-            anchors.leftMargin: 16
-            anchors.right: statusReadout.left
-            anchors.rightMargin: 10
-            anchors.verticalCenter: parent.verticalCenter
-            text: Services.Tr.q("widget.bluetooth")
-            color: LazerTheme.textPrimary
-            font.pixelSize: 16
-            font.weight: Font.DemiBold
-            elide: Text.ElideRight
-            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-        }
-
-        Text {
-            id: statusReadout
-            anchors.right: parent.right
-            anchors.rightMargin: 16
-            anchors.verticalCenter: parent.verticalCenter
-            text: !root.available ? Services.Tr.q("cc.bluetooth.noAdapter")
-                : (!root.enabled ? Services.Tr.q("common.off")
-                    : (root.connectedCount > 0
-                        ? Services.Tr.n("cc.bluetooth.connectedCount", root.connectedCount)
-                        : Services.Tr.q("common.on")))
-            color: root.connectedCount > 0 ? LazerTheme.accentColor : LazerTheme.textMuted
-            font.pixelSize: 12
-            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-        }
-    }
-
-    // Segmented Paired / Nearby tab strip.
-    Rectangle {
+    // Segmented Paired / Nearby tab strip over the pinned rail backing.
+    Item {
         id: tabBand
         z: 2
-        anchors.top: titleBand.bottom
         width: root.width
         height: 34
-        color: LazerTheme.settingsRail
+        opacity: Logic.staggerEase(root.waveProgress, 0)
         readonly property real tabWidth: width / 2
-        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-
-        Rectangle {
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            height: 1
-            color: LazerTheme.divider
-            opacity: 0.7
-        }
 
         Repeater {
             model: root.tabModel
@@ -357,15 +302,13 @@ Item {
         }
     }
 
-    // Main section surface with pinned adapter controls and sliding device drawers.
-    Rectangle {
+    // Main section host over the pinned section backing.
+    Item {
         id: section
         anchors.top: tabBand.bottom
         anchors.bottom: parent.bottom
         anchors.left: parent.left
         anchors.right: parent.right
-        color: LazerTheme.settingsSection
-        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
 
         // Pinned adapter power row with smooth discoverable and status drawers.
         Column {
@@ -378,18 +321,28 @@ Item {
             anchors.rightMargin: 12
             spacing: 0
 
-            LazerSettingsRow {
+            Item {
                 width: parent.width
-                enabled: root.available && !root.blocked
-                labelText: Services.Tr.q("widget.bluetooth")
-                currentValue: root.enabled
+                height: btPowerRow.height
+                opacity: Logic.staggerEase(root.waveProgress, 0)
+                transform: Translate {
+                    x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 0, 16)
+                }
 
-                LazerSettingsToggle {
-                    checked: root.enabled
+                LazerSettingsRow {
+                    id: btPowerRow
+                    width: parent.width
                     enabled: root.available && !root.blocked
-                    onToggled: function(next) {
-                        if (root.bluetoothService)
-                            root.bluetoothService.setBluetoothEnabled(next)
+                    labelText: Services.Tr.q("widget.bluetooth")
+                    currentValue: root.enabled
+
+                    LazerSettingsToggle {
+                        checked: root.enabled
+                        enabled: root.available && !root.blocked
+                        onToggled: function(next) {
+                            if (root.bluetoothService)
+                                root.bluetoothService.setBluetoothEnabled(next)
+                        }
                     }
                 }
             }
@@ -415,9 +368,12 @@ Item {
                     width: parent.width
                     labelText: Services.Tr.q("sidebar.bluetooth.discoverable")
                     currentValue: root.discoverable
-                    opacity: discoverableDrawer.targetHeight > 0
+                    opacity: (discoverableDrawer.targetHeight > 0
                         ? Math.min(1, discoverableDrawer.height / Math.min(discoverableDrawer.targetHeight, 44))
-                        : Math.min(1, discoverableDrawer.height / 44)
+                        : Math.min(1, discoverableDrawer.height / 44)) * Logic.staggerEase(root.waveProgress, 1)
+                    transform: Translate {
+                        x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 1, 16)
+                    }
 
                     LazerSettingsToggle {
                         checked: root.discoverable
@@ -524,8 +480,13 @@ Item {
                             delegate: Item {
                                 id: pairedWrap
                                 required property var modelData
+                                required property int index
                                 width: pairedColumn.width
                                 height: 40
+                                opacity: Logic.staggerEase(root.waveProgress, 2 + pairedWrap.index)
+                                transform: Translate {
+                                    x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 2 + pairedWrap.index, 16)
+                                }
 
                                 LazerSelectableRow {
                                     width: parent.width - 40
@@ -557,7 +518,13 @@ Item {
                         }
 
                         LazerSettingsActionButton {
+                            id: pairedScanBtn
                             width: parent.width
+                            readonly property int waveSlot: 2 + Math.min(4, root.pairedDevices.length)
+                            opacity: Logic.staggerEase(root.waveProgress, pairedScanBtn.waveSlot)
+                            transform: Translate {
+                                x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, pairedScanBtn.waveSlot, 16)
+                            }
                             labelText: root.scanning ? Services.Tr.q("common.scanning") : Services.Tr.q("cc.bluetooth.scanForDevices")
                             busy: root.scanning
                             onActivated: {
@@ -623,22 +590,37 @@ Item {
                         Repeater {
                             model: root.adapterReady ? root.nearbyDevices : []
 
-                            delegate: LazerSelectableRow {
-                                id: nearbyRow
+                            delegate: Item {
+                                id: nearbyWrap
                                 required property var modelData
+                                required property int index
                                 width: nearbyColumn.width
                                 height: 40
-                                selected: false
-                                labelText: root.deviceName(nearbyRow.modelData)
-                                stateText: root.deviceStateLabel(nearbyRow.modelData)
-                                stateFontFamily: root.monoFamily
-                                stateColor: LazerTheme.textMuted
-                                onActivated: root.handleDeviceTap(nearbyRow.modelData)
+                                opacity: Logic.staggerEase(root.waveProgress, 2 + nearbyWrap.index)
+                                transform: Translate {
+                                    x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 2 + nearbyWrap.index, 16)
+                                }
+
+                                LazerSelectableRow {
+                                    anchors.fill: parent
+                                    selected: false
+                                    labelText: root.deviceName(nearbyWrap.modelData)
+                                    stateText: root.deviceStateLabel(nearbyWrap.modelData)
+                                    stateFontFamily: root.monoFamily
+                                    stateColor: LazerTheme.textMuted
+                                    onActivated: root.handleDeviceTap(nearbyWrap.modelData)
+                                }
                             }
                         }
 
                         LazerSettingsActionButton {
+                            id: nearbyScanBtn
                             width: parent.width
+                            readonly property int waveSlot: 2 + Math.min(4, root.nearbyDevices.length)
+                            opacity: Logic.staggerEase(root.waveProgress, nearbyScanBtn.waveSlot)
+                            transform: Translate {
+                                x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, nearbyScanBtn.waveSlot, 16)
+                            }
                             labelText: root.scanning ? Services.Tr.q("common.scanning") : Services.Tr.q("cc.bluetooth.scanForDevices")
                             busy: root.scanning
                             onActivated: {

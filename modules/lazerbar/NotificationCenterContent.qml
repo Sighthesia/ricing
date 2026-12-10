@@ -11,6 +11,7 @@ Item {
     property string filter: "all"
     property bool contentReady: false
     property bool interactive: false
+    property real waveProgress: 1
     property bool _presented: false
     property bool _clearingAll: false
     property var _exitCards: []
@@ -103,172 +104,131 @@ Item {
     readonly property alias listItem: list
     readonly property int rowCount: rows.count
 
-    // Paint the content column; the section below fills the space to the rail.
-    Rectangle {
-        anchors.fill: parent
-        color: LazerTheme.settingsPanel
-        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-    }
-
-    // Keep the title and live unread count in a single square-edged band.
-    Rectangle {
-        id: titleBand
-        z: 2
-        width: root.width
-        height: 52
-        color: LazerTheme.settingsRail
-        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-
-        Text {
-            anchors.left: parent.left
-            anchors.leftMargin: 16
-            anchors.right: unreadText.left
-            anchors.rightMargin: 10
-            anchors.verticalCenter: parent.verticalCenter
-            text: Services.Tr.q("widget.notifications")
-            color: LazerTheme.textPrimary
-            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-            font.pixelSize: 16
-            font.weight: Font.DemiBold
-            elide: Text.ElideRight
-        }
-        Text {
-            id: unreadText
-            anchors.right: parent.right
-            anchors.rightMargin: 16
-            anchors.verticalCenter: parent.verticalCenter
-            text: {
-                const unread = root.notificationService ? root.notificationService.unreadCount : 0
-                return unread > 0 ? Services.Tr.n("cc.notifications.unread", unread)
-                                  : Services.Tr.q("cc.notifications.noUnread")
-            }
-            color: LazerTheme.textMuted
-            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-            font.pixelSize: 12
-        }
-    }
-
-    // Segmented filter strip (All / Unread / Pinned) pinned directly below the title band.
+    // Segmented filter strip (All / Unread / Pinned) over the pinned rail backing.
+    // Opaque only when settled/active so scrolled cards pass cleanly underneath.
     Rectangle {
         id: filterBand
         z: 2
-        anchors.top: titleBand.bottom
+        y: 0
         width: root.width
         height: 34
-        color: LazerTheme.settingsRail
+        color: root.interactive ? LazerTheme.settingsRail : LazerTheme.shade(LazerTheme.settingsRail, 0)
         readonly property real tabWidth: width / Logic.filters.length
         readonly property int activeFilterIndex: Math.max(0, Logic.filters.indexOf(root.filter))
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
 
-        Rectangle {
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            height: 1
-            color: LazerTheme.divider
-            opacity: 0.7
-        }
+        Item {
+            anchors.fill: parent
+            opacity: Logic.staggerEase(root.waveProgress, 0)
 
-        Repeater {
-            model: Logic.filters
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: 1
+                color: LazerTheme.divider
+                opacity: 0.7
+            }
 
-            delegate: Item {
-                id: filterTab
-                required property int index
-                required property string modelData
-                readonly property bool selected: root.filter === filterTab.modelData
-                readonly property int count: {
-                    if (!root.notificationService)
-                        return 0
-                    if (filterTab.modelData === "unread")
-                        return root.notificationService.unreadCount
-                    if (filterTab.modelData === "sticky")
-                        return root.notificationService.stickyList.count
-                    return root.notificationService.historyList.count
-                }
-                x: filterTab.index * filterBand.tabWidth
-                width: filterBand.tabWidth
-                height: filterBand.height
+            Repeater {
+                model: Logic.filters
 
-                Rectangle {
-                    anchors.fill: parent
-                    radius: 0
-                    color: filterTabHover.hovered && !filterTab.selected
-                        ? LazerTheme.settingsRowHover
-                        : LazerTheme.shade(LazerTheme.settingsRowHover, 0)
-                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-                }
+                delegate: Item {
+                    id: filterTab
+                    required property int index
+                    required property string modelData
+                    readonly property bool selected: root.filter === filterTab.modelData
+                    readonly property int count: {
+                        if (!root.notificationService)
+                            return 0
+                        if (filterTab.modelData === "unread")
+                            return root.notificationService.unreadCount
+                        if (filterTab.modelData === "sticky")
+                            return root.notificationService.stickyList.count
+                        return root.notificationService.historyList.count
+                    }
+                    x: filterTab.index * filterBand.tabWidth
+                    width: filterBand.tabWidth
+                    height: filterBand.height
 
-                Row {
-                    anchors.centerIn: parent
-                    spacing: 4
-
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: Services.Tr.q("notificationCenter.filter." + filterTab.modelData)
-                        color: filterTab.selected || filterTabHover.hovered
-                            ? LazerTheme.textPrimary : LazerTheme.settingsNavInactive
-                        font.pixelSize: 11
-                        font.bold: filterTab.selected
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: 0
+                        color: filterTabHover.hovered && !filterTab.selected
+                            ? LazerTheme.settingsRowHover
+                            : LazerTheme.shade(LazerTheme.settingsRowHover, 0)
                         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
                     }
 
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        visible: filterTab.count > 0
-                        text: String(filterTab.count)
-                        color: filterTab.selected ? LazerTheme.accentColor : LazerTheme.textMuted
-                        font.family: Services.SettingsService.monoFontFamily
-                        font.pixelSize: Math.round(10 * Services.SettingsService.monoFontScale)
-                        font.bold: filterTab.selected
-                        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                    Row {
+                        anchors.centerIn: parent
+                        spacing: 4
+
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: Services.Tr.q("notificationCenter.filter." + filterTab.modelData)
+                            color: filterTab.selected || filterTabHover.hovered
+                                ? LazerTheme.textPrimary : LazerTheme.settingsNavInactive
+                            font.pixelSize: 11
+                            font.bold: filterTab.selected
+                            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                        }
+
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            visible: filterTab.count > 0
+                            text: String(filterTab.count)
+                            color: filterTab.selected ? LazerTheme.accentColor : LazerTheme.textMuted
+                            font.family: Services.SettingsService.monoFontFamily
+                            font.pixelSize: Math.round(10 * Services.SettingsService.monoFontScale)
+                            font.bold: filterTab.selected
+                            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                        }
                     }
-                }
 
-                ClickFlash {
-                    id: filterTabFlash
-                    anchors.fill: parent
-                    radius: 0
-                    surfaceColor: LazerTheme.settingsRail
-                }
+                    ClickFlash {
+                        id: filterTabFlash
+                        anchors.fill: parent
+                        radius: 0
+                        surfaceColor: LazerTheme.settingsRail
+                    }
 
-                HoverHandler { id: filterTabHover; enabled: root.interactive }
-                TapHandler {
-                    enabled: root.interactive
-                    onTapped: {
-                        filterTabFlash.restart()
-                        root.filter = filterTab.modelData
+                    HoverHandler { id: filterTabHover; enabled: root.interactive }
+                    TapHandler {
+                        enabled: root.interactive
+                        onTapped: {
+                            filterTabFlash.restart()
+                            root.filter = filterTab.modelData
+                        }
                     }
                 }
             }
-        }
 
-        Rectangle {
-            y: filterBand.height - height
-            x: filterBand.activeFilterIndex * filterBand.tabWidth + 12
-            width: Math.max(16, filterBand.tabWidth - 24)
-            height: LazerTheme.barIndicatorHeight
-            radius: LazerTheme.barIndicatorRadius
-            color: LazerTheme.accentColor
-            Behavior on x {
-                enabled: !MotionTokens.reducedMotion
-                NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }
+            Rectangle {
+                y: filterBand.height - height
+                x: filterBand.activeFilterIndex * filterBand.tabWidth + 12
+                width: Math.max(16, filterBand.tabWidth - 24)
+                height: LazerTheme.barIndicatorHeight
+                radius: LazerTheme.barIndicatorRadius
+                color: LazerTheme.accentColor
+                Behavior on x {
+                    enabled: !MotionTokens.reducedMotion
+                    NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }
+                }
             }
         }
     }
 
-    // Group the cards on a single settings section surface.
-    Rectangle {
+    // Host the cards over the pinned section backing without clipping flings.
+    Item {
         id: section
         anchors.top: filterBand.bottom
         anchors.bottom: parent.bottom
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottomMargin: 8
-        color: LazerTheme.settingsSection
         visible: opacity > 0
         opacity: root._presented ? 1 : 0
-        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
         Behavior on opacity {
             enabled: root._presented && !MotionTokens.reducedMotion
             NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }
@@ -324,6 +284,11 @@ Item {
                 required property int index
                 width: list.width
                 historyMode: true
+                opacity: card.openState ? Logic.staggerEase(root.waveProgress, card.index) : 0
+                transform: Translate {
+                    x: MotionTokens.reducedMotion || root.waveProgress >= 1
+                        ? 0 : Logic.staggerOffset(root.waveProgress, card.index, 16)
+                }
                 appName: model.appName ?? ""
                 summary: model.summary ?? ""
                 body: model.body ?? ""
@@ -359,7 +324,7 @@ Item {
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap
             visible: opacity > 0
-            opacity: rows.count === 0 ? 1 : 0
+            opacity: rows.count === 0 ? Logic.staggerEase(root.waveProgress, 0) : 0
             text: Services.Tr.q("notificationCenter.empty." + root.filter)
             color: LazerTheme.textMuted
             font.pixelSize: 15

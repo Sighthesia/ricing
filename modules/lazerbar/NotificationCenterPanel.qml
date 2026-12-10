@@ -1,8 +1,10 @@
 import QtQuick
 import "NotificationCenterLogic.js" as Logic
+import "../../services" as Services
 
 // Mirror the settings composition while keeping the rail against the right edge,
-// hosting Notifications, Audio, Network, and Bluetooth pages with directional transitions.
+// hosting Notifications, Audio, Network, and Bluetooth pages under pinned chrome
+// with a single-clock stagger wave on page switches.
 Item {
     id: root
 
@@ -18,13 +20,13 @@ Item {
     property string activePage: "notifications"
     readonly property int selectedIndex: Logic.pageIndex(root.activePage)
 
-    // Single-clock directional vertical page switch matching the rail order.
+    // Pinned-chrome page switch state: fast outgoing fade + single-clock stagger wave.
     property string _currentPage: "notifications"
     property string _outgoingPage: ""
-    property bool _pageSwapActive: false
-    property real pageSlideProgress: 1
-    property int pageSlideSign: 1
-    readonly property real pageSlideTravel: 44
+    property string _outgoingTitle: ""
+    property real outgoingFade: 0
+    property real titleSwapProgress: 1
+    property real incomingWaveProgress: 1
 
     readonly property bool sidebarExpanded: !root.uiSettings || root.uiSettings.notificationCenterSidebarExpanded !== false
     property real collapseProgress: root.sidebarExpanded ? 1 : 0
@@ -34,6 +36,13 @@ Item {
     readonly property real contentWidth: LazerTheme.settingsContentWidth
     readonly property real contentStartX: panelWidth * 2 - contentWidth
     readonly property real slideProgress: MotionTokens.reducedMotion ? 1 : root.progress
+
+    readonly property string monoFamily: Services.SettingsService.monoFontFamily
+    readonly property real monoScale: Services.SettingsService.monoFontScale
+    readonly property bool audioMuted: root.volumeService ? root.volumeService.sinkMuted === true : false
+    readonly property real audioVolume: root.volumeService ? Number(root.volumeService.sinkVolume) || 0 : 0
+    readonly property int btConnectedCount: root.bluetoothService && root.bluetoothService.connectedDevices
+        ? root.bluetoothService.connectedDevices.length : 0
 
     signal closeRequested()
     signal activePageSelected(string page)
@@ -45,13 +54,59 @@ Item {
     focus: root.interactive
     activeFocusOnTab: root.interactive
 
+    function titleForPage(page): string {
+        if (page === "audio")
+            return Services.Tr.q("sidebar.audio")
+        if (page === "network")
+            return Services.Tr.q("widget.network")
+        if (page === "bluetooth")
+            return Services.Tr.q("widget.bluetooth")
+        return Services.Tr.q("widget.notifications")
+    }
+
+    function statusTextForPage(page): string {
+        if (page === "audio") {
+            return root.audioMuted
+                ? Services.Tr.q("popup.audio.muted")
+                : Math.round(Math.max(0, Math.min(1, root.audioVolume)) * 100) + "%"
+        }
+        if (page === "network") {
+            return root.networkService && typeof root.networkService.getStatusText === "function"
+                ? root.networkService.getStatusText() : ""
+        }
+        if (page === "bluetooth") {
+            if (!root.bluetoothService || root.bluetoothService.bluetoothAvailable !== true)
+                return Services.Tr.q("cc.bluetooth.noAdapter")
+            if (root.bluetoothService.enabled !== true)
+                return Services.Tr.q("common.off")
+            return root.btConnectedCount > 0
+                ? Services.Tr.n("cc.bluetooth.connectedCount", root.btConnectedCount)
+                : Services.Tr.q("common.on")
+        }
+        const unread = root.notificationService ? root.notificationService.unreadCount : 0
+        return unread > 0 ? Services.Tr.n("cc.notifications.unread", unread)
+                          : Services.Tr.q("cc.notifications.noUnread")
+    }
+
+    function statusColorForPage(page): color {
+        if (page === "audio")
+            return root.audioMuted ? LazerTheme.settingsAccent : LazerTheme.textMuted
+        if (page === "bluetooth")
+            return root.btConnectedCount > 0 ? LazerTheme.accentColor : LazerTheme.textMuted
+        return LazerTheme.textMuted
+    }
+
     function _snapToPage(page): void {
         const normalized = Logic.pages[Logic.pageIndex(page)]
-        pageSlideMotion.stop()
+        outgoingFadeMotion.stop()
+        titleSwapMotion.stop()
+        waveMotion.stop()
         root._currentPage = normalized
         root._outgoingPage = ""
-        root._pageSwapActive = false
-        root.pageSlideProgress = 1
+        root._outgoingTitle = ""
+        root.outgoingFade = 0
+        root.titleSwapProgress = 1
+        root.incomingWaveProgress = 1
     }
 
     function _syncPageTransition(nextPage, animate): void {
@@ -62,42 +117,34 @@ Item {
             root._snapToPage(normalized)
             return
         }
-        if (root.pageSlideProgress < 1) {
-            pageSlideMotion.stop()
-            root.pageSlideProgress = 1
-        }
-        const fromIdx = Logic.pageIndex(root._currentPage)
-        const toIdx = Logic.pageIndex(normalized)
-        root.pageSlideSign = toIdx >= fromIdx ? 1 : -1
+        outgoingFadeMotion.stop()
+        titleSwapMotion.stop()
+        waveMotion.stop()
+        root._outgoingTitle = root.titleForPage(root._currentPage)
         root._outgoingPage = root._currentPage
         root._currentPage = normalized
-        root._pageSwapActive = true
-        root.pageSlideProgress = 0
-        pageSlideMotion.restart()
+        root.outgoingFade = 1
+        root.titleSwapProgress = 0
+        root.incomingWaveProgress = 0
+        outgoingFadeMotion.restart()
+        titleSwapMotion.restart()
+        waveMotion.restart()
     }
 
     function pageVisible(key): bool {
         return root._currentPage === key || root._outgoingPage === key
     }
 
-    function pageY(key): real {
-        if (!root._pageSwapActive)
-            return 0
+    function pageOpacity(key): real {
         if (root._currentPage === key)
-            return root.pageSlideSign * root.pageSlideTravel * (1 - root.pageSlideProgress)
+            return 1
         if (root._outgoingPage === key)
-            return -root.pageSlideSign * root.pageSlideTravel * root.pageSlideProgress
+            return root.outgoingFade
         return 0
     }
 
-    function pageOpacity(key): real {
-        if (!root._pageSwapActive)
-            return root._currentPage === key ? 1 : 0
-        if (root._currentPage === key)
-            return Math.min(1, root.pageSlideProgress * 1.45)
-        if (root._outgoingPage === key)
-            return Math.max(0, 1 - root.pageSlideProgress * 1.6)
-        return 0
+    function waveForPage(key): real {
+        return root._currentPage === key ? root.incomingWaveProgress : 1
     }
 
     function beginSession(initialPage): void {
@@ -157,21 +204,45 @@ Item {
         NumberAnimation { duration: MotionTokens.settingsSidebarCollapse; easing.type: Easing.OutQuint }
     }
 
-    // One clock drives both outgoing and incoming pages during a rail switch.
+    // Short outgoing content fade so old rows clear cleanly ahead of the incoming wave.
     NumberAnimation {
-        id: pageSlideMotion
+        id: outgoingFadeMotion
         target: root
-        property: "pageSlideProgress"
+        property: "outgoingFade"
+        from: 1
+        to: 0
+        duration: MotionTokens.reducedMotion ? 0 : MotionTokens.fast
+        easing.type: Easing.OutQuad
+        onFinished: {
+            if (root.outgoingFade <= 0.001)
+                root._outgoingPage = ""
+        }
+    }
+
+    // Crisp title crossfade + nudge inside the pinned title band.
+    NumberAnimation {
+        id: titleSwapMotion
+        target: root
+        property: "titleSwapProgress"
         from: 0
         to: 1
-        duration: MotionTokens.reducedMotion ? 0 : MotionTokens.page
+        duration: MotionTokens.reducedMotion ? 0 : MotionTokens.medium
         easing.type: Easing.OutQuint
         onFinished: {
-            if (root.pageSlideProgress >= 1) {
-                root._outgoingPage = ""
-                root._pageSwapActive = false
-            }
+            if (root.titleSwapProgress >= 1)
+                root._outgoingTitle = ""
         }
+    }
+
+    // Single-clock stagger wave shared across every sidebar page's visible rows.
+    NumberAnimation {
+        id: waveMotion
+        target: root
+        property: "incomingWaveProgress"
+        from: 0
+        to: 1
+        duration: MotionTokens.reducedMotion ? 0 : MotionTokens.beatWave
+        easing.type: Easing.Linear
     }
 
     // Keep the rail leading the slide; both layers start outside the panel.
@@ -195,8 +266,7 @@ Item {
             selectedIndex: root.selectedIndex
             unreadCount: root.notificationService ? root.notificationService.unreadCount : 0
             audioStreamCount: root.volumeService && root.volumeService.streams ? root.volumeService.streams.length : 0
-            bluetoothConnectedCount: root.bluetoothService && root.bluetoothService.connectedDevices
-                ? root.bluetoothService.connectedDevices.length : 0
+            bluetoothConnectedCount: root.btConnectedCount
             dndEnabled: root.notificationService ? root.notificationService.dndEnabled : false
             networkScanning: root.networkService ? root.networkService.scanningActive === true : false
             bluetoothScanning: root.bluetoothService ? root.bluetoothService.scanningActive === true : false
@@ -223,31 +293,117 @@ Item {
             onCollapseToggleRequested: root.toggleRail()
         }
 
-        // Page host clips only while swapping so settled notification flings leave freely.
+        // Unclipped content host so flung notification cards leave cleanly to the left.
         contentData: Item {
             id: pageStack
             z: 0
             width: root.contentWidth
             height: root.height
-            clip: root._pageSwapActive
+            clip: false
 
-            // Solid panel backing prevents transparency flash during page crossfade.
+            // Pinned outer surfaces stay stationary across page switches.
             Rectangle {
                 anchors.fill: parent
                 color: LazerTheme.settingsPanel
                 Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
             }
 
+            Rectangle {
+                id: pinnedTabBacking
+                y: titleBand.height
+                width: pageStack.width
+                height: 34
+                color: LazerTheme.settingsRail
+                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    height: 1
+                    color: LazerTheme.divider
+                    opacity: 0.7
+                }
+            }
+
+            Rectangle {
+                id: pinnedSectionBacking
+                anchors.top: pinnedTabBacking.bottom
+                anchors.bottom: parent.bottom
+                anchors.left: parent.left
+                anchors.right: parent.right
+                color: LazerTheme.settingsSection
+                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+            }
+
+            // Pinned 52px title band with in-place title transition and status readout.
+            Rectangle {
+                id: titleBand
+                z: 4
+                width: pageStack.width
+                height: 52
+                color: LazerTheme.settingsRail
+                clip: true
+                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+
+                // Outgoing page title fades left as the incoming title arrives.
+                Text {
+                    visible: root._outgoingTitle !== "" && opacity > 0.01
+                    x: 16 - (MotionTokens.reducedMotion ? 0 : 6 * root.titleSwapProgress)
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Math.max(0, statusReadout.x - 26)
+                    text: root._outgoingTitle
+                    color: LazerTheme.textPrimary
+                    opacity: Math.max(0, 1 - root.titleSwapProgress * 1.4)
+                    font.pixelSize: 16
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                }
+
+                // Incoming page title slides gently from the rail side.
+                Text {
+                    x: 16 + (MotionTokens.reducedMotion ? 0 : 10 * (1 - root.titleSwapProgress))
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Math.max(0, statusReadout.x - 26)
+                    text: root.titleForPage(root._currentPage)
+                    color: LazerTheme.textPrimary
+                    opacity: root.titleSwapProgress
+                    font.pixelSize: 16
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                }
+
+                Text {
+                    id: statusReadout
+                    anchors.right: parent.right
+                    anchors.rightMargin: 16
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Math.min(implicitWidth, 180)
+                    horizontalAlignment: Text.AlignRight
+                    text: root.statusTextForPage(root._currentPage)
+                    color: root.statusColorForPage(root._currentPage)
+                    opacity: root.titleSwapProgress
+                    font.family: root._currentPage === "audio" ? root.monoFamily : undefined
+                    font.pixelSize: root._currentPage === "audio"
+                        ? Math.round(12 * root.monoScale) : 12
+                    elide: Text.ElideRight
+                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                }
+            }
+
+            // Chromeless page views sitting directly below the pinned title band.
             NotificationCenterContent {
                 id: notificationsPage
                 x: 0
-                y: root.pageY("notifications")
+                y: titleBand.height
                 width: pageStack.width
-                height: pageStack.height
+                height: pageStack.height - titleBand.height
                 z: root._currentPage === "notifications" ? 2 : 1
                 notificationService: root.notificationService
                 interactive: root.interactive && root._currentPage === "notifications"
                 contentReady: root.contentReady
+                waveProgress: root.waveForPage("notifications")
                 opacity: root.pageOpacity("notifications")
                 visible: root.pageVisible("notifications")
             }
@@ -255,14 +411,15 @@ Item {
             SystemSidebarAudio {
                 id: audioPage
                 x: 0
-                y: root.pageY("audio")
+                y: titleBand.height
                 width: pageStack.width
-                height: pageStack.height
+                height: pageStack.height - titleBand.height
                 z: root._currentPage === "audio" ? 2 : 1
                 volumeService: root.volumeService
                 interactive: root.interactive && root._currentPage === "audio"
                 contentReady: root.contentReady
                 activePage: root._currentPage === "audio"
+                waveProgress: root.waveForPage("audio")
                 opacity: root.pageOpacity("audio")
                 visible: root.pageVisible("audio")
             }
@@ -270,14 +427,15 @@ Item {
             SystemSidebarNetwork {
                 id: networkPage
                 x: 0
-                y: root.pageY("network")
+                y: titleBand.height
                 width: pageStack.width
-                height: pageStack.height
+                height: pageStack.height - titleBand.height
                 z: root._currentPage === "network" ? 2 : 1
                 networkService: root.networkService
                 interactive: root.interactive && root._currentPage === "network"
                 contentReady: root.contentReady
                 activePage: root._currentPage === "network"
+                waveProgress: root.waveForPage("network")
                 opacity: root.pageOpacity("network")
                 visible: root.pageVisible("network")
             }
@@ -285,14 +443,15 @@ Item {
             SystemSidebarBluetooth {
                 id: bluetoothPage
                 x: 0
-                y: root.pageY("bluetooth")
+                y: titleBand.height
                 width: pageStack.width
-                height: pageStack.height
+                height: pageStack.height - titleBand.height
                 z: root._currentPage === "bluetooth" ? 2 : 1
                 bluetoothService: root.bluetoothService
                 interactive: root.interactive && root._currentPage === "bluetooth"
                 contentReady: root.contentReady
                 activePage: root._currentPage === "bluetooth"
+                waveProgress: root.waveForPage("bluetooth")
                 opacity: root.pageOpacity("bluetooth")
                 visible: root.pageVisible("bluetooth")
             }

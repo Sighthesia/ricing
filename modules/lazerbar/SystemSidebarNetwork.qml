@@ -1,9 +1,10 @@
 import QtQuick
 import QtQuick.Effects
+import "NotificationCenterLogic.js" as Logic
 import "../../services" as Services
 
-// Right system sidebar network page: live link addressing drawer, Wi-Fi / Wired
-// sliding tabs, smooth Wi-Fi list expand/collapse, credential entry, and wired profiles.
+// Right system sidebar network page: chromeless view under pinned panel header,
+// with link addressing drawer, Wi-Fi / Wired sliding tabs, and stagger-wave entrance.
 Item {
     id: root
 
@@ -11,6 +12,7 @@ Item {
     property bool interactive: false
     property bool contentReady: false
     property bool activePage: false
+    property real waveProgress: 1
 
     property string activeTab: "wifi"
     property string _outgoingTab: ""
@@ -73,6 +75,7 @@ Item {
     }
 
     readonly property int activeTabIndex: tabIndexOf(activeTab)
+    readonly property int linkSlotOffset: root.linkDetailsVisible ? 1 : 0
     readonly property var tabModel: [
         { key: "wifi", label: Services.Tr.q("popup.network.title"), count: root.wifiEnabled ? root.wifiList.length : 0 },
         { key: "wired", label: Services.Tr.q("common.wired"), count: root.wiredVisibleGroups.length }
@@ -266,71 +269,14 @@ Item {
         }
     }
 
-    // Full-height panel backing matching the settings surface.
-    Rectangle {
-        anchors.fill: parent
-        color: LazerTheme.settingsPanel
-        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-    }
-
-    // Square-edged title band with live connection summary.
-    Rectangle {
-        id: titleBand
-        z: 2
-        width: root.width
-        height: 52
-        color: LazerTheme.settingsRail
-        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-
-        Text {
-            anchors.left: parent.left
-            anchors.leftMargin: 16
-            anchors.right: statusReadout.left
-            anchors.rightMargin: 10
-            anchors.verticalCenter: parent.verticalCenter
-            text: Services.Tr.q("widget.network")
-            color: LazerTheme.textPrimary
-            font.pixelSize: 16
-            font.weight: Font.DemiBold
-            elide: Text.ElideRight
-            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-        }
-
-        Text {
-            id: statusReadout
-            anchors.right: parent.right
-            anchors.rightMargin: 16
-            anchors.verticalCenter: parent.verticalCenter
-            width: Math.min(implicitWidth, 180)
-            horizontalAlignment: Text.AlignRight
-            text: root.networkService && typeof root.networkService.getStatusText === "function"
-                ? root.networkService.getStatusText() : ""
-            color: LazerTheme.textMuted
-            font.pixelSize: 12
-            elide: Text.ElideRight
-            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-        }
-    }
-
-    // Segmented Wi-Fi / Wired tab strip.
-    Rectangle {
+    // Segmented Wi-Fi / Wired tab strip over the pinned rail backing.
+    Item {
         id: tabBand
         z: 2
-        anchors.top: titleBand.bottom
         width: root.width
         height: 34
-        color: LazerTheme.settingsRail
+        opacity: Logic.staggerEase(root.waveProgress, 0)
         readonly property real tabWidth: width / 2
-        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-
-        Rectangle {
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            height: 1
-            color: LazerTheme.divider
-            opacity: 0.7
-        }
 
         Repeater {
             model: root.tabModel
@@ -411,15 +357,13 @@ Item {
         }
     }
 
-    // Main section surface with pinned live-link drawer above the sliding tab viewport.
-    Rectangle {
+    // Main section host over the pinned section backing.
+    Item {
         id: section
         anchors.top: tabBand.bottom
         anchors.bottom: parent.bottom
         anchors.left: parent.left
         anchors.right: parent.right
-        color: LazerTheme.settingsSection
-        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
 
         // Smoothly expanding/collapsing active link addressing card (IP / Gateway / DNS).
         Item {
@@ -445,9 +389,12 @@ Item {
                 height: linkCol.implicitHeight + 20
                 radius: 6
                 color: LazerTheme.settingsCard
-                opacity: linkDetailsDrawer.targetHeight > 0
+                opacity: (linkDetailsDrawer.targetHeight > 0
                     ? Math.min(1, linkDetailsDrawer.height / Math.min(linkDetailsDrawer.targetHeight, 48))
-                    : Math.min(1, linkDetailsDrawer.height / 48)
+                    : Math.min(1, linkDetailsDrawer.height / 48)) * Logic.staggerEase(root.waveProgress, 0)
+                transform: Translate {
+                    x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 0, 16)
+                }
                 Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
 
                 Column {
@@ -604,16 +551,26 @@ Item {
                     width: wifiScroll.width - 24
                     spacing: 0
 
-                    LazerSettingsRow {
+                    Item {
                         width: parent.width
-                        labelText: Services.Tr.q("popup.network.title")
-                        currentValue: root.wifiEnabled
+                        height: wifiToggleRow.height
+                        opacity: Logic.staggerEase(root.waveProgress, root.linkSlotOffset)
+                        transform: Translate {
+                            x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, root.linkSlotOffset, 16)
+                        }
 
-                        LazerSettingsToggle {
-                            checked: root.wifiEnabled
-                            onToggled: function(next) {
-                                if (root.networkService)
-                                    root.networkService.setWifiEnabled(next)
+                        LazerSettingsRow {
+                            id: wifiToggleRow
+                            width: parent.width
+                            labelText: Services.Tr.q("popup.network.title")
+                            currentValue: root.wifiEnabled
+
+                            LazerSettingsToggle {
+                                checked: root.wifiEnabled
+                                onToggled: function(next) {
+                                    if (root.networkService)
+                                        root.networkService.setWifiEnabled(next)
+                                }
                             }
                         }
                     }
@@ -841,9 +798,15 @@ Item {
                                 delegate: Item {
                                     id: wifiRowWrap
                                     required property var modelData
+                                    required property int index
                                     readonly property bool canForget: !!(modelData && modelData.existing === true)
+                                    readonly property int waveSlot: root.linkSlotOffset + 1 + wifiRowWrap.index
                                     width: wifiBodyColumn.width
                                     height: 40
+                                    opacity: Logic.staggerEase(root.waveProgress, wifiRowWrap.waveSlot)
+                                    transform: Translate {
+                                        x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, wifiRowWrap.waveSlot, 16)
+                                    }
 
                                     LazerSelectableRow {
                                         width: wifiRowWrap.canForget ? parent.width - 40 : parent.width
@@ -884,7 +847,13 @@ Item {
                             }
 
                             LazerSettingsActionButton {
+                                id: wifiRescanBtn
                                 width: parent.width
+                                readonly property int waveSlot: root.linkSlotOffset + 1 + Math.min(5, root.wifiList.length)
+                                opacity: Logic.staggerEase(root.waveProgress, wifiRescanBtn.waveSlot)
+                                transform: Translate {
+                                    x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, wifiRescanBtn.waveSlot, 16)
+                                }
                                 labelText: {
                                     if (root.wifiConnecting) return Services.Tr.q("common.connecting")
                                     if (root.wifiScanning) return Services.Tr.q("common.scanning")
@@ -942,10 +911,16 @@ Item {
                         delegate: Rectangle {
                             id: wiredCard
                             required property var modelData
+                            required property int index
+                            readonly property int waveSlot: root.linkSlotOffset + wiredCard.index
                             width: wiredColumn.width
                             height: wiredCol.implicitHeight + 16
                             radius: 6
                             color: LazerTheme.settingsCard
+                            opacity: Logic.staggerEase(root.waveProgress, wiredCard.waveSlot)
+                            transform: Translate {
+                                x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, wiredCard.waveSlot, 16)
+                            }
                             Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
 
                             Column {
