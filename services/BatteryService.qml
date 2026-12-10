@@ -32,7 +32,12 @@ Singleton {
     readonly property real dischargeRate: root.ready ? root.getDischargeRate(root.primaryDevice) : 0
     readonly property real timeToEmpty: root.ready && !root.charging && !root.pluggedIn
         ? root.getTimeEstimate(root.primaryDevice, "timeToEmpty") : 0
-    readonly property real timeToFull: root.ready && root.charging
+    // On AC power, not only while the EC reports Charging: the top-of-charge
+    // cycle parks in PendingCharge still on AC, and the popup's charge-mode
+    // readout (charge rate + time to full) must not blank out there. UPower
+    // itself reports 0 when it has no estimate, so this only passes through
+    // a value the daemon actually computed.
+    readonly property real timeToFull: root.ready && root.onAcPower
         ? root.getTimeEstimate(root.primaryDevice, "timeToFull") : 0
     readonly property bool low: root.ready && !root.charging && !root.pluggedIn && root.percentage <= 20 && root.percentage > 10
     readonly property bool critical: root.ready && !root.charging && !root.pluggedIn && root.percentage <= 10
