@@ -979,8 +979,8 @@ Item {
                     // focused row is the one shared element, and it has its own border.
 
                     // Test seam for the shared click-flash recipe.
-                    readonly property alias rowFlashAnimation: rowFlash
-                    readonly property alias rowFlashOverlay: rowFlashOverlay
+                    readonly property alias rowFlashAnimation: rowFlash.flashAnimationItem
+                    readonly property alias rowFlashOverlay: rowFlash
 
                     // THE FOCUS TINT AS A MASK: the part of this card the focus frame is
                     // over right now, and nothing else.
@@ -1084,24 +1084,13 @@ Item {
                     }
 
                     // Click flash, inert to input so it cannot swallow the tap.
-                    Rectangle {
-                        id: rowFlashOverlay
+                    ClickFlash {
+                        id: rowFlash
                         objectName: "windowHintRowFlash"
                         anchors.fill: cardSurface
                         radius: 6
-                        color: LazerTheme.textPrimary
-                        opacity: 0
-                        enabled: false
-                    }
-
-                    NumberAnimation {
-                        id: rowFlash
-                        target: rowFlashOverlay
-                        property: "opacity"
-                        from: MotionTokens.clickFlashOpacity
-                        to: 0
-                        duration: MotionTokens.clickFlashDuration * debugTimeScale
-                        easing.type: MotionTokens.clickFlashEasing
+                        surfaceColor: LazerTheme.settingsCard
+                        durationScale: root.debugTimeScale
                     }
 
                     } // rowVisual
@@ -1112,10 +1101,7 @@ Item {
                         id: rowPress
                         gesturePolicy: TapHandler.ReleaseWithinBounds
                         onTapped: {
-                            if (MotionTokens.reducedMotion)
-                                rowFlashOverlay.opacity = 0
-                            else
-                                rowFlash.restart()
+                            rowFlash.restart()
                             root.windowActivated(windowRow.windowId)
                         }
                     }

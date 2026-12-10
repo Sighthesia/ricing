@@ -203,7 +203,7 @@ Item {
         flickDeceleration: 4000
         maximumFlickVelocity: 200
 
-        delegate: Rectangle {
+        delegate: LazerSelectableRow {
             id: deviceRow
 
             required property var modelData
@@ -213,111 +213,30 @@ Item {
             // undefined role for a frame; every derived read is gated so that
             // frame paints an empty card instead of logging a warning per field.
             readonly property bool valid: deviceRow.modelData !== undefined && deviceRow.modelData !== null
-            readonly property bool isCurrent: deviceRow.valid
-                && root.currentDevice !== null
-                && root.currentDevice !== undefined
-                && deviceRow.modelData.id === root.currentDevice.id
 
             objectName: "audioDeviceRow" + deviceRow.index
             width: deviceList.width
             height: root.rowHeight
-            radius: 6
-            clip: true
-            // The selected row is a brightness step plus the accent band below,
-            // not an accent-coloured fill: a saturated card would out-shout the
-            // master row it sits under.
-            color: deviceRow.isCurrent
-                ? LazerTheme.settingsSelected
-                : (deviceRowHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard)
-
-            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-
-            // Subtle 14-degree right tonal wedge on the active device row.
-            Rectangle {
-                id: deviceSelectedWedge
-                anchors.top: parent.top
-                anchors.bottom: parent.bottom
-                width: 44
-                x: parent.width - width + 6
-                radius: 6
-                antialiasing: true
-                color: LazerTheme.shade(LazerTheme.settingsAccent, LazerTheme.lightScheme ? 0.13 : 0.15)
-                opacity: deviceRow.isCurrent ? 1 : 0
-                transform: Matrix4x4 {
-                    matrix: Qt.matrix4x4(
-                        1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * deviceSelectedWedge.height / 2,
-                        0, 1, 0, 0,
-                        0, 0, 1, 0,
-                        0, 0, 0, 1)
-                }
-
-                Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
-            }
-
-            // Slanted 14-degree leading accent anchor on the active device row.
-            Rectangle {
-                id: audioDeviceSelectedBar
-                objectName: "audioDeviceSelectedBar"
-                x: 5
-                anchors.verticalCenter: parent.verticalCenter
-                width: 3
-                height: 20
-                radius: 1.5
-                antialiasing: true
-                color: LazerTheme.settingsAccent
-                opacity: deviceRow.isCurrent ? 1 : 0
-                transform: Matrix4x4 {
-                    matrix: Qt.matrix4x4(
-                        1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * audioDeviceSelectedBar.height / 2,
-                        0, 1, 0, 0,
-                        0, 0, 1, 0,
-                        0, 0, 0, 1)
-                }
-
-                Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
-            }
-
-            HoverHandler { id: deviceRowHover }
-
-            function activate() {
+            // The selected row is a brightness step plus the accent band,
+            // not an accent-coloured fill: a saturated card would out-shout
+            // the master row it sits under.
+            selected: deviceRow.valid
+                && root.currentDevice !== null
+                && root.currentDevice !== undefined
+                && deviceRow.modelData.id === root.currentDevice.id
+            labelText: deviceRow.valid
+                ? VolumeLogic.trimLabelPrefix(root.deviceName(deviceRow.modelData), root.sharedPrefix)
+                : ""
+            nameObjectName: "audioDeviceName"
+            // Level readout doubles as the mute state: a muted device shows
+            // the word rather than a number that would still claim a level.
+            stateText: deviceRow.valid ? root.deviceLevelLabel(deviceRow.modelData) : ""
+            stateObjectName: "audioDeviceLevel"
+            stateColor: deviceRow.selected ? LazerTheme.settingsAccent : LazerTheme.textMuted
+            selectedBarObjectName: "audioDeviceSelectedBar"
+            onActivated: {
                 if (deviceRow.valid)
                     root.deviceActivated(deviceRow.modelData)
-            }
-
-            TapHandler {
-                objectName: "audioDeviceTap" + deviceRow.index
-                gesturePolicy: TapHandler.ReleaseWithinBounds
-                onTapped: deviceRow.activate()
-            }
-
-            Text {
-                objectName: "audioDeviceName"
-                x: 15
-                anchors.verticalCenter: parent.verticalCenter
-                width: Math.max(0, levelLabel.x - 15 - 8)
-                text: deviceRow.valid
-                    ? VolumeLogic.trimLabelPrefix(root.deviceName(deviceRow.modelData), root.sharedPrefix)
-                    : ""
-                color: LazerTheme.textPrimary
-                font.pixelSize: 11
-                font.bold: true
-                elide: Text.ElideRight
-                maximumLineCount: 1
-            }
-
-            // Level readout doubles as the mute state: a muted device shows the
-            // word rather than a number that would still claim a level.
-            Text {
-                id: levelLabel
-                objectName: "audioDeviceLevel"
-                anchors.right: parent.right
-                anchors.rightMargin: root.cardPadding
-                anchors.verticalCenter: parent.verticalCenter
-                text: deviceRow.valid ? root.deviceLevelLabel(deviceRow.modelData) : ""
-                color: deviceRow.isCurrent
-                    ? LazerTheme.settingsAccent
-                    : LazerTheme.textMuted
-                font.pixelSize: 10
             }
         }
     }

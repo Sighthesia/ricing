@@ -1002,6 +1002,7 @@ Item {
                                 anchors.fill: parent
                                 radius: 6
                                 color: root.highlightedRow === rootRow ? Lazer.LazerTheme.settingsCardHover : Lazer.LazerTheme.settingsCard
+                                Behavior on color { ColorAnimation { duration: Lazer.MotionTokens.fast } }
                                 opacity: Logic.isEnabled(modelData) ? 1 : Lazer.MotionTokens.disabledOpacity
 
                     Text {
@@ -1228,8 +1229,9 @@ Item {
                                     Rectangle {
                                         objectName: "trayMenuRowSurface"
                                         anchors.fill: parent
-                                        radius: 0
+                                        radius: 6
                                         color: root.highlightedSubmenuRow === subRow ? Lazer.LazerTheme.settingsCardHover : Lazer.LazerTheme.settingsCard
+                                        Behavior on color { ColorAnimation { duration: Lazer.MotionTokens.fast } }
                                         Text {
                                             anchors.left: parent.left
                                             anchors.leftMargin: 12

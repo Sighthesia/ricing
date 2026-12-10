@@ -356,7 +356,7 @@ Item {
 
                                 width: listColumn.width
                                 height: 36
-                                radius: 0
+                                radius: 6
                                 color: rowHover.hovered
                                     ? Lazer.LazerTheme.settingsCardHover
                                     : Lazer.LazerTheme.settingsCard
@@ -366,7 +366,7 @@ Item {
                                 Lazer.ClickFlash {
                                     id: rowFlash
                                     anchors.fill: parent
-                                    radius: 0
+                                    radius: 6
                                     surfaceColor: Lazer.LazerTheme.settingsCard
                                     glowSpread: Lazer.LazerTheme.glowReachNarrow
                                 }

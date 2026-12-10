@@ -467,7 +467,7 @@ Item {
     Component {
         id: sinkPickerDelegate
 
-        Rectangle {
+        LazerSelectableRow {
             id: pickerRow
 
             required property var modelData
@@ -481,121 +481,34 @@ Item {
                 && root.defaultSink !== null
                 && root.defaultSink !== undefined
                 && pickerRow.modelData.id === root.defaultSink.id
-            readonly property bool isCurrent: pickerRow.valid
-                && root.routeText(root.routeTarget) === root.sinkLabel(pickerRow.modelData)
 
             objectName: "mixerSinkRow" + pickerRow.index
             width: mixerList.width
             height: root.rowHeight
-            radius: 6
-            clip: true
-            color: pickerRow.isCurrent
-                ? LazerTheme.settingsSelected
-                : (pickerRowHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard)
-
-            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-
-            Rectangle {
-                id: pickerSelectedWedge
-                anchors.top: parent.top
-                anchors.bottom: parent.bottom
-                width: 46
-                x: parent.width - width + 6
-                radius: 6
-                antialiasing: true
-                color: LazerTheme.shade(LazerTheme.settingsAccent, LazerTheme.lightScheme ? 0.13 : 0.15)
-                opacity: pickerRow.isCurrent ? 1 : 0
-                transform: Matrix4x4 {
-                    matrix: Qt.matrix4x4(
-                        1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * pickerSelectedWedge.height / 2,
-                        0, 1, 0, 0,
-                        0, 0, 1, 0,
-                        0, 0, 0, 1)
-                }
-
-                Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
+            selected: pickerRow.valid
+                && root.routeText(root.routeTarget) === root.sinkLabel(pickerRow.modelData)
+            iconSource: Qt.resolvedUrl("icons/volume.svg")
+            iconSize: root.glyphSize
+            iconColor: pickerRow.selected ? LazerTheme.settingsAccent : LazerTheme.textMuted
+            glyphObjectName: "mixerSinkGlyph"
+            labelText: pickerRow.valid ? root.sinkLabel(pickerRow.modelData) : ""
+            nameObjectName: "mixerSinkName"
+            stateText: {
+                if (pickerRow.selected)
+                    return Services.Tr.q("popup.audio.current")
+                if (pickerRow.isDefault)
+                    return Services.Tr.q("popup.audio.systemDefault")
+                return ""
             }
-
-            Rectangle {
-                id: mixerSinkSelectedBar
-                objectName: "mixerSinkSelectedBar"
-                x: 5
-                anchors.verticalCenter: parent.verticalCenter
-                width: 3
-                height: 22
-                radius: 1.5
-                antialiasing: true
-                color: LazerTheme.settingsAccent
-                opacity: pickerRow.isCurrent ? 1 : 0
-                transform: Matrix4x4 {
-                    matrix: Qt.matrix4x4(
-                        1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * mixerSinkSelectedBar.height / 2,
-                        0, 1, 0, 0,
-                        0, 0, 1, 0,
-                        0, 0, 0, 1)
-                }
-
-                Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
-            }
-
-            BarIcon {
-                id: pickerGlyph
-                objectName: "mixerSinkGlyph"
-                x: 15
-                anchors.verticalCenter: parent.verticalCenter
-                width: root.glyphSize
-                height: root.glyphSize
-                source: Qt.resolvedUrl("icons/volume.svg")
-                tint: pickerRow.isCurrent ? LazerTheme.settingsAccent : LazerTheme.textMuted
-            }
-
-            function choose() {
+            stateObjectName: "mixerSinkState"
+            stateColor: pickerRow.selected ? LazerTheme.settingsAccent : LazerTheme.textMuted
+            selectedBarObjectName: "mixerSinkSelectedBar"
+            onActivated: {
                 if (pickerRow.valid && typeof root.routeMoveSink === "function")
                     root.routeMoveSink(root.routeTarget, pickerRow.modelData)
                 // Return to the mixer either way: a refused move must not leave
                 // the user staring at a list that did nothing.
                 root.closeRoutePicker()
-            }
-
-            HoverHandler { id: pickerRowHover }
-            TapHandler {
-                objectName: "mixerSinkTap" + pickerRow.index
-                gesturePolicy: TapHandler.ReleaseWithinBounds
-                onTapped: pickerRow.choose()
-            }
-
-            Text {
-                objectName: "mixerSinkName"
-                x: pickerGlyph.x + pickerGlyph.width + 8
-                anchors.verticalCenter: parent.verticalCenter
-                width: Math.max(0, sinkState.x - x - 8)
-                height: 14
-                verticalAlignment: Text.AlignVCenter
-                text: pickerRow.valid ? root.sinkLabel(pickerRow.modelData) : ""
-                color: LazerTheme.textPrimary
-                font.pixelSize: 11
-                font.bold: true
-                elide: Text.ElideRight
-                maximumLineCount: 1
-            }
-
-            Text {
-                id: sinkState
-                objectName: "mixerSinkState"
-                anchors.right: parent.right
-                anchors.rightMargin: root.cardPadding
-                anchors.verticalCenter: parent.verticalCenter
-                width: implicitWidth
-                horizontalAlignment: Text.AlignRight
-                text: {
-                    if (pickerRow.isCurrent)
-                        return Services.Tr.q("popup.audio.current")
-                    if (pickerRow.isDefault)
-                        return Services.Tr.q("popup.audio.systemDefault")
-                    return ""
-                }
-                color: pickerRow.isCurrent ? LazerTheme.settingsAccent : LazerTheme.textMuted
-                font.pixelSize: 10
             }
         }
     }

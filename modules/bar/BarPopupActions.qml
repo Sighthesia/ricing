@@ -1696,7 +1696,7 @@ Item {
                                 && sourceEntry === root.mediaPinnedSource
                             width: mediaSourcesColumn.width
                             height: 26
-                            radius: 5
+                            radius: 6
                             clip: true
                             color: sourceActive
                                 ? LazerTheme.settingsSelected
@@ -2120,95 +2120,20 @@ Item {
                     id: btRepeater
                     model: root.btAvailable && root.btEnabled ? root.btDeviceList : []
 
-                    delegate: Rectangle {
+                    delegate: LazerSelectableRow {
                         id: btDeviceRow
 
                         required property var modelData
                         required property int index
-                        readonly property bool isConnected: !!(btDeviceRow.modelData && btDeviceRow.modelData.connected)
 
                         objectName: "btDeviceRow" + index
                         width: btColumn.width
                         height: 36
-                        radius: 6
-                        clip: true
-                        color: btDeviceRow.isConnected
-                            ? LazerTheme.settingsSelected
-                            : (btRowHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard)
-
-                        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-
-                        Rectangle {
-                            id: btSelectedWedge
-                            anchors.top: parent.top
-                            anchors.bottom: parent.bottom
-                            width: 44
-                            x: parent.width - width + 6
-                            radius: 6
-                            antialiasing: true
-                            color: LazerTheme.shade(LazerTheme.accentColor, LazerTheme.lightScheme ? 0.13 : 0.15)
-                            opacity: btDeviceRow.isConnected ? 1 : 0
-                            transform: Matrix4x4 {
-                                matrix: Qt.matrix4x4(
-                                    1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * btSelectedWedge.height / 2,
-                                    0, 1, 0, 0,
-                                    0, 0, 1, 0,
-                                    0, 0, 0, 1)
-                            }
-
-                            Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
-                        }
-
-                        Rectangle {
-                            id: btSelectedSlash
-                            x: 5
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 3
-                            height: 18
-                            radius: 1.5
-                            antialiasing: true
-                            color: LazerTheme.accentColor
-                            opacity: btDeviceRow.isConnected ? 1 : 0
-                            transform: Matrix4x4 {
-                                matrix: Qt.matrix4x4(
-                                    1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * btSelectedSlash.height / 2,
-                                    0, 1, 0, 0,
-                                    0, 0, 1, 0,
-                                    0, 0, 0, 1)
-                            }
-
-                            Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
-                        }
-
-                        HoverHandler { id: btRowHover }
-                        TapHandler {
-                            objectName: "btDeviceTap" + btDeviceRow.index
-                            gesturePolicy: TapHandler.ReleaseWithinBounds
-                            onTapped: root.handleBluetoothDeviceTap(btDeviceRow.modelData)
-                        }
-
-                        Text {
-                            anchors.left: parent.left
-                            anchors.leftMargin: 15
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: parent.width - 115
-                            text: root.btDeviceName(btDeviceRow.modelData)
-                            color: LazerTheme.textPrimary
-                            font.pixelSize: 11
-                            font.bold: true
-                            elide: Text.ElideRight
-                            maximumLineCount: 1
-                        }
-
-                        Text {
-                            anchors.right: parent.right
-                            anchors.rightMargin: 10
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: root.btDeviceStatus(btDeviceRow.modelData)
-                            color: btDeviceRow.isConnected
-                                ? LazerTheme.accentColor : LazerTheme.textMuted
-                            font.pixelSize: 10
-                        }
+                        selected: !!(btDeviceRow.modelData && btDeviceRow.modelData.connected)
+                        labelText: root.btDeviceName(btDeviceRow.modelData)
+                        stateText: root.btDeviceStatus(btDeviceRow.modelData)
+                        stateColor: btDeviceRow.selected ? LazerTheme.settingsAccent : LazerTheme.textMuted
+                        onActivated: root.handleBluetoothDeviceTap(btDeviceRow.modelData)
                     }
                 }
 
@@ -2488,7 +2413,8 @@ Item {
                                     width: wiredGroupColumn.width
                                     // Leave balanced space around the centered two-line
                                     // identity while keeping the action on this row axis.
-                                    height: 32
+                                    height: 36
+                                    radius: 6
                                     color: wiredProfileHover.hovered
                                         ? LazerTheme.settingsCardHover : LazerTheme.shade(LazerTheme.settingsCardHover, 0)
 
@@ -2590,6 +2516,13 @@ Item {
                                         font.pixelSize: 10
                                     }
 
+                                    ClickFlash {
+                                        id: wiredProfileFlash
+                                        anchors.fill: parent
+                                        radius: 6
+                                        surfaceColor: LazerTheme.settingsCard
+                                    }
+
                                     HoverHandler { id: wiredProfileHover }
                                     TapHandler {
                                         objectName: "wiredProfileTap"
@@ -2599,7 +2532,10 @@ Item {
                                         // the row that is already moving would be
                                         // a second nmcli run fighting the first.
                                         enabled: !wiredProfileStateText.busy
-                                        onTapped: root.handleWiredProfileTap(wiredProfileRow.modelData)
+                                        onTapped: {
+                                            wiredProfileFlash.restart()
+                                            root.handleWiredProfileTap(wiredProfileRow.modelData)
+                                        }
                                     }
                                 }
                             }
@@ -2837,110 +2773,36 @@ Item {
                     flickDeceleration: 4000
                     maximumFlickVelocity: 200
 
-                    delegate: Rectangle {
+                    delegate: LazerSelectableRow {
                         id: wifiNetRow
 
                         required property var modelData
                         required property int index
-                        readonly property bool isConnected: !!(wifiNetRow.modelData && wifiNetRow.modelData.connected)
 
                         objectName: "wifiNetRow" + wifiNetRow.index
                         width: wifiListView.width
                         height: networkContent.wifiRowHeight
-                        radius: 6
-                        clip: true
-                        color: wifiNetRow.isConnected
-                            ? LazerTheme.settingsSelected
-                            : (wifiRowHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard)
-
-                        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-
-                        Rectangle {
-                            id: wifiSelectedWedge
-                            anchors.top: parent.top
-                            anchors.bottom: parent.bottom
-                            width: 44
-                            x: parent.width - width + 6
-                            radius: 6
-                            antialiasing: true
-                            color: LazerTheme.shade(LazerTheme.settingsAccent, LazerTheme.lightScheme ? 0.13 : 0.15)
-                            opacity: wifiNetRow.isConnected ? 1 : 0
-                            transform: Matrix4x4 {
-                                matrix: Qt.matrix4x4(
-                                    1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * wifiSelectedWedge.height / 2,
-                                    0, 1, 0, 0,
-                                    0, 0, 1, 0,
-                                    0, 0, 0, 1)
-                            }
-
-                            Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
+                        selected: !!(wifiNetRow.modelData && wifiNetRow.modelData.connected)
+                        labelText: wifiNetRow.modelData ? String(wifiNetRow.modelData.ssid || "") : ""
+                        // The row is the only place a network is named, so
+                        // the in-flight attempt is reported here rather than
+                        // in a separate centered status line. Otherwise the
+                        // readout is the numbers the row is scanned for:
+                        // strength and rate, not a word about strength.
+                        stateText: {
+                            var data = wifiNetRow.modelData
+                            if (!data) return ""
+                            if (root.wifiConnecting
+                                    && root.wifiConnectingTo === String(data.ssid || ""))
+                                return Services.Tr.q("common.connecting")
+                            return root.wifiRowMeta(data)
                         }
-
-                        Rectangle {
-                            id: wifiSelectedSlash
-                            x: 5
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 3
-                            height: 18
-                            radius: 1.5
-                            antialiasing: true
-                            color: LazerTheme.settingsAccent
-                            opacity: wifiNetRow.isConnected ? 1 : 0
-                            transform: Matrix4x4 {
-                                matrix: Qt.matrix4x4(
-                                    1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * wifiSelectedSlash.height / 2,
-                                    0, 1, 0, 0,
-                                    0, 0, 1, 0,
-                                    0, 0, 0, 1)
-                            }
-
-                            Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
-                        }
-
-                        HoverHandler { id: wifiRowHover }
-                        TapHandler {
-                            objectName: "wifiNetTap" + wifiNetRow.index
-                            gesturePolicy: TapHandler.ReleaseWithinBounds
-                            onTapped: root.handleNetworkTap(wifiNetRow.modelData)
-                        }
-
-                        Text {
-                            anchors.left: parent.left
-                            anchors.leftMargin: 15
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: parent.width - 115
-                            text: wifiNetRow.modelData ? String(wifiNetRow.modelData.ssid || "") : ""
-                            color: LazerTheme.textPrimary
-                            font.pixelSize: 11
-                            font.bold: true
-                            elide: Text.ElideRight
-                            maximumLineCount: 1
-                        }
-
-                        Text {
-                            anchors.right: parent.right
-                            anchors.rightMargin: 10
-                            anchors.verticalCenter: parent.verticalCenter
-                            // The row is the only place a network is named, so
-                            // the in-flight attempt is reported here rather than
-                            // in a separate centered status line. Otherwise the
-                            // readout is the numbers the row is scanned for:
-                            // strength and rate, not a word about strength.
-                            text: {
-                                var data = wifiNetRow.modelData
-                                if (!data) return ""
-                                if (root.wifiConnecting
-                                        && root.wifiConnectingTo === String(data.ssid || ""))
-                                    return Services.Tr.q("common.connecting")
-                                return root.wifiRowMeta(data)
-                            }
-                            color: wifiNetRow.modelData && wifiNetRow.modelData.connected
-                                ? LazerTheme.osuGreen
-                                : (root.wifiConnecting
-                                    && root.wifiConnectingTo === String((wifiNetRow.modelData || {}).ssid || "")
-                                    ? LazerTheme.settingsAccent : LazerTheme.textMuted)
-                            font.pixelSize: 10
-                        }
+                        stateColor: wifiNetRow.modelData && wifiNetRow.modelData.connected
+                            ? LazerTheme.osuGreen
+                            : (root.wifiConnecting
+                                && root.wifiConnectingTo === String((wifiNetRow.modelData || {}).ssid || "")
+                                ? LazerTheme.settingsAccent : LazerTheme.textMuted)
+                        onActivated: root.handleNetworkTap(wifiNetRow.modelData)
                     }
                 }
 
