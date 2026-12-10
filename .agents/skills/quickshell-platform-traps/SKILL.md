@@ -1,6 +1,6 @@
 ---
 name: quickshell-platform-traps
-description: "Use when a service shells out and the data is wrong or flips between runs, when a command actually ran the previous argv, when a stderr handler overwrites the result just received, when a component's surface never reaches the compositor (desktop shows niri's own background, only one qs: modelData warning), or when the lock screen is static, freezes pink, or its Repeater layers never paint."
+description: "Use when a service shells out and the data is wrong or flips between runs, when a command actually ran the previous argv, when a stderr handler overwrites the result just received, when a component's surface never reaches the compositor (desktop shows niri's own background, only one qs: modelData warning), or when the lock screen is static, freezes pink, or its Repeater layers never paint, or a persisted setting is written to settings.json but reads back empty after a shell restart."
 ---
 
 # Quickshell / Qt 平台陷阱
@@ -36,6 +36,7 @@ for s in json.load(sys.stdin): print(f\"{s['layer']:11} {s['namespace']}\")"
 | 日志里只有一条 `qs:` 类别的 `modelData` 警告，其余一切正常 | `references/variants-delegate.md` |
 | 锁屏静止无动画，或粉屏冻结 | `references/session-lock.md` |
 | 锁屏里 `Repeater` 动态生成的层不上屏（对象存在、属性正确） | `references/session-lock.md` |
+| 设置写进了 `settings.json`、文件里查得到，重启后运行时却读回空（托盘 pin 丢失） | 本文件末尾「JsonAdapter 嵌套 var 数组只写不读」 |
 
 surface 已证明存在，但 hover / 点击 / 焦点 / 尺寸不对 —— 那不属于本域，转 `lazer-surface-debugging`。
 
@@ -62,3 +63,10 @@ surface 已证明存在，但 hover / 点击 / 焦点 / 尺寸不对 —— 那�
 - **根因(已验证)**:QML 组件创建期间，对象成员按文件内声明顺序登记，property binding 在创建时就会求值。`readonly property string playbackState: root.playerPlaybackState(…)` 声明在函数之前时，求值那一刻对象的 metaobject 上还没有这个函数，于是查不到；把同一个函数移到该属性上方后，错误消失（`scripts/check-shell.sh` 红→绿，代码其余部分未变）。
 - **规则**:任何会被**构造期求值的 binding** 调到的函数，写在文件里第一个调用点之前（跟着属性声明区放），并在函数上方注明原因。运行期才调用的函数（delegate、timer、onClicked）不受此限。
 - **排除**:不是 `MprisPlaybackState` 枚举不可用、不是 binding 循环、不是热重载残留 —— 同样的函数由点击路径调用时一直正常。
+
+## JsonAdapter 嵌套 var 数组只写不读
+
+- **信号**:设置明明写进了 `settings.json`（文件里查得到数组），shell 重启后运行时读回空、功能像没存过（实测:托盘 pin，文件里 `tray.pinnedIds: ["icon:1"]`，运行时 `trayPinnedIds()` 恒 `[]`，且被 pin 项的 pinKey 与存档逐字相等）；加载期日志还有 `Failed to deserialize list member 0 of property pinnedIds: expected QChar but got QChar`。
+- **根因(已验证)**:`JsonObject` 里声明的 `property var pinnedIds: []` 能序列化写盘，但反序列化不回填——空数组默认值推不出元素类型，反序列化器按 `QChar` 列表去解字符串成员，逐项失败后留下默认值。注意这是**写读不对称**:只看文件会误判"已落盘所以没问题"。
+- **正解**:嵌套 JsonObject 里只放标量。列表用分隔符拼成 `string` 存（如 pin 列表以 `\n` 连接），读取侧拆分；旧文件里已是数组形态的，用 `settingsFile.text()`（**方法是 `text()`，不是属性**——读 `.text` 只会得到函数字符串）解析原文并迁移，`onLoaded` 里同时 bump 消费方 revision 让其在设置就绪后重算派生状态。
+- **验证**:临时在消费方同步点打印存档列表与运行时值，跨一次 reload 对比红→绿（`[]`→存档值），迁移后文件形态变为字符串、再次 reload 仍读回；打印完毕立刻撤日志。`scripts/check-shell.sh` 迁移完成后再跑应为零诊断。
