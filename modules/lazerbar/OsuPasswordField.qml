@@ -69,8 +69,15 @@ TextInput {
 
     // One capsule per character, positioned from the editor's own caret
     // geometry so scrolling and selection keep the masks over the real text.
+    // The model syncs incrementally by edit range: binding the repeater to
+    // the integer length recreated every delegate on each keystroke, so
+    // all capsules replayed their grow-in on every add/delete.
+    ListModel {
+        id: capsuleModel
+    }
+
     Repeater {
-        model: root.text.length
+        model: capsuleModel
 
         delegate: Rectangle {
             id: capsule
@@ -177,11 +184,34 @@ TextInput {
         Item { }
     }
 
-    Component.onCompleted: root.trackedText = root.text
+    Component.onCompleted: {
+        syncCapsuleModel("", root.text)
+        root.trackedText = root.text
+    }
 
     onTextChanged: {
         spawnFallMasks(root.trackedText, root.text)
+        syncCapsuleModel(root.trackedText, root.text)
         root.trackedText = root.text
+    }
+
+    // Apply the edit's removed/inserted runs to the capsule model at the
+    // shared-prefix anchor, so only capsules at the edit point are
+    // destroyed or created and every other delegate keeps its state.
+    function syncCapsuleModel(oldText, newText) {
+        if (oldText === newText)
+            return
+        var range = TextDiff.removeRange(oldText, newText)
+        var start = 0
+        var minLen = Math.min(oldText.length, newText.length)
+        while (start < minLen && oldText[start] === newText[start])
+            start++
+        var removedCount = range ? range.removed.length : 0
+        var addedCount = newText.length - oldText.length + removedCount
+        for (var i = 0; i < removedCount; i++)
+            capsuleModel.remove(start)
+        for (var i = 0; i < addedCount; i++)
+            capsuleModel.insert(start, {})
     }
 
     // Replays every removed character as its own falling capsule. Qt does not
