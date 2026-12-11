@@ -630,7 +630,6 @@ Item {
             }
             stateObjectName: "mixerSinkState"
             stateColor: pickerRow.selected ? LazerTheme.settingsAccent : LazerTheme.textMuted
-            selectedBarObjectName: "mixerSinkSelectedBar"
             onActivated: {
                 if (pickerRow.valid && typeof root.routeMoveSink === "function")
                     root.routeMoveSink(root.routeTarget, pickerRow.modelData)

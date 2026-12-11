@@ -1,11 +1,12 @@
 import QtQuick
 import QtQuick.Effects
 
-// One selectable list row: the settings card surface, the selected
-// wedge-and-bar accent, an optional leading glyph, the name on the left
-// and the state word on the right. Hosts bind label, state and selection
-// from their model; the row owns hover, the click flash and the tap, so
-// every picker row confirms a tap the same way.
+// One selectable list row: the settings card surface, an optional leading
+// glyph, the name on the left and the state word on the right. Selection
+// reads as card highlight plus a trailing check, never a leading bar, so
+// a selected row cannot be mistaken for a section header. Hosts bind
+// label, state and selection from their model; the row owns hover, the
+// click flash and the tap, so every picker row confirms a tap the same way.
 Item {
     id: root
 
@@ -22,7 +23,6 @@ Item {
     property string nameObjectName: ""
     property string stateObjectName: ""
     property string glyphObjectName: ""
-    property string selectedBarObjectName: ""
     signal activated()
 
     readonly property bool hovered: hoverHandler.hovered
@@ -51,51 +51,6 @@ Item {
             : (hoverHandler.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard)
 
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-
-        // Right tonal wedge under the state word on the selected row.
-        Rectangle {
-            id: selectedWedge
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            width: root.stateText !== "" ? Math.max(44, stateTextItem.implicitWidth + 24) : 0
-            x: parent.width - width + 6
-            radius: 6
-            antialiasing: true
-            color: LazerTheme.shade(LazerTheme.settingsAccent, LazerTheme.lightScheme ? 0.13 : 0.15)
-            opacity: root.selected && root.stateText !== "" ? 1 : 0
-            transform: Matrix4x4 {
-                matrix: Qt.matrix4x4(
-                    1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * selectedWedge.height / 2,
-                    0, 1, 0, 0,
-                    0, 0, 1, 0,
-                    0, 0, 0, 1)
-            }
-
-            Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
-        }
-
-        // Slanted leading accent anchor on the selected row.
-        Rectangle {
-            id: selectedBar
-            objectName: root.selectedBarObjectName
-            x: 5
-            anchors.verticalCenter: parent.verticalCenter
-            width: 3
-            height: 20
-            radius: 1.5
-            antialiasing: true
-            color: LazerTheme.settingsAccent
-            opacity: root.selected ? 1 : 0
-            transform: Matrix4x4 {
-                matrix: Qt.matrix4x4(
-                    1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * selectedBar.height / 2,
-                    0, 1, 0, 0,
-                    0, 0, 1, 0,
-                    0, 0, 0, 1)
-            }
-
-            Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
-        }
 
         // Optional leading glyph; the source stays hidden and the effect
         // beside it carries the tinted paint.
@@ -129,7 +84,8 @@ Item {
             x: root.iconSource !== "" ? 15 + root.iconSize + 8 : 15
             anchors.verticalCenter: parent.verticalCenter
             width: Math.max(0, (root.stateText !== ""
-                        ? root.width - stateTextItem.width - 10 : root.width) - x - 8)
+                        ? stateTextItem.x
+                        : (root.selected ? checkSlot.x : root.width)) - x - 8)
             text: root.labelText
             color: LazerTheme.textPrimary
             font.pixelSize: 11
@@ -142,14 +98,49 @@ Item {
         Text {
             id: stateTextItem
             objectName: root.stateObjectName
-            anchors.right: parent.right
-            anchors.rightMargin: 10
+            anchors.right: checkSlot.left
+            anchors.rightMargin: 6
             anchors.verticalCenter: parent.verticalCenter
             text: root.stateText
             color: root.stateColor
             font.family: root.stateFontFamily !== "" ? root.stateFontFamily : nameText.font.family
             font.pixelSize: 10
             maximumLineCount: 1
+        }
+
+        // Trailing check marking the selected row, beside the state word.
+        // The slot collapses to zero width when unselected (its 4px edge
+        // margin plus the state's 6px gap keep the old 10px state inset),
+        // so only selection changes the row's trailing layout.
+        Item {
+            id: checkSlot
+            anchors.right: parent.right
+            anchors.rightMargin: 4
+            anchors.verticalCenter: parent.verticalCenter
+            width: root.selected ? 16 : 0
+            height: 16
+            opacity: root.selected ? 1 : 0
+
+            Behavior on width {
+                enabled: !MotionTokens.reducedMotion
+                NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }
+            }
+            Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
+
+            Image {
+                id: checkSource
+                anchors.fill: parent
+                source: Qt.resolvedUrl("icons/check.svg")
+                fillMode: Image.PreserveAspectFit
+                visible: false
+            }
+
+            MultiEffect {
+                anchors.fill: checkSource
+                source: checkSource
+                colorization: 1
+                colorizationColor: LazerTheme.settingsAccent
+            }
         }
 
         // Confirm an accepted tap on the card the wash covers.

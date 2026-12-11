@@ -245,7 +245,6 @@ Item {
             stateObjectName: "audioDeviceLevel"
             stateColor: deviceRow.selected ? LazerTheme.settingsAccent : LazerTheme.textMuted
             stateFontFamily: Services.SettingsService.monoFontFamily
-            selectedBarObjectName: "audioDeviceSelectedBar"
             onActivated: {
                 if (deviceRow.valid)
                     root.deviceActivated(deviceRow.modelData)
