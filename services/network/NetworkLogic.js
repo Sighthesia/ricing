@@ -142,7 +142,7 @@ function parseProfileDetail(detailText) {
         var lines = groups[g].split("\n")
         var entry = {
             uuid: "", ssid: "", keyMgmt: "", ifname: "",
-            ip4Method: "", ip4Addresses: "", ip4Gateway: "", autoconnect: ""
+            ip4Method: "", ip4Addresses: "", ip4Gateway: "", ip4Dns: "", autoconnect: ""
         }
         var sawField = false
         for (var l = 0; l < lines.length; l++) {
@@ -174,6 +174,9 @@ function parseProfileDetail(detailText) {
                 sawField = true
             } else if (field === "ipv4.gateway") {
                 entry.ip4Gateway = value
+                sawField = true
+            } else if (field === "ipv4.dns") {
+                entry.ip4Dns = value
                 sawField = true
             } else if (field === "connection.autoconnect") {
                 entry.autoconnect = value
@@ -290,10 +293,11 @@ function parseConnectionBase(baseText) {
         var name = parts[0].trim()
         var uuid = parts[1].trim()
         var type = parts[2].trim()
+        var device = parts.length >= 4 ? parts[3].trim() : ""
         if (!name || !uuid)
             continue
         byName[name] = true
-        meta[uuid] = { name: name, type: type }
+        meta[uuid] = { name: name, type: type, device: device === "--" ? "" : device }
     }
     return { byName: byName, meta: meta }
 }
@@ -798,4 +802,116 @@ function signalLabel(signal) {
     if (s >= 15)
         return "popup.network.poor"
     return "popup.network.weak"
+}
+
+function profileKindForType(type) {
+    var t = String(type || "").toLowerCase()
+    if (t === "802-11-wireless" || t === "wifi")
+        return "wifi"
+    if (t === "802-3-ethernet" || t === "ethernet")
+        return "wired"
+    if (t === "vpn" || t === "wireguard")
+        return "vpn"
+    return ""
+}
+
+// Parse all user-manageable saved profiles (Wi-Fi, Wired, VPN, WireGuard) with
+// live active state and editable IPv4/DNS/autoconnect properties.
+function parseManagedProfiles(baseText, detailText, devices) {
+    var base = parseConnectionBase(baseText)
+    var details = parseProfileDetail(detailText)
+    var detailByUuid = {}
+    for (var d = 0; d < details.length; d++)
+        detailByUuid[details[d].uuid] = details[d]
+
+    var activeUuids = {}
+    var devList = devices || []
+    for (var i = 0; i < devList.length; i++) {
+        var dev = devList[i]
+        if (dev && dev.connected && dev.uuid)
+            activeUuids[String(dev.uuid)] = true
+    }
+
+    var out = []
+    for (var uuid in base.meta) {
+        var info = base.meta[uuid]
+        var kind = profileKindForType(info.type)
+        if (kind === "")
+            continue
+        var det = detailByUuid[uuid] || {}
+        var method = String(det.ip4Method || "auto").toLowerCase()
+        if (method === "" || method === "--")
+            method = "auto"
+        var autoStr = String(det.autoconnect || "yes").toLowerCase()
+        var autoconnect = autoStr !== "no" && autoStr !== "false" && autoStr !== "0"
+        var active = !!(activeUuids[uuid] || (info.device && info.device !== ""))
+        var rawAddr = String(det.ip4Addresses || "").trim()
+        if (rawAddr === "--") rawAddr = ""
+        var rawGw = String(det.ip4Gateway || "").trim()
+        if (rawGw === "--") rawGw = ""
+        var rawDns = String(det.ip4Dns || "").trim()
+        if (rawDns === "--") rawDns = ""
+        out.push({
+            uuid: uuid,
+            name: info.name,
+            type: info.type,
+            kind: kind,
+            ssid: det.ssid || "",
+            ifname: det.ifname || "",
+            device: info.device || "",
+            active: active,
+            autoconnect: autoconnect,
+            ip4Method: method,
+            ip4AddressesRaw: rawAddr,
+            ip4Gateway: rawGw,
+            ip4Dns: rawDns
+        })
+    }
+
+    var kindRank = { vpn: 0, wired: 1, wifi: 2 }
+    out.sort(function (a, b) {
+        if (a.active !== b.active)
+            return a.active ? -1 : 1
+        var ra = kindRank[a.kind] !== undefined ? kindRank[a.kind] : 3
+        var rb = kindRank[b.kind] !== undefined ? kindRank[b.kind] : 3
+        if (ra !== rb)
+            return ra - rb
+        return a.name.localeCompare(b.name)
+    })
+    return out
+}
+
+function filterVpnProfiles(managedProfiles) {
+    var list = managedProfiles || []
+    var out = []
+    for (var i = 0; i < list.length; i++) {
+        if (list[i] && list[i].kind === "vpn")
+            out.push(list[i])
+    }
+    return out
+}
+
+// Build `nmcli connection modify uuid <uuid> ...` arguments from editor fields.
+function profileEditArgs(uuid, opts) {
+    var id = String(uuid || "").trim()
+    if (id === "")
+        return []
+    var o = opts || {}
+    var args = ["connection", "modify", "uuid", id]
+    args.push("connection.autoconnect", o.autoconnect === false ? "no" : "yes")
+    var method = String(o.ip4Method || "auto").toLowerCase() === "manual" ? "manual" : "auto"
+    var addr = String(o.ip4AddressesRaw || "").trim()
+    var gw = String(o.ip4Gateway || "").trim()
+    var dns = String(o.ip4Dns || "").trim().replace(/\s*,\s*/g, ",")
+    if (method === "manual") {
+        args.push("ipv4.method", "manual")
+        args.push("ipv4.addresses", addr)
+        args.push("ipv4.gateway", gw)
+    } else {
+        args.push("ipv4.method", "auto")
+        args.push("ipv4.addresses", "")
+        args.push("ipv4.gateway", "")
+    }
+    args.push("ipv4.dns", dns)
+    return args
 }

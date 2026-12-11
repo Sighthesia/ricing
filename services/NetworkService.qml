@@ -35,8 +35,16 @@ Singleton {
     // port each belongs to — this is what the panel's wired rows read.
     readonly property var wiredProfiles: _wiredProfiles
     readonly property var wiredGroups: _wiredGroups
+    readonly property var managedProfiles: _managedProfiles
+    readonly property var vpnProfiles: _vpnProfiles
     // The link the details block describes: wired when it is up, else wireless.
     readonly property var linkDetails: _linkDetails
+
+    property string vpnBusyUuid: ""
+    property bool profileSaving: false
+    property string profileSaveError: ""
+
+    signal profileSaved(string uuid, bool ok, string errorMessage)
 
     property bool _wifiAvailable: false
     property bool _wifiConnected: false
@@ -50,6 +58,15 @@ Singleton {
     property var _devices: []
     property var _wiredProfiles: []
     property var _wiredGroups: []
+    property var _managedProfiles: []
+    property var _vpnProfiles: []
+    property string _lastProfileBaseText: ""
+    property string _lastProfileDetailText: ""
+    property var _vpnJob: null
+    property string _vpnStderr: ""
+    property var _profileEditJob: null
+    property string _profileEditStderr: ""
+    property string _deleteUuidJob: ""
     property var _linkDetails: ({
         device: "", type: "", connection: "", ip4: "", gateway: "", dns: []
     })
@@ -471,6 +488,79 @@ Singleton {
         })
     }
 
+    function toggleVpnProfile(uuid) {
+        if (!root.nmcliAvailable || !uuid || vpnToggleProcess.running)
+            return
+        var target = String(uuid).trim()
+        if (target === "")
+            return
+        var currentlyActive = false
+        for (var i = 0; i < root._vpnProfiles.length; i++) {
+            if (root._vpnProfiles[i] && root._vpnProfiles[i].uuid === target) {
+                currentlyActive = root._vpnProfiles[i].active === true
+                break
+            }
+        }
+        root.vpnBusyUuid = target
+        root._vpnStderr = ""
+        root._vpnJob = { uuid: target, up: !currentlyActive }
+        Qt.callLater(root._startVpnToggle)
+    }
+
+    function _startVpnToggle() {
+        if (vpnToggleProcess.running || !root._vpnJob)
+            return
+        vpnToggleProcess.command = ["nmcli"].concat(
+            root._vpnJob.up ? Logic.upArgs(root._vpnJob.uuid) : Logic.downArgs(root._vpnJob.uuid, true))
+        Qt.callLater(function () {
+            if (!vpnToggleProcess.running)
+                vpnToggleProcess.running = true
+        })
+    }
+
+    function updateProfile(uuid, opts) {
+        if (!root.nmcliAvailable || !uuid || profileModifyProcess.running)
+            return
+        var args = Logic.profileEditArgs(uuid, opts)
+        if (args.length === 0)
+            return
+        root.profileSaving = true
+        root.profileSaveError = ""
+        root._profileEditStderr = ""
+        root._profileEditJob = { uuid: String(uuid), args: ["nmcli"].concat(args) }
+        Qt.callLater(root._startProfileModify)
+    }
+
+    function _startProfileModify() {
+        if (profileModifyProcess.running || !root._profileEditJob)
+            return
+        profileModifyProcess.command = root._profileEditJob.args
+        Qt.callLater(function () {
+            if (!profileModifyProcess.running)
+                profileModifyProcess.running = true
+        })
+    }
+
+    function deleteProfileByUuid(uuid) {
+        if (!root.nmcliAvailable || !uuid || profileDeleteProcess.running)
+            return
+        var target = String(uuid).trim()
+        if (target === "")
+            return
+        root._deleteUuidJob = target
+        Qt.callLater(root._startProfileDelete)
+    }
+
+    function _startProfileDelete() {
+        if (profileDeleteProcess.running || root._deleteUuidJob === "")
+            return
+        profileDeleteProcess.command = ["nmcli"].concat(Logic.deleteArgs(root._deleteUuidJob))
+        Qt.callLater(function () {
+            if (!profileDeleteProcess.running)
+                profileDeleteProcess.running = true
+        })
+    }
+
     // --- Wired profiles ---
 
     function _wiredGroupForProfile(uuid) {
@@ -769,13 +859,13 @@ Singleton {
         property string baseText: ""
         running: false
         environment: root.cEnvironment
-        command: ["nmcli", "-t", "-f", "NAME,UUID,TYPE", "connection", "show"]
+        command: ["nmcli", "-t", "-f", "NAME,UUID,TYPE,DEVICE", "connection", "show"]
         stdout: StdioCollector {
             onStreamFinished: {
                 var uuids = []
                 var lines = text.split("\n")
                 for (var i = 0; i < lines.length; i++) {
-                    var parts = Logic.splitTerse(lines[i].trim(), 3)
+                    var parts = Logic.splitTerse(lines[i].trim(), 8)
                     if (parts.length < 3) continue
                     if (parts[1].trim()) uuids.push(parts[1].trim())
                 }
@@ -786,13 +876,10 @@ Singleton {
                     Qt.callLater(root._startProfileDetail)
                     return
                 }
-                // No profiles at all is the only state worth publishing as an
-                // empty map. An empty map is exactly what makes every saved
-                // network read as unsaved, so a hiccup that merely parsed
-                // nothing must leave the previous map in place.
                 if (!text.trim()) {
                     root.savedProfiles = ({})
                     root._applyWiredProfiles(Logic.parseWiredProfiles(text, ""))
+                    root._applyManagedProfileTexts(text, "")
                 }
                 Qt.callLater(root._afterProfiles)
             }
@@ -839,7 +926,7 @@ Singleton {
             var args = ["nmcli", "-t", "-f",
                 "802-11-wireless.ssid,connection.uuid,"
                 + "802-11-wireless-security.key-mgmt,connection.interface-name,"
-                + "ipv4.method,ipv4.addresses,ipv4.gateway,connection.autoconnect",
+                + "ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,connection.autoconnect",
                 "connection", "show", "uuid"]
             var uuids = profileCheckProcess.allUuids || []
             for (var i = 0; i < uuids.length; i++)
@@ -856,6 +943,7 @@ Singleton {
                 root._profilesResolvedBlind = (root.wifiDevice === "")
                 root._applyWiredProfiles(Logic.parseWiredProfiles(
                     profileCheckProcess.baseText, text))
+                root._applyManagedProfileTexts(profileCheckProcess.baseText, text)
                 profileDetailProcess.detailApplied = true
                 Qt.callLater(root._afterProfiles)
             }
@@ -864,24 +952,29 @@ Singleton {
             onStreamFinished: {
                 if (text.trim())
                     console.warn("[Network] profile detail stderr:", text.trim())
-                // Whole batch rejected (a profile vanished between the two
-                // calls): fall back to name matching rather than losing every
-                // saved network.
-                // StdioCollector finishes on stream close, not on content, so
-                // this handler also runs after a clean stdout. Falling back
-                // there would throw away the SSID-keyed map and put the shell
-                // right back to matching profiles by name.
                 if (!text.trim() || profileDetailProcess.detailApplied)
                     return
                 root.savedProfiles = Logic.parseProfileList(
                     profileCheckProcess.baseText, "", root.wifiDevice).bySsid
-                // A rejected detail batch still names the profiles, which is
-                // enough to activate one — only the addressing is missing.
                 root._applyWiredProfiles(Logic.parseWiredProfiles(
                     profileCheckProcess.baseText, ""))
+                root._applyManagedProfileTexts(profileCheckProcess.baseText, "")
                 Qt.callLater(root._afterProfiles)
             }
         }
+    }
+
+    function _applyManagedProfileTexts(baseText, detailText) {
+        root._lastProfileBaseText = baseText || ""
+        root._lastProfileDetailText = detailText || ""
+        root._republishManagedProfiles()
+    }
+
+    function _republishManagedProfiles() {
+        var list = Logic.parseManagedProfiles(
+            root._lastProfileBaseText, root._lastProfileDetailText, root._devices)
+        root._managedProfiles = list
+        root._vpnProfiles = Logic.filterVpnProfiles(list)
     }
 
     // Publish the wired profile list and re-derive the port groups from it.
@@ -894,6 +987,7 @@ Singleton {
 
     function _republishWired() {
         root._wiredGroups = Logic.groupWiredProfiles(root._devices, root._wiredProfiles)
+        root._republishManagedProfiles()
     }
 
     // Device status, with each device's own addressing. The wireless list this
@@ -1248,6 +1342,79 @@ Singleton {
                 delayedScanTimer.interval = 5000
                 delayedScanTimer.restart()
             }
+        }
+    }
+
+    // Activate or deactivate a VPN / WireGuard profile by uuid.
+    Process {
+        id: vpnToggleProcess
+        running: false
+        environment: root.cEnvironment
+        command: ["true"]
+        onExited: function (code) {
+            if (code !== 0)
+                root._setError(Logic.classifyConnectError(root._vpnStderr), "")
+            root.vpnBusyUuid = ""
+            root._vpnJob = null
+            root._refreshProfiles()
+            if (!deviceStatusProcess.running)
+                deviceStatusProcess.running = true
+        }
+        stderr: StdioCollector {
+            onStreamFinished: {
+                if (!text.trim()) return
+                root._vpnStderr = text
+                console.warn("[Network] vpn toggle error:", text.trim())
+            }
+        }
+    }
+
+    // Persist profile edits (autoconnect, IPv4 method/address/gateway, DNS).
+    Process {
+        id: profileModifyProcess
+        running: false
+        environment: root.cEnvironment
+        command: ["true"]
+        onExited: function (code) {
+            var job = root._profileEditJob
+            root.profileSaving = false
+            root._profileEditJob = null
+            if (code === 0) {
+                root.profileSaveError = ""
+                root._refreshProfiles()
+                if (!deviceStatusProcess.running)
+                    deviceStatusProcess.running = true
+                if (job)
+                    root.profileSaved(job.uuid, true, "")
+            } else {
+                var msg = Logic.classifyConnectError(root._profileEditStderr)
+                root.profileSaveError = msg
+                if (job)
+                    root.profileSaved(job.uuid, false, msg)
+            }
+        }
+        stderr: StdioCollector {
+            onStreamFinished: {
+                if (!text.trim()) return
+                root._profileEditStderr = text
+                console.warn("[Network] profile modify error:", text.trim())
+            }
+        }
+    }
+
+    // Delete any saved connection profile by uuid.
+    Process {
+        id: profileDeleteProcess
+        running: false
+        environment: root.cEnvironment
+        command: ["true"]
+        onExited: function (code) {
+            if (code !== 0)
+                console.warn("[Network] profile delete failed", code, root._deleteUuidJob)
+            root._deleteUuidJob = ""
+            root._refreshProfiles()
+            if (!deviceStatusProcess.running)
+                deviceStatusProcess.running = true
         }
     }
 }

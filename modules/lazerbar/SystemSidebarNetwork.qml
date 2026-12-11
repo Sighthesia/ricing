@@ -3,8 +3,9 @@ import QtQuick.Effects
 import "NotificationCenterLogic.js" as Logic
 import "../../services" as Services
 
-// Right system sidebar network page: chromeless view under pinned panel header,
-// with link addressing drawer, Wi-Fi / Wired sliding tabs, and stagger-wave entrance.
+// Right system sidebar network page (nmtui parity): chromeless view under pinned
+// panel header with live link addressing drawer, 3 sliding tabs (Wi-Fi / Wired / Profiles),
+// hidden Wi-Fi drawer, VPN/WireGuard toggle, and horizontal slide-in profile editor.
 Item {
     id: root
 
@@ -22,8 +23,27 @@ Item {
     property int tabSlideSign: 1
     readonly property real tabSlideDistance: Math.max(tabViewport.width, 320)
 
+    // Inline Wi-Fi password & hidden network state.
     property var pendingWifiNetwork: null
     property string wifiPassword: ""
+    property bool hiddenFormOpen: false
+    property string hiddenSsid: ""
+    property string hiddenPassword: ""
+
+    // Profiles tab horizontal drill-down editor state.
+    property var editingProfile: null
+    property var _displayEditingProfile: null
+    property bool _editorSwapActive: false
+    property real editorSlideProgress: 1
+    property int editorSlideSign: 1
+    readonly property bool editorMode: editingProfile !== null
+    readonly property real editorSlideDistance: Math.max(profilesPageHost.width, 320)
+
+    property bool editAutoconnect: true
+    property string editIp4Method: "auto"
+    property string editIp4Addresses: ""
+    property string editIp4Gateway: ""
+    property string editIp4Dns: ""
 
     readonly property string monoFamily: Services.SettingsService.monoFontFamily
     readonly property real monoScale: Services.SettingsService.monoFontScale
@@ -41,10 +61,18 @@ Item {
         && root.networkService.savedProfiles[root.wifiErrorSsid] !== undefined
     readonly property string wiredActivating: root.networkService ? String(root.networkService.wiredActivating || "") : ""
     readonly property string wiredDeactivating: root.networkService ? String(root.networkService.wiredDeactivating || "") : ""
+    readonly property string vpnBusyUuid: root.networkService ? String(root.networkService.vpnBusyUuid || "") : ""
+    readonly property bool profileSaving: root.networkService ? root.networkService.profileSaving === true : false
+    readonly property string profileSaveError: root.networkService ? String(root.networkService.profileSaveError || "") : ""
     readonly property var linkDetails: root.networkService && root.networkService.linkDetails ? root.networkService.linkDetails : null
     readonly property bool linkDetailsVisible: !!(root.linkDetails
         && (root.linkDetails.ip4 !== "" || root.linkDetails.gateway !== ""
             || (root.linkDetails.dns && root.linkDetails.dns.length > 0)))
+
+    readonly property var managedProfiles: root.networkService && root.networkService.managedProfiles
+        ? root.networkService.managedProfiles : []
+    readonly property var vpnProfiles: root.networkService && root.networkService.vpnProfiles
+        ? root.networkService.vpnProfiles : []
 
     readonly property var wiredVisibleGroups: {
         var result = []
@@ -79,11 +107,14 @@ Item {
     readonly property int linkSlotOffset: root.linkDetailsVisible ? 1 : 0
     readonly property var tabModel: [
         { key: "wifi", label: Services.Tr.q("popup.network.title"), count: root.wifiEnabled ? root.wifiList.length : 0 },
-        { key: "wired", label: Services.Tr.q("common.wired"), count: root.wiredVisibleGroups.length }
+        { key: "wired", label: Services.Tr.q("common.wired"), count: root.wiredVisibleGroups.length },
+        { key: "profiles", label: Services.Tr.q("sidebar.network.profiles"), count: root.managedProfiles.length }
     ]
 
     function tabIndexOf(key) {
-        return key === "wired" ? 1 : 0
+        if (key === "wired") return 1
+        if (key === "profiles") return 2
+        return 0
     }
 
     function tabVisible(key) {
@@ -118,13 +149,17 @@ Item {
             root.tabSlideProgress = 1
         }
         root.tabSlideSign = root.tabIndexOf(nextKey) >= root.tabIndexOf(root.activeTab) ? 1 : -1
-        if (nextKey !== "wifi")
+        if (nextKey !== "wifi") {
             root.cancelWifiPassword()
+            root.closeHiddenForm()
+        }
         if (MotionTokens.reducedMotion) {
             root._tabSwapActive = false
             root._outgoingTab = ""
             root.activeTab = nextKey
             root.tabSlideProgress = 1
+            if (nextKey !== "profiles")
+                root.resetEditorImmediate()
             return
         }
         root._tabSwapActive = true
@@ -134,6 +169,109 @@ Item {
         tabSlideMotion.restart()
     }
 
+    function openProfileEditor(profile) {
+        if (!profile)
+            return
+        if (root.editorMode && root.editingProfile && root.editingProfile.uuid === profile.uuid && !root._editorSwapActive)
+            return
+        if (root.editorSlideProgress < 1) {
+            editorSlideMotion.stop()
+            root.editorSlideProgress = 1
+        }
+        root.editAutoconnect = profile.autoconnect !== false
+        root.editIp4Method = String(profile.ip4Method || "auto").toLowerCase() === "manual" ? "manual" : "auto"
+        root.editIp4Addresses = String(profile.ip4AddressesRaw || "")
+        root.editIp4Gateway = String(profile.ip4Gateway || "")
+        root.editIp4Dns = String(profile.ip4Dns || "")
+        if (root.networkService)
+            root.networkService.profileSaveError = ""
+        root._displayEditingProfile = profile
+        root.editorSlideSign = 1
+        editorScroll.contentY = 0
+        if (MotionTokens.reducedMotion) {
+            root._editorSwapActive = false
+            root.editingProfile = profile
+            root.editorSlideProgress = 1
+            return
+        }
+        root._editorSwapActive = true
+        root.editorSlideProgress = 0
+        root.editingProfile = profile
+        editorSlideMotion.restart()
+    }
+
+    function closeProfileEditor() {
+        if (!root.editorMode && !root._editorSwapActive)
+            return
+        Qt.inputMethod.reset()
+        if (root.editorSlideProgress < 1) {
+            editorSlideMotion.stop()
+            root.editorSlideProgress = 1
+        }
+        if (root.editingProfile !== null)
+            root._displayEditingProfile = root.editingProfile
+        root.editorSlideSign = -1
+        if (MotionTokens.reducedMotion) {
+            root.resetEditorImmediate()
+            return
+        }
+        root._editorSwapActive = true
+        root.editorSlideProgress = 0
+        root.editingProfile = null
+        editorSlideMotion.restart()
+    }
+
+    function resetEditorImmediate() {
+        editorSlideMotion.stop()
+        if (root.editingProfile !== null)
+            Qt.inputMethod.reset()
+        root.editingProfile = null
+        root._displayEditingProfile = null
+        root._editorSwapActive = false
+        root.editorSlideProgress = 1
+    }
+
+    function submitProfileEdit() {
+        if (!root.editingProfile || !root.networkService || root.profileSaving)
+            return
+        Qt.inputMethod.reset()
+        root.networkService.updateProfile(root.editingProfile.uuid, {
+            autoconnect: root.editAutoconnect,
+            ip4Method: root.editIp4Method,
+            ip4AddressesRaw: root.editIp4Addresses,
+            ip4Gateway: root.editIp4Gateway,
+            ip4Dns: root.editIp4Dns
+        })
+    }
+
+    function openHiddenForm() {
+        root.cancelWifiPassword()
+        root.hiddenFormOpen = true
+        root.hiddenSsid = ""
+        root.hiddenPassword = ""
+        Qt.callLater(function () { hiddenSsidField.focusEditor() })
+    }
+
+    function closeHiddenForm() {
+        if (root.hiddenFormOpen || root.hiddenSsid !== "" || root.hiddenPassword !== "")
+            Qt.inputMethod.reset()
+        root.hiddenFormOpen = false
+        root.hiddenSsid = ""
+        root.hiddenPassword = ""
+    }
+
+    function submitHiddenNetwork() {
+        var ssid = root.hiddenSsid.trim()
+        if (ssid === "" || !root.networkService)
+            return
+        var pwd = root.hiddenPassword
+        Qt.inputMethod.reset()
+        root.hiddenFormOpen = false
+        root.hiddenSsid = ""
+        root.hiddenPassword = ""
+        root.networkService.connect(ssid, pwd, true, "")
+    }
+
     function beginSession() {
         tabSlideMotion.stop()
         root._outgoingTab = ""
@@ -141,6 +279,8 @@ Item {
         root.tabSlideProgress = 1
         root.pendingWifiNetwork = null
         root.wifiPassword = ""
+        root.closeHiddenForm()
+        root.resetEditorImmediate()
         if (root.networkService && typeof root.networkService.refreshForOpen === "function")
             root.networkService.refreshForOpen()
     }
@@ -151,6 +291,8 @@ Item {
         root._tabSwapActive = false
         root.tabSlideProgress = 1
         root.cancelWifiPassword()
+        root.closeHiddenForm()
+        root.resetEditorImmediate()
     }
 
     function focusPrimary() {
@@ -158,6 +300,8 @@ Item {
             return
         if (root.activeTab === "wired")
             wiredScroll.forceActiveFocus()
+        else if (root.activeTab === "profiles")
+            (root.editorMode ? editorScroll : profilesListScroll).forceActiveFocus()
         else
             wifiScroll.forceActiveFocus()
     }
@@ -191,6 +335,18 @@ Item {
         return Services.Tr.q("popup.network.manual")
     }
 
+    function profileSummaryMeta(profile) {
+        if (!profile)
+            return ""
+        var kindLabel = profile.kind === "vpn"
+            ? "VPN"
+            : (profile.kind === "wired" ? Services.Tr.q("common.wired") : Services.Tr.q("popup.network.title"))
+        var ipPart = profile.ip4Method === "manual" && profile.ip4AddressesRaw !== ""
+            ? profile.ip4AddressesRaw
+            : (profile.ip4Method === "manual" ? Services.Tr.q("popup.network.manual") : Services.Tr.q("popup.network.dhcp"))
+        return kindLabel + " · " + ipPart
+    }
+
     function wiredPortState(group) {
         if (root.networkService && typeof root.networkService.wiredPortState === "function")
             return root.networkService.wiredPortState(group)
@@ -218,6 +374,7 @@ Item {
             ? root.networkService.needsPasswordFor(ssid)
             : (typeof root.networkService.isSecured === "function" && root.networkService.isSecured(net.security) && !net.existing)
         if (needsPwd) {
+            root.closeHiddenForm()
             root.pendingWifiNetwork = net
             root.wifiPassword = ""
             Qt.callLater(function () { wifiPasswordInput.forceActiveFocus() })
@@ -249,11 +406,22 @@ Item {
     onActivePageChanged: {
         if (activePage && root.networkService && typeof root.networkService.refreshForOpen === "function")
             root.networkService.refreshForOpen()
-        else if (!activePage)
+        else if (!activePage) {
             root.cancelWifiPassword()
+            root.closeHiddenForm()
+            root.resetEditorImmediate()
+        }
     }
 
-    // Single clock driving horizontal Wi-Fi <-> Wired transitions.
+    Connections {
+        target: root.networkService
+        function onProfileSaved(uuid, ok, errorMessage) {
+            if (ok && root.editingProfile && root.editingProfile.uuid === uuid)
+                root.closeProfileEditor()
+        }
+    }
+
+    // Single clock driving horizontal Wi-Fi / Wired / Profiles tab transitions.
     NumberAnimation {
         id: tabSlideMotion
         target: root
@@ -266,11 +434,31 @@ Item {
             if (root.tabSlideProgress >= 1) {
                 root._outgoingTab = ""
                 root._tabSwapActive = false
+                if (root.activeTab !== "profiles")
+                    root.resetEditorImmediate()
             }
         }
     }
 
-    // Segmented Wi-Fi / Wired tab strip over the pinned rail backing.
+    // Single clock driving Profiles list <-> Profile Editor drill-down drawer.
+    NumberAnimation {
+        id: editorSlideMotion
+        target: root
+        property: "editorSlideProgress"
+        from: 0
+        to: 1
+        duration: MotionTokens.reducedMotion ? 0 : MotionTokens.slow
+        easing.type: Easing.OutCubic
+        onFinished: {
+            if (root.editorSlideProgress >= 1) {
+                root._editorSwapActive = false
+                if (!root.editorMode)
+                    root._displayEditingProfile = null
+            }
+        }
+    }
+
+    // Segmented Wi-Fi / Wired / Profiles tab strip over the pinned rail backing.
     Item {
         id: tabBand
         z: 2
@@ -280,7 +468,7 @@ Item {
         transform: Translate {
             y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 0, 14)
         }
-        readonly property real tabWidth: width / 2
+        readonly property real tabWidth: width / root.tabModel.length
 
         Repeater {
             model: root.tabModel
@@ -523,7 +711,7 @@ Item {
             }
         }
 
-        // Clipped horizontal slide host for Wi-Fi and Wired tabs.
+        // Clipped horizontal slide host for Wi-Fi, Wired, and Profiles tabs.
         Item {
             id: tabViewport
             anchors.top: linkDetailsDrawer.bottom
@@ -532,7 +720,7 @@ Item {
             anchors.right: parent.right
             clip: true
 
-            // Wi-Fi tab: power switch + smooth error/password/list drawers.
+            // Wi-Fi tab: power switch + hidden network form + smooth list drawers.
             Flickable {
                 id: wifiScroll
                 x: root.tabX("wifi")
@@ -736,6 +924,109 @@ Item {
                         }
                     }
 
+                    // Smoothly unfolding hidden Wi-Fi network connection form.
+                    Item {
+                        id: hiddenWifiDrawer
+                        width: parent.width
+                        readonly property bool open: root.wifiEnabled && root.hiddenFormOpen
+                        readonly property real targetHeight: open ? hiddenCard.height + 6 : 0
+                        height: targetHeight
+                        visible: open || height > 0.5
+                        clip: true
+
+                        Behavior on height {
+                            enabled: !MotionTokens.reducedMotion
+                            NumberAnimation { duration: MotionTokens.slow; easing.type: Easing.OutCubic }
+                        }
+
+                        Rectangle {
+                            id: hiddenCard
+                            y: 6
+                            width: parent.width
+                            height: hiddenCol.implicitHeight + 16
+                            radius: 6
+                            color: LazerTheme.settingsCard
+                            opacity: hiddenWifiDrawer.targetHeight > 0
+                                ? Math.min(1, hiddenWifiDrawer.height / Math.min(hiddenWifiDrawer.targetHeight, 48))
+                                : Math.min(1, hiddenWifiDrawer.height / 48)
+
+                            Column {
+                                id: hiddenCol
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.margins: 8
+                                spacing: 6
+
+                                LazerSettingsTextField {
+                                    id: hiddenSsidField
+                                    width: parent.width
+                                    requestedWidth: parent.width
+                                    text: root.hiddenSsid
+                                    placeholderText: Services.Tr.q("sidebar.network.hiddenSsid")
+                                    onTextCommitted: function(v) { root.hiddenSsid = v }
+                                    Connections {
+                                        target: hiddenSsidField.editorItem
+                                        function onTextChanged() { root.hiddenSsid = hiddenSsidField.editorItem.text }
+                                    }
+                                }
+
+                                Rectangle {
+                                    width: parent.width
+                                    height: 38
+                                    radius: 5
+                                    color: LazerTheme.settingsControlSurface
+                                    border.width: hiddenPwdInput.activeFocus ? 2 : 1
+                                    border.color: hiddenPwdInput.activeFocus ? LazerTheme.focusRing : LazerTheme.divider
+                                    Behavior on border.color { ColorAnimation { duration: MotionTokens.fast } }
+
+                                    OsuPasswordField {
+                                        id: hiddenPwdInput
+                                        anchors.left: parent.left
+                                        anchors.leftMargin: 12
+                                        anchors.right: parent.right
+                                        anchors.rightMargin: 12
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        height: 30
+                                        text: root.hiddenPassword
+                                        clip: true
+                                        caretColor: LazerTheme.textPrimary
+                                        onTextChanged: root.hiddenPassword = text
+                                        Keys.onReturnPressed: root.submitHiddenNetwork()
+                                        Keys.onEnterPressed: root.submitHiddenNetwork()
+                                    }
+
+                                    Text {
+                                        anchors.left: hiddenPwdInput.left
+                                        anchors.verticalCenter: hiddenPwdInput.verticalCenter
+                                        visible: root.hiddenPassword === "" && !hiddenPwdInput.activeFocus
+                                        text: Services.Tr.q("sidebar.network.hiddenPasswordOptional")
+                                        color: LazerTheme.textMuted
+                                        font.pixelSize: 11
+                                    }
+                                }
+
+                                Row {
+                                    width: parent.width
+                                    spacing: 6
+
+                                    LazerSettingsActionButton {
+                                        width: (parent.width - 6) * 0.65
+                                        enabled: root.hiddenSsid.trim() !== "" && !root.wifiConnecting
+                                        labelText: Services.Tr.q("common.connect")
+                                        onActivated: root.submitHiddenNetwork()
+                                    }
+
+                                    LazerSettingsActionButton {
+                                        width: (parent.width - 6) * 0.35
+                                        labelText: Services.Tr.q("common.cancel")
+                                        onActivated: root.closeHiddenForm()
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     // Smoothly unfolding Wi-Fi disabled notice.
                     Item {
                         id: wifiOffDrawer
@@ -763,7 +1054,7 @@ Item {
                         }
                     }
 
-                    // Smoothly expanding/collapsing Wi-Fi network list and scan trigger.
+                    // Smoothly expanding/collapsing Wi-Fi network list and actions.
                     Item {
                         id: wifiBodyDrawer
                         width: parent.width
@@ -853,25 +1144,41 @@ Item {
                                 }
                             }
 
-                            LazerSettingsActionButton {
-                                id: wifiRescanBtn
+                            Row {
+                                id: wifiFooterActions
                                 width: parent.width
+                                spacing: 6
                                 readonly property int waveSlot: 2 + root.linkSlotOffset + Math.min(4, root.wifiList.length)
-                                opacity: Logic.staggerEase(root.waveProgress, wifiRescanBtn.waveSlot)
+                                opacity: Logic.staggerEase(root.waveProgress, wifiFooterActions.waveSlot)
                                 transform: Translate {
-                                    x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, wifiRescanBtn.waveSlot, 20)
-                                    y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, wifiRescanBtn.waveSlot, 28)
+                                    x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, wifiFooterActions.waveSlot, 20)
+                                    y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, wifiFooterActions.waveSlot, 28)
                                 }
-                                labelText: {
-                                    if (root.wifiConnecting) return Services.Tr.q("common.connecting")
-                                    if (root.wifiScanning) return Services.Tr.q("common.scanning")
-                                    return Services.Tr.q("popup.rescan")
+
+                                LazerSettingsActionButton {
+                                    width: (parent.width - 6) * 0.5
+                                    labelText: {
+                                        if (root.wifiConnecting) return Services.Tr.q("common.connecting")
+                                        if (root.wifiScanning) return Services.Tr.q("common.scanning")
+                                        return Services.Tr.q("popup.rescan")
+                                    }
+                                    busy: root.wifiScanning || root.wifiConnecting
+                                    ringActive: root.wifiScanning && !root.wifiConnecting
+                                    onActivated: {
+                                        if (root.networkService && typeof root.networkService.scan === "function")
+                                            root.networkService.scan()
+                                    }
                                 }
-                                busy: root.wifiScanning || root.wifiConnecting
-                                ringActive: root.wifiScanning && !root.wifiConnecting
-                                onActivated: {
-                                    if (root.networkService && typeof root.networkService.scan === "function")
-                                        root.networkService.scan()
+
+                                LazerSettingsActionButton {
+                                    width: (parent.width - 6) * 0.5
+                                    labelText: Services.Tr.q("sidebar.network.hiddenNetwork")
+                                    onActivated: {
+                                        if (root.hiddenFormOpen)
+                                            root.closeHiddenForm()
+                                        else
+                                            root.openHiddenForm()
+                                    }
                                 }
                             }
                         }
@@ -994,6 +1301,452 @@ Item {
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Profiles tab: VPN / WireGuard toggles, saved profiles list, and slide-in editor.
+            Item {
+                id: profilesPageHost
+                x: root.tabX("profiles")
+                y: 0
+                width: tabViewport.width
+                height: tabViewport.height
+                visible: root.tabVisible("profiles")
+                opacity: root.tabOpacity("profiles")
+                enabled: root.interactive && root.activeTab === "profiles"
+                clip: true
+
+                // Saved profiles & VPN overview list.
+                Flickable {
+                    id: profilesListScroll
+                    x: !root._editorSwapActive ? 0
+                        : (!root.editorMode
+                            ? root.editorSlideSign * root.editorSlideDistance * (1 - root.editorSlideProgress)
+                            : -root.editorSlideSign * root.editorSlideDistance * root.editorSlideProgress)
+                    y: 0
+                    width: profilesPageHost.width
+                    height: profilesPageHost.height
+                    visible: !root.editorMode || root._editorSwapActive
+                    opacity: !root._editorSwapActive ? (!root.editorMode ? 1 : 0)
+                        : (!root.editorMode ? root.editorSlideProgress : 1 - root.editorSlideProgress)
+                    enabled: profilesPageHost.enabled && !root.editorMode
+                    contentWidth: width
+                    contentHeight: profilesListCol.implicitHeight + 24
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    interactive: enabled && contentHeight > height
+
+                    Column {
+                        id: profilesListCol
+                        x: 12
+                        y: 12
+                        width: profilesListScroll.width - 24
+                        spacing: 6
+
+                        // VPN / WireGuard section (shown when VPN profiles exist).
+                        Text {
+                            width: parent.width
+                            visible: root.vpnProfiles.length > 0
+                            text: Services.Tr.q("sidebar.network.vpn")
+                            color: LazerTheme.textMuted
+                            font.pixelSize: 11
+                            font.weight: Font.DemiBold
+                            opacity: Logic.staggerEase(root.waveProgress, 1 + root.linkSlotOffset)
+                        }
+
+                        Repeater {
+                            model: root.vpnProfiles
+
+                            delegate: Item {
+                                id: vpnWrap
+                                required property var modelData
+                                required property int index
+                                readonly property bool busy: root.vpnBusyUuid === String(vpnWrap.modelData.uuid || "")
+                                readonly property int waveSlot: 1 + root.linkSlotOffset + vpnWrap.index
+                                width: profilesListCol.width
+                                height: 40
+                                opacity: Logic.staggerEase(root.waveProgress, vpnWrap.waveSlot)
+                                transform: Translate {
+                                    x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, vpnWrap.waveSlot, 20)
+                                    y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, vpnWrap.waveSlot, 28)
+                                }
+
+                                LazerSelectableRow {
+                                    anchors.fill: parent
+                                    enabled: !vpnWrap.busy
+                                    selected: vpnWrap.modelData.active === true
+                                    labelText: String(vpnWrap.modelData.name || "")
+                                    stateText: vpnWrap.busy
+                                        ? Services.Tr.q("common.connecting")
+                                        : (vpnWrap.modelData.active ? Services.Tr.q("common.disconnect") : Services.Tr.q("common.connect"))
+                                    stateColor: vpnWrap.busy ? LazerTheme.settingsAccent
+                                        : (vpnWrap.modelData.active ? LazerTheme.osuGreen : LazerTheme.textMuted)
+                                    onActivated: {
+                                        if (root.networkService)
+                                            root.networkService.toggleVpnProfile(vpnWrap.modelData.uuid)
+                                    }
+                                }
+                            }
+                        }
+
+                        Item {
+                            width: parent.width
+                            height: root.vpnProfiles.length > 0 ? 4 : 0
+                            visible: root.vpnProfiles.length > 0
+                        }
+
+                        // All saved profiles (tap to edit IPv4/Gateway/DNS/Autoconnect).
+                        Text {
+                            width: parent.width
+                            text: Services.Tr.q("sidebar.network.savedConnections")
+                            color: LazerTheme.textMuted
+                            font.pixelSize: 11
+                            font.weight: Font.DemiBold
+                            opacity: Logic.staggerEase(root.waveProgress, 1 + root.linkSlotOffset)
+                        }
+
+                        Text {
+                            width: parent.width
+                            height: visible ? 32 : 0
+                            visible: root.managedProfiles.length === 0
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                            text: Services.Tr.q("sidebar.network.noProfiles")
+                            color: LazerTheme.textMuted
+                            font.pixelSize: 12
+                        }
+
+                        Repeater {
+                            model: root.managedProfiles
+
+                            delegate: Item {
+                                id: savedWrap
+                                required property var modelData
+                                required property int index
+                                readonly property int waveSlot: 1 + root.linkSlotOffset + Math.min(2, root.vpnProfiles.length) + savedWrap.index
+                                width: profilesListCol.width
+                                height: 40
+                                opacity: Logic.staggerEase(root.waveProgress, savedWrap.waveSlot)
+                                transform: Translate {
+                                    x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, savedWrap.waveSlot, 20)
+                                    y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, savedWrap.waveSlot, 28)
+                                }
+
+                                LazerSelectableRow {
+                                    width: parent.width - 40
+                                    height: parent.height
+                                    selected: savedWrap.modelData.active === true
+                                    labelText: String(savedWrap.modelData.name || "")
+                                    stateText: root.profileSummaryMeta(savedWrap.modelData)
+                                    stateFontFamily: root.monoFamily
+                                    stateColor: savedWrap.modelData.active ? LazerTheme.osuGreen : LazerTheme.textMuted
+                                    onActivated: root.openProfileEditor(savedWrap.modelData)
+                                }
+
+                                LazerSettingsActionButton {
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 34
+                                    height: 34
+                                    danger: true
+                                    iconSource: Qt.resolvedUrl("icons/close.svg")
+                                    iconSize: 14
+                                    accessibleName: Services.Tr.q("sidebar.network.deleteProfile")
+                                    onActivated: {
+                                        if (root.networkService)
+                                            root.networkService.deleteProfileByUuid(savedWrap.modelData.uuid)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Inline profile editor drawer (Autoconnect, IPv4 DHCP/Manual, Address, Gateway, DNS).
+                Flickable {
+                    id: editorScroll
+                    x: !root._editorSwapActive ? 0
+                        : (root.editorMode
+                            ? root.editorSlideSign * root.editorSlideDistance * (1 - root.editorSlideProgress)
+                            : -root.editorSlideSign * root.editorSlideDistance * root.editorSlideProgress)
+                    y: 0
+                    width: profilesPageHost.width
+                    height: profilesPageHost.height
+                    visible: root.editorMode || root._editorSwapActive
+                    opacity: !root._editorSwapActive ? (root.editorMode ? 1 : 0)
+                        : (root.editorMode ? root.editorSlideProgress : 1 - root.editorSlideProgress)
+                    enabled: profilesPageHost.enabled && root.editorMode
+                    contentWidth: width
+                    contentHeight: editorCol.implicitHeight + 24
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    interactive: enabled && contentHeight > height
+
+                    readonly property var activeProfile: root.editingProfile || root._displayEditingProfile
+
+                    Column {
+                        id: editorCol
+                        x: 12
+                        y: 12
+                        width: editorScroll.width - 24
+                        spacing: 6
+
+                        Item {
+                            id: editorBackRow
+                            width: parent.width
+                            height: 30
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 4
+                                color: editorBackHover.hovered
+                                    ? LazerTheme.settingsRowHover
+                                    : LazerTheme.shade(LazerTheme.settingsRowHover, 0)
+                                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                            }
+
+                            Item {
+                                x: 8
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 12
+                                height: 12
+
+                                Image {
+                                    id: editorBackImg
+                                    anchors.fill: parent
+                                    source: "icons/chevron-left.svg"
+                                    fillMode: Image.PreserveAspectFit
+                                    visible: false
+                                }
+
+                                MultiEffect {
+                                    anchors.fill: editorBackImg
+                                    source: editorBackImg
+                                    colorization: 1
+                                    colorizationColor: editorBackHover.hovered ? LazerTheme.textPrimary : LazerTheme.settingsNavInactive
+                                    Behavior on colorizationColor { ColorAnimation { duration: MotionTokens.fast } }
+                                }
+                            }
+
+                            Text {
+                                x: 26
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: parent.width - 34
+                                text: editorScroll.activeProfile
+                                    ? String(editorScroll.activeProfile.name || "")
+                                    : Services.Tr.q("sidebar.network.editProfile")
+                                color: editorBackHover.hovered ? LazerTheme.textPrimary : LazerTheme.settingsNavInactive
+                                font.pixelSize: 12
+                                font.weight: Font.DemiBold
+                                elide: Text.ElideRight
+                                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                            }
+
+                            ClickFlash {
+                                id: editorBackFlash
+                                anchors.fill: parent
+                                radius: 4
+                                surfaceColor: LazerTheme.settingsSection
+                            }
+
+                            HoverHandler { id: editorBackHover; enabled: editorScroll.enabled }
+                            TapHandler {
+                                enabled: editorScroll.enabled
+                                onTapped: {
+                                    editorBackFlash.restart()
+                                    root.closeProfileEditor()
+                                }
+                            }
+                        }
+
+                        LazerSettingsRow {
+                            width: parent.width
+                            labelText: Services.Tr.q("sidebar.network.autoconnect")
+                            currentValue: root.editAutoconnect
+
+                            LazerSettingsToggle {
+                                checked: root.editAutoconnect
+                                onToggled: function(next) { root.editAutoconnect = next }
+                            }
+                        }
+
+                        // Segmented IPv4 method selector (DHCP / Manual).
+                        Rectangle {
+                            width: parent.width
+                            height: 44
+                            radius: 6
+                            color: LazerTheme.settingsCard
+
+                            Text {
+                                anchors.left: parent.left
+                                anchors.leftMargin: 12
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: Services.Tr.q("sidebar.network.ipv4Method")
+                                color: LazerTheme.textPrimary
+                                font.pixelSize: 12
+                            }
+
+                            Row {
+                                anchors.right: parent.right
+                                anchors.rightMargin: 8
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 4
+
+                                Repeater {
+                                    model: [
+                                        { key: "auto", label: Services.Tr.q("popup.network.dhcp") },
+                                        { key: "manual", label: Services.Tr.q("popup.network.manual") }
+                                    ]
+
+                                    delegate: Rectangle {
+                                        id: methodChip
+                                        required property var modelData
+                                        readonly property bool selected: root.editIp4Method === methodChip.modelData.key
+                                        width: Math.max(54, methodLabel.implicitWidth + 16)
+                                        height: 28
+                                        radius: 4
+                                        color: methodChip.selected
+                                            ? LazerTheme.settingsSelected
+                                            : (methodHover.hovered ? LazerTheme.settingsRowHover : LazerTheme.settingsTrack)
+                                        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+
+                                        Text {
+                                            id: methodLabel
+                                            anchors.centerIn: parent
+                                            text: methodChip.modelData.label
+                                            color: methodChip.selected ? LazerTheme.textPrimary : LazerTheme.textMuted
+                                            font.pixelSize: 11
+                                            font.bold: methodChip.selected
+                                            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                                        }
+
+                                        ClickFlash {
+                                            id: methodFlash
+                                            anchors.fill: parent
+                                            radius: 4
+                                            surfaceColor: LazerTheme.settingsCard
+                                        }
+
+                                        HoverHandler { id: methodHover; enabled: editorScroll.enabled }
+                                        TapHandler {
+                                            enabled: editorScroll.enabled
+                                            onTapped: {
+                                                methodFlash.restart()
+                                                root.editIp4Method = methodChip.modelData.key
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Smoothly unfolding manual IPv4 address + gateway inputs.
+                        Item {
+                            id: manualIpDrawer
+                            width: parent.width
+                            readonly property bool open: root.editIp4Method === "manual"
+                            readonly property real targetHeight: open ? manualIpCol.implicitHeight : 0
+                            height: targetHeight
+                            visible: open || height > 0.5
+                            clip: true
+
+                            Behavior on height {
+                                enabled: !MotionTokens.reducedMotion
+                                NumberAnimation { duration: MotionTokens.slow; easing.type: Easing.OutCubic }
+                            }
+
+                            Column {
+                                id: manualIpCol
+                                width: parent.width
+                                spacing: 6
+                                opacity: manualIpDrawer.targetHeight > 0
+                                    ? Math.min(1, manualIpDrawer.height / Math.min(manualIpDrawer.targetHeight, 48))
+                                    : Math.min(1, manualIpDrawer.height / 48)
+
+                                LazerSettingsRow {
+                                    width: parent.width
+                                    labelText: Services.Tr.q("popup.network.ipAddress")
+
+                                    LazerSettingsTextField {
+                                        id: editIpField
+                                        text: root.editIp4Addresses
+                                        placeholderText: Services.Tr.q("sidebar.network.addressPlaceholder")
+                                        onTextCommitted: function(v) { root.editIp4Addresses = v }
+                                        Connections {
+                                            target: editIpField.editorItem
+                                            function onTextChanged() { root.editIp4Addresses = editIpField.editorItem.text }
+                                        }
+                                    }
+                                }
+
+                                LazerSettingsRow {
+                                    width: parent.width
+                                    labelText: Services.Tr.q("popup.network.gateway")
+
+                                    LazerSettingsTextField {
+                                        id: editGwField
+                                        text: root.editIp4Gateway
+                                        placeholderText: Services.Tr.q("sidebar.network.gatewayPlaceholder")
+                                        onTextCommitted: function(v) { root.editIp4Gateway = v }
+                                        Connections {
+                                            target: editGwField.editorItem
+                                            function onTextChanged() { root.editIp4Gateway = editGwField.editorItem.text }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        LazerSettingsRow {
+                            width: parent.width
+                            labelText: Services.Tr.q("popup.network.dns")
+
+                            LazerSettingsTextField {
+                                id: editDnsField
+                                text: root.editIp4Dns
+                                placeholderText: Services.Tr.q("sidebar.network.dnsPlaceholder")
+                                onTextCommitted: function(v) { root.editIp4Dns = v }
+                                Connections {
+                                    target: editDnsField.editorItem
+                                    function onTextChanged() { root.editIp4Dns = editDnsField.editorItem.text }
+                                }
+                            }
+                        }
+
+                        Text {
+                            width: parent.width
+                            visible: root.profileSaveError !== ""
+                            height: visible ? implicitHeight + 4 : 0
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.WordWrap
+                            text: Services.Tr.q(root.profileSaveError)
+                            color: LazerTheme.errorColor
+                            font.pixelSize: 11
+                        }
+
+                        LazerSettingsActionButton {
+                            width: parent.width
+                            enabled: !root.profileSaving
+                                && (root.editIp4Method !== "manual" || root.editIp4Addresses.trim() !== "")
+                            busy: root.profileSaving
+                            labelText: root.profileSaving
+                                ? Services.Tr.q("sidebar.network.saving")
+                                : Services.Tr.q("sidebar.network.save")
+                            onActivated: root.submitProfileEdit()
+                        }
+
+                        LazerSettingsActionButton {
+                            width: parent.width
+                            danger: true
+                            enabled: !root.profileSaving && editorScroll.activeProfile !== null
+                            labelText: Services.Tr.q("sidebar.network.deleteProfile")
+                            onActivated: {
+                                if (root.networkService && editorScroll.activeProfile)
+                                    root.networkService.deleteProfileByUuid(editorScroll.activeProfile.uuid)
+                                root.closeProfileEditor()
                             }
                         }
                     }
