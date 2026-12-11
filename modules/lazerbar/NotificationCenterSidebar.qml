@@ -121,7 +121,10 @@ Item {
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
     }
 
-    // Carry the settings selection wake between page rows, tracking live y across sub-menus.
+    // Carry the settings selection wake between page rows. The target uses
+    // the stable header pitch, never live group y: on a downward switch the
+    // collapsing sub-menu above still inflates y for ~240ms, which overshot
+    // the target and then snapped back when the drift finally committed.
     TrailIndicator {
         id: selection
         z: 2
@@ -131,8 +134,7 @@ Item {
         markRadius: 2
         markColor: LazerTheme.settingsAccent
         flashSurface: LazerTheme.settingsRail
-        readonly property Item activeGroup: navRepeater.itemAt(root.selectedIndex)
-        targetCenter: 62 + (activeGroup ? activeGroup.y : root.selectedIndex * 50) + 23
+        targetCenter: 62 + root.selectedIndex * (46 + 4) + 23
         targetKey: String(root.selectedIndex)
         opacity: root.sessionActive ? 1 : 0
         Behavior on opacity {
