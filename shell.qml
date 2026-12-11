@@ -341,6 +341,12 @@ ShellRoot {
         // first live hint evaluation past the startup wave, on its own tick. Keep
         // it for that, not as the listener's first instantiation.
         else if (index === 2) Services.WindowHintService.hintHeld
+        // CalendarService is otherwise a lazy singleton first referenced by
+        // the notification-center calendar page, so its reminder timers and
+        // TickTick first refresh would not exist until the panel first opens.
+        // Constructing it here (the call itself is gated on the reminder
+        // cache adopt inside the service) starts those timers post-wave.
+        else if (index === 3) Services.CalendarService.refreshReminders()
         else return false
         root.startupTaskIndex = index + 1
         return true

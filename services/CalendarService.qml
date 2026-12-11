@@ -567,6 +567,10 @@ Singleton {
     FileView {
         id: eventsFile
         path: root.eventsPath
+        // External edits to the hand-editable events file apply without a
+        // shell restart; own writes reload identical content, which only
+        // re-reads the table and bumps the revision once.
+        watchChanges: true
         onLoaded: {
             try {
                 var parsed = JSON.parse(eventsFile.text())

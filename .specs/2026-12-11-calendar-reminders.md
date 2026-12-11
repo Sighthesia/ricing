@@ -31,7 +31,9 @@ Afloat 日历事件（含滴答 ICS 导入）到点提醒：定时事件经顶�
       注册表仍持有该 id 实现；次日移除靠扫描时 desired 集比对实现。）
 - [x] AC-03 触发时机：服务启动后首扫、事件表 revision 变化后延一拍扫描、
       30s 定时扫描；扫描重入安全（不并发改状态）。
-      （状态未采纳完时扫描直接返回 false，探针实测该门控。）
+      （状态未采纳完时扫描直接返回 false，探针实测该门控。Live 实测补强：
+      CalendarService 是懒单例，提醒定时器须由 shell.qml 启动预热队列第 3 项
+      显式构造才存在；`calendar-events.json` 需 watchChanges 才吃外部写入。）
 - [x] AC-04 状态持久化：handled/pinned 注册表写 `calendar-reminders.json`
       并在启动采纳（不回放已提醒事件）；日期滚动时旧键修剪落盘。
       （纯逻辑 pruneReminderKeys 探针断言：昨日键丢弃、当日键与无日期键保留。）
