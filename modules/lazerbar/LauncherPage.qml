@@ -64,7 +64,18 @@ Item {
         var current = resultSlotModel.count
         if (current > 0)
             root._rowWindowMaterialized = true
-        if (current < target) {
+        // Yield while the loading ring or the entrance cascade owns the
+        // frame: a materialization slice freezes the ring's own
+        // rotation (cold slices measured 10-50ms for a row or two),
+        // which is the one animation the user is watching during the
+        // wait. Once a viewport-plus-buffer of rows exists the imminent
+        // paint is covered, so slicing can pause until the load settles;
+        // below the floor it continues, budgeted as before.
+        var paused = current < target && current >= 24
+                && (root.sessionLoading || root.entranceBusy)
+        if (paused) {
+            resultSlotSyncTimer.restart()
+        } else if (current < target) {
             // Keep each GUI turn short. One append is always made so a busy
             // foreground cannot starve the prewarm forever; after that first
             // row, stop at the small budget and yield to rendering/input.
@@ -1962,7 +1973,12 @@ Item {
         // The decode queue ranks rows against this viewport, so every shape
         // change to the visible band re-derives the served order.
         onContentHeightChanged: {
-            syncSelectionFrame()
+            // No syncSelectionFrame here: every height change that matters
+            // (slot appends, folds, window growth) also reaches a rows
+            // commit turn, which syncs the frame once. Syncing here too
+            // re-read every row's geometry on each height tick - during
+            // slot materialization that is per-slice O(rows) work riding
+            // on top of the appends themselves.
             thumbQueue.wake()
         }
         onHeightChanged: thumbQueue.wake()
