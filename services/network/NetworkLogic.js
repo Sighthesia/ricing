@@ -452,17 +452,17 @@ function stripPrefixLength(value) {
 // disappear behind that word.
 function linkStateLabel(entry) {
     if (!entry)
-        return { text: "", tone: "idle" }
+        return { text: "", tone: "idle", kind: "" }
     if (entry.managed === false)
-        return { text: "net.port.notManaged", tone: "idle" }
+        return { text: "net.port.notManaged", tone: "idle", kind: "notManaged" }
     if (entry.carrier === "off")
-        return { text: "popup.network.noCable", tone: "idle" }
+        return { text: "popup.network.noCable", tone: "idle", kind: "noCable" }
     if (entry.connected)
-        return { text: "common.connected", tone: "active" }
+        return { text: "common.connected", tone: "active", kind: "connected" }
     if (String(entry.reason || "").indexOf("Carrier") !== -1
             || String(entry.reason || "").indexOf("40 ") === 0)
-        return { text: "popup.network.noCable", tone: "idle" }
-    return { text: "common.disconnected", tone: "idle" }
+        return { text: "popup.network.noCable", tone: "idle", kind: "noCable" }
+    return { text: "common.disconnected", tone: "idle", kind: "disconnected" }
 }
 
 // Every managed wired port, each carrying the saved profiles that belong to it.

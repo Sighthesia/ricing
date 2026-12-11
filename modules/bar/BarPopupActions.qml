@@ -1027,23 +1027,23 @@ Item {
                 // the object it hands back is not necessarily writable, and a
                 // failed write inside this try left the raw key on screen.
                 if (state)
-                    return { text: Services.Tr.q(String(state.text || "")), tone: state.tone }
+                    return { text: Services.Tr.q(String(state.text || "")), tone: state.tone, kind: state.kind || "" }
             } catch (e) {}
         }
         if (!group)
-            return { text: "", tone: "idle" }
+            return { text: "", tone: "idle", kind: "" }
         // Same precedence the service uses, so the no-service fallback cannot
         // name a state the service would not.
         if (group.managed === false)
-            return { text: Services.Tr.q("net.port.notManaged"), tone: "idle" }
+            return { text: Services.Tr.q("net.port.notManaged"), tone: "idle", kind: "notManaged" }
         if (String(group.carrier || "") === "off")
-            return { text: Services.Tr.q("popup.network.noCable"), tone: "idle" }
+            return { text: Services.Tr.q("popup.network.noCable"), tone: "idle", kind: "noCable" }
         if (group.connected)
-            return { text: Services.Tr.q("common.connected"), tone: "active" }
+            return { text: Services.Tr.q("common.connected"), tone: "active", kind: "connected" }
         var reason = String(group.reason || "")
         if (reason.indexOf("Carrier") !== -1 || reason.indexOf("40 ") === 0)
-            return { text: Services.Tr.q("popup.network.noCable"), tone: "idle" }
-        return { text: Services.Tr.q("common.disconnected"), tone: "idle" }
+            return { text: Services.Tr.q("popup.network.noCable"), tone: "idle", kind: "noCable" }
+        return { text: Services.Tr.q("common.disconnected"), tone: "idle", kind: "disconnected" }
     }
 
     function wiredPortStateColor(tone) {
@@ -3188,6 +3188,7 @@ Item {
                                     objectName: "wiredPortHeader" + wiredGroupCard.index
                                     width: parent.width
                                     height: 16
+                                    property string stateKind: root.wiredPortState(wiredGroupCard.modelData).kind || ""
 
                                     Text {
                                         id: wiredPortNameText
@@ -3196,7 +3197,7 @@ Item {
                                         anchors.leftMargin: 10
                                         anchors.verticalCenter: parent.verticalCenter
                                         width: parent.width - 20
-                                            - (root.wiredPortState(wiredGroupCard.modelData).tone === "active" ? 24 : 96)
+                                            - ((wiredPortHeader.stateKind === "connected" || wiredPortHeader.stateKind === "noCable") ? 24 : 96)
                                         text: String(wiredGroupCard.modelData.device || "") !== ""
                                             ? String(wiredGroupCard.modelData.device)
                                             : Services.Tr.q("popup.network.otherProfiles")
@@ -3214,7 +3215,7 @@ Item {
                                         anchors.right: parent.right
                                         anchors.rightMargin: 10
                                         anchors.verticalCenter: parent.verticalCenter
-                                        visible: root.wiredPortState(wiredGroupCard.modelData).tone !== "active"
+                                        visible: wiredPortHeader.stateKind !== "connected" && wiredPortHeader.stateKind !== "noCable"
                                         text: root.wiredPortState(wiredGroupCard.modelData).text
                                         color: root.wiredPortStateColor(
                                             root.wiredPortState(wiredGroupCard.modelData).tone)
@@ -3228,7 +3229,7 @@ Item {
                                         anchors.verticalCenter: parent.verticalCenter
                                         width: 14
                                         height: 14
-                                        visible: root.wiredPortState(wiredGroupCard.modelData).tone === "active"
+                                        visible: wiredPortHeader.stateKind === "connected"
 
                                         Image {
                                             id: wiredPortConnectedSource
@@ -3243,6 +3244,31 @@ Item {
                                             source: wiredPortConnectedSource
                                             colorization: 1
                                             colorizationColor: LazerTheme.osuGreen
+                                        }
+                                    }
+
+                                    // No cable reads as the plug-off icon, not a word.
+                                    Item {
+                                        anchors.right: parent.right
+                                        anchors.rightMargin: 10
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 14
+                                        height: 14
+                                        visible: wiredPortHeader.stateKind === "noCable"
+
+                                        Image {
+                                            id: wiredPortNoCableSource
+                                            anchors.fill: parent
+                                            source: Qt.resolvedUrl("../lazerbar/icons/plug-off.svg")
+                                            fillMode: Image.PreserveAspectFit
+                                            visible: false
+                                        }
+
+                                        MultiEffect {
+                                            anchors.fill: wiredPortNoCableSource
+                                            source: wiredPortNoCableSource
+                                            colorization: 1
+                                            colorizationColor: LazerTheme.textMuted
                                         }
                                     }
                                 }

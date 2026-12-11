@@ -271,9 +271,15 @@ Item {
     }
 
     function wiredPortState(group) {
-        if (root.networkService && typeof root.networkService.wiredPortState === "function")
-            return root.networkService.wiredPortState(group)
-        return { text: "", tone: "muted" }
+        if (root.networkService && typeof root.networkService.wiredPortState === "function") {
+            try {
+                var state = root.networkService.wiredPortState(group)
+                // The service answers with an i18n key; localize a copy.
+                if (state)
+                    return { text: Services.Tr.q(String(state.text || "")), tone: state.tone, kind: state.kind || "" }
+            } catch (e) {}
+        }
+        return { text: "", tone: "muted", kind: "" }
     }
 
     function wiredPortStateColor(tone) {
@@ -870,6 +876,7 @@ Item {
 
                                     Item {
                                         width: parent.width; height: 18
+                                        property string stateKind: root.wiredPortState(wiredCard.modelData).kind || ""
                                         Text {
                                             anchors.left: parent.left; anchors.leftMargin: 4; anchors.verticalCenter: parent.verticalCenter
                                             text: String(wiredCard.modelData.device || "") !== ""
@@ -880,7 +887,7 @@ Item {
                                         }
                                         Text {
                                             anchors.right: parent.right; anchors.rightMargin: 4; anchors.verticalCenter: parent.verticalCenter
-                                            visible: root.wiredPortState(wiredCard.modelData).tone !== "active"
+                                            visible: parent.stateKind !== "connected" && parent.stateKind !== "noCable"
                                             text: root.wiredPortState(wiredCard.modelData).text
                                             color: root.wiredPortStateColor(root.wiredPortState(wiredCard.modelData).tone)
                                             font.pixelSize: 10
@@ -889,7 +896,7 @@ Item {
                                         Item {
                                             anchors.right: parent.right; anchors.rightMargin: 4; anchors.verticalCenter: parent.verticalCenter
                                             width: 14; height: 14
-                                            visible: root.wiredPortState(wiredCard.modelData).tone === "active"
+                                            visible: parent.stateKind === "connected"
 
                                             Image {
                                                 id: wiredConnectedSource
@@ -904,6 +911,27 @@ Item {
                                                 source: wiredConnectedSource
                                                 colorization: 1
                                                 colorizationColor: LazerTheme.osuGreen
+                                            }
+                                        }
+                                        // No cable reads as the plug-off icon, not a word.
+                                        Item {
+                                            anchors.right: parent.right; anchors.rightMargin: 4; anchors.verticalCenter: parent.verticalCenter
+                                            width: 14; height: 14
+                                            visible: parent.stateKind === "noCable"
+
+                                            Image {
+                                                id: wiredNoCableSource
+                                                anchors.fill: parent
+                                                source: Qt.resolvedUrl("icons/plug-off.svg")
+                                                fillMode: Image.PreserveAspectFit
+                                                visible: false
+                                            }
+
+                                            MultiEffect {
+                                                anchors.fill: wiredNoCableSource
+                                                source: wiredNoCableSource
+                                                colorization: 1
+                                                colorizationColor: LazerTheme.textMuted
                                             }
                                         }
                                     }
