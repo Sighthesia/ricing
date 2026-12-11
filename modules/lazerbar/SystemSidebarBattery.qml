@@ -786,7 +786,7 @@ Item {
                         stepSize: 5
                         suffix: "%"
                         value: Services.BatteryService.chargeLimitPercent > 0
-                            ? Services.BatteryService.chargeLimitPercent : 80
+                            ? Services.BatteryService.chargeLimitPercent : 100
                         onValueModified: function(next) {
                             Services.BatteryService.setChargeLimitPercent(Math.round(next))
                         }
