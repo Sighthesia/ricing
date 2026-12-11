@@ -45,13 +45,15 @@ Item {
     }
 
     // Hover feedback on the selected row too: the base surface stays at
-    // full selected strength, this wash only brightens it under the pointer.
+    // full selected strength, this accent wash deepens it under the
+    // pointer. The neutral hover wash is far too faint over the saturated
+    // selected fill on the light scheme (8% alpha), so it cannot do this.
     Rectangle {
         anchors.fill: parent
         anchors.margins: 2
         radius: 10
-        color: LazerTheme.settingsRowHover
-        opacity: root.selected && hoverHandler.hovered ? 0.35 : 0
+        color: LazerTheme.settingsAccent
+        opacity: root.selected && hoverHandler.hovered ? 0.25 : 0
         Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
     }
 

@@ -306,13 +306,15 @@ Item {
                                 height: subDrawer.rowHeight
                                 z: dragging ? 5 : 1
 
-                                // Sub-row surface is centred inside the group
-                                // surface with symmetric 6px side insets.
+                                // Sub-row surface stays centred in the group
+                                // surface: full width when expanded, collapsing
+                                // to a square around the icon when contracted.
                                 Rectangle {
                                     id: subBg
-                                    x: 8
+                                    anchors.horizontalCenter: parent.horizontalCenter
                                     y: 1
-                                    width: Math.max(0, parent.width - 16)
+                                    width: Math.max(0, (parent.height - 2)
+                                        + root.expansionProgress * ((parent.width - 16) - (parent.height - 2)))
                                     height: parent.height - 2
                                     radius: 4
                                     color: subRow.dragging
