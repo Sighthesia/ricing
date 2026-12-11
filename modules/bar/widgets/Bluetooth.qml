@@ -45,12 +45,14 @@ BarPill {
         ? root.deviceBatteryPercent + "%"
         : (root.signalPercent >= 0 ? root.signalPercent + "%"
             : (root.connectedCount > 0 ? String(root.connectedCount) : ""))
-    // The accent is spent only on a reading that measures something (the link's
-    // signal); the fallback - the adapter's state, or how many devices are on the
-    // link - is a plain statement and reads in the bar's primary text.
+    // Each reading wears its bar's colour: the charge line carries the battery
+    // bar's accent (error when low), and both link readings - the signal
+    // percent, or the bare device count when the link reports no RSSI - carry
+    // the signal bar's accent, so the number reads as part of the indicator
+    // beside it rather than as plain text.
     readonly property color primaryInk: root.deviceBatteryAvailable
         ? (root.deviceBatteryLow ? LazerTheme.errorColor : LazerTheme.barPowerAccent)
-        : (root.signalPercent >= 0 ? LazerTheme.accentColor : LazerTheme.textPrimary)
+        : LazerTheme.accentColor
     // Last discrete step that already flashed; -1 until first paint.
     property int _lastFlashStep: -1
     readonly property string firstDeviceName: {
