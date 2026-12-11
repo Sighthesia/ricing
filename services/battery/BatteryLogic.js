@@ -150,15 +150,26 @@ function buildHistorySvg(points, width, height, opts) {
             coords.push({ x: x, y: y, state: list[i].state })
         }
 
-        // Translucent fill polygon under the curve.
-        var lastState = coords[coords.length - 1].state
-        var areaColor = (lastState === 1 || lastState === 4) ? chargeColor : dischargeColor
-        var areaPts = []
-        areaPts.push(coords[0].x.toFixed(1) + "," + (padY + plotH).toFixed(1))
-        for (var a = 0; a < coords.length; a++)
-            areaPts.push(coords[a].x.toFixed(1) + "," + coords[a].y.toFixed(1))
-        areaPts.push(coords[coords.length - 1].x.toFixed(1) + "," + (padY + plotH).toFixed(1))
-        parts.push('<polygon points="' + areaPts.join(" ") + '" fill="' + areaColor + '" fill-opacity="0.14"/>')
+        // Translucent fill under the curve, one polygon per charging or
+        // discharging run so the envelope matches the stroke segment above
+        // it instead of taking the most recent phase's color for the whole span.
+        var baselineY = (padY + plotH).toFixed(1)
+        var segStart = 1
+        while (segStart < coords.length) {
+            var segCharge = (coords[segStart].state === 1 || coords[segStart].state === 4)
+            var segEnd = segStart
+            while (segEnd + 1 < coords.length
+                    && ((coords[segEnd + 1].state === 1 || coords[segEnd + 1].state === 4) === segCharge))
+                segEnd++
+            var runPts = []
+            runPts.push(coords[segStart - 1].x.toFixed(1) + "," + baselineY)
+            for (var a = segStart - 1; a <= segEnd; a++)
+                runPts.push(coords[a].x.toFixed(1) + "," + coords[a].y.toFixed(1))
+            runPts.push(coords[segEnd].x.toFixed(1) + "," + baselineY)
+            parts.push('<polygon points="' + runPts.join(" ") + '" fill="'
+                + (segCharge ? chargeColor : dischargeColor) + '" fill-opacity="0.14"/>')
+            segStart = segEnd + 1
+        }
 
         // Colored polyline segments by charging (state 1/4) vs discharging.
         for (var s = 1; s < coords.length; s++) {
@@ -172,8 +183,9 @@ function buildHistorySvg(points, width, height, opts) {
 
         // Current sample dot.
         var tail = coords[coords.length - 1]
+        var tailCharge = (tail.state === 1 || tail.state === 4)
         parts.push('<circle cx="' + tail.x.toFixed(1) + '" cy="' + tail.y.toFixed(1)
-            + '" r="3.5" fill="' + areaColor + '"/>')
+            + '" r="3.5" fill="' + (tailCharge ? chargeColor : dischargeColor) + '"/>')
     } else if (list.length === 1) {
         var sy = (padY + plotH * (1 - list[0].value / 100)).toFixed(1)
         var sColor = (list[0].state === 1 || list[0].state === 4) ? chargeColor : dischargeColor
