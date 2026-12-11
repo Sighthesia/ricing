@@ -151,8 +151,11 @@ Item {
                 readonly property bool canReorderSubs: Logic.pageHasDraggableSections(navGroup.modelData)
                 readonly property bool subOpen: root.selectedIndex === navGroup.index
                     && subKeys.length > 0
+                // No match (fresh page switch keeps the previous page's
+                // key) falls back to the first sub, matching the page
+                // content resting at its top section.
                 readonly property int activeSubIndex: root.selectedIndex === navGroup.index
-                    ? subKeys.indexOf(root.activeSubKey) : -1
+                    && subKeys.length > 0 ? Math.max(0, subKeys.indexOf(root.activeSubKey)) : -1
                 width: parent.width
                 height: nav.height + subDrawer.height
 
@@ -229,7 +232,6 @@ Item {
                         ? Math.max(0, Math.min(activeBottom, nav.height + subDrawer.height) - y) : 0
                     visible: height > 0
                     color: LazerTheme.settingsSelected
-                    opacity: 0.75
                 }
 
                 // Smoothly unfolding section sub-menu directly below the active page icon.
@@ -285,8 +287,8 @@ Item {
                                 id: subRow
                                 required property int index
                                 required property string modelData
-                                readonly property bool isActive: root.selectedIndex === navGroup.index
-                                    && root.activeSubKey === subRow.modelData
+                                readonly property bool isActive: navGroup.subOpen
+                                    && navGroup.activeSubIndex === subRow.index
                                 readonly property string iconSrc: Logic.sectionIconFor(navGroup.modelData, subRow.modelData)
                                 property bool dragging: false
                                 width: subCol.width
