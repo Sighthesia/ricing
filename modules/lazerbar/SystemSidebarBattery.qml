@@ -3,9 +3,9 @@ import "NotificationCenterLogic.js" as Logic
 import "../../services" as Services
 import "../../services/battery/BatteryLogic.js" as BatteryLogic
 
-// Right system sidebar battery page: live telemetry, UPower battery health
-// metrics (capacity, cycles, Wh, voltage, model), lid-sleep toggle, and
-// 6h / 24h / 7d SVG charge history curve.
+// Right system sidebar battery page: flat scrollable layout with collapsible
+// sections for live telemetry, UPower health metrics, SVG charge history curve,
+// and power options (lid sleep).
 Item {
     id: root
 
@@ -15,13 +15,6 @@ Item {
     property bool activePage: false
     property real waveProgress: 1
     property int waveDirection: 1
-
-    property string activeTab: "overview"
-    property string _outgoingTab: ""
-    property bool _tabSwapActive: false
-    property real tabSlideProgress: 1
-    property int tabSlideSign: 1
-    readonly property real tabSlideDistance: Math.max(tabViewport.width, 320)
 
     readonly property string monoFamily: Services.SettingsService.monoFontFamily
     readonly property real monoScale: Services.SettingsService.monoFontScale
@@ -55,62 +48,16 @@ Item {
     readonly property int historySpan: root.batteryService ? Number(root.batteryService.historySpanSeconds) || 86400 : 86400
     readonly property bool historyLoading: root.batteryService ? root.batteryService.historyLoading === true : false
 
-    readonly property int activeTabIndex: activeTab === "history" ? 1 : 0
-    readonly property var tabModel: [
-        { key: "overview", label: Services.Tr.q("sidebar.battery.overview") },
-        { key: "history", label: Services.Tr.q("sidebar.battery.history") }
-    ]
-
     readonly property var spanOptions: [
         { seconds: 21600, label: Services.Tr.q("sidebar.battery.span6h") },
         { seconds: 86400, label: Services.Tr.q("sidebar.battery.span24h") },
         { seconds: 604800, label: Services.Tr.q("sidebar.battery.span7d") }
     ]
 
-    function tabVisible(key) {
-        return root.activeTab === key || root._outgoingTab === key
-    }
-
-    function tabX(key) {
-        if (!root._tabSwapActive)
-            return 0
-        if (root.activeTab === key)
-            return root.tabSlideSign * root.tabSlideDistance * (1 - root.tabSlideProgress)
-        if (root._outgoingTab === key)
-            return -root.tabSlideSign * root.tabSlideDistance * root.tabSlideProgress
-        return 0
-    }
-
-    function tabOpacity(key) {
-        if (!root._tabSwapActive)
-            return root.activeTab === key ? 1 : 0
-        if (root.activeTab === key)
-            return root.tabSlideProgress
-        if (root._outgoingTab === key)
-            return 1 - root.tabSlideProgress
-        return 0
-    }
-
-    function switchTab(nextKey) {
-        if (nextKey === root.activeTab && root._outgoingTab === "")
-            return
-        if (root.tabSlideProgress < 1) {
-            tabSlideMotion.stop()
-            root.tabSlideProgress = 1
-        }
-        root.tabSlideSign = nextKey === "history" ? 1 : -1
-        if (MotionTokens.reducedMotion) {
-            root._tabSwapActive = false
-            root._outgoingTab = ""
-            root.activeTab = nextKey
-            root.tabSlideProgress = 1
-            return
-        }
-        root._tabSwapActive = true
-        root.tabSlideProgress = 0
-        root._outgoingTab = root.activeTab
-        root.activeTab = nextKey
-        tabSlideMotion.restart()
+    function spanLabelFor(sec) {
+        if (sec <= 21600) return Services.Tr.q("sidebar.battery.span6h")
+        if (sec >= 604800) return Services.Tr.q("sidebar.battery.span7d")
+        return Services.Tr.q("sidebar.battery.span24h")
     }
 
     function formatDuration(seconds) {
@@ -165,28 +112,15 @@ Item {
     }
 
     function beginSession() {
-        tabSlideMotion.stop()
-        root._outgoingTab = ""
-        root._tabSwapActive = false
-        root.tabSlideProgress = 1
         if (root.activePage && root.batteryService && typeof root.batteryService.refreshDetails === "function")
             root.batteryService.refreshDetails()
     }
 
-    function endSession() {
-        tabSlideMotion.stop()
-        root._outgoingTab = ""
-        root._tabSwapActive = false
-        root.tabSlideProgress = 1
-    }
+    function endSession() {}
 
     function focusPrimary() {
-        if (!root.interactive || !root.contentReady)
-            return
-        if (root.activeTab === "history")
-            historyScroll.forceActiveFocus()
-        else
-            overviewScroll.forceActiveFocus()
+        if (root.interactive && root.contentReady)
+            scrollView.forceActiveFocus()
     }
 
     onActivePageChanged: {
@@ -194,236 +128,138 @@ Item {
             root.batteryService.refreshDetails()
     }
 
-    // Single clock driving Overview <-> History horizontal tab slide.
-    NumberAnimation {
-        id: tabSlideMotion
-        target: root
-        property: "tabSlideProgress"
-        from: 0
-        to: 1
-        duration: MotionTokens.reducedMotion ? 0 : MotionTokens.slow
-        easing.type: Easing.OutCubic
-        onFinished: {
-            if (root.tabSlideProgress >= 1) {
-                root._outgoingTab = ""
-                root._tabSwapActive = false
-            }
-        }
-    }
-
-    // Segmented Overview / History tab strip over the pinned rail backing.
-    Item {
-        id: tabBand
-        z: 2
-        width: root.width
-        height: 34
-        opacity: Logic.staggerEase(root.waveProgress, 0)
-        transform: Translate {
-            y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 0, 14)
-        }
-        readonly property real tabWidth: width / 2
-
-        Repeater {
-            model: root.tabModel
-
-            delegate: Item {
-                id: batTab
-                required property int index
-                required property var modelData
-                readonly property bool selected: root.activeTab === batTab.modelData.key
-                x: batTab.index * tabBand.tabWidth
-                width: tabBand.tabWidth
-                height: tabBand.height
-
-                Rectangle {
-                    anchors.fill: parent
-                    radius: 0
-                    color: tabHover.hovered && !batTab.selected
-                        ? LazerTheme.settingsRowHover
-                        : LazerTheme.shade(LazerTheme.settingsRowHover, 0)
-                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-                }
-
-                Text {
-                    anchors.centerIn: parent
-                    text: batTab.modelData.label
-                    color: batTab.selected || tabHover.hovered
-                        ? LazerTheme.textPrimary : LazerTheme.settingsNavInactive
-                    font.pixelSize: 11
-                    font.bold: batTab.selected
-                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-                }
-
-                ClickFlash {
-                    id: tabFlash
-                    anchors.fill: parent
-                    radius: 0
-                    surfaceColor: LazerTheme.settingsRail
-                }
-
-                HoverHandler { id: tabHover; enabled: root.interactive }
-                TapHandler {
-                    enabled: root.interactive
-                    onTapped: {
-                        tabFlash.restart()
-                        root.switchTab(batTab.modelData.key)
-                    }
-                }
-            }
-        }
-
-        Rectangle {
-            y: tabBand.height - height
-            x: root.activeTabIndex * tabBand.tabWidth + 12
-            width: Math.max(16, tabBand.tabWidth - 24)
-            height: LazerTheme.barIndicatorHeight
-            radius: LazerTheme.barIndicatorRadius
-            color: LazerTheme.accentColor
-            Behavior on x {
-                enabled: !MotionTokens.reducedMotion
-                NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }
-            }
-        }
-    }
-
-    // Clipped horizontal slide host for Overview and History tabs.
-    Item {
-        id: tabViewport
-        anchors.top: tabBand.bottom
-        anchors.bottom: parent.bottom
-        anchors.left: parent.left
-        anchors.right: parent.right
+    // Flat scrollable body starting directly below the pinned title band.
+    Flickable {
+        id: scrollView
+        anchors.fill: parent
+        contentWidth: width
+        contentHeight: mainCol.implicitHeight + 24
         clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        interactive: root.interactive && contentHeight > height
 
-        // Overview tab: live charge card, battery health metrics card, and lid toggle.
-        Flickable {
-            id: overviewScroll
-            x: root.tabX("overview")
-            y: 0
-            width: tabViewport.width
-            height: tabViewport.height
-            visible: root.tabVisible("overview")
-            opacity: root.tabOpacity("overview")
-            enabled: root.interactive && root.activeTab === "overview"
-            contentWidth: width
-            contentHeight: overviewCol.implicitHeight + 24
-            clip: true
-            boundsBehavior: Flickable.StopAtBounds
-            interactive: enabled && contentHeight > height
+        readonly property var stats: root.historyMinMax()
 
-            Column {
-                id: overviewCol
-                x: 12
-                y: 12
-                width: overviewScroll.width - 24
-                spacing: 8
+        Column {
+            id: mainCol
+            x: 12
+            y: 12
+            width: scrollView.width - 24
+            spacing: 10
 
-                // Live charge & power rate hero card.
-                Rectangle {
-                    width: parent.width
-                    height: heroCol.implicitHeight + 22
-                    radius: 6
-                    color: LazerTheme.settingsCard
-                    opacity: Logic.staggerEase(root.waveProgress, 1)
-                    transform: Translate {
-                        x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 1, 20)
-                        y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 1, 28)
-                    }
-                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+            // Live charge & power rate hero card.
+            Rectangle {
+                width: parent.width
+                height: heroCol.implicitHeight + 22
+                radius: 6
+                color: LazerTheme.settingsCard
+                opacity: Logic.staggerEase(root.waveProgress, 0)
+                transform: Translate {
+                    x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 0, 20)
+                    y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 0, 28)
+                }
+                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
 
-                    Column {
-                        id: heroCol
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.top: parent.top
-                        anchors.margins: 11
-                        spacing: 8
+                Column {
+                    id: heroCol
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: 11
+                    spacing: 8
 
-                        Item {
-                            width: parent.width
-                            height: 28
+                    Item {
+                        width: parent.width
+                        height: 28
+
+                        Text {
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: root.ready ? (root.percentage + "%") : "--%"
+                            color: LazerTheme.textPrimary
+                            font.family: root.monoFamily
+                            font.pixelSize: Math.round(24 * root.monoScale)
+                            font.bold: true
+                        }
+
+                        Column {
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 1
 
                             Text {
-                                anchors.left: parent.left
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: root.ready ? (root.percentage + "%") : "--%"
-                                color: LazerTheme.textPrimary
-                                font.family: root.monoFamily
-                                font.pixelSize: Math.round(24 * root.monoScale)
-                                font.bold: true
-                            }
-
-                            Column {
                                 anchors.right: parent.right
-                                anchors.verticalCenter: parent.verticalCenter
-                                spacing: 1
-
-                                Text {
-                                    anchors.right: parent.right
-                                    text: root.stateText()
-                                    color: root.levelColor
-                                    font.pixelSize: 11
-                                    font.weight: Font.DemiBold
-                                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-                                }
-
-                                Text {
-                                    anchors.right: parent.right
-                                    readonly property string dur: root.charging
-                                        ? root.formatDuration(root.timeToFull)
-                                        : root.formatDuration(root.timeToEmpty)
-                                    readonly property real watts: root.charging ? root.chargeRate : root.dischargeRate
-                                    visible: dur !== "" || watts > 0.05
-                                    text: {
-                                        var parts = []
-                                        if (watts > 0.05)
-                                            parts.push((root.charging ? "+" : "-") + watts.toFixed(1) + " W")
-                                        if (dur !== "")
-                                            parts.push(dur)
-                                        return parts.join(" · ")
-                                    }
-                                    color: LazerTheme.textMuted
-                                    font.family: root.monoFamily
-                                    font.pixelSize: Math.round(10 * root.monoScale)
-                                }
-                            }
-                        }
-
-                        // Level bar using theme track token.
-                        Rectangle {
-                            width: parent.width
-                            height: 6
-                            radius: 3
-                            color: LazerTheme.settingsTrack
-                            clip: true
-
-                            Rectangle {
-                                width: parent.width * Math.max(0, Math.min(1, root.percentage / 100))
-                                height: parent.height
-                                radius: 3
+                                text: root.stateText()
                                 color: root.levelColor
-                                Behavior on width {
-                                    enabled: !MotionTokens.reducedMotion
-                                    NumberAnimation { duration: MotionTokens.medium; easing.type: Easing.OutQuint }
-                                }
+                                font.pixelSize: 11
+                                font.weight: Font.DemiBold
                                 Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
                             }
+
+                            Text {
+                                anchors.right: parent.right
+                                readonly property string dur: root.charging
+                                    ? root.formatDuration(root.timeToFull)
+                                    : root.formatDuration(root.timeToEmpty)
+                                readonly property real watts: root.charging ? root.chargeRate : root.dischargeRate
+                                visible: dur !== "" || watts > 0.05
+                                text: {
+                                    var parts = []
+                                    if (watts > 0.05)
+                                        parts.push((root.charging ? "+" : "-") + watts.toFixed(1) + " W")
+                                    if (dur !== "")
+                                        parts.push(dur)
+                                    return parts.join(" · ")
+                                }
+                                color: LazerTheme.textMuted
+                                font.family: root.monoFamily
+                                font.pixelSize: Math.round(10 * root.monoScale)
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        width: parent.width
+                        height: 6
+                        radius: 3
+                        color: LazerTheme.settingsTrack
+                        clip: true
+
+                        Rectangle {
+                            width: parent.width * Math.max(0, Math.min(1, root.percentage / 100))
+                            height: parent.height
+                            radius: 3
+                            color: root.levelColor
+                            Behavior on width {
+                                enabled: !MotionTokens.reducedMotion
+                                NumberAnimation { duration: MotionTokens.medium; easing.type: Easing.OutQuint }
+                            }
+                            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
                         }
                     }
                 }
+            }
 
-                // Battery health & hardware diagnostics card.
+            // Collapsible Section 1: Battery Health & Hardware Diagnostics.
+            SidebarCollapsibleSection {
+                width: parent.width
+                visible: root.available
+                interactive: root.interactive
+                title: Services.Tr.q("sidebar.battery.health")
+                summaryText: root.healthPct > 0 ? root.healthPct.toFixed(1) + "%" : "—"
+                summaryColor: root.healthPct > 0 ? root.healthColor : LazerTheme.textMuted
+                summaryFontFamily: root.monoFamily
+                opacity: Logic.staggerEase(root.waveProgress, 1)
+                transform: Translate {
+                    x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 1, 20)
+                    y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 1, 28)
+                }
+
                 Rectangle {
                     width: parent.width
-                    height: healthCol.implicitHeight + 22
-                    visible: root.available
+                    height: healthCol.implicitHeight + 20
                     radius: 6
                     color: LazerTheme.settingsCard
-                    opacity: Logic.staggerEase(root.waveProgress, 2)
-                    transform: Translate {
-                        x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 2, 20)
-                        y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 2, 28)
-                    }
                     Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
 
                     Column {
@@ -431,35 +267,9 @@ Item {
                         anchors.left: parent.left
                         anchors.right: parent.right
                         anchors.top: parent.top
-                        anchors.margins: 11
+                        anchors.margins: 10
                         spacing: 7
 
-                        Item {
-                            width: parent.width
-                            height: 18
-
-                            Text {
-                                anchors.left: parent.left
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: Services.Tr.q("sidebar.battery.health")
-                                color: LazerTheme.textPrimary
-                                font.pixelSize: 12
-                                font.weight: Font.DemiBold
-                            }
-
-                            Text {
-                                anchors.right: parent.right
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: root.healthPct > 0 ? root.healthPct.toFixed(1) + "%" : "—"
-                                color: root.healthPct > 0 ? root.healthColor : LazerTheme.textMuted
-                                font.family: root.monoFamily
-                                font.pixelSize: Math.round(12 * root.monoScale)
-                                font.bold: true
-                                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-                            }
-                        }
-
-                        // Health capacity bar.
                         Rectangle {
                             width: parent.width
                             height: 5
@@ -478,13 +288,6 @@ Item {
                                 }
                                 Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
                             }
-                        }
-
-                        Rectangle {
-                            width: parent.width
-                            height: 1
-                            color: LazerTheme.divider
-                            opacity: 0.7
                         }
 
                         Item {
@@ -600,66 +403,26 @@ Item {
                         }
                     }
                 }
-
-                // Lid close sleep toggle matching the battery hover popup.
-                Item {
-                    width: parent.width
-                    height: lidRow.height
-                    opacity: Logic.staggerEase(root.waveProgress, 3)
-                    transform: Translate {
-                        x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 3, 20)
-                        y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 3, 28)
-                    }
-
-                    LazerSettingsRow {
-                        id: lidRow
-                        width: parent.width
-                        labelText: Services.Tr.q("popup.battery.lidSleep")
-                        currentValue: Services.LidService.enabled
-
-                        LazerSettingsToggle {
-                            checked: Services.LidService.enabled
-                            onToggled: function(value) { Services.LidService.setEnabled(value) }
-                        }
-                    }
-                }
             }
-        }
 
-        // History tab: 6h / 24h / 7d charge curve rendered via crisp vector SVG.
-        Flickable {
-            id: historyScroll
-            x: root.tabX("history")
-            y: 0
-            width: tabViewport.width
-            height: tabViewport.height
-            visible: root.tabVisible("history")
-            opacity: root.tabOpacity("history")
-            enabled: root.interactive && root.activeTab === "history"
-            contentWidth: width
-            contentHeight: historyCol.implicitHeight + 24
-            clip: true
-            boundsBehavior: Flickable.StopAtBounds
-            interactive: enabled && contentHeight > height
-
-            readonly property var stats: root.historyMinMax()
-
-            Column {
-                id: historyCol
-                x: 12
-                y: 12
-                width: historyScroll.width - 24
-                spacing: 8
+            // Collapsible Section 2: Charge History Curve (6h / 24h / 7d).
+            SidebarCollapsibleSection {
+                width: parent.width
+                visible: root.available
+                interactive: root.interactive
+                title: Services.Tr.q("sidebar.battery.chargeHistory")
+                summaryText: root.spanLabelFor(root.historySpan)
+                summaryFontFamily: root.monoFamily
+                opacity: Logic.staggerEase(root.waveProgress, 2)
+                transform: Translate {
+                    x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 2, 20)
+                    y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 2, 28)
+                }
 
                 // Time-span segmented buttons (6h / 24h / 7d).
                 Row {
                     width: parent.width
                     spacing: 6
-                    opacity: Logic.staggerEase(root.waveProgress, 1)
-                    transform: Translate {
-                        x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 1, 20)
-                        y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 1, 28)
-                    }
 
                     Repeater {
                         model: root.spanOptions
@@ -668,8 +431,8 @@ Item {
                             id: spanBtn
                             required property var modelData
                             readonly property bool selected: root.historySpan === spanBtn.modelData.seconds
-                            width: (historyCol.width - 12) / 3
-                            height: 30
+                            width: (mainCol.width - 12) / 3
+                            height: 28
                             radius: 4
                             color: spanBtn.selected
                                 ? LazerTheme.settingsSelected
@@ -693,9 +456,9 @@ Item {
                                 surfaceColor: LazerTheme.settingsSection
                             }
 
-                            HoverHandler { id: spanHover; enabled: historyScroll.enabled }
+                            HoverHandler { id: spanHover; enabled: root.interactive }
                             TapHandler {
-                                enabled: historyScroll.enabled
+                                enabled: root.interactive
                                 onTapped: {
                                     spanFlash.restart()
                                     if (root.batteryService)
@@ -712,11 +475,6 @@ Item {
                     height: chartCol.implicitHeight + 20
                     radius: 6
                     color: LazerTheme.settingsCard
-                    opacity: Logic.staggerEase(root.waveProgress, 2)
-                    transform: Translate {
-                        x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 2, 20)
-                        y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 2, 28)
-                    }
 
                     Column {
                         id: chartCol
@@ -730,17 +488,8 @@ Item {
                             width: parent.width
                             height: 16
 
-                            Text {
-                                anchors.left: parent.left
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: Services.Tr.q("sidebar.battery.chargeHistory")
-                                color: LazerTheme.textPrimary
-                                font.pixelSize: 12
-                                font.weight: Font.DemiBold
-                            }
-
                             Row {
-                                anchors.right: parent.right
+                                anchors.left: parent.left
                                 anchors.verticalCenter: parent.verticalCenter
                                 spacing: 10
 
@@ -776,12 +525,21 @@ Item {
                                     }
                                 }
                             }
+
+                            Text {
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                visible: root.historyPoints.length > 0
+                                text: Services.Tr.n("sidebar.battery.samples", root.historyPoints.length)
+                                color: LazerTheme.textMuted
+                                font.family: root.monoFamily
+                                font.pixelSize: Math.round(10 * root.monoScale)
+                            }
                         }
 
-                        // Chart area: Y-axis labels + crisp SVG curve image.
                         Item {
                             width: parent.width
-                            height: 154
+                            height: 148
 
                             Column {
                                 id: yAxis
@@ -820,7 +578,6 @@ Item {
                             }
 
                             Image {
-                                id: chartImage
                                 anchors.left: yAxis.right
                                 anchors.right: parent.right
                                 anchors.top: parent.top
@@ -855,7 +612,6 @@ Item {
                             }
                         }
 
-                        // X-axis time markers.
                         Item {
                             width: parent.width - 32
                             x: 32
@@ -864,49 +620,39 @@ Item {
 
                             Text {
                                 anchors.left: parent.left
-                                text: BatteryLogic.formatHistoryTime(historyScroll.stats.firstTs, root.historySpan)
+                                text: BatteryLogic.formatHistoryTime(scrollView.stats.firstTs, root.historySpan)
                                 color: LazerTheme.textMuted
                                 font.family: root.monoFamily
                                 font.pixelSize: Math.round(9 * root.monoScale)
                             }
                             Text {
                                 anchors.horizontalCenter: parent.horizontalCenter
-                                text: BatteryLogic.formatHistoryTime(historyScroll.stats.midTs, root.historySpan)
+                                text: BatteryLogic.formatHistoryTime(scrollView.stats.midTs, root.historySpan)
                                 color: LazerTheme.textMuted
                                 font.family: root.monoFamily
                                 font.pixelSize: Math.round(9 * root.monoScale)
                             }
                             Text {
                                 anchors.right: parent.right
-                                text: BatteryLogic.formatHistoryTime(historyScroll.stats.lastTs, root.historySpan)
+                                text: BatteryLogic.formatHistoryTime(scrollView.stats.lastTs, root.historySpan)
                                 color: LazerTheme.textMuted
                                 font.family: root.monoFamily
                                 font.pixelSize: Math.round(9 * root.monoScale)
                             }
                         }
 
-                        // Min / Max / Sample count footer.
                         Item {
                             width: parent.width
-                            height: 18
+                            height: 16
                             visible: root.historyPoints.length > 0
 
                             Text {
                                 anchors.left: parent.left
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: Services.Tr.q("sidebar.battery.minMax", {
-                                    min: historyScroll.stats.min,
-                                    max: historyScroll.stats.max
+                                    min: scrollView.stats.min,
+                                    max: scrollView.stats.max
                                 })
-                                color: LazerTheme.textMuted
-                                font.family: root.monoFamily
-                                font.pixelSize: Math.round(10 * root.monoScale)
-                            }
-
-                            Text {
-                                anchors.right: parent.right
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: Services.Tr.n("sidebar.battery.samples", root.historyPoints.length)
                                 color: LazerTheme.textMuted
                                 font.family: root.monoFamily
                                 font.pixelSize: Math.round(10 * root.monoScale)
@@ -919,14 +665,32 @@ Item {
                     width: parent.width
                     busy: root.historyLoading
                     labelText: Services.Tr.q("sidebar.battery.refresh")
-                    opacity: Logic.staggerEase(root.waveProgress, 3)
-                    transform: Translate {
-                        x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 3, 20)
-                        y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 3, 28)
-                    }
                     onActivated: {
                         if (root.batteryService && typeof root.batteryService.refreshDetails === "function")
                             root.batteryService.refreshDetails()
+                    }
+                }
+            }
+
+            // Collapsible Section 3: Power Options (Lid close sleep).
+            SidebarCollapsibleSection {
+                width: parent.width
+                interactive: root.interactive
+                title: Services.Tr.q("sidebar.battery.powerOptions")
+                opacity: Logic.staggerEase(root.waveProgress, 3)
+                transform: Translate {
+                    x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 3, 20)
+                    y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 3, 28)
+                }
+
+                LazerSettingsRow {
+                    width: parent.width
+                    labelText: Services.Tr.q("popup.battery.lidSleep")
+                    currentValue: Services.LidService.enabled
+
+                    LazerSettingsToggle {
+                        checked: Services.LidService.enabled
+                        onToggled: function(value) { Services.LidService.setEnabled(value) }
                     }
                 }
             }

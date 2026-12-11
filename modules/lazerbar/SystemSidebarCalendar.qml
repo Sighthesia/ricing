@@ -3,9 +3,8 @@ import "NotificationCenterLogic.js" as Logic
 import "../../services" as Services
 import "../../services/calendar/CalendarLogic.js" as CalLogic
 
-// Right system sidebar calendar & world-clock page: interactive month calendar
-// with Chinese lunar dates and statutory holidays, persistent local agenda with
-// inline add drawer, and DST-aware multi-timezone world clocks.
+// Right system sidebar calendar & world-clock page: flat scrollable layout
+// with collapsible sections for Month Calendar, Daily Agenda, and World Clocks.
 Item {
     id: root
 
@@ -15,13 +14,6 @@ Item {
     property bool activePage: false
     property real waveProgress: 1
     property int waveDirection: 1
-
-    property string activeTab: "calendar"
-    property string _outgoingTab: ""
-    property bool _tabSwapActive: false
-    property real tabSlideProgress: 1
-    property int tabSlideSign: 1
-    readonly property real tabSlideDistance: Math.max(tabViewport.width, 320)
 
     readonly property date now: root.calendarService ? root.calendarService.now : new Date()
     readonly property bool isZh: String(Services.Tr.qtLocaleName || "").indexOf("zh") === 0
@@ -91,65 +83,9 @@ Item {
         return out
     }
 
-    readonly property int activeTabIndex: activeTab === "clocks" ? 1 : 0
-    readonly property var tabModel: [
-        { key: "calendar", label: Services.Tr.q("sidebar.calendar.tabCalendar") },
-        { key: "clocks", label: Services.Tr.q("sidebar.calendar.tabClocks"), count: root.worldClockZones.length }
-    ]
-
     readonly property var weekdayLabels: root.isZh
         ? ["一", "二", "三", "四", "五", "六", "日"]
         : ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-
-    function tabVisible(key) {
-        return root.activeTab === key || root._outgoingTab === key
-    }
-
-    function tabX(key) {
-        if (!root._tabSwapActive)
-            return 0
-        if (root.activeTab === key)
-            return root.tabSlideSign * root.tabSlideDistance * (1 - root.tabSlideProgress)
-        if (root._outgoingTab === key)
-            return -root.tabSlideSign * root.tabSlideDistance * root.tabSlideProgress
-        return 0
-    }
-
-    function tabOpacity(key) {
-        if (!root._tabSwapActive)
-            return root.activeTab === key ? 1 : 0
-        if (root.activeTab === key)
-            return root.tabSlideProgress
-        if (root._outgoingTab === key)
-            return 1 - root.tabSlideProgress
-        return 0
-    }
-
-    function switchTab(nextKey) {
-        if (nextKey === root.activeTab && root._outgoingTab === "")
-            return
-        if (root.tabSlideProgress < 1) {
-            tabSlideMotion.stop()
-            root.tabSlideProgress = 1
-        }
-        if (nextKey !== "calendar")
-            root.closeAddEvent()
-        if (nextKey !== "clocks")
-            root.addZoneOpen = false
-        root.tabSlideSign = nextKey === "clocks" ? 1 : -1
-        if (MotionTokens.reducedMotion) {
-            root._tabSwapActive = false
-            root._outgoingTab = ""
-            root.activeTab = nextKey
-            root.tabSlideProgress = 1
-            return
-        }
-        root._tabSwapActive = true
-        root.tabSlideProgress = 0
-        root._outgoingTab = root.activeTab
-        root.activeTab = nextKey
-        tabSlideMotion.restart()
-    }
 
     function stepMonth(delta) {
         var d = new Date(root.viewYear, root.viewMonth - 1 + delta, 1)
@@ -214,10 +150,6 @@ Item {
     }
 
     function beginSession() {
-        tabSlideMotion.stop()
-        root._outgoingTab = ""
-        root._tabSwapActive = false
-        root.tabSlideProgress = 1
         root.closeAddEvent()
         root.addZoneOpen = false
         if (root.calendarService && typeof root.calendarService.refreshTimezoneOffsets === "function")
@@ -225,21 +157,13 @@ Item {
     }
 
     function endSession() {
-        tabSlideMotion.stop()
-        root._outgoingTab = ""
-        root._tabSwapActive = false
-        root.tabSlideProgress = 1
         root.closeAddEvent()
         root.addZoneOpen = false
     }
 
     function focusPrimary() {
-        if (!root.interactive || !root.contentReady)
-            return
-        if (root.activeTab === "clocks")
-            clocksScroll.forceActiveFocus()
-        else
-            calendarScroll.forceActiveFocus()
+        if (root.interactive && root.contentReady)
+            scrollView.forceActiveFocus()
     }
 
     onActivePageChanged: {
@@ -249,157 +173,43 @@ Item {
         }
     }
 
-    // Single clock driving Calendar <-> World Clocks horizontal tab slide.
-    NumberAnimation {
-        id: tabSlideMotion
-        target: root
-        property: "tabSlideProgress"
-        from: 0
-        to: 1
-        duration: MotionTokens.reducedMotion ? 0 : MotionTokens.slow
-        easing.type: Easing.OutCubic
-        onFinished: {
-            if (root.tabSlideProgress >= 1) {
-                root._outgoingTab = ""
-                root._tabSwapActive = false
-            }
-        }
-    }
-
-    // Segmented Calendar / World Clocks tab strip over the pinned rail backing.
-    Item {
-        id: tabBand
-        z: 2
-        width: root.width
-        height: 34
-        opacity: Logic.staggerEase(root.waveProgress, 0)
-        transform: Translate {
-            y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 0, 14)
-        }
-        readonly property real tabWidth: width / 2
-
-        Repeater {
-            model: root.tabModel
-
-            delegate: Item {
-                id: calTab
-                required property int index
-                required property var modelData
-                readonly property bool selected: root.activeTab === calTab.modelData.key
-                x: calTab.index * tabBand.tabWidth
-                width: tabBand.tabWidth
-                height: tabBand.height
-
-                Rectangle {
-                    anchors.fill: parent
-                    radius: 0
-                    color: tabHover.hovered && !calTab.selected
-                        ? LazerTheme.settingsRowHover
-                        : LazerTheme.shade(LazerTheme.settingsRowHover, 0)
-                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-                }
-
-                Row {
-                    anchors.centerIn: parent
-                    spacing: 4
-
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: calTab.modelData.label
-                        color: calTab.selected || tabHover.hovered
-                            ? LazerTheme.textPrimary : LazerTheme.settingsNavInactive
-                        font.pixelSize: 11
-                        font.bold: calTab.selected
-                        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-                    }
-
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        visible: (calTab.modelData.count || 0) > 0
-                        text: String(calTab.modelData.count || 0)
-                        color: calTab.selected ? LazerTheme.accentColor : LazerTheme.textMuted
-                        font.family: root.monoFamily
-                        font.pixelSize: Math.round(10 * root.monoScale)
-                        font.bold: calTab.selected
-                        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-                    }
-                }
-
-                ClickFlash {
-                    id: tabFlash
-                    anchors.fill: parent
-                    radius: 0
-                    surfaceColor: LazerTheme.settingsRail
-                }
-
-                HoverHandler { id: tabHover; enabled: root.interactive }
-                TapHandler {
-                    enabled: root.interactive
-                    onTapped: {
-                        tabFlash.restart()
-                        root.switchTab(calTab.modelData.key)
-                    }
-                }
-            }
-        }
-
-        Rectangle {
-            y: tabBand.height - height
-            x: root.activeTabIndex * tabBand.tabWidth + 12
-            width: Math.max(16, tabBand.tabWidth - 24)
-            height: LazerTheme.barIndicatorHeight
-            radius: LazerTheme.barIndicatorRadius
-            color: LazerTheme.accentColor
-            Behavior on x {
-                enabled: !MotionTokens.reducedMotion
-                NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }
-            }
-        }
-    }
-
-    // Clipped horizontal slide host for Calendar and World Clocks tabs.
-    Item {
-        id: tabViewport
-        anchors.top: tabBand.bottom
-        anchors.bottom: parent.bottom
-        anchors.left: parent.left
-        anchors.right: parent.right
+    // Flat scrollable body starting directly below the pinned title band.
+    Flickable {
+        id: scrollView
+        anchors.fill: parent
+        contentWidth: width
+        contentHeight: mainCol.implicitHeight + 24
         clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        interactive: root.interactive && contentHeight > height
 
-        // Calendar & Agenda tab.
-        Flickable {
-            id: calendarScroll
-            x: root.tabX("calendar")
-            y: 0
-            width: tabViewport.width
-            height: tabViewport.height
-            visible: root.tabVisible("calendar")
-            opacity: root.tabOpacity("calendar")
-            enabled: root.interactive && root.activeTab === "calendar"
-            contentWidth: width
-            contentHeight: calendarCol.implicitHeight + 24
-            clip: true
-            boundsBehavior: Flickable.StopAtBounds
-            interactive: enabled && contentHeight > height
+        Column {
+            id: mainCol
+            x: 12
+            y: 12
+            width: scrollView.width - 24
+            spacing: 10
 
-            Column {
-                id: calendarCol
-                x: 12
-                y: 12
-                width: calendarScroll.width - 24
-                spacing: 8
+            // Collapsible Section 1: Interactive Month Calendar & Selected Day Info.
+            SidebarCollapsibleSection {
+                width: parent.width
+                interactive: root.interactive
+                title: Services.Tr.q("sidebar.calendar.tabCalendar")
+                summaryText: root.isZh
+                    ? (root.viewYear + "年" + root.viewMonth + "月")
+                    : (root.viewYear + "-" + CalLogic.pad2(root.viewMonth))
+                summaryFontFamily: root.monoFamily
+                opacity: Logic.staggerEase(root.waveProgress, 0)
+                transform: Translate {
+                    x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 0, 20)
+                    y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 0, 28)
+                }
 
-                // Month calendar card (header + weekday strip + 6x7 interactive grid).
                 Rectangle {
                     width: parent.width
                     height: monthCol.implicitHeight + 18
                     radius: 6
                     color: LazerTheme.settingsCard
-                    opacity: Logic.staggerEase(root.waveProgress, 1)
-                    transform: Translate {
-                        x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 1, 20)
-                        y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 1, 28)
-                    }
                     Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
 
                     Column {
@@ -410,13 +220,11 @@ Item {
                         anchors.margins: 9
                         spacing: 6
 
-                        // Month navigation header.
                         Item {
                             width: parent.width
                             height: 28
 
                             LazerSettingsActionButton {
-                                id: prevMonthBtn
                                 anchors.left: parent.left
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: 28
@@ -459,7 +267,6 @@ Item {
                             }
                         }
 
-                        // Weekday labels (Mon .. Sun).
                         Row {
                             width: parent.width
                             spacing: 0
@@ -482,7 +289,6 @@ Item {
                             }
                         }
 
-                        // 6x7 day cells with lunar / holiday sub-labels and event dots.
                         Grid {
                             width: parent.width
                             columns: 7
@@ -503,7 +309,7 @@ Item {
                                             : false
                                     }
                                     width: Math.floor((monthCol.width - 12) / 7)
-                                    height: 40
+                                    height: 38
                                     radius: 4
                                     color: dayCell.selected
                                         ? LazerTheme.settingsSelected
@@ -524,9 +330,7 @@ Item {
                                             text: String(dayCell.modelData.day)
                                             color: dayCell.selected
                                                 ? LazerTheme.textPrimary
-                                                : (dayCell.modelData.isToday
-                                                    ? LazerTheme.accentColor
-                                                    : (dayCell.modelData.isWeekend ? LazerTheme.textPrimary : LazerTheme.textPrimary))
+                                                : (dayCell.modelData.isToday ? LazerTheme.accentColor : LazerTheme.textPrimary)
                                             font.family: root.monoFamily
                                             font.pixelSize: Math.round(11 * root.monoScale)
                                             font.bold: dayCell.selected || dayCell.modelData.isToday
@@ -548,7 +352,6 @@ Item {
                                         }
                                     }
 
-                                    // Small accent dot marking dates with scheduled events.
                                     Rectangle {
                                         anchors.top: parent.top
                                         anchors.topMargin: 3
@@ -568,9 +371,9 @@ Item {
                                         surfaceColor: LazerTheme.settingsCard
                                     }
 
-                                    HoverHandler { id: dayHover; enabled: calendarScroll.enabled }
+                                    HoverHandler { id: dayHover; enabled: root.interactive }
                                     TapHandler {
-                                        enabled: calendarScroll.enabled
+                                        enabled: root.interactive
                                         onTapped: {
                                             dayFlash.restart()
                                             root.selectCell(dayCell.modelData)
@@ -582,24 +385,19 @@ Item {
                     }
                 }
 
-                // Selected day summary (solar date, lunar date, holiday badge).
+                // Selected day lunar + holiday bar.
                 Rectangle {
                     width: parent.width
-                    height: selDayCol.implicitHeight + 18
+                    height: selDayCol.implicitHeight + 16
                     radius: 6
                     color: LazerTheme.settingsCard
-                    opacity: Logic.staggerEase(root.waveProgress, 2)
-                    transform: Translate {
-                        x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 2, 20)
-                        y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 2, 28)
-                    }
 
                     Column {
                         id: selDayCol
                         anchors.left: parent.left
                         anchors.right: parent.right
                         anchors.top: parent.top
-                        anchors.margins: 9
+                        anchors.margins: 8
                         spacing: 4
 
                         Item {
@@ -652,37 +450,21 @@ Item {
                         }
                     }
                 }
+            }
 
-                // Agenda header + Add Event button.
-                Item {
-                    width: parent.width
-                    height: 26
-                    opacity: Logic.staggerEase(root.waveProgress, 3)
-                    transform: Translate {
-                        x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 3, 20)
-                        y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 3, 28)
-                    }
-
-                    Text {
-                        anchors.left: parent.left
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: Services.Tr.q("sidebar.calendar.agenda")
-                        color: LazerTheme.textMuted
-                        font.pixelSize: 11
-                        font.weight: Font.DemiBold
-                    }
-
-                    LazerSettingsActionButton {
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 84
-                        height: 26
-                        labelText: Services.Tr.q("sidebar.calendar.addEvent")
-                        onActivated: {
-                            if (root.addEventOpen) root.closeAddEvent()
-                            else root.openAddEvent()
-                        }
-                    }
+            // Collapsible Section 2: Selected Day Agenda.
+            SidebarCollapsibleSection {
+                width: parent.width
+                interactive: root.interactive
+                title: Services.Tr.q("sidebar.calendar.agenda")
+                summaryText: root.selectedEvents.length > 0
+                    ? (root.selectedDateKey + " · " + root.selectedEvents.length)
+                    : root.selectedDateKey
+                summaryFontFamily: root.monoFamily
+                opacity: Logic.staggerEase(root.waveProgress, 1)
+                transform: Translate {
+                    x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 1, 20)
+                    y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 1, 28)
                 }
 
                 // Smoothly unfolding Add Event drawer.
@@ -761,12 +543,10 @@ Item {
                     }
                 }
 
-                // Selected day agenda list.
                 Text {
                     width: parent.width
-                    height: visible ? 28 : 0
-                    visible: root.selectedEvents.length === 0
-                    opacity: Logic.staggerEase(root.waveProgress, 4)
+                    height: visible ? 26 : 0
+                    visible: root.selectedEvents.length === 0 && !root.addEventOpen
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                     text: Services.Tr.q("sidebar.calendar.noEvents")
@@ -780,14 +560,8 @@ Item {
                     delegate: Item {
                         id: evWrap
                         required property var modelData
-                        required property int index
-                        width: calendarCol.width
+                        width: mainCol.width
                         height: 40
-                        opacity: Logic.staggerEase(root.waveProgress, 4 + evWrap.index)
-                        transform: Translate {
-                            x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 4 + evWrap.index, 20)
-                            y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 4 + evWrap.index, 28)
-                        }
 
                         LazerSelectableRow {
                             width: evWrap.modelData.readOnly ? parent.width : parent.width - 40
@@ -820,55 +594,48 @@ Item {
                         }
                     }
                 }
+
+                LazerSettingsActionButton {
+                    width: parent.width
+                    labelText: Services.Tr.q("sidebar.calendar.addEvent")
+                    onActivated: {
+                        if (root.addEventOpen) root.closeAddEvent()
+                        else root.openAddEvent()
+                    }
+                }
             }
-        }
 
-        // World Clocks tab: local hero clock + live multi-timezone cards + preset picker.
-        Flickable {
-            id: clocksScroll
-            x: root.tabX("clocks")
-            y: 0
-            width: tabViewport.width
-            height: tabViewport.height
-            visible: root.tabVisible("clocks")
-            opacity: root.tabOpacity("clocks")
-            enabled: root.interactive && root.activeTab === "clocks"
-            contentWidth: width
-            contentHeight: clocksCol.implicitHeight + 24
-            clip: true
-            boundsBehavior: Flickable.StopAtBounds
-            interactive: enabled && contentHeight > height
+            // Collapsible Section 3: Multi-Timezone World Clocks.
+            SidebarCollapsibleSection {
+                width: parent.width
+                interactive: root.interactive
+                title: Services.Tr.q("sidebar.calendar.tabClocks")
+                summaryText: root.localUtcLabel()
+                summaryFontFamily: root.monoFamily
+                opacity: Logic.staggerEase(root.waveProgress, 2)
+                transform: Translate {
+                    x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 2, 20)
+                    y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 2, 28)
+                }
 
-            Column {
-                id: clocksCol
-                x: 12
-                y: 12
-                width: clocksScroll.width - 24
-                spacing: 8
-
-                // Local clock hero card.
+                // Local clock card.
                 Rectangle {
                     width: parent.width
-                    height: localClockCol.implicitHeight + 22
+                    height: localClockCol.implicitHeight + 20
                     radius: 6
                     color: LazerTheme.settingsCard
-                    opacity: Logic.staggerEase(root.waveProgress, 1)
-                    transform: Translate {
-                        x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 1, 20)
-                        y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 1, 28)
-                    }
 
                     Column {
                         id: localClockCol
                         anchors.left: parent.left
                         anchors.right: parent.right
                         anchors.top: parent.top
-                        anchors.margins: 11
-                        spacing: 4
+                        anchors.margins: 10
+                        spacing: 3
 
                         Item {
                             width: parent.width
-                            height: 28
+                            height: 26
 
                             Text {
                                 anchors.left: parent.left
@@ -876,7 +643,7 @@ Item {
                                 text: Qt.formatTime(root.now, "HH:mm:ss")
                                 color: LazerTheme.textPrimary
                                 font.family: root.monoFamily
-                                font.pixelSize: Math.round(24 * root.monoScale)
+                                font.pixelSize: Math.round(22 * root.monoScale)
                                 font.bold: true
                             }
 
@@ -899,26 +666,19 @@ Item {
                     }
                 }
 
-                // World clocks list.
                 Repeater {
                     model: root.worldClockZones
 
                     delegate: Rectangle {
                         id: tzCard
                         required property string modelData
-                        required property int index
                         readonly property var info: root.calendarService
                             ? root.calendarService.worldClockEntry(tzCard.modelData, root.now, root.isZh)
                             : ({ label: tzCard.modelData, timeText: "--:--", dayDelta: 0, diffLabel: "", utcLabel: "" })
-                        width: clocksCol.width
-                        height: 54
+                        width: mainCol.width
+                        height: 52
                         radius: 6
                         color: tzHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
-                        opacity: Logic.staggerEase(root.waveProgress, 2 + tzCard.index)
-                        transform: Translate {
-                            x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 2 + tzCard.index, 20)
-                            y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 2 + tzCard.index, 28)
-                        }
                         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
 
                         HoverHandler { id: tzHover }
@@ -976,12 +736,10 @@ Item {
                     }
                 }
 
-                // Add timezone toggle button + smoothly unfolding preset picker.
                 LazerSettingsActionButton {
                     width: parent.width
                     visible: root.availablePresets.length > 0
                     labelText: Services.Tr.q("sidebar.calendar.addZone")
-                    opacity: Logic.staggerEase(root.waveProgress, 2 + Math.min(4, root.worldClockZones.length))
                     onActivated: root.addZoneOpen = !root.addZoneOpen
                 }
 

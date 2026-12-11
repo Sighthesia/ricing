@@ -57,6 +57,10 @@ Item {
     focus: root.interactive
     activeFocusOnTab: root.interactive
 
+    function pageHasTabs(page): bool {
+        return page !== "battery" && page !== "calendar"
+    }
+
     function titleForPage(page): string {
         if (page === "audio")
             return Services.Tr.q("sidebar.audio")
@@ -372,8 +376,14 @@ Item {
                 id: pinnedTabBacking
                 y: titleBand.height
                 width: pageStack.width
-                height: 34
+                height: root.pageHasTabs(root._currentPage) ? 34 : 0
+                visible: height > 0.5
+                clip: true
                 color: LazerTheme.settingsRail
+                Behavior on height {
+                    enabled: !MotionTokens.reducedMotion
+                    NumberAnimation { duration: MotionTokens.medium; easing.type: Easing.OutQuint }
+                }
                 Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
 
                 Rectangle {

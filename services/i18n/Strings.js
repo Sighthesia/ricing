@@ -199,6 +199,7 @@ var strings = {
     "sidebar.battery.minMax": { zh: "最低 {min}% · 最高 {max}%", en: "Min {min}% · Max {max}%" },
     "sidebar.battery.samples": { zh: "{n} 个采样点", en: "{n} samples" },
     "sidebar.battery.refresh": { zh: "刷新数据", en: "Refresh" },
+    "sidebar.battery.powerOptions": { zh: "电源选项", en: "Power options" },
     "sidebar.calendar.tabCalendar": { zh: "日历", en: "Calendar" },
     "sidebar.calendar.tabClocks": { zh: "时钟", en: "World Clocks" },
     "sidebar.calendar.today": { zh: "今日", en: "Today" },
