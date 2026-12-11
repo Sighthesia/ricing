@@ -770,6 +770,9 @@ Item {
                 LazerSettingsRow {
                     width: parent.width
                     visible: Services.BatteryService.chargeThresholdSupported
+                    // Firmware smart limiting takes precedence: while it is
+                    // on, the custom ceiling slider dims and stops taking input.
+                    enabled: !Services.BatteryService.chargeThresholdEnabled
                     labelText: Services.BatteryService.chargeLimitPercent > 0
                         ? Services.Tr.q("sidebar.battery.chargeLimitValue", { "limit": Services.BatteryService.chargeLimitPercent })
                         : Services.Tr.q("sidebar.battery.customChargeLimit")
