@@ -90,15 +90,19 @@ Item {
     }
 
     // Carry the settings row's hover edge so the button and the row above
-    // it light up the same way.
+    // it light up the same way. Keyboard focus rides this same layer: hover
+    // keeps the accent edge, a Tab-focused button (no pointer involved)
+    // takes the shared focusRing colour instead of being invisible - the
+    // same token the password fields and the row default button use.
     Rectangle {
         id: cardHighlight
         z: 2
         anchors.fill: parent
         radius: card.radius
         color: "transparent"
-        border.width: hoverHandler.hovered ? 1.5 : 0
-        border.color: root.danger ? LazerTheme.errorColor : LazerTheme.settingsAccent
+        border.width: (hoverHandler.hovered || root.activeFocus) ? 1.5 : 0
+        border.color: root.danger ? LazerTheme.errorColor
+            : (root.activeFocus ? LazerTheme.focusRing : LazerTheme.settingsAccent)
         enabled: false
         Behavior on border.width { NumberAnimation { duration: MotionTokens.fast } }
         Behavior on border.color { ColorAnimation { duration: MotionTokens.fast } }
