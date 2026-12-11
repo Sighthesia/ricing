@@ -105,7 +105,9 @@ Item {
     readonly property alias listItem: list
     readonly property int rowCount: rows.count
 
-    // Segmented filter strip (All / Unread / Pinned) over the pinned rail backing.
+    // Segmented filter strip (All / Pinned) over the pinned rail backing.
+    // Read state is not a category here: unread styling on the cards carries
+    // it, and a separate Unread tab only duplicated the All list's head.
     // Opaque only when settled/active so scrolled cards pass cleanly underneath.
     Rectangle {
         id: filterBand
@@ -145,8 +147,6 @@ Item {
                     readonly property int count: {
                         if (!root.notificationService)
                             return 0
-                        if (filterTab.modelData === "unread")
-                            return root.notificationService.unreadCount
                         if (filterTab.modelData === "sticky")
                             return root.notificationService.stickyList.count
                         return root.notificationService.historyList.count

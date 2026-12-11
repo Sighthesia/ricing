@@ -502,7 +502,7 @@ Item {
                 width: root.width
                 height: 40
                 interactive: root.interactive && clearSlot.activeSlot
-                labelText: Services.Tr.q("notificationCenter.markAllRead")
+                labelText: Services.Tr.q("notificationCenter.clearNotifications")
                 iconSource: "icons/check.svg"
                 flashSurface: LazerTheme.settingsRail
                 onActivated: root.clearAllRequested()

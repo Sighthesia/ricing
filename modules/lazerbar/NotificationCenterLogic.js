@@ -1,10 +1,10 @@
 .pragma library
 
-var filters = ["all", "unread", "sticky"]
+var filters = ["all", "sticky"]
 var pages = ["notifications", "audio", "network", "bluetooth", "battery", "calendar"]
 
 var defaultSectionKeys = {
-    notifications: ["all", "unread", "sticky"],
+    notifications: ["all", "sticky"],
     audio: ["output", "input", "apps", "config"],
     network: ["wifi", "wired", "profiles"],
     bluetooth: ["paired", "nearby"],
@@ -15,7 +15,6 @@ var defaultSectionKeys = {
 var sectionIcons = {
     notifications: {
         all: "icons/bell.svg",
-        unread: "icons/news.svg",
         sticky: "icons/pin.svg"
     },
     audio: {
@@ -152,7 +151,7 @@ function rowsFor(history, filter) {
         return rows
     for (let i = 0; i < history.count; ++i) {
         const row = history.get(i)
-        if ((filter === "unread" && row.read) || (filter === "sticky" && !row.sticky))
+        if (filter === "sticky" && !row.sticky)
             continue
         rows.push({
             notificationId: String(row.notifId),

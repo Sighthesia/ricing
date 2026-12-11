@@ -129,12 +129,10 @@ var strings = {
 
     // ── Notification center ──────────────────────────────────────────────
     "notificationCenter.filter.all": { zh: "全部", en: "All" },
-    "notificationCenter.filter.unread": { zh: "未读", en: "Unread" },
     "notificationCenter.filter.sticky": { zh: "置顶", en: "Pinned" },
     "notificationCenter.empty.all": { zh: "没有通知", en: "No notifications" },
-    "notificationCenter.empty.unread": { zh: "没有未读通知", en: "No unread notifications" },
     "notificationCenter.empty.sticky": { zh: "没有置顶通知", en: "No pinned notifications" },
-    "notificationCenter.markAllRead": { zh: "全部已读", en: "Mark all read" },
+    "notificationCenter.clearNotifications": { zh: "清空通知", en: "Clear notifications" },
     "notificationCenter.remove": { zh: "移除通知", en: "Remove notification" },
     "sidebar.audio": { zh: "音频", en: "Audio" },
     "sidebar.openInSidebar": { zh: "在侧边栏打开", en: "Open in sidebar" },
