@@ -752,7 +752,7 @@ Item {
 
                 LazerSettingsRow {
                     width: parent.width
-                    labelText: Services.Tr.q("popup.battery.lidSleep")
+                    labelText: Services.Tr.q("popup.battery.lidScreenOff")
                     currentValue: Services.LidService.enabled
 
                     LazerSettingsToggle {
