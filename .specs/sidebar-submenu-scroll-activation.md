@@ -24,11 +24,13 @@ removes it from the active set.
   and `collapseSection(key)` delegating to the host.
 - Panel holds `activeSubKeys` (var array). Per-page Connections accept host
   reports only for the current page; `selectPage` syncs `activeSubKeys`
-  from the new page's host (system pages). `jumpToSection`: notifications
-  active re-click toggles rail, otherwise sets filter; system page: if the
-  clicked key is in `activeSubKeys`, collapse that section (derivation
-  then drops it from the set); otherwise scroll to it (expand + jump) and
-  flash it. The panel never forces the set; the host derivation owns it.
+  from the new page's host (system pages). `jumpToSection` click semantics
+  by section state: collapsed -> jump + expand + flash; expanded but not
+  yet jumped-to (`jumpedKey` differs) -> jump + flash only; expanded and
+  already the jumped-to section -> collapse (derivation then drops it from
+  the set). The host tracks `jumpedKey` (cleared on collapse, on leaving
+  the viewport after landing, or after the jump grace timer if it never
+  landed). Notifications: active re-click toggles rail, else sets filter.
 - Rail: property `activeSubKeys` (var). A sub row is active iff its key is
   in the set (and its page is selected/open). Notifications page receives
   `[filter]` from the panel binding. Sub click always emits
@@ -41,10 +43,12 @@ removes it from the active set.
   sections are not.
 - AC-02 Scrolling moves sections in/out of the active set as they enter/
   leave the viewport or expand/collapse.
-- AC-03 Clicking an inactive sub scrolls to its section, expands it, flashes
-  its block (ClickFlash), and it joins the active set.
-- AC-04 Clicking an active sub collapses its block; it leaves the active
-  set (others remain).
+- AC-03 Clicking a collapsed sub jumps to it, expands it, flashes its
+  block (ClickFlash), and it joins the active set. Clicking an expanded
+  sub that has not been jumped to yet only jumps (+flash).
+- AC-04 Clicking the jumped-to expanded sub a second time collapses its
+  block; it leaves the active set (others remain). Clicking it again then
+  jumps + expands anew.
 - AC-05 Switching main page syncs the set from the new page's viewport;
   notifications filter behaviour unchanged (active re-click toggles rail).
 - AC-06 Battery history/power reachable by host APIs like other sections.

@@ -20,11 +20,29 @@ Item {
     // viewport and expanded state.
     property var activeSectionKeys: []
     property var _flickable: null
+    // Last rail-clicked section that was jumped to. The panel contrasts it
+    // with expanded state to decide jump vs collapse on the next click.
+    // It does not affect the derived active set.
+    property string jumpedKey: ""
+    property bool _jumpedSeen: false
 
     signal activeSectionsChanged(var keys)
 
     // Page highlight is the shared click-flash wash after a rail click
     // jump, fully decoupled from derived activation.
+    Timer {
+        id: _jumpedTimer
+        interval: 1200
+        repeat: false
+        onTriggered: {
+            // Grace period for the jump flight only: a landed jumped
+            // section keeps its mark until it collapses or leaves view.
+            if (!root._jumpedSeen) {
+                root.jumpedKey = ""
+                root._jumpedSeen = false
+            }
+        }
+    }
 
     Timer {
         id: reorderAnimTimer
@@ -123,6 +141,18 @@ Item {
         }
     }
 
+    function isSectionExpanded(key) {
+        var item = root._sectionMap[String(key || "")]
+        return !!(item && item.expanded)
+    }
+
+    function markJumped(key) {
+        root.jumpedKey = String(key || "")
+        root._jumpedSeen = false
+        _jumpedTimer.restart()
+        root._recomputeActive()
+    }
+
     // Flash one section block after a rail click jump (shared ClickFlash).
     function flashSection(key) {
         var item = root._sectionMap[String(key || "")]
@@ -139,6 +169,21 @@ Item {
         var top = root._flickable.contentY
             - root.mapToItem(root._flickable.contentItem, 0, 0).y
         var bottom = top + root._flickable.height
+        // Maintain the jumped-to mark: land it once the section is in
+        // view, drop it on collapse, or once it has left the viewport
+        // after landing. In flight (unseen, timer running) it persists.
+        if (root.jumpedKey !== "") {
+            var jItem = root._sectionMap[root.jumpedKey]
+            var jInView = !!(jItem && jItem.visible && jItem.expanded
+                && jItem.y + jItem.height > top && jItem.y < bottom)
+            if (jInView) {
+                root._jumpedSeen = true
+            } else if (!jItem || !jItem.visible || !jItem.expanded || root._jumpedSeen) {
+                root.jumpedKey = ""
+                root._jumpedSeen = false
+                _jumpedTimer.stop()
+            }
+        }
         var keys = []
         var order = root._effectiveOrder()
         for (var i = 0; i < order.length; i++) {
@@ -238,7 +283,13 @@ Item {
     }
 
     function collapseSection(key) {
-        var item = root._sectionMap[String(key || "")]
+        var k = String(key || "")
+        if (k !== "" && k === root.jumpedKey) {
+            root.jumpedKey = ""
+            root._jumpedSeen = false
+            _jumpedTimer.stop()
+        }
+        var item = root._sectionMap[k]
         if (item && item.expanded === true)
             item.expanded = false
     }

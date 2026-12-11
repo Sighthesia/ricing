@@ -109,20 +109,27 @@ Item {
             return
         }
         const pageItem = root.pageItemFor(page)
-        if (sectionKey !== "" && root.activeSubKeys.indexOf(sectionKey) >= 0) {
-            // Collapsing drops the block from the host-derived set.
+        const host = pageItem ? pageItem.sectionHost : null
+        const expanded = host && typeof host.isSectionExpanded === "function"
+            ? host.isSectionExpanded(sectionKey) : false
+        if (sectionKey !== "" && expanded && host && host.jumpedKey === sectionKey) {
+            // Already jumped to this expanded section: this click toggles
+            // it shut, and the derivation drops it from the active set.
             if (pageItem && typeof pageItem.collapseSection === "function")
                 pageItem.collapseSection(sectionKey)
             return
         }
-        // Jump to the section and flash its block; membership in the active
-        // set stays owned by the host derivation.
-        if (pageItem && pageItem.sectionHost && typeof pageItem.sectionHost.flashSection === "function")
-            pageItem.sectionHost.flashSection(sectionKey)
+        // First click on this section: jump to it (scrollToSection also
+        // expands it when collapsed) and flash its block. Membership in
+        // the active set stays owned by the host derivation.
+        if (host && typeof host.flashSection === "function")
+            host.flashSection(sectionKey)
         else if (pageItem && typeof pageItem.flashSection === "function")
             pageItem.flashSection(sectionKey)
         if (pageItem && typeof pageItem.scrollToSection === "function")
             pageItem.scrollToSection(sectionKey)
+        if (host && typeof host.markJumped === "function")
+            host.markJumped(sectionKey)
     }
 
     function titleForPage(page): string {
