@@ -764,6 +764,32 @@ Singleton {
             root._persistReminders()
     }
 
+    // Card removal is deferred past the exit fling: deleting the history row
+    // synchronously inside the action handler destroys the delegate before
+    // its requestClose fade (MotionTokens.notificationFlingFade, 600ms) can
+    // play. 650ms covers the fling plus a frame; the center delegate removes
+    // its own row at fling end, making the deferred call a no-op there.
+    property Timer _removalTimer: Timer {
+        interval: 650
+        repeat: false
+        onTriggered: root._flushPendingRemovals()
+    }
+
+    property var _pendingRemovals: []
+
+    function _queueNotificationRemoval(notifId) {
+        if (root._pendingRemovals.indexOf(notifId) === -1)
+            root._pendingRemovals = root._pendingRemovals.concat([notifId])
+        _removalTimer.restart()
+    }
+
+    function _flushPendingRemovals() {
+        var ids = root._pendingRemovals || []
+        root._pendingRemovals = []
+        for (var i = 0; i < ids.length; i++)
+            Services.NotificationService.removeHistory(ids[i])
+    }
+
     // "完成" action: mark the event done (locally or by override) and clear
     // every notification it owns. Safe to fire repeatedly.
     function _handleCalendarComplete(evId, dateKey) {
@@ -781,8 +807,8 @@ Singleton {
             else
                 root._setOverride(evId, { done: true })
         }
-        Services.NotificationService.removeHistory("calendar-notif:" + evId + "@" + dateKey)
-        Services.NotificationService.removeHistory("calendar-allday:" + evId + "@" + dateKey)
+        root._queueNotificationRemoval("calendar-notif:" + evId + "@" + dateKey)
+        root._queueNotificationRemoval("calendar-allday:" + evId + "@" + dateKey)
         root._forgetReminderState(evId, dateKey)
     }
 
@@ -792,8 +818,8 @@ Singleton {
     // completing the event lifts the suppression; cancelling the edit
     // (cancelSnooze) restores the notification on the next scan.
     function _handleCalendarSnooze(evId, dateKey) {
-        Services.NotificationService.removeHistory("calendar-notif:" + evId + "@" + dateKey)
-        Services.NotificationService.removeHistory("calendar-allday:" + evId + "@" + dateKey)
+        root._queueNotificationRemoval("calendar-notif:" + evId + "@" + dateKey)
+        root._queueNotificationRemoval("calendar-allday:" + evId + "@" + dateKey)
         root._forgetReminderState(evId, dateKey)
         var key = "s:" + evId + "@" + dateKey
         if (root._snoozedKeys.indexOf(key) === -1)
