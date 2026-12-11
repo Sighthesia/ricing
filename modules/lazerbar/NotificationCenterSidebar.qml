@@ -231,12 +231,14 @@ Item {
                     }
 
                     // Thin vertical guide line through the sub marks, on the
-                    // same cross-axis as the main rail indicator.
+                    // same cross-axis as the main rail indicator. It spans
+                    // only between the first and last mark centres, so it
+                    // never protrudes past the submenu's ends.
                     Rectangle {
-                        x: 2
-                        y: 4
+                        x: 1.5
+                        y: subCol.y + subDrawer.rowHeight / 2
                         width: 1
-                        height: Math.max(0, subDrawer.height - 8)
+                        height: Math.max(0, (navGroup.subKeys.length - 1) * subDrawer.rowHeight)
                         color: LazerTheme.divider
                         opacity: (0.45 + 0.30 * root.expansionProgress) * (subDrawer.targetHeight > 0
                             ? Math.min(1, subDrawer.height / Math.min(subDrawer.targetHeight, 40)) : 0)
