@@ -528,6 +528,7 @@ Item {
                 height: 40
                 interactive: root.interactive && netScanSlot.activeSlot
                 active: root.networkScanning
+                busy: root.networkScanning
                 labelText: Services.Tr.q(root.networkScanning ? "common.scanning" : "common.scanDevices")
                 iconSource: "icons/search.svg"
                 flashSurface: LazerTheme.settingsRail
@@ -554,6 +555,7 @@ Item {
                 height: 40
                 interactive: root.interactive && btScanSlot.activeSlot
                 active: root.bluetoothScanning
+                busy: root.bluetoothScanning
                 labelText: Services.Tr.q(root.bluetoothScanning ? "common.scanning" : "common.scanDevices")
                 iconSource: "icons/search.svg"
                 flashSurface: LazerTheme.settingsRail

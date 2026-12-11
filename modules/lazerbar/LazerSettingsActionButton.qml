@@ -77,12 +77,15 @@ Item {
     Keys.onSpacePressed: event => { activate(); event.accepted = true }
     Keys.onReturnPressed: event => { activate(); event.accepted = true }
 
-    // Keep the settings card under the label, lifting on hover.
+    // Keep the settings card under the label, lifting on hover. While the
+    // ring is running the card takes the selected fill instead, so a scan
+    // (or any busy action) reads as highlighted, not just re-labelled.
     Rectangle {
         id: card
         anchors.fill: parent
         radius: root.cardRadius
-        color: hoverHandler.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
+        color: root.ringActive ? LazerTheme.settingsSelected
+            : hoverHandler.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
     }
 

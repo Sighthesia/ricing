@@ -23,6 +23,11 @@ Item {
     property string accessibleName: ""
     property string labelText: ""
     property bool active: false
+    // Opt-in running state (a scan in flight): selected surface plus the
+    // glyph swapped for the spinning loading ring, the same language as
+    // LazerSettingsActionButton's busy ring. Kept separate from `active`,
+    // which is a persistent state (DND on) and must never spin.
+    property bool busy: false
     property color flashSurface: "transparent"
     readonly property real labelProgress: labelText === "" ? 0 : Math.max(0, Math.min(1, (width - 130) / 30))
     // False disables pointer, keyboard and the click flash together.
@@ -63,7 +68,7 @@ Item {
         anchors.leftMargin: root.surfaceInset
         anchors.rightMargin: root.surfaceInset
         radius: root.surfaceRadius
-        color: root.active ? LazerTheme.settingsSelected
+        color: (root.active || root.busy) ? LazerTheme.settingsSelected
             : actionHover.hovered ? LazerTheme.settingsRowHover
             : root.flashSurface.a > 0 ? LazerTheme.shade(LazerTheme.settingsRowHover, 0) : "transparent"
         border.width: 0
@@ -77,7 +82,7 @@ Item {
         radius: actionSurface.radius
         color: LazerTheme.settingsRowHover
         visible: opacity > 0
-        opacity: root.active && actionHover.hovered ? 0.3 : 0
+        opacity: (root.active || root.busy) && actionHover.hovered ? 0.3 : 0
         Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
     }
 
@@ -106,14 +111,28 @@ Item {
         fillMode: Image.PreserveAspectFit
     }
     // Tint the glyph against the rail, retaining accent for the active state.
+    // While busy the glyph fades out and the ring below takes its exact slot.
     MultiEffect {
         anchors.fill: actionIcon
         source: actionIcon
         visible: actionIcon.visible
+        opacity: root.busy ? 0 : 1
         colorization: 1
         colorizationColor: root.active ? LazerTheme.settingsAccent
             : actionHover.hovered ? LazerTheme.textPrimary : LazerTheme.textMuted
+        Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
         Behavior on colorizationColor { ColorAnimation { duration: MotionTokens.fast } }
+    }
+
+    // The running state's mark: the shared loading ring in the glyph's slot,
+    // on the same centre-and-offset geometry so the label never shifts.
+    LazerLoadingRing {
+        anchors.centerIn: actionSurface
+        anchors.horizontalCenterOffset: (35 - (root.width - width) / 2) * root.labelProgress
+        width: 20
+        height: 20
+        active: root.busy
+        running: root.busy
     }
 
     // Optional action copy fades on the same geometry clock as the icon.
