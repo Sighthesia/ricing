@@ -173,9 +173,25 @@ Item {
     // whole rather than on every arriving batch - a binding here would count
     // the whole pool per batch and the numbers would tick up as the tail
     // streamed in.
-    readonly property var categoryChips: LauncherCategories.chipsFor(
-        root.activeMode,
-        root.session ? root.session.categorySummary : null)
+    // The settled chips/selected pair, refreshed whenever the live model
+    // is published for the current mode. While the shortcuts pool is
+    // unsettled the bar binds these frozen values instead of the live
+    // (just-reset) model. Done inside this binding rather than in change
+    // handlers so the freeze decision and the cached values are read in
+    // one consistent evaluation - a handler can fire before the loading
+    // flag's own binding has updated and cache the reset model.
+    property var _frozenChips: []
+    property string _frozenSelected: ""
+    readonly property var categoryChips: {
+        if (root.shortcutsLoading)
+            return root._frozenChips
+        var live = LauncherCategories.chipsFor(
+            root.activeMode,
+            root.session ? root.session.categorySummary : null)
+        root._frozenChips = live
+        root._frozenSelected = root.activeCategory
+        return live
+    }
     // Shortcuts categories come from the streaming binds pool; while it
     // fills, the tab bar keeps its height and hides its indicator mark so
     // the stale->final model swap lands as one settle, not a wake flight
@@ -187,18 +203,6 @@ Item {
     // to full before the real tab set lands.
     readonly property bool shortcutsLoading: root.activeMode === "shortcuts" && root.session
         && root.session.summaryMode !== "shortcuts"
-    // While the shortcuts pool streams, the bar keeps showing the previous
-    // mode's settled tabs (labels, counts and selection frozen) instead of
-    // collapsing to a lone "All" tab: the model and selection swap to the
-    // final shortcuts set in one step when the pool publishes. Input is
-    // disabled on the bar for the duration (see LauncherCategoryBar).
-    property var _frozenChips: []
-    property string _frozenSelected: ""
-    onCategoryChipsChanged: {
-        if (!root.shortcutsLoading)
-            root._frozenChips = root.categoryChips
-    }
-
     function setCategory(id) {
         if (!root.session)
             return
@@ -1186,8 +1190,6 @@ Item {
     // A chip switch folds rows exactly like a search edit, so the viewport
     // needs the same clamp and deep-match stretch.
     onActiveCategoryChanged: {
-        if (!root.shortcutsLoading)
-            root._frozenSelected = root.activeCategory
         resultsView.normalizeViewport()
         root._syncWindowToMatches()
         thumbQueue.wake()
