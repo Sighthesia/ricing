@@ -22,12 +22,11 @@ Item {
     property string activePage: "notifications"
     readonly property int selectedIndex: Logic.pageIndex(root.activePage)
 
-    // Pinned-chrome page switch state: directional exit + 600ms stagger wave.
+    // Pinned-chrome page switch state: the outgoing page clears instantly
+    // so only the incoming components carry the 600ms stagger fade.
     property string _currentPage: "notifications"
-    property string _outgoingPage: ""
     property string _outgoingTitle: ""
     property int pageSlideSign: 1
-    property real outgoingFade: 0
     property real titleSwapProgress: 1
     property real incomingWaveProgress: 1
     property var sectionLayout: ({})
@@ -171,59 +170,44 @@ Item {
 
     function _snapToPage(page): void {
         const normalized = Logic.pages[Logic.pageIndex(page)]
-        outgoingFadeMotion.stop()
         titleSwapMotion.stop()
         waveMotion.stop()
         root._currentPage = normalized
-        root._outgoingPage = ""
         root._outgoingTitle = ""
-        root.outgoingFade = 0
         root.titleSwapProgress = 1
         root.incomingWaveProgress = 1
     }
 
     function _syncPageTransition(nextPage, animate): void {
         const normalized = Logic.pages[Logic.pageIndex(nextPage)]
-        if (normalized === root._currentPage && root._outgoingPage === "")
+        if (normalized === root._currentPage)
             return
         if (!animate || MotionTokens.reducedMotion) {
             root._snapToPage(normalized)
             return
         }
-        outgoingFadeMotion.stop()
         titleSwapMotion.stop()
         waveMotion.stop()
         const fromIdx = Logic.pageIndex(root._currentPage)
         const toIdx = Logic.pageIndex(normalized)
         root.pageSlideSign = toIdx >= fromIdx ? 1 : -1
         root._outgoingTitle = root.titleForPage(root._currentPage)
-        root._outgoingPage = root._currentPage
         root._currentPage = normalized
-        root.outgoingFade = 1
         root.titleSwapProgress = 0
         root.incomingWaveProgress = 0
-        outgoingFadeMotion.restart()
         titleSwapMotion.restart()
         waveMotion.restart()
     }
 
     function pageVisible(key): bool {
-        return root._currentPage === key || root._outgoingPage === key
+        return root._currentPage === key
     }
 
     function pageOpacity(key): real {
-        if (root._currentPage === key)
-            return 1
-        if (root._outgoingPage === key)
-            return root.outgoingFade
-        return 0
+        return root._currentPage === key ? 1 : 0
     }
 
     function pageY(key): real {
-        if (MotionTokens.reducedMotion)
-            return titleBand.height
-        if (root._outgoingPage === key && root._currentPage !== key)
-            return titleBand.height - root.pageSlideSign * 36 * (1 - root.outgoingFade)
         return titleBand.height
     }
 
@@ -298,21 +282,6 @@ Item {
     Behavior on collapseProgress {
         enabled: !MotionTokens.reducedMotion && root.interactive
         NumberAnimation { duration: MotionTokens.settingsSidebarCollapse; easing.type: Easing.OutQuint }
-    }
-
-    // Directional outgoing page exit so the previous level visibly clears.
-    NumberAnimation {
-        id: outgoingFadeMotion
-        target: root
-        property: "outgoingFade"
-        from: 1
-        to: 0
-        duration: MotionTokens.reducedMotion ? 0 : MotionTokens.medium
-        easing.type: Easing.OutCubic
-        onFinished: {
-            if (root.outgoingFade <= 0.001)
-                root._outgoingPage = ""
-        }
     }
 
     // Directional vertical title swap inside the pinned title band.
