@@ -562,12 +562,14 @@ Item {
                                 LazerSettingsActionButton {
                                     width: (parent.width - 6) * 0.65
                                     enabled: root.newEventTitle.trim() !== ""
+                                    iconSource: Qt.resolvedUrl("icons/check.svg")
                                     labelText: Services.Tr.q("sidebar.calendar.saveEvent")
                                     onActivated: root.submitEvent()
                                 }
 
                                 LazerSettingsActionButton {
                                     width: (parent.width - 6) * 0.35
+                                    iconSource: Qt.resolvedUrl("icons/close.svg")
                                     labelText: Services.Tr.q("common.cancel")
                                     onActivated: root.closeAddEvent()
                                 }
@@ -630,6 +632,7 @@ Item {
 
                 LazerSettingsActionButton {
                     width: parent.width
+                    iconSource: Qt.resolvedUrl("icons/widget-add.svg")
                     labelText: Services.Tr.q("sidebar.calendar.addEvent")
                     onActivated: {
                         if (root.addEventOpen) root.closeAddEvent()
@@ -775,6 +778,7 @@ Item {
                 LazerSettingsActionButton {
                     width: parent.width
                     visible: root.availablePresets.length > 0
+                    iconSource: Qt.resolvedUrl("icons/widget-add.svg")
                     labelText: Services.Tr.q("sidebar.calendar.addZone")
                     onActivated: root.addZoneOpen = !root.addZoneOpen
                 }

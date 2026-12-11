@@ -578,6 +578,8 @@ Item {
                                     width: parent.width
                                     visible: root.wifiErrorIsSecret && root.wifiErrorNetworkSaved
                                     danger: true
+                                    iconSource: Qt.resolvedUrl("icons/undo.svg")
+                                    iconColor: LazerTheme.errorColor
                                     labelText: Services.Tr.q("popup.network.forgetAndRetry")
                                     onActivated: {
                                         if (root.networkService && root.wifiErrorSsid !== "")
@@ -706,11 +708,13 @@ Item {
                                         LazerSettingsActionButton {
                                             width: (parent.width - 6) * 0.65
                                             enabled: root.hiddenSsid.trim() !== "" && !root.wifiConnecting
+                                            iconSource: Qt.resolvedUrl("icons/ethernet.svg")
                                             labelText: Services.Tr.q("common.connect")
                                             onActivated: root.submitHiddenNetwork()
                                         }
                                         LazerSettingsActionButton {
                                             width: (parent.width - 6) * 0.35
+                                            iconSource: Qt.resolvedUrl("icons/close.svg")
                                             labelText: Services.Tr.q("common.cancel")
                                             onActivated: root.closeHiddenForm()
                                         }
@@ -825,6 +829,7 @@ Item {
 
                                     LazerSettingsActionButton {
                                         width: (parent.width - 6) * 0.5
+                                        iconSource: Qt.resolvedUrl("icons/widget-add.svg")
                                         labelText: Services.Tr.q("sidebar.network.hiddenNetwork")
                                         onActivated: {
                                             if (root.hiddenFormOpen) root.closeHiddenForm()
@@ -1205,6 +1210,7 @@ Item {
                     width: parent.width
                     enabled: !root.profileSaving && (root.editIp4Method !== "manual" || root.editIp4Addresses.trim() !== "")
                     busy: root.profileSaving
+                    iconSource: Qt.resolvedUrl("icons/check.svg")
                     labelText: root.profileSaving ? Services.Tr.q("sidebar.network.saving") : Services.Tr.q("sidebar.network.save")
                     onActivated: root.submitProfileEdit()
                 }
@@ -1212,6 +1218,8 @@ Item {
                 LazerSettingsActionButton {
                     width: parent.width; danger: true
                     enabled: !root.profileSaving && editorScroll.activeProfile !== null
+                    iconSource: Qt.resolvedUrl("icons/close.svg")
+                    iconColor: LazerTheme.errorColor
                     labelText: Services.Tr.q("sidebar.network.deleteProfile")
                     onActivated: {
                         if (root.networkService && editorScroll.activeProfile)

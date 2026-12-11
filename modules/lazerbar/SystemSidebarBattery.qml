@@ -703,6 +703,7 @@ Item {
                 LazerSettingsActionButton {
                     width: parent.width
                     busy: root.historyLoading
+                    iconSource: Qt.resolvedUrl("icons/undo.svg")
                     labelText: Services.Tr.q("sidebar.battery.refresh")
                     onActivated: {
                         if (root.batteryService && typeof root.batteryService.refreshDetails === "function")

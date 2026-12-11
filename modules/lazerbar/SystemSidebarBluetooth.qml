@@ -615,6 +615,10 @@ Item {
                 LazerSettingsActionButton {
                     width: parent.width
                     enabled: detailScroll.dev !== null && !detailScroll.dev.blocked
+                    iconSource: detailScroll.dev === null ? ""
+                        : (detailScroll.dev.connected ? Qt.resolvedUrl("icons/unplug.svg")
+                            : ((detailScroll.dev.paired || detailScroll.dev.trusted)
+                                ? Qt.resolvedUrl("icons/ethernet.svg") : Qt.resolvedUrl("icons/search.svg")))
                     labelText: root.devicePrimaryActionLabel(detailScroll.dev)
                     busy: !!(detailScroll.dev && root.bluetoothService
                         && typeof root.bluetoothService.isDeviceBusy === "function"
@@ -673,7 +677,8 @@ Item {
 
                 LazerSettingsActionButton {
                     width: parent.width; visible: !!(detailScroll.dev && (detailScroll.dev.paired || detailScroll.dev.trusted))
-                    danger: true; labelText: Services.Tr.q("sidebar.bluetooth.remove")
+                    danger: true; iconSource: Qt.resolvedUrl("icons/close.svg"); iconColor: LazerTheme.errorColor
+                    labelText: Services.Tr.q("sidebar.bluetooth.remove")
                     onActivated: {
                         if (root.bluetoothService && detailScroll.dev) root.bluetoothService.forgetDevice(detailScroll.dev)
                         root.closeDeviceDetail()

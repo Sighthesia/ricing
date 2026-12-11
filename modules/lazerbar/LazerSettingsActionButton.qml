@@ -101,11 +101,14 @@ Item {
         Behavior on border.color { ColorAnimation { duration: MotionTokens.fast } }
     }
 
-    // Center the label itself; the ring anchors to its left edge so the
-    // text never shifts when a scan starts.
+    // Center the icon+label group as one piece; the ring anchors to its
+    // left edge so the text never shifts when a scan starts.
     Text {
         id: labelItem
-        anchors.centerIn: parent
+        anchors.verticalCenter: parent.verticalCenter
+        x: (root.width - (root.iconSource !== "" && root.labelText !== ""
+                    ? root.iconSize + 6 + implicitWidth : implicitWidth)) / 2
+            + (root.iconSource !== "" && root.labelText !== "" ? root.iconSize + 6 : 0)
         visible: root.labelText !== ""
         text: root.labelText
         color: root.danger ? LazerTheme.errorColor : LazerTheme.textPrimary
