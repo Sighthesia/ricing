@@ -2942,11 +2942,11 @@ Item {
                             readonly property bool promptOpen: root.pendingWifiNetwork !== null
                             height: promptOpen ? 48 : 0
                             visible: promptOpen || height > 0.5
-                            radius: 5
+                            radius: LazerTheme.settingsControlRadius
                             color: LazerTheme.settingsControlSurface
                             border.width: wifiPasswordInput.activeFocus ? 2 : 1
                             border.color: wifiPasswordInput.activeFocus
-                                ? LazerTheme.focusRing : LazerTheme.divider
+                                ? LazerTheme.settingsAccent : LazerTheme.divider
                             clip: true
 
                             readonly property real revealProgress:

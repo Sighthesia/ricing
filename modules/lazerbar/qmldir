@@ -45,6 +45,7 @@ LazerSettingsSlider 1.0 LazerSettingsSlider.qml
 LazerSettingsSwatch 1.0 LazerSettingsSwatch.qml
 LazerSettingsChoice 1.0 LazerSettingsChoice.qml
 LazerSettingsTextField 1.0 LazerSettingsTextField.qml
+LazerSettingsPasswordField 1.0 LazerSettingsPasswordField.qml
 SettingsDropdownMenu 1.0 SettingsDropdownMenu.qml
 LazerSettingsAppearance 1.0 LazerSettingsAppearance.qml
 LazerSettingsBar 1.0 LazerSettingsBar.qml

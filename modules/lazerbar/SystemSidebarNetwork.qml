@@ -609,10 +609,11 @@ Item {
                                 y: 6
                                 width: parent.width
                                 height: 48
-                                radius: 5
+                                radius: LazerTheme.settingsControlRadius
                                 color: LazerTheme.settingsControlSurface
                                 border.width: wifiPasswordInput.activeFocus ? 2 : 1
-                                border.color: wifiPasswordInput.activeFocus ? LazerTheme.focusRing : LazerTheme.divider
+                                border.color: wifiPasswordInput.activeFocus ? LazerTheme.settingsAccent : LazerTheme.divider
+                                Behavior on border.width { NumberAnimation { duration: MotionTokens.fast } }
                                 Behavior on border.color { ColorAnimation { duration: MotionTokens.fast } }
 
                                 Item {
@@ -701,23 +702,13 @@ Item {
                                         elide: Text.ElideRight
                                     }
 
-                                    Rectangle {
-                                        width: parent.width; height: 38; radius: 5
-                                        color: LazerTheme.settingsControlSurface
-                                        border.width: hiddenPwdInput.activeFocus ? 2 : 1
-                                        border.color: hiddenPwdInput.activeFocus ? LazerTheme.focusRing : LazerTheme.divider
-                                        Behavior on border.color { ColorAnimation { duration: MotionTokens.fast } }
-
-                                        OsuPasswordField {
-                                            id: hiddenPwdInput
-                                            anchors.left: parent.left; anchors.leftMargin: 12; anchors.right: parent.right; anchors.rightMargin: 12
-                                            anchors.verticalCenter: parent.verticalCenter; height: 30
-                                            text: root.hiddenPassword; clip: true; caretColor: LazerTheme.textPrimary
-                                            onTextChanged: root.hiddenPassword = text
-                                            Keys.onReturnPressed: root.submitHiddenNetwork()
-                                            Keys.onEnterPressed: root.submitHiddenNetwork()
-                                        }
-
+                                    LazerSettingsPasswordField {
+                                        width: parent.width; requestedWidth: parent.width
+                                        text: root.hiddenPassword
+                                        placeholderText: Services.Tr.q("popup.network.password")
+                                        accessibleName: Services.Tr.q("sidebar.network.hiddenPasswordOptional")
+                                        onTextChanged: root.hiddenPassword = text
+                                        onSubmitted: root.submitHiddenNetwork()
                                     }
 
                                     Row {

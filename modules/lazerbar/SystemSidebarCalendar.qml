@@ -672,12 +672,24 @@ Item {
                             anchors.margins: 8
                             spacing: 6
 
+                            // Label-above-field form, matching the hidden-network
+                            // card: the small muted label names the field, so the
+                            // title needs no placeholder and the time placeholder
+                            // only carries the format example.
+                            Text {
+                                width: parent.width
+                                text: Services.Tr.q("sidebar.calendar.eventTitleLabel")
+                                color: LazerTheme.settingsNavInactive
+                                font.pixelSize: 11
+                                elide: Text.ElideRight
+                            }
+
                             LazerSettingsTextField {
                                 id: eventTitleField
                                 width: parent.width
                                 requestedWidth: parent.width
                                 text: root.newEventTitle
-                                placeholderText: Services.Tr.q("sidebar.calendar.eventTitlePlaceholder")
+                                placeholderText: ""
                                 onTextCommitted: function(v) { root.newEventTitle = v }
                                 Connections {
                                     target: eventTitleField.editorItem
@@ -685,12 +697,20 @@ Item {
                                 }
                             }
 
+                            Text {
+                                width: parent.width
+                                text: Services.Tr.q("sidebar.calendar.eventTimeLabel")
+                                color: LazerTheme.settingsNavInactive
+                                font.pixelSize: 11
+                                elide: Text.ElideRight
+                            }
+
                             LazerSettingsTextField {
                                 id: eventTimeField
                                 width: parent.width
                                 requestedWidth: parent.width
                                 text: root.newEventTime
-                                placeholderText: Services.Tr.q("sidebar.calendar.eventTimePlaceholder")
+                                placeholderText: Services.Tr.q("sidebar.calendar.eventTimeExample")
                                 onTextCommitted: function(v) { root.newEventTime = v }
                                 Connections {
                                     target: eventTimeField.editorItem
@@ -873,6 +893,17 @@ Item {
                                             width: 54
                                             spacing: 0
 
+                                            Text {
+                                                width: parent.width
+                                                height: 16
+                                                horizontalAlignment: Text.AlignHCenter
+                                                verticalAlignment: Text.AlignVCenter
+                                                text: Services.Tr.q("sidebar.calendar.editHourLabel")
+                                                color: LazerTheme.settingsNavInactive
+                                                font.pixelSize: 11
+                                                elide: Text.ElideRight
+                                            }
+
                                             LazerSettingsActionButton {
                                                 width: 54
                                                 height: 18
@@ -918,6 +949,17 @@ Item {
                                         Column {
                                             width: 54
                                             spacing: 0
+
+                                            Text {
+                                                width: parent.width
+                                                height: 16
+                                                horizontalAlignment: Text.AlignHCenter
+                                                verticalAlignment: Text.AlignVCenter
+                                                text: Services.Tr.q("sidebar.calendar.editMinuteLabel")
+                                                color: LazerTheme.settingsNavInactive
+                                                font.pixelSize: 11
+                                                elide: Text.ElideRight
+                                            }
 
                                             LazerSettingsActionButton {
                                                 width: 54
@@ -965,6 +1007,17 @@ Item {
                                             width: 54
                                             spacing: 0
 
+                                            Text {
+                                                width: parent.width
+                                                height: 16
+                                                horizontalAlignment: Text.AlignHCenter
+                                                verticalAlignment: Text.AlignVCenter
+                                                text: Services.Tr.q("sidebar.calendar.editSecondLabel")
+                                                color: LazerTheme.settingsNavInactive
+                                                font.pixelSize: 11
+                                                elide: Text.ElideRight
+                                            }
+
                                             LazerSettingsActionButton {
                                                 width: 54
                                                 height: 18
@@ -1000,7 +1053,7 @@ Item {
 
                                             LazerSettingsActionButton {
                                                 width: parent.width
-                                                height: 34
+                                                height: 42
                                                 enabled: root.editTimeValid()
                                                 iconSource: Qt.resolvedUrl("icons/check.svg")
                                                 labelText: Services.Tr.q("sidebar.calendar.saveTime")
@@ -1009,7 +1062,7 @@ Item {
 
                                             LazerSettingsActionButton {
                                                 width: parent.width
-                                                height: 34
+                                                height: 42
                                                 labelText: Services.Tr.q("common.cancel")
                                                 onActivated: root.closeTimeEdit()
                                             }
