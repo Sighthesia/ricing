@@ -198,7 +198,13 @@ Item {
                     sharedSelectionIndicator: rail.selectionIndicator
                     flashSurface: LazerTheme.settingsRail
                     interactive: root.interactive && appearOpacity > 0
-                    onActivated: root.pageSelected(navGroup.index)
+                    onActivated: {
+                        // Re-clicking the active page toggles rail expansion.
+                        if (root.selectedIndex === navGroup.index)
+                            root.collapseToggleRequested()
+                        else
+                            root.pageSelected(navGroup.index)
+                    }
                     onMoveRequested: direction => {
                         const next = Math.max(0, Math.min(navRepeater.count - 1, navGroup.index + direction))
                         root.pageSelected(next)
@@ -430,7 +436,11 @@ Item {
                                             subRow.dragging = false
                                         } else {
                                             subFlash.restart()
-                                            root.sectionSelected(navGroup.modelData, subRow.modelData)
+                                            // Re-clicking the active sub toggles rail expansion.
+                                            if (subRow.isActive)
+                                                root.collapseToggleRequested()
+                                            else
+                                                root.sectionSelected(navGroup.modelData, subRow.modelData)
                                         }
                                     }
 

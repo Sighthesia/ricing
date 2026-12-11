@@ -44,6 +44,17 @@ Item {
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
     }
 
+    // Hover feedback on the selected row too: the base surface stays at
+    // full selected strength, this wash only brightens it under the pointer.
+    Rectangle {
+        anchors.fill: parent
+        anchors.margins: 2
+        radius: 10
+        color: LazerTheme.settingsRowHover
+        opacity: root.selected && hoverHandler.hovered ? 0.35 : 0
+        Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
+    }
+
     // Confirm category activation without changing the navigation item's bounds.
     ClickFlash {
         id: flash
