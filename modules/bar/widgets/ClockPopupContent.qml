@@ -1,30 +1,52 @@
 import QtQuick
 import "../../lazerbar"
-import "ClockCalendar.js" as Calendar
 import "../../../services" as Services
+import "../../../services/calendar/CalendarLogic.js" as CalLogic
 
-// Clock hover card body: live rolling HH:MM:SS above the ported month
-// calendar. Self-sufficient (own 1s clock); the host only toggles section
-// visibility, so no intent churn is needed for ticking seconds.
+// Clock hover card body: live rolling HH:MM:SS above the month calendar,
+// styled after the sidebar calendar page (settingsCard, Monday-first,
+// lunar/holiday sublabels, event dots). Self-sufficient (own 1s clock);
+// the host only toggles section visibility and calls resetView() on open.
 Item {
     id: root
 
     property int viewYear: new Date().getFullYear()
-    property int viewMonth: new Date().getMonth()
+    property int viewMonth: new Date().getMonth() + 1
     property date now: new Date()
+
+    readonly property bool isZh: String(Services.Tr.qtLocaleName || "").indexOf("zh") === 0
+    readonly property string monoFamily: Services.SettingsService.monoFontFamily
+    readonly property real monoScale: Services.SettingsService.monoFontScale
+    readonly property string todayKey: CalLogic.dateKeyFor(
+        root.now.getFullYear(), root.now.getMonth() + 1, root.now.getDate())
+    readonly property var monthCells: CalLogic.buildMonthGrid(
+        root.viewYear, root.viewMonth, root.todayKey, root.isZh)
+    readonly property var weekdayLabels: root.isZh
+        ? ["一", "二", "三", "四", "五", "六", "日"]
+        : ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
     function resetView() {
         var today = new Date()
         root.viewYear = today.getFullYear()
-        root.viewMonth = today.getMonth()
+        root.viewMonth = today.getMonth() + 1
+    }
+
+    function stepMonth(delta) {
+        var d = new Date(root.viewYear, root.viewMonth - 1 + delta, 1)
+        root.viewYear = d.getFullYear()
+        root.viewMonth = d.getMonth() + 1
+    }
+
+    function jumpToToday() {
+        root.viewYear = root.now.getFullYear()
+        root.viewMonth = root.now.getMonth() + 1
     }
 
     implicitWidth: calendarColumn.implicitWidth
     // Explicit measure: positioners (Row/Grid/Column) expose read-only
     // implicit sizes driven only by unanchored children, so the fixed rows
     // and the delegate-measured grid are summed here directly.
-    implicitHeight: timePart.implicitHeight + headerRow.height + weekdayRow.height
-            + dayGrid.implicitHeight + calendarColumn.spacing * 3
+    implicitHeight: timePart.implicitHeight + monthCard.height + calendarColumn.spacing
     height: implicitHeight
 
     // Tick every second so the rolling seconds track wall time.
@@ -59,126 +81,167 @@ Item {
             transitionEasing: MotionTokens.clockFlipEasing
         }
 
-        // Header: month label between two square step buttons.
-        Row {
-            id: headerRow
+        // Month calendar card, styled after the sidebar calendar section.
+        // Today carries the sidebar's selected fill; this grid has no
+        // selection state of its own, so today is the only marked cell.
+        Rectangle {
+            id: monthCard
             width: parent.width
-            height: 26
+            height: monthCol.implicitHeight + 18
+            radius: 6
+            color: LazerTheme.settingsCard
+            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
 
-            Text {
-                anchors.verticalCenter: parent.verticalCenter
-                width: parent.width - 60
-                // Month and weekday names come from the SAME locale the rest of
-                // the interface is in, not from the process locale: a user who
-                // picked English in settings should not get Chinese weekday
-                // glyphs because their ambient locale is zh_CN.
-                text: Services.Tr.q("calendar.month", {
-                    year: root.viewYear,
-                    month: root.viewMonth + 1,
-                    monthName: new Date(root.viewYear, root.viewMonth, 1)
-                        .toLocaleString(Qt.locale(Services.Tr.qtLocaleName), "MMMM")
-                })
-                color: LazerTheme.textPrimary
-                font.pixelSize: 13
-            }
+            Column {
+                id: monthCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: 9
+                spacing: 6
 
-            // Prev / next month squares; direction triangles stay sharp.
-            Repeater {
-                model: [
-                    { delta: -1, glyph: "\u2039" },
-                    { delta: 1, glyph: "\u203A" },
-                ]
-
-                delegate: LazerSettingsActionButton {
-                    id: stepButton
-
-                    required property var modelData
-
-                    anchors.verticalCenter: parent.verticalCenter
-                    x: stepButton.modelData.delta < 0 ? parent.width - 56 : parent.width - 26
-                    width: 26
-                    height: 26
-                    labelText: stepButton.modelData.glyph
-                    labelPixelSize: 16
-                    onActivated: {
-                        var stepped = Calendar.stepMonth(root.viewYear, root.viewMonth,
-                                                         stepButton.modelData.delta)
-                        root.viewYear = stepped.year
-                        root.viewMonth = stepped.month
-                    }
-                }
-            }
-        }
-
-        // Weekday strip.
-        Row {
-            id: weekdayRow
-            width: parent.width
-            height: 18
-            spacing: 0
-
-            Repeater {
-                // Sunday-first strip, named by the interface language rather than
-                // by one language's characters.
-                model: {
-                    var strip = []
-                    for (var day = 0; day < 7; day++)
-                        strip.push(new Date(2024, 0, 7 + day)
-                            .toLocaleString(Qt.locale(Services.Tr.qtLocaleName), "ddd"))
-                    return strip
-                }
-
-                Text {
-                    required property var modelData
-
-                    width: parent.width / 7
-                    anchors.verticalCenter: parent.verticalCenter
-                    horizontalAlignment: Text.AlignHCenter
-                    text: modelData
-                    color: LazerTheme.textMuted
-                    font.pixelSize: 11
-                }
-            }
-        }
-
-        // Day grid, six rows so every month keeps the same footprint.
-        // Delegates carry implicitHeight so the grid measures itself even
-        // before layout runs; the total stays 6 rows x 28 plus spacing.
-        Grid {
-            id: dayGrid
-            width: parent.width
-            columns: 7
-            spacing: 2
-
-            Repeater {
-                model: 42
-
-                delegate: Rectangle {
-                    required property int index
-
-                    readonly property int dayOffset: Calendar.cellDayOffset(
-                        index, root.viewYear, root.viewMonth)
-                    readonly property bool inMonth: Calendar.cellInMonth(
-                        index, root.viewYear, root.viewMonth)
-                    readonly property bool isToday: Calendar.isTodayCell(
-                        index, root.viewYear, root.viewMonth)
-
-                    width: (parent.width - 12) / 7
+                // Header: prev/next chevrons, centred month, Today jump.
+                Item {
+                    width: parent.width
                     height: 28
-                    implicitHeight: 28
-                    radius: 6
-                    color: isToday ? LazerTheme.activeFill : "transparent"
-                    border.width: isToday ? 1 : 0
-                    border.color: LazerTheme.osuGreen
 
-                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                    LazerSettingsActionButton {
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 28
+                        height: 28
+                        iconSource: Qt.resolvedUrl("../../lazerbar/icons/chevron-left.svg")
+                        iconSize: 13
+                        onActivated: root.stepMonth(-1)
+                    }
 
                     Text {
                         anchors.centerIn: parent
-                        text: parent.inMonth ? String(parent.dayOffset) : ""
-                        color: parent.isToday ? LazerTheme.osuGreen : LazerTheme.textPrimary
-                        opacity: parent.isToday ? 1 : 0.85
-                        font.pixelSize: 12
+                        text: root.isZh
+                            ? (root.viewYear + "年" + root.viewMonth + "月")
+                            : (root.viewYear + "-" + CalLogic.pad2(root.viewMonth))
+                        color: LazerTheme.textPrimary
+                        font.family: root.monoFamily
+                        font.pixelSize: Math.round(13 * root.monoScale)
+                        font.bold: true
+                    }
+
+                    LazerSettingsActionButton {
+                        anchors.right: nextMonthBtn.left
+                        anchors.rightMargin: 4
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 44
+                        height: 24
+                        labelText: Services.Tr.q("sidebar.calendar.today")
+                        onActivated: root.jumpToToday()
+                    }
+
+                    LazerSettingsActionButton {
+                        id: nextMonthBtn
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 28
+                        height: 28
+                        iconSource: Qt.resolvedUrl("../../lazerbar/icons/chevron-right.svg")
+                        iconSize: 13
+                        onActivated: root.stepMonth(1)
+                    }
+                }
+
+                // Weekday strip, Monday first; the weekend heads take the accent.
+                Row {
+                    width: parent.width
+                    spacing: 0
+
+                    Repeater {
+                        model: root.weekdayLabels
+
+                        delegate: Text {
+                            required property string modelData
+                            required property int index
+                            width: monthCol.width / 7
+                            height: 18
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                            text: modelData
+                            color: index >= 5 ? LazerTheme.accentColor : LazerTheme.textMuted
+                            font.pixelSize: 10
+                            font.weight: Font.DemiBold
+                        }
+                    }
+                }
+
+                // Day grid, six rows so every month keeps the same footprint.
+                Grid {
+                    width: parent.width
+                    columns: 7
+                    spacing: 2
+
+                    Repeater {
+                        model: root.monthCells
+
+                        delegate: Rectangle {
+                            id: dayCell
+                            required property var modelData
+                            readonly property bool hasEvent: {
+                                var rev = Services.CalendarService.eventsRevision
+                                void rev
+                                return Services.CalendarService.hasEventsOnDate(dayCell.modelData.dateKey)
+                            }
+                            width: Math.floor((monthCol.width - 12) / 7)
+                            height: 38
+                            radius: 4
+                            color: dayCell.modelData.isToday
+                                ? LazerTheme.settingsSelected
+                                : (dayHover.hovered ? LazerTheme.settingsRowHover : LazerTheme.shade(LazerTheme.settingsRowHover, 0))
+                            border.width: dayCell.modelData.isToday ? 1 : 0
+                            border.color: LazerTheme.accentColor
+                            opacity: dayCell.modelData.inMonth ? 1 : 0.38
+                            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+
+                            Column {
+                                anchors.centerIn: parent
+                                spacing: 1
+
+                                Text {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    text: String(dayCell.modelData.day)
+                                    color: LazerTheme.textPrimary
+                                    font.family: root.monoFamily
+                                    font.pixelSize: Math.round(11 * root.monoScale)
+                                    font.bold: dayCell.modelData.isToday
+                                }
+
+                                Text {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    width: dayCell.width - 4
+                                    horizontalAlignment: Text.AlignHCenter
+                                    elide: Text.ElideRight
+                                    text: dayCell.modelData.holidayName !== ""
+                                        ? dayCell.modelData.holidayName
+                                        : (root.isZh ? dayCell.modelData.lunarShort : "")
+                                    color: dayCell.modelData.isStatutory
+                                        ? LazerTheme.accentColor
+                                        : (dayCell.modelData.holidayName !== "" ? LazerTheme.barPowerAccent : LazerTheme.textMuted)
+                                    font.pixelSize: 8
+                                    font.bold: dayCell.modelData.isStatutory
+                                }
+                            }
+
+                            Rectangle {
+                                anchors.top: parent.top
+                                anchors.topMargin: 3
+                                anchors.right: parent.right
+                                anchors.rightMargin: 3
+                                width: 4
+                                height: 4
+                                radius: 2
+                                color: LazerTheme.osuGreen
+                                visible: dayCell.hasEvent
+                            }
+
+                            HoverHandler { id: dayHover }
+                        }
                     }
                 }
             }
