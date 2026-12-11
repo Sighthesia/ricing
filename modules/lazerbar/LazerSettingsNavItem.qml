@@ -10,9 +10,6 @@ Item {
     property color flashSurface: "transparent"
     property string iconSource: ""
     property bool selected: false
-    // Hosts that paint their own larger selected surface (covering a
-    // submenu) suppress this surface to avoid double-stacking the fill.
-    property bool paintSurface: true
     property bool interactive: true
     property bool expanded: true
     property real expansionProgress: expanded ? 1 : 0
@@ -40,7 +37,6 @@ Item {
     Rectangle {
         anchors.fill: parent
         anchors.margins: 2
-        visible: root.paintSurface
         radius: 10
         color: root.selected ? LazerTheme.settingsSelected
             : hoverHandler.hovered ? LazerTheme.settingsRowHover

@@ -159,12 +159,12 @@ Item {
                 width: parent.width
                 height: nav.height + subDrawer.height
 
-                // One rounded surface covering the selected page row and
-                // its whole submenu: same width and radius as the main
-                // nav surface, bottom following the drawer height, so the
-                // group reads as a single block. It takes over from the
-                // nav surface while the drawer is open (see paintSurface)
-                // and sits one level lighter than the main highlight.
+                // Lighter rounded backing covering the selected page row
+                // and its whole submenu: same width and radius as the main
+                // nav surface, bottom following the drawer height. The nav
+                // surface paints over it at full strength, so the main row
+                // and the submenu extension read as two clear tones inside
+                // one silhouette.
                 Rectangle {
                     id: groupSurface
                     x: 2
@@ -173,14 +173,14 @@ Item {
                     height: (nav.height - 4) + Math.max(0, subDrawer.height - 2)
                     radius: 10
                     visible: subDrawer.height > 0.5
+                    opacity: Math.min(1, subDrawer.height / 40)
                     color: LazerTheme.shade(LazerTheme.settingsSelected,
-                                            LazerTheme.settingsSelected.a * 0.6)
+                                            LazerTheme.settingsSelected.a * 0.5)
                 }
 
                 LazerSettingsNavItem {
                     id: nav
                     width: navGroup.width
-                    paintSurface: subDrawer.height <= 0.5
                     label: root.labelFor(navGroup.modelData)
                     badgeText: root.badgeFor(navGroup.index)
                     iconSource: root.pageIcons[navGroup.index]
