@@ -14,7 +14,7 @@ Item {
     property bool activePage: false
     property real waveProgress: 1
     property int waveDirection: 1
-    property var sectionOrder: ["calendar", "agenda", "clocks"]
+    property var sectionOrder: ["calendar", "agenda", "clocks", "ticktick"]
     property alias sectionHost: sectionHost
 
     signal sectionOrderEdited(var nextOrder)
@@ -33,6 +33,7 @@ Item {
     property string newEventTitle: ""
     property string newEventTime: ""
     property bool addZoneOpen: false
+    property string ticktickNewUrl: ""
 
     readonly property string todayKey: CalLogic.dateKeyFor(
         root.now.getFullYear(), root.now.getMonth() + 1, root.now.getDate())
@@ -74,6 +75,34 @@ Item {
         void rev
         return root.calendarService && root.calendarService.worldClockZones
             ? root.calendarService.worldClockZones : []
+    }
+
+    readonly property var ticktickUrls: {
+        var rev = root.calendarService ? root.calendarService.ticktickRevision : 0
+        void rev
+        return root.calendarService && root.calendarService.ticktickUrls
+            ? root.calendarService.ticktickUrls : []
+    }
+
+    readonly property bool ticktickUrlValid: /^https?:\/\//i.test(root.ticktickNewUrl.trim())
+
+    // One-line sync status: unconfigured, in flight, failed (with or without
+    // stale rows to show), or the last successful import's count and time.
+    readonly property string ticktickStatusText: {
+        if (!root.calendarService || root.ticktickUrls.length === 0)
+            return Services.Tr.q("sidebar.calendar.ticktickNotConfigured")
+        if (root.calendarService.ticktickLoading)
+            return Services.Tr.q("sidebar.calendar.ticktickLoading")
+        var error = root.calendarService.ticktickLastError || ""
+        var count = root.calendarService.ticktickEvents ? root.calendarService.ticktickEvents.length : 0
+        if (error !== "")
+            return Services.Tr.q(count > 0 ? "sidebar.calendar.ticktickFailed" : "sidebar.calendar.ticktickFailedEmpty", { error: error })
+        if (root.calendarService.ticktickUpdatedAt > 0)
+            return Services.Tr.q("sidebar.calendar.ticktickStatus", {
+                count: count,
+                time: Qt.formatTime(new Date(root.calendarService.ticktickUpdatedAt), "HH:mm")
+            })
+        return Services.Tr.q("sidebar.calendar.ticktickNotConfigured")
     }
 
     readonly property var availablePresets: {
@@ -156,6 +185,7 @@ Item {
     function beginSession() {
         root.closeAddEvent()
         root.addZoneOpen = false
+        root.ticktickNewUrl = ""
         if (root.calendarService && typeof root.calendarService.refreshTimezoneOffsets === "function")
             root.calendarService.refreshTimezoneOffsets()
     }
@@ -200,6 +230,7 @@ Item {
         if (!activePage) {
             root.closeAddEvent()
             root.addZoneOpen = false
+            root.ticktickNewUrl = ""
         }
     }
 
@@ -719,7 +750,7 @@ Item {
                         width: parent.width
                         height: 52
                         radius: 6
-                        color: tzHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
+                        color: tzHover.hovered ? LazerTheme.settingsRowHover : LazerTheme.settingsCard
                         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
 
                         HoverHandler { id: tzHover }
@@ -824,6 +855,159 @@ Item {
                                 }
                             }
                         }
+                    }
+                }
+            }
+
+            // Collapsible Section 4: TickTick ICS Subscriptions.
+            SidebarCollapsibleSection {
+                sectionKey: "ticktick"
+                iconSource: Logic.sectionIconFor("calendar", "ticktick")
+                draggable: true
+                width: sectionHost.width
+                interactive: root.interactive
+                title: Services.Tr.q("sidebar.calendar.tabTicktick")
+                summaryText: root.ticktickUrls.length > 0
+                    ? String(root.calendarService && root.calendarService.ticktickEvents ? root.calendarService.ticktickEvents.length : 0)
+                    : ""
+                summaryFontFamily: root.monoFamily
+                opacity: Logic.staggerEase(root.waveProgress, 3)
+                transform: Translate {
+                    x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 3, 20)
+                    y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 3, 28)
+                }
+
+                // Sync status card.
+                Rectangle {
+                    width: parent.width
+                    height: ticktickStatusCol.implicitHeight + 16
+                    radius: 6
+                    color: LazerTheme.settingsCard
+
+                    Column {
+                        id: ticktickStatusCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.margins: 8
+                        spacing: 3
+
+                        Text {
+                            width: parent.width
+                            text: root.ticktickStatusText
+                            color: LazerTheme.textPrimary
+                            font.pixelSize: 12
+                            font.weight: Font.DemiBold
+                            wrapMode: Text.Wrap
+                        }
+
+                        // Height wrapper: a wrapped Text's implicitHeight feeds
+                        // back through its own height binding, so the collapse
+                        // to zero happens on the wrapper instead.
+                        Item {
+                            width: parent.width
+                            height: ticktickHintText.visible ? ticktickHintText.implicitHeight : 0
+
+                            Text {
+                                id: ticktickHintText
+                                width: parent.width
+                                visible: root.ticktickUrls.length === 0
+                                text: Services.Tr.q("sidebar.calendar.ticktickHint")
+                                color: LazerTheme.textMuted
+                                font.pixelSize: 11
+                                wrapMode: Text.Wrap
+                            }
+                        }
+                    }
+                }
+
+                // Subscribed feed rows.
+                Repeater {
+                    model: root.ticktickUrls
+
+                    delegate: Rectangle {
+                        id: ticktickRow
+                        required property string modelData
+                        width: parent.width
+                        height: 40
+                        radius: 6
+                        color: ticktickHover.hovered ? LazerTheme.settingsRowHover : LazerTheme.settingsCard
+                        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+
+                        HoverHandler { id: ticktickHover }
+
+                        Text {
+                            anchors.left: parent.left
+                            anchors.leftMargin: 12
+                            anchors.right: ticktickRemoveBtn.left
+                            anchors.rightMargin: 8
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: ticktickRow.modelData
+                            color: LazerTheme.textMuted
+                            font.family: root.monoFamily
+                            font.pixelSize: Math.round(10 * root.monoScale)
+                            elide: Text.ElideRight
+                        }
+
+                        LazerSettingsActionButton {
+                            id: ticktickRemoveBtn
+                            anchors.right: parent.right
+                            anchors.rightMargin: 6
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 28
+                            height: 28
+                            danger: true
+                            iconSource: Qt.resolvedUrl("icons/close.svg")
+                            iconSize: 13
+                            accessibleName: Services.Tr.q("sidebar.calendar.removeTicktick")
+                            onActivated: {
+                                if (root.calendarService)
+                                    root.calendarService.removeTicktickUrl(ticktickRow.modelData)
+                            }
+                        }
+                    }
+                }
+
+                // Subscription editor: paste a feed URL, then add it.
+                Row {
+                    width: parent.width
+                    spacing: 6
+
+                    LazerSettingsTextField {
+                        id: ticktickUrlField
+                        width: (parent.width - 6) * 0.65
+                        requestedWidth: (parent.width - 6) * 0.65
+                        text: root.ticktickNewUrl
+                        placeholderText: Services.Tr.q("sidebar.calendar.ticktickPlaceholder")
+                        onTextCommitted: function(v) { root.ticktickNewUrl = v }
+                        Connections {
+                            target: ticktickUrlField.editorItem
+                            function onTextChanged() { root.ticktickNewUrl = ticktickUrlField.editorItem.text }
+                        }
+                    }
+
+                    LazerSettingsActionButton {
+                        width: (parent.width - 6) * 0.35
+                        enabled: root.ticktickUrlValid
+                        iconSource: Qt.resolvedUrl("icons/widget-add.svg")
+                        labelText: Services.Tr.q("sidebar.calendar.ticktickAdd")
+                        onActivated: {
+                            if (root.calendarService && root.calendarService.addTicktickUrl(root.ticktickNewUrl)) {
+                                root.ticktickNewUrl = ""
+                                Qt.inputMethod.reset()
+                            }
+                        }
+                    }
+                }
+
+                LazerSettingsActionButton {
+                    width: parent.width
+                    enabled: root.ticktickUrls.length > 0
+                        && !(root.calendarService && root.calendarService.ticktickLoading)
+                    labelText: Services.Tr.q("sidebar.calendar.ticktickRefresh")
+                    onActivated: {
+                        if (root.calendarService)
+                            root.calendarService.refreshTicktick()
                     }
                 }
             }

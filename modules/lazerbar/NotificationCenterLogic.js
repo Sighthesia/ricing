@@ -8,7 +8,7 @@ var defaultSectionKeys = {
     network: ["wifi", "wired", "profiles"],
     bluetooth: ["paired", "nearby"],
     battery: ["health", "history", "power"],
-    calendar: ["calendar", "agenda", "clocks"]
+    calendar: ["calendar", "agenda", "clocks", "ticktick"]
 }
 
 var sectionIcons = {
@@ -39,7 +39,8 @@ var sectionIcons = {
     calendar: {
         calendar: "icons/layout.svg",
         agenda: "icons/playlist.svg",
-        clocks: "icons/globe.svg"
+        clocks: "icons/globe.svg",
+        ticktick: "icons/clipboard.svg"
     }
 }
 

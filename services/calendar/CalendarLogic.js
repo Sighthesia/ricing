@@ -225,42 +225,125 @@ function buildMonthGrid(year, month, todayKey, isZh) {
     return cells
 }
 
-// Parse basic VEVENT blocks from local .ics files (DTSTART, SUMMARY, UID).
+// Undo iCalendar text escaping (\, \; \\ and the \n newline). The newline
+// becomes a space: agenda titles are single-line.
+function _icsUnescape(text) {
+    return String(text || "")
+        .replace(/\\n|\\N/g, " ")
+        .replace(/\\,/g, ",")
+        .replace(/\\;/g, ";")
+        .replace(/\\\\/g, "\\")
+        .trim()
+}
+
+// Resolve one ICS date-time value to a local { key, time }. A trailing Z marks
+// UTC and converts to local wall time; a TZID parameter value (or a floating
+// time) is taken as written — the feed's zone is the user's zone in practice,
+// and converting zones without a tz database would only invent precision.
+function _icsDateParts(value) {
+    var m = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(?:\d{2})?)?/.exec(String(value || ""))
+    if (!m)
+        return null
+    var hasTime = !!(m[4] && m[5])
+    if (/Z$/i.test(String(value || "").trim())) {
+        var utc = new Date(Date.UTC(parseInt(m[1], 10), parseInt(m[2], 10) - 1,
+            parseInt(m[3], 10), hasTime ? parseInt(m[4], 10) : 0,
+            hasTime ? parseInt(m[5], 10) : 0))
+        return {
+            key: dateKeyFor(utc.getFullYear(), utc.getMonth() + 1, utc.getDate()),
+            time: hasTime ? (pad2(utc.getHours()) + ":" + pad2(utc.getMinutes())) : ""
+        }
+    }
+    return {
+        key: m[1] + "-" + m[2] + "-" + m[3],
+        time: hasTime ? (m[4] + ":" + m[5]) : ""
+    }
+}
+
+// Parse VEVENT blocks (and VTODO blocks, whose DUE stands in for DTSTART) from
+// .ics text. A RECURRENCE-ID joins the id, so expanded recurring instances of
+// one UID stay distinct events instead of collapsing onto each other.
 function parseIcsEvents(icsText) {
     var raw = String(icsText == null ? "" : icsText).replace(/\r\n[ \t]/g, "").replace(/\r\n/g, "\n")
-    var blocks = raw.split("BEGIN:VEVENT")
+    var parts = raw.split(/BEGIN:(VEVENT|VTODO)/)
     var out = []
-    for (var i = 1; i < blocks.length; i++) {
-        var endAt = blocks[i].indexOf("END:VEVENT")
-        var body = endAt >= 0 ? blocks[i].substring(0, endAt) : blocks[i]
+    for (var i = 1; i + 1 < parts.length; i += 2) {
+        var kind = parts[i]
+        var endAt = parts[i + 1].indexOf("END:" + kind)
+        var body = endAt >= 0 ? parts[i + 1].substring(0, endAt) : parts[i + 1]
         var lines = body.split("\n")
         var summary = ""
         var dtstart = ""
+        var due = ""
         var uid = ""
+        var recurrenceId = ""
+        var status = ""
         for (var l = 0; l < lines.length; l++) {
             var line = lines[l].trim()
-            if (line.indexOf("SUMMARY") === 0) {
-                var c1 = line.indexOf(":")
-                if (c1 > 0) summary = line.substring(c1 + 1).trim()
-            } else if (line.indexOf("DTSTART") === 0) {
-                var c2 = line.indexOf(":")
-                if (c2 > 0) dtstart = line.substring(c2 + 1).trim()
-            } else if (line.indexOf("UID") === 0) {
-                var c3 = line.indexOf(":")
-                if (c3 > 0) uid = line.substring(c3 + 1).trim()
-            }
+            var colon = line.indexOf(":")
+            if (colon <= 0)
+                continue
+            var name = line.substring(0, colon).split(";")[0].toUpperCase()
+            var value = line.substring(colon + 1).trim()
+            if (name === "SUMMARY")
+                summary = _icsUnescape(value)
+            else if (name === "DTSTART")
+                dtstart = value
+            else if (name === "DUE")
+                due = value
+            else if (name === "UID")
+                uid = value
+            else if (name === "RECURRENCE-ID")
+                recurrenceId = value
+            else if (name === "STATUS")
+                status = value.toUpperCase()
         }
-        var m = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2}))?/.exec(dtstart)
-        if (!m || summary === "")
+        if (status === "CANCELLED")
             continue
-        var key = m[1] + "-" + m[2] + "-" + m[3]
-        var timeStr = (m[4] && m[5]) ? (m[4] + ":" + m[5]) : ""
+        var when = _icsDateParts(dtstart !== "" ? dtstart : due)
+        if (!when || summary === "")
+            continue
+        var idBase = uid || (when.key + ":" + summary)
         out.push({
-            id: "ics:" + (uid || (key + ":" + summary)),
-            dateKey: key,
-            time: timeStr,
+            id: "ics:" + idBase + (recurrenceId !== "" ? ("@" + recurrenceId) : ""),
+            dateKey: when.key,
+            time: when.time,
             title: summary,
-            done: false,
+            done: kind === "VTODO" && status === "COMPLETED",
+            readOnly: true
+        })
+    }
+    return out
+}
+
+// Sanitize and dedupe an imported event list under one id namespace: rows
+// without a dateKey/title are dropped, ids are re-prefixed (an id already in
+// the namespace is kept, so a persisted cache re-adopts unchanged), and the
+// first row wins per id.
+function normalizeImportedEvents(list, prefix) {
+    var ns = String(prefix || "ics:")
+    var out = []
+    var seen = ({})
+    for (var i = 0; i < (list || []).length; i++) {
+        var ev = list[i]
+        if (!ev || typeof ev !== "object")
+            continue
+        var key = String(ev.dateKey || "")
+        var title = String(ev.title || "")
+        if (key === "" || title === "")
+            continue
+        var id = String(ev.id || "")
+        if (id.indexOf(ns) !== 0)
+            id = ns + (id.indexOf("ics:") === 0 ? id.substring(4) : id)
+        if (id === ns || seen[id])
+            continue
+        seen[id] = true
+        out.push({
+            id: id,
+            dateKey: key,
+            time: String(ev.time || ""),
+            title: title,
+            done: ev.done === true,
             readOnly: true
         })
     }
