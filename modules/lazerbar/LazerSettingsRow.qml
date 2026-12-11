@@ -33,7 +33,7 @@ Item {
     readonly property bool isDefault: hasDefault && Logic.valuesEqual(defaultValue, currentValue)
     readonly property bool revertVisible: hasDefault && !isDefault && enabled
     readonly property bool canReset: revertVisible && enabled
-    readonly property real contentPadding: 12
+    readonly property real contentPadding: LazerTheme.settingsRowContentPadding
     readonly property real revertZoneWidth: 28
     readonly property real revertContentGap: 12
     readonly property real cardRadius: 6
@@ -102,16 +102,16 @@ Item {
     // hint is added below it rather than inside it.
     readonly property real inlineHeight: 44
     readonly property bool footerVisible: root.footerText !== ""
-    readonly property real footerGap: 4
+    readonly property real footerGap: LazerTheme.settingsFooterGap
     readonly property real footerHeight: 16
     readonly property real footerReserved: root.footerVisible ? root.footerGap + root.footerHeight : 0
-    // Bottom padding under the footer hint, matching the standard row's
-    // trailing 10px; the other presentations reserve none of their own.
-    readonly property real footerBottomPadding: root.footerVisible ? 10 : 0
+    // Bottom padding under the footer hint reads the row's vertical
+    // padding token, matching the standard row's trailing inset.
+    readonly property real footerBottomPadding: root.footerVisible ? LazerTheme.settingsRowVerticalPadding : 0
     readonly property real cardContentHeight: inlinePresentation ? root.inlineHeight + footerReserved + footerBottomPadding
                                            : (choicePresentation ? safeControlHeight + footerReserved + footerBottomPadding
                                               : (splitPresentation ? 52 + footerReserved + footerBottomPadding
-                                                  : 10 + labelItem.implicitHeight + labelControlGap + safeControlHeight + 10 + footerReserved))
+                                                  : LazerTheme.settingsRowVerticalPadding + labelItem.implicitHeight + labelControlGap + safeControlHeight + LazerTheme.settingsRowVerticalPadding + footerReserved))
 
     implicitWidth: 640
     readonly property real textRegionWidth: contentHost.width
@@ -397,14 +397,14 @@ Item {
         id: contentHost
         z: 1
         x: root.choicePresentation ? 0 : contentPadding
-        y: root.choicePresentation || root.inlinePresentation || root.splitPresentation ? 0 : 10
+        y: root.choicePresentation || root.inlinePresentation || root.splitPresentation ? 0 : LazerTheme.settingsRowVerticalPadding
         width: Math.max(0, root.width - (root.choicePresentation
                                         ? root.reservedResetWidth
                                         : contentPadding * 2 + root.reservedResetGap + root.reservedResetWidth))
         height: root.inlinePresentation ? root.inlineHeight + root.footerReserved
                 : (root.choicePresentation ? root.safeControlHeight
                    : (root.splitPresentation ? 52
-                       : root.implicitHeight - 20))
+                       : root.implicitHeight - 2 * LazerTheme.settingsRowVerticalPadding))
         Behavior on width { enabled: !MotionTokens.reducedMotion; NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint } }
 
         Text {
@@ -429,7 +429,7 @@ Item {
             anchors.left: labelItem.left
             anchors.top: root.splitPresentation ? undefined : labelItem.bottom
             anchors.bottom: root.splitPresentation ? parent.bottom : undefined
-            anchors.bottomMargin: root.splitPresentation ? 10 : 0
+            anchors.bottomMargin: root.splitPresentation ? LazerTheme.settingsRowVerticalPadding : 0
             text: root.splitPresentation && root.controlItem && root.controlItem.displayText !== undefined
                   ? String(root.controlItem.displayText) : ""
             color: LazerTheme.textPrimary

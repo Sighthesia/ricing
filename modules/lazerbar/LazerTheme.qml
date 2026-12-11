@@ -586,6 +586,13 @@ QtObject {
     readonly property int settingsChoiceRadius: 6
     readonly property int settingsControlPadding: 9
     readonly property int settingsRangePadding: 8
+    // Settings row card insets, one source for every presentation: the
+    // horizontal content padding, the vertical padding above/below a
+    // stacked control (the footer's bottom padding reads the same token),
+    // and the gap between a control and its footer hint.
+    readonly property int settingsRowContentPadding: 12
+    readonly property int settingsRowVerticalPadding: 10
+    readonly property int settingsFooterGap: 4
     readonly property color settingsTrack: adapt && colorService
         ? (lightScheme ? settingsRail : colorService.mSurfaceContainerHighest)
         : "#2E2A3A"
