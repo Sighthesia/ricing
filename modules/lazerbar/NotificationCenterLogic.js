@@ -1,6 +1,5 @@
 .pragma library
 
-var filters = ["all", "sticky"]
 var pages = ["notifications", "audio", "network", "bluetooth", "battery", "calendar"]
 
 var defaultSectionKeys = {

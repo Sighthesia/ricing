@@ -55,10 +55,6 @@ Item {
     focus: root.interactive
     activeFocusOnTab: root.interactive
 
-    function pageHasTabs(page): bool {
-        return page === "notifications"
-    }
-
     function loadSectionLayout(): void {
         const raw = root.uiSettings ? String(root.uiSettings.sidebarSectionLayoutJson || "") : ""
         root.sectionLayout = Logic.parseSectionLayout(raw)
@@ -384,32 +380,8 @@ Item {
             }
 
             Rectangle {
-                id: pinnedTabBacking
-                y: titleBand.height
-                width: pageStack.width
-                height: root.pageHasTabs(root._currentPage) ? 34 : 0
-                visible: height > 0.5
-                clip: true
-                color: LazerTheme.settingsRail
-                Behavior on height {
-                    enabled: !MotionTokens.reducedMotion
-                    NumberAnimation { duration: MotionTokens.medium; easing.type: Easing.OutQuint }
-                }
-                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-
-                Rectangle {
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.bottom: parent.bottom
-                    height: 1
-                    color: LazerTheme.divider
-                    opacity: 0.7
-                }
-            }
-
-            Rectangle {
                 id: pinnedSectionBacking
-                anchors.top: pinnedTabBacking.bottom
+                anchors.top: titleBand.bottom
                 anchors.bottom: parent.bottom
                 anchors.left: parent.left
                 anchors.right: parent.right
