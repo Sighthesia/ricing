@@ -155,6 +155,16 @@ LazerSettingsSection {
         return Services.Tr.q("settings.location.computed", { sunrise: root.effectiveSunrise, sunset: root.effectiveSunset })
     }
 
+    // Visible reason under the greyed sunrise/sunset fields: in location
+    // mode the derived times themselves, otherwise why manual entry is off.
+    function autoTimeFooterText() {
+        if (root.isAutoTimeMode())
+            return ""
+        if (root.isAutoLocationMode())
+            return root.locationTimetableHint()
+        return Services.Tr.q("settings.autoTime.blocked")
+    }
+
     // City commit goes through the injected location service when present
     // (live shell geocodes); otherwise store the text directly (tests).
     // The typed text is persisted first so the async round-trip never wipes
@@ -463,6 +473,7 @@ LazerSettingsSection {
         width: parent.width - 16; x: 8
         searchQuery: root.searchQuery
         enabled: root.isAutoMode()
+        footerText: root.isAutoMode() ? "" : Services.Tr.q("settings.autoMode.blocked")
         labelText: Services.Tr.q("settings.autoMode"); descriptionText: Services.Tr.q("settings.autoMode.description")
         defaultValue: root.defaultOf("colorSchemeAutoMode")
         currentValue: autoModeChoiceControl.currentValue
@@ -485,6 +496,7 @@ LazerSettingsSection {
         width: parent.width - 16; x: 8
         searchQuery: root.searchQuery
         enabled: root.isAutoTimeMode()
+        footerText: root.autoTimeFooterText()
         labelText: Services.Tr.q("settings.sunrise"); descriptionText: root.isAutoLocationMode() ? root.locationTimetableHint() : Services.Tr.q("settings.sunrise.description")
         defaultValue: root.defaultOf("autoSunrise")
         currentValue: root.settingsObject ? root.settingsObject.autoSunrise : ""
@@ -502,6 +514,7 @@ LazerSettingsSection {
         width: parent.width - 16; x: 8
         searchQuery: root.searchQuery
         enabled: root.isAutoTimeMode()
+        footerText: root.autoTimeFooterText()
         labelText: Services.Tr.q("settings.sunset"); descriptionText: root.isAutoLocationMode() ? root.locationTimetableHint() : Services.Tr.q("settings.sunset.description")
         defaultValue: root.defaultOf("autoSunset")
         currentValue: root.settingsObject ? root.settingsObject.autoSunset : ""
@@ -524,7 +537,9 @@ LazerSettingsSection {
         enabled: root.isAutoLocationMode()
         // A failed geocode surfaces inline under the field instead of a
         // toast; cleared on the next commit attempt or a success.
-        footerText: root.locationError
+        footerText: root.locationError !== ""
+            ? root.locationError
+            : (root.isAutoLocationMode() ? "" : Services.Tr.q("settings.autoLocation.blocked"))
         defaultValue: root.defaultOf("autoCity")
         currentValue: root.settingsObject ? root.settingsObject.autoCity : ""
         resetCallback: function() { root.resetKey("autoCity") }
@@ -550,6 +565,7 @@ LazerSettingsSection {
         width: parent.width - 16; x: 8
         searchQuery: root.searchQuery
         enabled: root.isAutoLocationMode()
+        footerText: root.isAutoLocationMode() ? "" : Services.Tr.q("settings.autoLocation.blocked")
         labelText: Services.Tr.q("settings.latitude"); descriptionText: Services.Tr.q("settings.latitude.description")
         defaultValue: root.defaultOf("autoLatitude")
         currentValue: root.settingsObject ? root.settingsObject.autoLatitude : ""
@@ -568,6 +584,7 @@ LazerSettingsSection {
         width: parent.width - 16; x: 8
         searchQuery: root.searchQuery
         enabled: root.isAutoLocationMode()
+        footerText: root.isAutoLocationMode() ? "" : Services.Tr.q("settings.autoLocation.blocked")
         labelText: Services.Tr.q("settings.longitude"); descriptionText: Services.Tr.q("settings.longitude.description")
         defaultValue: root.defaultOf("autoLongitude")
         currentValue: root.settingsObject ? root.settingsObject.autoLongitude : ""
@@ -634,6 +651,7 @@ LazerSettingsSection {
         width: parent.width - 16; x: 8
         searchQuery: root.searchQuery
         enabled: root.settingsObject ? root.settingsObject.enableBlur : false
+        footerText: root.settingsObject && root.settingsObject.enableBlur ? "" : Services.Tr.q("settings.blurSurfaceOpacity.blocked")
         labelText: Services.Tr.q("settings.blurSurfaceOpacity"); descriptionText: Services.Tr.q("settings.blurSurfaceOpacity.description")
         defaultValue: root.defaultOf("blurSurfaceOpacity")
         currentValue: root.settingsObject ? root.settingsObject.blurSurfaceOpacity : null
@@ -667,6 +685,7 @@ LazerSettingsSection {
         width: parent.width - 16; x: 8
         searchQuery: root.searchQuery
         enabled: root.settingsObject ? root.settingsObject.overviewBackground : false
+        footerText: root.settingsObject && root.settingsObject.overviewBackground ? "" : Services.Tr.q("settings.overviewBackground.blocked")
         labelText: Services.Tr.q("settings.overviewBackgroundSolid"); descriptionText: Services.Tr.q("settings.overviewBackgroundSolid.description")
         defaultValue: root.defaultOf("overviewBackgroundSolid")
         currentValue: root.settingsObject ? root.settingsObject.overviewBackgroundSolid : null
@@ -683,6 +702,9 @@ LazerSettingsSection {
         width: parent.width - 16; x: 8
         searchQuery: root.searchQuery
         enabled: root.settingsObject ? (root.settingsObject.overviewBackground && !root.settingsObject.overviewBackgroundSolid) : false
+        footerText: root.settingsObject && root.settingsObject.overviewBackground
+            ? (root.settingsObject.overviewBackgroundSolid ? Services.Tr.q("settings.overviewBlur.blockedSolid") : "")
+            : Services.Tr.q("settings.overviewBackground.blocked")
         labelText: Services.Tr.q("settings.overviewBlur"); descriptionText: Services.Tr.q("settings.overviewBlur.description")
         defaultValue: root.defaultOf("overviewBackgroundBlur")
         currentValue: root.settingsObject ? root.settingsObject.overviewBackgroundBlur : null
@@ -700,6 +722,7 @@ LazerSettingsSection {
         width: parent.width - 16; x: 8
         searchQuery: root.searchQuery
         enabled: root.settingsObject ? root.settingsObject.overviewBackground : false
+        footerText: root.settingsObject && root.settingsObject.overviewBackground ? "" : Services.Tr.q("settings.overviewBackground.blocked")
         labelText: Services.Tr.q("settings.overviewTint"); descriptionText: Services.Tr.q("settings.overviewTint.description")
         defaultValue: root.defaultOf("overviewBackgroundTint")
         currentValue: root.settingsObject ? root.settingsObject.overviewBackgroundTint : null
@@ -733,6 +756,8 @@ LazerSettingsSection {
         width: parent.width - 16; x: 8
         searchQuery: root.searchQuery
         enabled: root.settingsObject ? root.settingsObject.screenRoundedCorners !== false : false
+        footerText: root.settingsObject && root.settingsObject.screenRoundedCorners === false
+            ? Services.Tr.q("settings.screenCornerRadius.blocked") : ""
         labelText: Services.Tr.q("settings.screenCornerRadius"); descriptionText: Services.Tr.q("settings.screenCornerRadius.description")
         defaultValue: root.defaultOf("screenCornerRadius")
         currentValue: root.settingsObject ? root.settingsObject.screenCornerRadius : null

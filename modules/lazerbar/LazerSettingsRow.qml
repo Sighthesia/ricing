@@ -94,8 +94,9 @@ Item {
                                                    : safeControlHeight
     readonly property real inlineControlWidth: Math.min(Math.max(0, contentHost.width), safeRequestedWidth)
     readonly property real splitControlWidth: Math.min(240, Math.max(0, contentHost.width * 0.55))
-    // Footer lives under a standard stacked control (label above field);
-    // inline/split/choice rows never host one.
+    // Footer is the visible reason a linked-off row is greyed; every
+    // presentation reserves space for it only while footerText is set, so
+    // rows without a hint keep their existing height exactly.
     readonly property bool standardPresentation: !root.inlinePresentation && !root.splitPresentation && !root.choicePresentation
     // The single 44px zone an inline row gives its label and control; a footer
     // hint is added below it rather than inside it.
@@ -105,8 +106,8 @@ Item {
     readonly property real footerHeight: 16
     readonly property real footerReserved: root.footerVisible ? root.footerGap + root.footerHeight : 0
     readonly property real cardContentHeight: inlinePresentation ? root.inlineHeight + footerReserved
-                                           : (choicePresentation ? safeControlHeight
-                                              : (splitPresentation ? 52
+                                           : (choicePresentation ? safeControlHeight + footerReserved
+                                              : (splitPresentation ? 52 + footerReserved
                                                   : 10 + labelItem.implicitHeight + labelControlGap + safeControlHeight + 10 + footerReserved))
 
     implicitWidth: 640
@@ -454,7 +455,11 @@ Item {
             id: footerHost
             y: root.inlinePresentation
                ? root.inlineHeight + root.footerGap
-               : labelItem.implicitHeight + root.labelControlGap + root.safeControlHeight + root.footerGap
+               : root.splitPresentation
+                 ? 52 + root.footerGap
+                 : root.choicePresentation
+                   ? root.safeControlHeight + root.footerGap
+                   : labelItem.implicitHeight + root.labelControlGap + root.safeControlHeight + root.footerGap
             width: parent.width
             height: root.footerVisible ? root.footerHeight : 0
             visible: root.footerVisible && (height > 0.5 || footerRow.opacity > 0.01)

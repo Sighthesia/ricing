@@ -70,7 +70,9 @@ LazerSettingsSection {
         id: floatingMarginRow
         width: parent.width - 16; x: 8
         searchQuery: root.searchQuery
-        enabled: root.settingsObject ? root.settingsObject.floating : false; labelText: Services.Tr.q("settings.bar.floatingMargin"); descriptionText: Services.Tr.q("settings.bar.floatingMargin.description")
+        enabled: root.settingsObject ? root.settingsObject.floating : false
+        footerText: root.settingsObject && root.settingsObject.floating ? "" : Services.Tr.q("settings.bar.floatingMargin.blocked")
+        labelText: Services.Tr.q("settings.bar.floatingMargin"); descriptionText: Services.Tr.q("settings.bar.floatingMargin.description")
         defaultValue: root.defaultOf("floatingMargin")
         currentValue: root.settingsObject ? root.settingsObject.floatingMargin : null
         resetCallback: function() { root.resetKey("floatingMargin") }

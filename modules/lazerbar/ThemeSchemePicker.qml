@@ -19,12 +19,14 @@ Item {
     readonly property bool matchesSearch: Logic.matchesSearch(Services.Tr.q("settings.themeScheme"), "theme scheme 主题", searchQuery)
     readonly property bool searchVisible: matchesSearch
     readonly property bool searchHidden: Logic.normalizeSearchQuery(searchQuery).length > 0 && !matchesSearch
+    // The template only paints while wallpaper adaptation is on.
+    readonly property bool themeActive: settingsObject ? settingsObject.themeAdaptation !== false : true
 
     implicitWidth: 400
     width: parent ? parent.width : implicitWidth
     readonly property real bottomPadding: 12
     readonly property real listGap: 8
-    readonly property real titleBandHeight: 10 + titleText.height + 8
+    readonly property real titleBandHeight: 10 + titleText.height + 2 + descriptionText.height + 6
     implicitHeight: grid.y + grid.height + bottomPadding + listGap
     // Collapse like a search-hidden row so the section frees the space.
     height: searchHidden ? 0 : implicitHeight
@@ -120,17 +122,34 @@ Item {
         font.pixelSize: 11
     }
 
+    Text {
+        id: descriptionText
+        anchors.left: parent.left
+        anchors.leftMargin: 12
+        anchors.top: titleText.bottom
+        anchors.topMargin: 2
+        text: root.themeActive ? "" : Services.Tr.q("settings.themeScheme.blocked")
+        color: LazerTheme.textMuted
+        font.pixelSize: 10
+        opacity: 0.85
+    }
+
+    readonly property Item descriptionItem: descriptionText
+
     Grid {
         id: grid
         anchors.left: parent.left
         anchors.leftMargin: 12
         anchors.right: parent.right
         anchors.rightMargin: 12
-        anchors.top: titleText.bottom
-        anchors.topMargin: 8
+        anchors.top: descriptionText.bottom
+        anchors.topMargin: 6
         columns: 4
         columnSpacing: 6
         rowSpacing: 6
+        opacity: root.themeActive ? 1 : 0.55
+
+        Behavior on opacity { ColorAnimation { duration: MotionTokens.fast } }
 
         Repeater {
             model: Services.ColorService.schemeTypes
@@ -158,7 +177,7 @@ Item {
                     id: surface
                     anchors.fill: parent
                     radius: LazerTheme.settingsControlRadius
-                    color: card.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
+                    color: card.hovered ? LazerTheme.settingsRowHover : LazerTheme.settingsCard
                     border.width: 1
                     border.color: card.selected ? LazerTheme.settingsAccent : "transparent"
                     Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
