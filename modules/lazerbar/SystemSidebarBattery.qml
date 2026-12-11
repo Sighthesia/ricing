@@ -276,6 +276,7 @@ Item {
                 // Collapsible Section 1: Battery Health & Hardware Diagnostics.
                 SidebarCollapsibleSection {
                     sectionKey: "health"
+                    iconSource: Logic.sectionIconFor("battery", "health")
                     draggable: true
                     width: sectionHost.width
                     visible: root.available
@@ -443,6 +444,7 @@ Item {
             // Collapsible Section 2: Charge History Curve (6h / 24h / 7d).
             SidebarCollapsibleSection {
                 sectionKey: "history"
+                iconSource: Logic.sectionIconFor("battery", "history")
                 draggable: true
                 width: sectionHost.width
                 visible: root.available
@@ -712,6 +714,7 @@ Item {
             // Collapsible Section 3: Power Options (Lid close sleep).
             SidebarCollapsibleSection {
                 sectionKey: "power"
+                iconSource: Logic.sectionIconFor("battery", "power")
                 draggable: true
                 width: sectionHost.width
                 interactive: root.interactive

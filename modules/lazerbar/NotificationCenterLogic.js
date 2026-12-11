@@ -12,6 +12,46 @@ var defaultSectionKeys = {
     calendar: ["calendar", "agenda", "clocks"]
 }
 
+var sectionIcons = {
+    notifications: {
+        all: "icons/bell.svg",
+        unread: "icons/news.svg",
+        sticky: "icons/pin.svg"
+    },
+    audio: {
+        output: "../bar/icons/volume.svg",
+        input: "icons/chat.svg",
+        apps: "icons/apps.svg",
+        config: "icons/settings.svg"
+    },
+    network: {
+        wifi: "../bar/icons/wifi.svg",
+        wired: "../bar/icons/network-wired.svg",
+        profiles: "icons/library.svg"
+    },
+    bluetooth: {
+        paired: "../bar/icons/bluetooth.svg",
+        nearby: "icons/search.svg"
+    },
+    battery: {
+        health: "../bar/icons/battery-100.svg",
+        history: "icons/system-monitor.svg",
+        power: "../bar/icons/power-bolt.svg"
+    },
+    calendar: {
+        calendar: "icons/layout.svg",
+        agenda: "icons/playlist.svg",
+        clocks: "icons/globe.svg"
+    }
+}
+
+function sectionIconFor(page, key) {
+    var byPage = sectionIcons[String(page || "")]
+    if (!byPage)
+        return ""
+    return byPage[String(key || "")] || ""
+}
+
 function defaultSectionsFor(page) {
     var list = defaultSectionKeys[String(page || "")]
     return list ? list.slice(0) : []

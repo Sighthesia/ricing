@@ -390,6 +390,7 @@ Item {
                         // Paired devices section.
                         SidebarCollapsibleSection {
                             sectionKey: "paired"
+                            iconSource: Logic.sectionIconFor("bluetooth", "paired")
                             draggable: true
                             width: sectionHost.width
                             interactive: mainScroll.enabled && root.adapterReady
@@ -415,7 +416,7 @@ Item {
                                 delegate: Item {
                                     id: pairedWrap
                                     required property var modelData
-                                    width: sectionHost.width
+                                    width: parent.width
                                     height: 40
 
                                     LazerSelectableRow {
@@ -446,6 +447,7 @@ Item {
                         // Nearby devices section.
                         SidebarCollapsibleSection {
                             sectionKey: "nearby"
+                            iconSource: Logic.sectionIconFor("bluetooth", "nearby")
                             draggable: true
                             width: sectionHost.width
                             interactive: mainScroll.enabled && root.adapterReady
@@ -472,7 +474,7 @@ Item {
                                 delegate: Item {
                                     id: nearbyWrap
                                     required property var modelData
-                                    width: sectionHost.width
+                                    width: parent.width
                                     height: 40
 
                                     LazerSelectableRow {

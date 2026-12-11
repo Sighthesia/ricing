@@ -220,6 +220,7 @@ Item {
             // Collapsible Section 1: Interactive Month Calendar & Selected Day Info.
             SidebarCollapsibleSection {
                 sectionKey: "calendar"
+                iconSource: Logic.sectionIconFor("calendar", "calendar")
                 draggable: true
                 width: sectionHost.width
                 interactive: root.interactive
@@ -484,6 +485,7 @@ Item {
             // Collapsible Section 2: Selected Day Agenda.
             SidebarCollapsibleSection {
                 sectionKey: "agenda"
+                iconSource: Logic.sectionIconFor("calendar", "agenda")
                 draggable: true
                 width: sectionHost.width
                 interactive: root.interactive
@@ -591,7 +593,7 @@ Item {
                     delegate: Item {
                         id: evWrap
                         required property var modelData
-                        width: sectionHost.width
+                        width: parent.width
                         height: 40
 
                         LazerSelectableRow {
@@ -639,6 +641,7 @@ Item {
             // Collapsible Section 3: Multi-Timezone World Clocks.
             SidebarCollapsibleSection {
                 sectionKey: "clocks"
+                iconSource: Logic.sectionIconFor("calendar", "clocks")
                 draggable: true
                 width: sectionHost.width
                 interactive: root.interactive
@@ -708,7 +711,7 @@ Item {
                         readonly property var info: root.calendarService
                             ? root.calendarService.worldClockEntry(tzCard.modelData, root.now, root.isZh)
                             : ({ label: tzCard.modelData, timeText: "--:--", dayDelta: 0, diffLabel: "", utcLabel: "" })
-                        width: sectionHost.width
+                        width: parent.width
                         height: 52
                         radius: 6
                         color: tzHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard

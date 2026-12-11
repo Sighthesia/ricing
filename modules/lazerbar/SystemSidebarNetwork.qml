@@ -509,6 +509,7 @@ Item {
                     // Wi-Fi section.
                     SidebarCollapsibleSection {
                         sectionKey: "wifi"
+                        iconSource: Logic.sectionIconFor("network", "wifi")
                         draggable: true
                         width: sectionHost.width
                         interactive: mainScroll.enabled
@@ -825,6 +826,7 @@ Item {
                     // Wired Ethernet section.
                     SidebarCollapsibleSection {
                         sectionKey: "wired"
+                        iconSource: Logic.sectionIconFor("network", "wired")
                         draggable: true
                         width: sectionHost.width
                         interactive: mainScroll.enabled
@@ -850,7 +852,7 @@ Item {
                             delegate: Rectangle {
                                 id: wiredCard
                                 required property var modelData
-                                width: sectionHost.width
+                                width: parent.width
                                 height: wiredCol.implicitHeight + 16
                                 radius: 6
                                 color: LazerTheme.settingsCard
@@ -910,6 +912,7 @@ Item {
                     // Profiles & VPN section.
                     SidebarCollapsibleSection {
                         sectionKey: "profiles"
+                        iconSource: Logic.sectionIconFor("network", "profiles")
                         draggable: true
                         width: sectionHost.width
                         interactive: mainScroll.enabled
@@ -938,7 +941,7 @@ Item {
                                 id: vpnRow
                                 required property var modelData
                                 readonly property bool busy: root.vpnBusyUuid === String(vpnRow.modelData.uuid || "")
-                                width: sectionHost.width
+                                width: parent.width
                                 height: 40
                                 enabled: !busy
                                 selected: vpnRow.modelData.active === true
@@ -968,7 +971,7 @@ Item {
                             delegate: Item {
                                 id: savedWrap
                                 required property var modelData
-                                width: sectionHost.width
+                                width: parent.width
                                 height: 40
 
                                 LazerSelectableRow {

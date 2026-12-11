@@ -304,6 +304,7 @@ Item {
                 // Output section: 0-150% volume, mute, device list, and port switcher.
                 SidebarCollapsibleSection {
                     sectionKey: "output"
+                    iconSource: Logic.sectionIconFor("audio", "output")
                     draggable: true
                     width: sectionHost.width
                     interactive: mainScroll.enabled
@@ -366,7 +367,7 @@ Item {
                         delegate: LazerSelectableRow {
                             id: sinkRow
                             required property var modelData
-                            width: sectionHost.width
+                            width: parent.width
                             height: 40
                             selected: root.isDefaultSink(sinkRow.modelData)
                             labelText: root.deviceLabel(sinkRow.modelData)
@@ -427,6 +428,7 @@ Item {
                 // Input section: 0-150% gain, mute, source list, and port switcher.
                 SidebarCollapsibleSection {
                     sectionKey: "input"
+                    iconSource: Logic.sectionIconFor("audio", "input")
                     draggable: true
                     width: sectionHost.width
                     interactive: mainScroll.enabled
@@ -489,7 +491,7 @@ Item {
                         delegate: LazerSelectableRow {
                             id: sourceRow
                             required property var modelData
-                            width: sectionHost.width
+                            width: parent.width
                             height: 40
                             selected: root.isDefaultSource(sourceRow.modelData)
                             labelText: root.deviceLabel(sourceRow.modelData)
@@ -550,6 +552,7 @@ Item {
                 // Applications section: Playback + Recording mixers.
                 SidebarCollapsibleSection {
                     sectionKey: "apps"
+                    iconSource: Logic.sectionIconFor("audio", "apps")
                     draggable: true
                     width: sectionHost.width
                     interactive: mainScroll.enabled
@@ -591,7 +594,7 @@ Item {
                             readonly property bool muted: root.streamMuted(streamCard.modelData)
                             readonly property string routeText: root.streamRouteLabel(streamCard.modelData)
                             readonly property string mediaText: root.streamMediaName(streamCard.modelData)
-                            width: sectionHost.width
+                            width: parent.width
                             height: 58
                             radius: 6
                             color: streamHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
@@ -742,7 +745,7 @@ Item {
                             readonly property bool muted: root.streamMuted(captureCard.modelData)
                             readonly property string routeText: root.captureRouteLabel(captureCard.modelData)
                             readonly property string mediaText: root.streamMediaName(captureCard.modelData)
-                            width: sectionHost.width
+                            width: parent.width
                             height: 58
                             radius: 6
                             color: captureHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
@@ -868,6 +871,7 @@ Item {
                 // Sound cards configuration section.
                 SidebarCollapsibleSection {
                     sectionKey: "config"
+                    iconSource: Logic.sectionIconFor("audio", "config")
                     draggable: true
                     width: sectionHost.width
                     interactive: mainScroll.enabled
@@ -897,7 +901,7 @@ Item {
                         delegate: Rectangle {
                             id: cardBox
                             required property var modelData
-                            width: sectionHost.width
+                            width: parent.width
                             height: cardCol.implicitHeight + 16
                             radius: 6
                             color: LazerTheme.settingsCard

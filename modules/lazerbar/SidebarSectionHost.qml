@@ -11,8 +11,28 @@ Item {
     property var sectionOrder: []
     property real spacing: 10
     property string _draggingKey: ""
+    property bool _reordering: false
+    property bool _initialized: false
     property var _sectionMap: ({})
     property var _wiredKeys: ({})
+
+    Timer {
+        id: reorderAnimTimer
+        interval: MotionTokens.medium + 30
+        repeat: false
+        onTriggered: {
+            root._reordering = false
+            root._syncAnimateFlags(false)
+        }
+    }
+
+    function _syncAnimateFlags(enabled) {
+        for (var k in root._sectionMap) {
+            var item = root._sectionMap[k]
+            if (item && item.animatePosition !== undefined)
+                item.animatePosition = enabled
+        }
+    }
 
     signal orderChanged(var nextOrder)
 
@@ -65,8 +85,11 @@ Item {
                 continue
             if (visibleCount > 0)
                 cursorY += root.spacing
-            if (key !== root._draggingKey)
+            if (key !== root._draggingKey) {
+                if (item.animatePosition !== undefined)
+                    item.animatePosition = root._reordering
                 item.y = cursorY
+            }
             cursorY += Math.max(0, Number(item.height) || 0)
             visibleCount++
         }
@@ -74,6 +97,9 @@ Item {
     }
 
     function _onSectionDragStarted(key) {
+        reorderAnimTimer.stop()
+        root._reordering = true
+        root._syncAnimateFlags(true)
         root._draggingKey = String(key || "")
     }
 
@@ -119,7 +145,10 @@ Item {
 
     function _onSectionDragEnded(key) {
         root._draggingKey = ""
+        root._reordering = true
+        root._syncAnimateFlags(true)
         root.relayout()
+        reorderAnimTimer.restart()
     }
 
     function yForSection(key) {
@@ -147,7 +176,14 @@ Item {
             item.expanded = true
     }
 
-    onSectionOrderChanged: root.relayout()
+    onSectionOrderChanged: {
+        if (root._initialized && root._draggingKey === "") {
+            root._reordering = true
+            root._syncAnimateFlags(true)
+            reorderAnimTimer.restart()
+        }
+        root.relayout()
+    }
     onChildrenChanged: {
         root._rebuildMap()
         root.relayout()
@@ -155,5 +191,6 @@ Item {
     Component.onCompleted: {
         root._rebuildMap()
         root.relayout()
+        root._initialized = true
     }
 }

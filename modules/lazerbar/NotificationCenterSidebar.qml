@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Effects
 import "NotificationCenterLogic.js" as Logic
 import "../../services" as Services
 
@@ -171,7 +172,7 @@ Item {
                 readonly property var subKeys: root.sectionsFor(navGroup.modelData)
                 readonly property bool canReorderSubs: Logic.pageHasDraggableSections(navGroup.modelData)
                 readonly property bool subOpen: root.selectedIndex === navGroup.index
-                    && root.expanded && root.expansionProgress > 0.55 && subKeys.length > 0
+                    && subKeys.length > 0
                 width: pageColumn.width
                 height: nav.height + subDrawer.height
 
@@ -248,12 +249,12 @@ Item {
 
                     // Thin vertical guide line anchoring sub-items under the page icon.
                     Rectangle {
-                        x: 24
+                        x: Math.round(3 + 21 * root.expansionProgress)
                         y: 4
                         width: 1
                         height: Math.max(0, subDrawer.height - 8)
                         color: LazerTheme.divider
-                        opacity: 0.75 * (subDrawer.targetHeight > 0
+                        opacity: (0.45 + 0.30 * root.expansionProgress) * (subDrawer.targetHeight > 0
                             ? Math.min(1, subDrawer.height / Math.min(subDrawer.targetHeight, 40)) : 0)
                     }
 
@@ -275,15 +276,17 @@ Item {
                                 required property string modelData
                                 readonly property bool isActive: root.selectedIndex === navGroup.index
                                     && root.activeSubKey === subRow.modelData
+                                readonly property string iconSrc: Logic.sectionIconFor(navGroup.modelData, subRow.modelData)
                                 property bool dragging: false
                                 width: subCol.width
                                 height: subDrawer.rowHeight
                                 z: dragging ? 5 : 1
 
                                 Rectangle {
-                                    x: 32
+                                    id: subBg
+                                    x: Math.round(6 + 24 * root.expansionProgress)
                                     y: 1
-                                    width: Math.max(0, parent.width - 34)
+                                    width: Math.max(0, parent.width - x - 2)
                                     height: parent.height - 2
                                     radius: 4
                                     color: subRow.dragging
@@ -295,7 +298,7 @@ Item {
                                 }
 
                                 Rectangle {
-                                    x: 23
+                                    x: Math.round(2 + 21 * root.expansionProgress)
                                     anchors.verticalCenter: parent.verticalCenter
                                     width: 3
                                     height: subRow.isActive ? 10 : 4
@@ -310,10 +313,40 @@ Item {
                                     Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
                                 }
 
-                                Text {
-                                    x: 38
+                                Item {
+                                    id: subIconSlot
+                                    readonly property real collapsedX: Math.round((subCol.width - 13) / 2) + 2
+                                    x: Math.round(collapsedX + (36 - collapsedX) * root.expansionProgress)
                                     anchors.verticalCenter: parent.verticalCenter
-                                    width: Math.max(0, parent.width - 44)
+                                    width: 13
+                                    height: 13
+                                    visible: subRow.iconSrc !== ""
+
+                                    Image {
+                                        id: subIconImg
+                                        anchors.fill: parent
+                                        source: subRow.iconSrc
+                                        fillMode: Image.PreserveAspectFit
+                                        visible: false
+                                    }
+
+                                    MultiEffect {
+                                        anchors.fill: subIconImg
+                                        source: subIconImg
+                                        colorization: 1
+                                        colorizationColor: subRow.isActive || subRow.dragging
+                                            ? LazerTheme.accentColor
+                                            : (subMouse.containsMouse ? LazerTheme.textPrimary : LazerTheme.settingsNavInactive)
+                                        Behavior on colorizationColor { ColorAnimation { duration: MotionTokens.fast } }
+                                    }
+                                }
+
+                                Text {
+                                    x: 55
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: Math.max(0, parent.width - 61)
+                                    visible: root.expansionProgress > 0.35
+                                    opacity: Math.max(0, Math.min(1, (root.expansionProgress - 0.35) / 0.65))
                                     text: root.sectionLabelFor(navGroup.modelData, subRow.modelData)
                                     color: subRow.isActive || subMouse.containsMouse || subRow.dragging
                                         ? LazerTheme.textPrimary : LazerTheme.settingsNavInactive
@@ -325,10 +358,10 @@ Item {
 
                                 ClickFlash {
                                     id: subFlash
-                                    x: 32
-                                    y: 1
-                                    width: Math.max(0, parent.width - 34)
-                                    height: parent.height - 2
+                                    x: subBg.x
+                                    y: subBg.y
+                                    width: subBg.width
+                                    height: subBg.height
                                     radius: 4
                                     surfaceColor: LazerTheme.settingsRail
                                 }

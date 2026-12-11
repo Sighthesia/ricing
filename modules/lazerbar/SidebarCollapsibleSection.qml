@@ -1,14 +1,15 @@
 import QtQuick
 import QtQuick.Effects
 
-// Collapsible & drag-reorderable section block for flat-scrolling sidebar pages.
-// Quick click on the header toggles collapse; vertical drag past threshold
-// reorders the section inside its parent SidebarSectionHost.
+// Settings-style collapsible & drag-reorderable section card for flat-scrolling
+// sidebar pages. Quick click on the header toggles collapse; vertical drag past
+// threshold reorders the section inside its parent SidebarSectionHost.
 Item {
     id: root
 
     property string sectionKey: ""
     property string title: ""
+    property string iconSource: ""
     property string summaryText: ""
     property color summaryColor: LazerTheme.textMuted
     property string summaryFontFamily: ""
@@ -16,6 +17,7 @@ Item {
     property bool interactive: true
     property bool draggable: false
     property bool dragging: false
+    property bool animatePosition: false
     property real bodySpacing: 6
     default property alias content: bodyColumn.data
 
@@ -29,33 +31,44 @@ Item {
     z: root.dragging ? 20 : 1
     opacity: root.dragging ? 0.94 : 1
 
+    // Only animate y during drag/sub-menu reorders so sibling height changes stay
+    // frame-locked in sync with bodyDrawer.height.
     Behavior on y {
-        enabled: !MotionTokens.reducedMotion && !root.dragging
+        enabled: !MotionTokens.reducedMotion && !root.dragging && root.animatePosition
         NumberAnimation { duration: MotionTokens.medium; easing.type: Easing.OutQuint }
     }
     Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
 
-    // Clickable & draggable square-edged section header matching LazerSettingsSection.
+    // Unified square-edged category surface matching LazerSettingsSection.
+    Rectangle {
+        id: sectionSurface
+        anchors.fill: parent
+        radius: 0
+        color: LazerTheme.settingsSection
+        border.width: root.dragging ? 1 : 0
+        border.color: LazerTheme.accentColor
+        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+    }
+
+    // Clickable & draggable category header directly on the section surface.
     Rectangle {
         id: header
         width: root.width
-        height: 32
+        height: 40
         radius: 0
         color: root.dragging
             ? LazerTheme.settingsSelected
             : (headerMouse.containsMouse
                 ? LazerTheme.settingsRowHover
                 : LazerTheme.shade(LazerTheme.settingsRowHover, 0))
-        border.width: root.dragging ? 1 : 0
-        border.color: LazerTheme.accentColor
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
 
-        // Leading accent tick indicating expanded state.
+        // Leading accent bar indicating expanded state.
         Rectangle {
-            x: 2
+            x: 0
             anchors.verticalCenter: parent.verticalCenter
             width: 3
-            height: root.expanded ? 14 : 6
+            height: root.expanded ? 18 : 6
             radius: 1.5
             color: root.expanded || root.dragging ? LazerTheme.accentColor : LazerTheme.textMuted
             Behavior on height {
@@ -68,12 +81,12 @@ Item {
         // Subtle 2x3 drag-grip dots when section reordering is enabled.
         Grid {
             id: gripDots
-            x: 10
+            x: 9
             anchors.verticalCenter: parent.verticalCenter
             visible: root.draggable
             columns: 2
             spacing: 2
-            opacity: root.dragging ? 1 : (headerMouse.containsMouse ? 0.85 : 0.35)
+            opacity: root.dragging ? 1 : (headerMouse.containsMouse ? 0.85 : 0.32)
             Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
 
             Repeater {
@@ -87,15 +100,42 @@ Item {
             }
         }
 
+        // Category icon matching the rail sub-menu icon.
+        Item {
+            id: iconSlot
+            x: root.draggable ? 21 : 12
+            anchors.verticalCenter: parent.verticalCenter
+            width: root.iconSource !== "" ? 14 : 0
+            height: 14
+            visible: root.iconSource !== ""
+
+            Image {
+                id: headerIconImg
+                anchors.fill: parent
+                source: root.iconSource
+                fillMode: Image.PreserveAspectFit
+                visible: false
+            }
+
+            MultiEffect {
+                anchors.fill: headerIconImg
+                source: headerIconImg
+                colorization: 1
+                colorizationColor: root.dragging || headerMouse.containsMouse || root.expanded
+                    ? LazerTheme.accentColor : LazerTheme.textMuted
+                Behavior on colorizationColor { ColorAnimation { duration: MotionTokens.fast } }
+            }
+        }
+
         Text {
             id: titleText
-            x: root.draggable ? 21 : 11
+            x: (root.draggable ? 21 : 12) + (root.iconSource !== "" ? 21 : 0)
             anchors.verticalCenter: parent.verticalCenter
             width: Math.max(0, summaryTextItem.x - x - 8)
             text: root.title
             color: headerMouse.containsMouse || root.expanded || root.dragging
                 ? LazerTheme.textPrimary : LazerTheme.settingsNavInactive
-            font.pixelSize: 12
+            font.pixelSize: 13
             font.weight: Font.DemiBold
             elide: Text.ElideRight
             Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
@@ -112,7 +152,7 @@ Item {
             anchors.right: chevronSlot.left
             anchors.rightMargin: 8
             anchors.verticalCenter: parent.verticalCenter
-            width: visible ? Math.min(Math.ceil(summaryMetrics.width) + 2, 140) : 0
+            width: visible ? Math.min(Math.ceil(summaryMetrics.width) + 2, 136) : 0
             visible: root.summaryText !== ""
             horizontalAlignment: Text.AlignRight
             elide: Text.ElideRight
@@ -126,7 +166,7 @@ Item {
         Item {
             id: chevronSlot
             anchors.right: parent.right
-            anchors.rightMargin: 6
+            anchors.rightMargin: 10
             anchors.verticalCenter: parent.verticalCenter
             width: 14
             height: 14
@@ -153,14 +193,17 @@ Item {
             }
         }
 
-        // Bottom hairline separating header from body.
+        // Subtle hairline separating header from body when expanded.
         Rectangle {
             anchors.left: parent.left
+            anchors.leftMargin: 10
             anchors.right: parent.right
+            anchors.rightMargin: 10
             anchors.bottom: parent.bottom
             height: 1
             color: LazerTheme.divider
-            opacity: root.dragging ? 0 : 0.65
+            opacity: root.expanded && !root.dragging ? 0.55 : 0
+            Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
         }
 
         ClickFlash {
@@ -224,29 +267,27 @@ Item {
         }
     }
 
-    // Smoothly expanding/collapsing clipped body drawer.
+    // Smoothly expanding/collapsing clipped body drawer padded inside the category card.
     Item {
         id: bodyDrawer
         y: header.height
         width: root.width
-        readonly property real targetHeight: root.expanded ? bodyColumn.implicitHeight + 8 : 0
+        readonly property real targetHeight: root.expanded ? bodyColumn.implicitHeight + 18 : 0
         height: targetHeight
         visible: root.expanded || height > 0.5
         clip: true
 
         Behavior on height {
             enabled: !MotionTokens.reducedMotion
-            NumberAnimation { duration: MotionTokens.slow; easing.type: Easing.OutCubic }
+            NumberAnimation { duration: MotionTokens.slow; easing.type: Easing.OutQuint }
         }
 
         Column {
             id: bodyColumn
+            x: 10
             y: 8
-            width: bodyDrawer.width
+            width: Math.max(0, bodyDrawer.width - 20)
             spacing: root.bodySpacing
-            opacity: bodyDrawer.targetHeight > 0
-                ? Math.min(1, bodyDrawer.height / Math.min(bodyDrawer.targetHeight, 48))
-                : Math.min(1, bodyDrawer.height / 48)
         }
     }
 }
