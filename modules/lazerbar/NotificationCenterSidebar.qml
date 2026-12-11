@@ -477,7 +477,7 @@ Item {
                 height: 40
                 interactive: root.interactive && dndSlot.activeSlot
                 active: root.dndEnabled
-                labelText: Services.Tr.q(root.dndEnabled ? "popup.notifications.dndOn" : "popup.notifications.dndOff")
+                labelText: Services.Tr.q("settings.dnd")
                 iconSource: root.dndEnabled ? "icons/bell-off.svg" : "icons/bell.svg"
                 flashSurface: LazerTheme.settingsRail
                 onActivated: root.dndToggleRequested()
@@ -528,7 +528,7 @@ Item {
                 height: 40
                 interactive: root.interactive && netScanSlot.activeSlot
                 active: root.networkScanning
-                labelText: Services.Tr.q(root.networkScanning ? "common.scanning" : "popup.rescan")
+                labelText: Services.Tr.q(root.networkScanning ? "common.scanning" : "common.scanDevices")
                 iconSource: "icons/search.svg"
                 flashSurface: LazerTheme.settingsRail
                 onActivated: root.networkScanRequested()
@@ -554,7 +554,7 @@ Item {
                 height: 40
                 interactive: root.interactive && btScanSlot.activeSlot
                 active: root.bluetoothScanning
-                labelText: Services.Tr.q(root.bluetoothScanning ? "common.scanning" : "cc.bluetooth.scan")
+                labelText: Services.Tr.q(root.bluetoothScanning ? "common.scanning" : "common.scanDevices")
                 iconSource: "icons/search.svg"
                 flashSurface: LazerTheme.settingsRail
                 onActivated: root.bluetoothScanRequested()

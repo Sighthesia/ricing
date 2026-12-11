@@ -835,7 +835,7 @@ Item {
                                         labelText: {
                                             if (root.wifiConnecting) return Services.Tr.q("common.connecting")
                                             if (root.wifiScanning) return Services.Tr.q("common.scanning")
-                                            return Services.Tr.q("popup.rescan")
+                                            return Services.Tr.q("common.scanDevices")
                                         }
                                         busy: root.wifiScanning || root.wifiConnecting
                                         ringActive: root.wifiScanning && !root.wifiConnecting
