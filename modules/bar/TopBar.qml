@@ -1430,6 +1430,7 @@ Variants {
                 networkService: Services.NetworkService
                 bluetoothService: Services.BluetoothService
                 batteryService: Services.BatteryService
+                calendarService: Services.CalendarService
                 uiSettings: Services.SettingsService.ui
                 saveCallback: Services.SettingsService.save
                 onClosed: {

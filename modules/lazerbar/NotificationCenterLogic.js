@@ -1,7 +1,7 @@
 .pragma library
 
 var filters = ["all", "unread", "sticky"]
-var pages = ["notifications", "audio", "network", "bluetooth", "battery"]
+var pages = ["notifications", "audio", "network", "bluetooth", "battery", "calendar"]
 
 function pageIndex(page) {
     var idx = pages.indexOf(String(page || ""))

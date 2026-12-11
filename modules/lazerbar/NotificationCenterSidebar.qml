@@ -16,6 +16,7 @@ Item {
     property int audioStreamCount: 0
     property int bluetoothConnectedCount: 0
     property int batteryPercentage: -1
+    property int todayEventCount: 0
     property bool dndEnabled: false
     property bool networkScanning: false
     property bool bluetoothScanning: false
@@ -33,7 +34,8 @@ Item {
         "../bar/icons/volume.svg",
         "../bar/icons/wifi.svg",
         "../bar/icons/bluetooth.svg",
-        "../bar/icons/battery.svg"
+        "../bar/icons/battery.svg",
+        "icons/clock.svg"
     ]
 
     function labelFor(page: string): string {
@@ -45,6 +47,8 @@ Item {
             return Services.Tr.q("widget.bluetooth")
         if (page === "battery")
             return Services.Tr.q("widget.battery")
+        if (page === "calendar")
+            return Services.Tr.q("widget.calendar")
         return Services.Tr.q("widget.notifications")
     }
 
@@ -57,6 +61,8 @@ Item {
             return root.bluetoothConnectedCount > 0 ? String(root.bluetoothConnectedCount) : ""
         if (index === 4)
             return root.batteryPercentage >= 0 ? (root.batteryPercentage + "%") : ""
+        if (index === 5)
+            return root.todayEventCount > 0 ? String(root.todayEventCount) : ""
         return ""
     }
 

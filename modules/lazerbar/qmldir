@@ -62,6 +62,7 @@ SystemSidebarAudio 1.0 SystemSidebarAudio.qml
 SystemSidebarNetwork 1.0 SystemSidebarNetwork.qml
 SystemSidebarBluetooth 1.0 SystemSidebarBluetooth.qml
 SystemSidebarBattery 1.0 SystemSidebarBattery.qml
+SystemSidebarCalendar 1.0 SystemSidebarCalendar.qml
 LazerNotificationPopup 1.0 LazerNotificationPopup.qml
 LazerNotificationStack 1.0 LazerNotificationStack.qml
 NotificationHost 1.0 NotificationHost.qml

@@ -10,6 +10,7 @@ Item {
     property var networkService: null
     property var bluetoothService: null
     property var batteryService: null
+    property var calendarService: null
     property var uiSettings: null
     property var saveCallback: null
     property string activePage: "notifications"
@@ -172,6 +173,7 @@ Item {
                 networkService: root.networkService
                 bluetoothService: root.bluetoothService
                 batteryService: root.batteryService
+                calendarService: root.calendarService
                 uiSettings: root.uiSettings
                 saveCallback: root.saveCallback
                 activePage: root.activePage

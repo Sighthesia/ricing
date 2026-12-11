@@ -368,6 +368,12 @@ Item {
         }
     }
 
+    // Left-click opens or toggles the Calendar & World Clocks sidebar page.
+    TapHandler {
+        acceptedButtons: Qt.LeftButton
+        onTapped: NotificationCenterBridge.requestOpen(root.screenName, root, "calendar")
+    }
+
     // Update anchor while the bar layout moves.
     onXChanged: if (hovered) popupAnchorUpdate(buildHoverIntent())
     onWidthChanged: if (hovered) popupAnchorUpdate(buildHoverIntent())

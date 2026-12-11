@@ -13,6 +13,7 @@ Item {
     property var networkService: null
     property var bluetoothService: null
     property var batteryService: null
+    property var calendarService: null
     property var uiSettings: null
     property var saveCallback: null
     property bool interactive: false
@@ -65,10 +66,16 @@ Item {
             return Services.Tr.q("widget.bluetooth")
         if (page === "battery")
             return Services.Tr.q("widget.battery")
+        if (page === "calendar")
+            return Services.Tr.q("widget.calendar")
         return Services.Tr.q("widget.notifications")
     }
 
     function statusTextForPage(page): string {
+        if (page === "calendar") {
+            const now = root.calendarService ? root.calendarService.now : new Date()
+            return Qt.formatTime(now, "HH:mm:ss")
+        }
         if (page === "battery") {
             if (!root.batteryService || root.batteryService.available !== true)
                 return Services.Tr.q("widget.battery.none")
@@ -188,6 +195,7 @@ Item {
         networkPage.beginSession()
         bluetoothPage.beginSession()
         batteryPage.beginSession()
+        calendarPage.beginSession()
     }
 
     function endSession(): void {
@@ -197,6 +205,7 @@ Item {
         networkPage.endSession()
         bluetoothPage.endSession()
         batteryPage.endSession()
+        calendarPage.endSession()
         sidebar.sessionActive = false
     }
 
@@ -217,6 +226,8 @@ Item {
             bluetoothPage.focusPrimary()
         else if (root.activePage === "battery")
             batteryPage.focusPrimary()
+        else if (root.activePage === "calendar")
+            calendarPage.focusPrimary()
         else
             notificationsPage.focusList()
     }
@@ -305,6 +316,17 @@ Item {
             bluetoothConnectedCount: root.btConnectedCount
             batteryPercentage: root.batteryService && root.batteryService.ready === true
                 ? Number(root.batteryService.percentage) : -1
+            todayEventCount: {
+                const rev = root.calendarService ? root.calendarService.eventsRevision : 0
+                void rev
+                if (!root.calendarService)
+                    return 0
+                const d = root.calendarService.now
+                const m = d.getMonth() + 1
+                const day = d.getDate()
+                const key = d.getFullYear() + "-" + (m < 10 ? "0" + m : m) + "-" + (day < 10 ? "0" + day : day)
+                return root.calendarService.eventCountForDate(key)
+            }
             dndEnabled: root.notificationService ? root.notificationService.dndEnabled : false
             networkScanning: root.networkService ? root.networkService.scanningActive === true : false
             bluetoothScanning: root.bluetoothService ? root.bluetoothService.scanningActive === true : false
@@ -428,8 +450,8 @@ Item {
                     text: root.statusTextForPage(root._currentPage)
                     color: root.statusColorForPage(root._currentPage)
                     opacity: root.titleSwapProgress
-                    font.family: (root._currentPage === "audio" || root._currentPage === "battery") ? root.monoFamily : ""
-                    font.pixelSize: (root._currentPage === "audio" || root._currentPage === "battery")
+                    font.family: (root._currentPage === "audio" || root._currentPage === "battery" || root._currentPage === "calendar") ? root.monoFamily : ""
+                    font.pixelSize: (root._currentPage === "audio" || root._currentPage === "battery" || root._currentPage === "calendar")
                         ? Math.round(12 * root.monoScale) : 12
                     elide: Text.ElideRight
                     Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
@@ -520,6 +542,23 @@ Item {
                 waveDirection: root.pageSlideSign
                 opacity: root.pageOpacity("battery")
                 visible: root.pageVisible("battery")
+            }
+
+            SystemSidebarCalendar {
+                id: calendarPage
+                x: 0
+                y: root.pageY("calendar")
+                width: pageStack.width
+                height: pageStack.height - titleBand.height
+                z: root._currentPage === "calendar" ? 2 : 1
+                calendarService: root.calendarService
+                interactive: root.interactive && root._currentPage === "calendar"
+                contentReady: root.contentReady
+                activePage: root._currentPage === "calendar"
+                waveProgress: root.waveForPage("calendar")
+                waveDirection: root.pageSlideSign
+                opacity: root.pageOpacity("calendar")
+                visible: root.pageVisible("calendar")
             }
         }
     }
