@@ -51,13 +51,22 @@ Item {
 
     signal activated(string key)
 
+    property int _tabCountAtHoldStart: 0
+
     onModelChanged: {
         if (root.indicatorHeld)
             root._modelChangedDuringHold = true
     }
     onIndicatorHeldChanged: {
-        if (!root.indicatorHeld && !tabIndicator.inFlight)
+        if (root.indicatorHeld) {
+            root._tabCountAtHoldStart = root.tabCount
+        } else if (root.tabCount !== root._tabCountAtHoldStart) {
+            // The model swapped in the same frame the hold lifted (the
+            // common completion path): still a changed-during-hold model.
+            root._modelChangedDuringHold = true
+        } else if (!tabIndicator.inFlight) {
             root._modelChangedDuringHold = false
+        }
     }
     Connections {
         target: tabIndicator

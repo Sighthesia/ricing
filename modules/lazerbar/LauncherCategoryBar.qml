@@ -82,6 +82,7 @@ Item {
         labelPixelSize: 12
         leftInset: root.railPadding
         indicatorHeld: root.tabsLoading
+        enabled: !root.tabsLoading
         minTabWidth: 68
         onActivated: key => root.chipSelected(key)
     }

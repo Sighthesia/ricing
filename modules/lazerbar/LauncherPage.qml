@@ -182,6 +182,17 @@ Item {
     // across the old tab set followed by a reflow.
     readonly property bool shortcutsLoading: root.activeMode === "shortcuts" && root.session
         && (root.session.loadingMore === true || root.session.loading === true)
+    // While the shortcuts pool streams, the bar keeps showing the previous
+    // mode's settled tabs (labels, counts and selection frozen) instead of
+    // collapsing to a lone "All" tab: the model and selection swap to the
+    // final shortcuts set in one step when the pool publishes. Input is
+    // disabled on the bar for the duration (see LauncherCategoryBar).
+    property var _frozenChips: []
+    property string _frozenSelected: ""
+    onCategoryChipsChanged: {
+        if (!root.shortcutsLoading)
+            root._frozenChips = root.categoryChips
+    }
 
     function setCategory(id) {
         if (!root.session)
@@ -1058,17 +1069,17 @@ Item {
             anchors.rightMargin: queryColumn.cardPadding
             height: visible ? implicitHeight : 0
             // Shortcuts has no static taxonomy: its tabs come from the binds
-            // pool, so while that pool is still streaming the bar keeps its
-            // height (showing at least "All") instead of collapsing and
-            // popping back in when the first categories publish.
+            // pool, so while that pool is still streaming the bar freezes on
+            // the previous mode's settled tabs (see _frozenChips) instead of
+            // collapsing to a lone "All" or popping in at first publish.
             visible: root.categoryChips.length > 1 || root.shortcutsLoading
             tabsLoading: root.shortcutsLoading
-            chips: root.categoryChips
+            chips: root.shortcutsLoading ? root._frozenChips : root.categoryChips
             // Rail chrome: the content column already starts at the sidebar's
             // right edge, so the first chip sits flush with it instead of
             // leaving a blank strip. Blocks keeps the inset to match the field.
             railPadding: root.insetQuery ? 12 : 0
-            selected: root.activeCategory
+            selected: root.shortcutsLoading ? root._frozenSelected : root.activeCategory
             onChipSelected: id => {
                 root.setCategory(id)
                 // Typing after picking a category must keep going to the search
@@ -1170,6 +1181,8 @@ Item {
     // A chip switch folds rows exactly like a search edit, so the viewport
     // needs the same clamp and deep-match stretch.
     onActiveCategoryChanged: {
+        if (!root.shortcutsLoading)
+            root._frozenSelected = root.activeCategory
         resultsView.normalizeViewport()
         root._syncWindowToMatches()
         thumbQueue.wake()
