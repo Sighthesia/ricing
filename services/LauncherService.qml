@@ -209,6 +209,9 @@ Singleton {
     // Published chip counts for the current pool and query; the page builds
     // its chip bar from this, so it must be re-exposed like category itself.
     readonly property alias categorySummary: session.categorySummary
+    // Mode the current summary was published for; the page keys its
+    // shortcuts freeze on this, so it must be re-exposed like the summary.
+    readonly property alias summaryMode: session.summaryMode
     property alias results: session.results
     // Stable per-mode pool the surface renders; text filtering is local.
     property alias displayPool: session.displayPool

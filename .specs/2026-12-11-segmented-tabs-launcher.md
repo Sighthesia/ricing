@@ -68,7 +68,11 @@
   冻结在 `categoryChips` 绑定内声明式完成（同一次求值内缓存
   live 模型+选中态）：初版处理器捕获与绑定刷新竞态、把重置后的
   单「全部」缓存为冻结值（截图实证：加载中只剩无计数「全部」、
-  完成后仍停在该帧），声明式后消除。
+  完成后仍停在该帧），声明式后消除。另：页面拿到的是
+  `LauncherService` 门面（`session: Services.LauncherService`），
+  `summaryMode` 未转发时判据恒真、冻结永不解除——已在服务层补
+  别名转发（真实服务探针复测：clipboard→shortcuts 后正确变为
+  `"shortcuts"` 且计数 114）。
 - 搜索栏↔页签间距：`queryGap` 8/6→4/2（随 chrome）、rail 搜索行高
   44→40（与 blocks 对齐）、分类页签行高 26→24，三段留白同步收紧。
 - 底部指示条：改用共享 `TrailIndicator`（横向轴、双速拖尾 + 切换闪光，
