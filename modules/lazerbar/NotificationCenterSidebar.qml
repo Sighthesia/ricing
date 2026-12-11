@@ -334,9 +334,9 @@ Item {
                                 }
 
                                 Text {
-                                    x: 55
+                                    x: 60
                                     anchors.verticalCenter: parent.verticalCenter
-                                    width: Math.max(0, parent.width - 61)
+                                    width: Math.max(0, parent.width - 66)
                                     visible: root.expansionProgress > 0.35
                                     opacity: Math.max(0, Math.min(1, (root.expansionProgress - 0.35) / 0.65))
                                     text: root.sectionLabelFor(navGroup.modelData, subRow.modelData)
