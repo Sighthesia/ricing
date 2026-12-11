@@ -66,13 +66,21 @@ Item {
             root._rowWindowMaterialized = true
         // Yield while the loading ring or the entrance cascade owns the
         // frame: a materialization slice freezes the ring's own
-        // rotation (cold slices measured 10-50ms for a row or two),
+        // rotation (cold slices measured 10-65ms for a row or two),
         // which is the one animation the user is watching during the
-        // wait. Once a viewport-plus-buffer of rows exists the imminent
-        // paint is covered, so slicing can pause until the load settles;
-        // below the floor it continues, budgeted as before.
-        var paused = current < target && current >= 24
-                && (root.sessionLoading || root.entranceBusy)
+        // wait. While loading, the list is hidden and no row is needed
+        // until the commit, whose floor burst (see _commitRows)
+        // materializes the first screenful in that same turn - so
+        // slicing pauses unconditionally. During the cascade it pauses
+        // once a viewport-plus-buffer exists, and continues below that
+        // floor where the cascade needs its rows. The pause keys on
+        // rowsAnimatingIn (reveals actually in flight), not
+        // entranceBusy: the settle tail after the last reveal must not
+        // starve materialization for hundreds of ms per cycle, and a
+        // fresh delegate's snap flag flickers that gate for one turn
+        // only, which the 16ms slice cadence rides over.
+        var paused = current < target
+                && (root.sessionLoading || (root.rowsAnimatingIn && current >= 24))
         if (paused) {
             resultSlotSyncTimer.restart()
         } else if (current < target) {
@@ -781,9 +789,25 @@ Item {
         rowsCommitTimer.restart()
     }
 
+    // Materialize the first screenful synchronously inside the commit
+    // turn. Loading pauses slicing outright (see _syncResultSlotModel),
+    // so a page that mounted at open can reach its first commit with
+    // few or no delegates; without this the cascade would play over
+    // empty slots and the remaining rows would trickle in settled
+    // afterwards. Bounded: at most 24 creations, and only until the
+    // floor is first reached for the life of the page.
+    function _ensureSlotFloor() {
+        var needed = Math.min(24, root._desiredSlotCount())
+        while (resultSlotModel.count < needed)
+            resultSlotModel.append({})
+        if (resultSlotModel.count > 0)
+            root._rowWindowMaterialized = true
+    }
+
     // The deferred half of _scheduleRowsCommit.
     function _commitRows() {
         root._rowsCommitScheduled = false
+        root._ensureSlotFloor()
         root._holdAndScheduleReleases()
         if (root._selectionSyncPending) {
             root._selectionSyncPending = false
@@ -2077,6 +2101,12 @@ Item {
             for (var i = 0; i < resultsView.resultCount; i++) {
                 var row = resultsRepeater.itemAt(i)
                 if (row && row.result && row.result.id === current.id) {
+                    // Already at the top: scrolling to row 0 is a no-op
+                    // that still reads row.y, forcing a full column
+                    // polish inside the commit turn (the common case
+                    // after a mode switch resets the selection).
+                    if (i === 0 && resultsView.contentY <= 0.5)
+                        return
                     scrollTo(i)
                     return
                 }
