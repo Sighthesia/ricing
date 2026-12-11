@@ -46,18 +46,8 @@ BarPill {
     }
     // Width cap where dynamic growth stops and the title starts scrolling.
     readonly property int maxTextWidth: 300
-    // Inset slanted parallelogram album cover leaving balanced top/bottom breathing room.
+    // Inset album cover leaving balanced top/bottom breathing room.
     readonly property int coverSize: Math.max(26, LazerTheme.barWidgetHeight - 8)
-    readonly property int coverWidth: root.coverSize + Math.round(root.coverSize * Math.abs(LazerTheme.barSlantShear))
-    readonly property string slantedCoverMaskUrl: {
-        var w = Math.max(16, root.coverWidth)
-        var h = Math.max(16, root.coverSize)
-        var dx = Math.round(h * Math.abs(LazerTheme.barSlantShear))
-        var pts = dx + ",0 " + w + ",0 " + (w - dx) + "," + h + " 0," + h
-        return "data:image/svg+xml;utf8," + encodeURIComponent(
-            '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h
-            + '" viewBox="0 0 ' + w + ' ' + h + '"><polygon points="' + pts + '" fill="#ffffff"/></svg>')
-    }
     // Avoid inheriting previous cover when current track reports empty art.
     readonly property bool hasCoverArt: {
         if (Services.MediaControlService.artUrl === "")
@@ -85,6 +75,11 @@ BarPill {
     property string trackedPrimaryText: ""
     property string trackedSecondaryText: ""
     property string trackedArtUrl: ""
+    // In-flight cover crossfade: the incoming URL and the revision that owns
+    // it, so a superseding switch invalidates the previous transition.
+    property string _pendingCoverUrl: ""
+    property int _pendingCoverRevision: 0
+    property int _coverTransitionRevision: 0
 
     // Spectrum registration — mirrors the old bar spectrum integration.
     readonly property string spectrumComponentId: "media:" + (root.instanceKey !== "" ? root.instanceKey : (root.widgetId !== "" ? root.widgetId : root.screenName))
@@ -279,49 +274,54 @@ BarPill {
         subtitleMarquee.transitionFrom(oldSec, root.secondaryText)
     }
 
+    // Cover transition mirrors ActiveWindow's icon crossfade: retain the
+    // outgoing cover until the incoming one is Ready, then crossfade both
+    // layers explicitly. The revision guard supersedes a stale transition
+    // when tracks switch in rapid succession; every non-transition path
+    // settles the incoming cover at full opacity immediately.
     // Browser MPRIS exporters write rotating temp files and delete the
-    // previous track's artwork immediately. Reloading one of those URLs for
-    // the outgoing crossfade frame can only fail, so those changes fade in
-    // instead of crossfading from a file that is already gone.
+    // previous track's file when the next cover is published, so reloading
+    // an outgoing temp URL can only fail (and logs a Cannot-open warning).
+    // Such covers are not retained for the crossfade; the incoming cover
+    // still fades in once Ready, with the glyph suppressed meanwhile.
     function _isVolatileCoverUrl(url) {
         return url !== "" && url.indexOf("-mpris/") !== -1
+    }
+
+    function _startPendingCoverCrossfade(revision) {
+        if (root._pendingCoverRevision !== revision
+                || root._pendingCoverUrl === ""
+                || root._pendingCoverUrl !== root.trackedArtUrl
+                || coverImage.status !== Image.Ready)
+            return
+        root._pendingCoverUrl = ""
+        coverCrossfade.restart()
     }
 
     Connections {
         target: Services.MediaControlService
         function onArtUrlChanged() {
-            if (MotionTokens.reducedMotion) {
-                root.trackedArtUrl = Services.MediaControlService.artUrl
-                coverPrevImage.opacity = 0
-                return
-            }
             const oldUrl = root.trackedArtUrl
             const newUrl = Services.MediaControlService.artUrl
-            if (oldUrl === "" || oldUrl === newUrl) {
-                root.trackedArtUrl = newUrl
-                coverPrevImage.opacity = 0
-                return
-            }
-            if (root._isVolatileCoverUrl(oldUrl)) {
-                root.trackedArtUrl = newUrl
-                coverPrevImage.opacity = 0
-                return
-            }
             root.trackedArtUrl = newUrl
-            const hadCover = oldUrl !== "" && root.hasCoverArt
-            const hasNewCover = newUrl !== "" && root.hasCoverArt
-            if (!hadCover || !hasNewCover) {
+            const revision = ++root._coverTransitionRevision
+            root._pendingCoverUrl = ""
+            root._pendingCoverRevision = revision
+            coverCrossfade.stop()
+
+            if (MotionTokens.reducedMotion || oldUrl === "" || oldUrl === newUrl || newUrl === "") {
+                coverPrevImage.source = ""
                 coverPrevImage.opacity = 0
+                coverImage.opacity = newUrl === "" ? 0 : 1
                 return
             }
-            coverPrevImage.source = oldUrl
+
+            coverPrevImage.source = root._isVolatileCoverUrl(oldUrl) ? "" : oldUrl
             coverPrevImage.opacity = 1
             coverImage.opacity = 0
-            Qt.callLater(() => {
-                if (root.trackedArtUrl !== newUrl) return
-                coverImage.opacity = 1
-                coverPrevImage.opacity = 0
-            })
+            root._pendingCoverUrl = newUrl
+            if (coverImage.status === Image.Ready)
+                Qt.callLater(() => root._startPendingCoverCrossfade(revision))
         }
     }
 
@@ -343,41 +343,44 @@ BarPill {
         anchors.verticalCenter: parent.verticalCenter
         spacing: 8
 
-        // Cover region: 14-degree parallelogram masked via inline SVG OpacityMask
-        // for crisp QPainter-antialiased diagonal edges across the full pill height.
+        // Cover region: slightly rounded square masked via OpacityMask
+        // (Rectangle clip is rectangular, not rounded); the music glyph only
+        // shows when no cover art is usable so it can never bleed through.
         Rectangle {
             id: coverContainer
 
             anchors.verticalCenter: parent.verticalCenter
-            width: root.coverWidth
+            width: root.coverSize
             height: root.coverSize
-            radius: 0
+            radius: 4
             color: "transparent"
-            layer.enabled: root.hasCoverArt && coverImage.status === Image.Ready
+            layer.enabled: root.hasCoverArt
+                && (coverImage.status === Image.Ready || coverPrevImage.status === Image.Ready)
             layer.effect: OpacityMask {
-                maskSource: Image {
+                maskSource: Rectangle {
                     width: coverContainer.width
                     height: coverContainer.height
-                    sourceSize.width: coverContainer.width
-                    sourceSize.height: coverContainer.height
-                    source: root.slantedCoverMaskUrl
-                    asynchronous: false
+                    radius: coverContainer.radius
                 }
             }
 
-            // Previous cover for crossfade transition
+            // Outgoing cover retained until the incoming one is Ready.
+            // Synchronous loading keeps this short-lived layer off the
+            // long-lived async pixmap reader: its source was just decoded
+            // as the previous primary cover, so a cache hit returns ready
+            // immediately, and a deleted temp file errors out hidden.
             Image {
                 id: coverPrevImage
 
                 anchors.fill: parent
                 fillMode: Image.PreserveAspectCrop
-                asynchronous: true
+                asynchronous: false
                 visible: root.hasCoverArt && status === Image.Ready && opacity > 0.01
                 opacity: 0
-
-                Behavior on opacity { NumberAnimation { duration: MotionTokens.medium; easing.type: Easing.OutQuad } }
             }
 
+            // Incoming cover; opacity is owned by the crossfade handler and
+            // coverCrossfade, never bound, so no assignment can strand it.
             Image {
                 id: coverImage
 
@@ -386,24 +389,53 @@ BarPill {
                 fillMode: Image.PreserveAspectCrop
                 asynchronous: true
                 visible: root.hasCoverArt && status === Image.Ready
-                opacity: visible ? 1 : 0
 
                 onStatusChanged: {
                     if (status === Image.Error)
                         Services.MediaService.reportArtLoadFailure(source)
+                    else if (status === Image.Ready)
+                        root._startPendingCoverCrossfade(root._pendingCoverRevision)
                 }
-
-                Behavior on opacity { NumberAnimation { duration: MotionTokens.medium; easing.type: Easing.OutQuad } }
             }
 
-            // Music glyph only appears when there is no usable cover art.
+            // Explicit two-layer crossfade, mirroring ActiveWindow's icon
+            // transition; starts only once the incoming cover is Ready.
+            ParallelAnimation {
+                id: coverCrossfade
+
+                NumberAnimation {
+                    target: coverPrevImage
+                    property: "opacity"
+                    from: 1
+                    to: 0
+                    duration: MotionTokens.medium
+                    easing.type: Easing.OutQuad
+                }
+                NumberAnimation {
+                    target: coverImage
+                    property: "opacity"
+                    from: 0
+                    to: 1
+                    duration: MotionTokens.medium
+                    easing.type: Easing.OutQuad
+                }
+                onFinished: {
+                    coverPrevImage.source = ""
+                    coverPrevImage.opacity = 0
+                }
+            }
+
+            // Music glyph only appears when there is no usable cover art and
+            // no retained or incoming cover covers the slot: showing it
+            // during the incoming cover's load would flash it every switch.
             // Scheme-aware (dark in light mode, white in dark mode).
             BarIcon {
                 anchors.centerIn: parent
                 width: LazerTheme.barGlyphSize
                 height: LazerTheme.barGlyphSize
                  source: Qt.resolvedUrl("../../lazerbar/icons/music.svg")
-                visible: !root.hasCoverArt || !coverImage.visible
+                visible: !root.hasCoverArt
+                    || (!coverImage.visible && !coverPrevImage.visible && root._pendingCoverUrl === "")
                 opacity: visible ? (root.playing ? 0.95 : 0.5) : 0
 
                 Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }

@@ -37,6 +37,11 @@ Singleton {
     property var _artUrlCache: ({})
     property var _failedArtUrlCache: ({})
     property string _lastSeenArtKey: ""
+    // A direct art URL rejected as stale for the current track key, and when
+    // it was first seen there; see the settled-stale adoption in _syncArtUrl.
+    property string _staleArtCandidateKey: ""
+    property string _staleArtCandidateUrl: ""
+    property real _staleArtCandidateSince: 0
     property int _cacheVersion: 0
     // Per player: when it last started content while playing, and which track
     // that content was, so a new track inside an already-playing player counts
@@ -659,6 +664,9 @@ Singleton {
         // under, the new track's key.
         if (nextArtUrl !== "" && !root._isFailedArtUrl(nextArtUrl)
                 && !root._isArtUrlStaleForTrack(nextArtUrl, trackTitle, trackArtist)) {
+            root._staleArtCandidateKey = ""
+            root._staleArtCandidateUrl = ""
+            root._staleArtCandidateSince = 0
             root._rememberArtContext(playerKey, artKey, trackTitle, trackArtist)
             root.artUrl = nextArtUrl
             root._artRecoveryPending = false
@@ -667,8 +675,41 @@ Singleton {
             return
         }
         // A stale direct URL falls through to the cached/blank handling
-        // below so the previous track's cover is not resurrected.
-        if (nextArtUrl !== "" && root._isArtUrlStaleForTrack(nextArtUrl, trackTitle, trackArtist)) {
+        // below so the previous track's cover is not resurrected — unless
+        // the publisher has settled on it for this track. Browser exporters
+        // publish artwork before the title in separate metadata updates and
+        // reuse the same temp path (overwritten with the new cover), so the
+        // URL gets cached under the previous track's key moments before the
+        // title flips; permanent rejection then blanks the real cover. If
+        // the same URL stays published under the current key for a full
+        // second, the publisher has settled: adopt it and cache it under
+        // the current key. A genuinely lingering stale cover is replaced
+        // by the correct art within that window in practice, and adopting
+        // it interim only costs one crossfade when the real art arrives.
+        if (nextArtUrl !== "" && !root._isFailedArtUrl(nextArtUrl)
+                && root._isArtUrlStaleForTrack(nextArtUrl, trackTitle, trackArtist)) {
+            const now = Date.now()
+            if (root._staleArtCandidateKey === artKey
+                    && root._staleArtCandidateUrl === nextArtUrl
+                    && root._staleArtCandidateSince > 0
+                    && now - root._staleArtCandidateSince >= 1000) {
+                root._staleArtCandidateKey = ""
+                root._staleArtCandidateUrl = ""
+                root._staleArtCandidateSince = 0
+                root._rememberArtContext(playerKey, artKey, trackTitle, trackArtist)
+                root.artUrl = nextArtUrl
+                root._artRecoveryPending = false
+                root._artRecoveryStartedAt = 0
+                root._cacheArtUrl(artKey, nextArtUrl)
+                root._debugArtLog("adopt-settled-stale-art", player, nextArtUrl, { artKey: artKey })
+                return
+            }
+            if (root._staleArtCandidateKey !== artKey
+                    || root._staleArtCandidateUrl !== nextArtUrl) {
+                root._staleArtCandidateKey = artKey
+                root._staleArtCandidateUrl = nextArtUrl
+                root._staleArtCandidateSince = now
+            }
             root._debugArtLog("stale-direct-art", player, nextArtUrl)
         }
 

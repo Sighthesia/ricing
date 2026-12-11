@@ -402,20 +402,27 @@ Singleton {
     function _updateCompactDisplayedTrack(trackPrefix) {
         const isTranslatedTrack = trackPrefix === "translated"
         const currentServiceValue = isTranslatedTrack ? Services.NeteaseWebLyricsService.currentTranslatedLyric : Services.NeteaseWebLyricsService.currentLyric
+        const nextServiceValue = isTranslatedTrack ? Services.NeteaseWebLyricsService.nextTranslatedLyric : Services.NeteaseWebLyricsService.nextLyric
         const displayedState = root._compactDisplayedState(trackPrefix)
         // Both tracks share the stable-cache fallback: a transiently empty
         // service value (e.g. mid-refresh) must not drop the displayed line.
         const stableFallback = isTranslatedTrack ? root._stableCurrentTranslatedLyric : root._stableCurrentLyric
+        // Position before the first line (song just started, replay wrapped
+        // to the top, or a seek back): current is legitimately empty while
+        // the first line is next. Neither the stable cache nor the retained
+        // displayed line may resurrect the previous pass's last line here;
+        // the pill should show the just-started state (title) instead.
+        const beforeFirstLine = currentServiceValue === "" && nextServiceValue !== ""
 
         let desiredState = root._compactTrackDisplayState(
             trackPrefix,
             "current",
             isTranslatedTrack ? Services.NeteaseWebLyricsService.currentTranslatedLyricIndex : Services.NeteaseWebLyricsService.currentLyricIndex,
-            currentServiceValue === "" && stableFallback !== "" ? stableFallback : currentServiceValue
+            beforeFirstLine ? "" : (currentServiceValue === "" && stableFallback !== "" ? stableFallback : currentServiceValue)
         )
 
         if (desiredState.text === "") {
-            if (isTranslatedTrack) {
+            if (isTranslatedTrack || beforeFirstLine) {
                 desiredState = { text: "", key: "" }
             } else if (displayedState.text !== "") {
                 desiredState = displayedState

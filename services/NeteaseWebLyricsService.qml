@@ -580,6 +580,16 @@ Singleton {
         if (root.playbackState === "paused")
             return
 
+        // A session suspended because another player took the surface (e.g.
+        // a video tab in the same browser) also goes silent without ever
+        // announcing a pause: the browser suspends the page's media session
+        // internally, and the page script dedupes the frozen state. Silence
+        // here is suspension, not staleness; keep the session and its
+        // artwork so the cover and lyrics resurface when the other player
+        // ends, instead of wiping to a blank slot while music stays paused.
+        if (!root.boundToActivePlayer && Services.MediaService.playbackState === "playing")
+            return
+
         // A background tab gets its timers throttled well past this window
         // while the song keeps playing. When MPRIS corroborates that the
         // same track is still actively playing, trust the media timeline
