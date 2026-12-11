@@ -128,7 +128,9 @@ Item {
     TrailIndicator {
         id: selection
         z: 2
-        crossAxis: 14 + 5 * root.expansionProgress
+        // Left of the selected icon's highlight rectangle (which starts at
+        // root x=19 contracted / 29 expanded): keep a clear gap in both.
+        crossAxis: 8 + 5 * root.expansionProgress
         markLength: 24
         markThickness: 4
         markRadius: 2
@@ -188,6 +190,7 @@ Item {
                     expansionProgress: root.expansionProgress
                     appearOpacity: 0
                     selected: root.selectedIndex === navGroup.index
+                    highlightSelectedIcon: true
                     sharedSelectionIndicator: selection
                     flashSurface: LazerTheme.settingsRail
                     interactive: root.interactive && appearOpacity > 0
