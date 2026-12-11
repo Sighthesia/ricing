@@ -229,6 +229,8 @@ var strings = {
     "sidebar.calendar.tabTicktick": { zh: "滴答清单", en: "TickTick" },
     "sidebar.calendar.ticktickHint": { zh: "在滴答清单网页版「设置 → 集成与导入 → 订阅到滴答清单」生成链接后粘贴到此；链接等同凭据，请勿外传", en: "Generate a link in TickTick web (Settings → Integrations & Import → Subscribe to TickTick) and paste it here; treat the link as a credential" },
     "sidebar.calendar.ticktickPlaceholder": { zh: "ICS 订阅链接", en: "ICS subscription URL" },
+    "sidebar.calendar.ticktickLabel": { zh: "ICS 订阅链接", en: "ICS subscription URL" },
+    "sidebar.calendar.ticktickExample": { zh: "如 https://dida365.com/…", en: "e.g. https://dida365.com/…" },
     "sidebar.calendar.ticktickAdd": { zh: "添加订阅", en: "Add subscription" },
     "sidebar.calendar.ticktickRefresh": { zh: "立即刷新", en: "Refresh now" },
     "sidebar.calendar.ticktickNotConfigured": { zh: "尚未配置订阅", en: "No subscription configured" },

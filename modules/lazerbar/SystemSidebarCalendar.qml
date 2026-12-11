@@ -1380,33 +1380,59 @@ Item {
                     }
                 }
 
-                // Subscription editor: paste a feed URL, then add it.
-                Row {
+                // Subscription editor card: same label-above-field form as the
+                // add-event and hidden-network cards; the field+add row keeps
+                // its 65/35 split inside the card.
+                Rectangle {
                     width: parent.width
-                    spacing: 6
+                    height: ticktickEditorCol.implicitHeight + 16
+                    radius: 6
+                    color: LazerTheme.settingsCard
 
-                    LazerSettingsTextField {
-                        id: ticktickUrlField
-                        width: (parent.width - 6) * 0.65
-                        requestedWidth: (parent.width - 6) * 0.65
-                        text: root.ticktickNewUrl
-                        placeholderText: Services.Tr.q("sidebar.calendar.ticktickPlaceholder")
-                        onTextCommitted: function(v) { root.ticktickNewUrl = v }
-                        Connections {
-                            target: ticktickUrlField.editorItem
-                            function onTextChanged() { root.ticktickNewUrl = ticktickUrlField.editorItem.text }
+                    Column {
+                        id: ticktickEditorCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.margins: 8
+                        spacing: 6
+
+                        Text {
+                            width: parent.width
+                            text: Services.Tr.q("sidebar.calendar.ticktickLabel")
+                            color: LazerTheme.settingsNavInactive
+                            font.pixelSize: 11
+                            elide: Text.ElideRight
                         }
-                    }
 
-                    LazerSettingsActionButton {
-                        width: (parent.width - 6) * 0.35
-                        enabled: root.ticktickUrlValid
-                        iconSource: Qt.resolvedUrl("icons/widget-add.svg")
-                        labelText: Services.Tr.q("sidebar.calendar.ticktickAdd")
-                        onActivated: {
-                            if (root.calendarService && root.calendarService.addTicktickUrl(root.ticktickNewUrl)) {
-                                root.ticktickNewUrl = ""
-                                Qt.inputMethod.reset()
+                        Row {
+                            width: parent.width
+                            spacing: 6
+
+                            LazerSettingsTextField {
+                                id: ticktickUrlField
+                                width: (parent.width - 6) * 0.65
+                                requestedWidth: (parent.width - 6) * 0.65
+                                text: root.ticktickNewUrl
+                                placeholderText: Services.Tr.q("sidebar.calendar.ticktickExample")
+                                onTextCommitted: function(v) { root.ticktickNewUrl = v }
+                                Connections {
+                                    target: ticktickUrlField.editorItem
+                                    function onTextChanged() { root.ticktickNewUrl = ticktickUrlField.editorItem.text }
+                                }
+                            }
+
+                            LazerSettingsActionButton {
+                                width: (parent.width - 6) * 0.35
+                                enabled: root.ticktickUrlValid
+                                iconSource: Qt.resolvedUrl("icons/widget-add.svg")
+                                labelText: Services.Tr.q("sidebar.calendar.ticktickAdd")
+                                onActivated: {
+                                    if (root.calendarService && root.calendarService.addTicktickUrl(root.ticktickNewUrl)) {
+                                        root.ticktickNewUrl = ""
+                                        Qt.inputMethod.reset()
+                                    }
+                                }
                             }
                         }
                     }
