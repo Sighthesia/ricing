@@ -109,6 +109,11 @@ Item {
         height: 20
         source: root.iconSource
         fillMode: Image.PreserveAspectFit
+        // The source must fade too: the MultiEffect below only paints OVER
+        // this image, so hiding the effect alone left the raw glyph visible
+        // under the spinning ring - two icons in one slot while scanning.
+        opacity: root.busy ? 0 : 1
+        Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
     }
     // Tint the glyph against the rail, retaining accent for the active state.
     // While busy the glyph fades out and the ring below takes its exact slot.
