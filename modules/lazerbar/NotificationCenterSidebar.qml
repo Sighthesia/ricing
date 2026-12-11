@@ -209,10 +209,15 @@ Item {
                 }
 
                 // Smoothly unfolding section sub-menu directly below the active page icon.
+                // The drawer origin sits on the main rail indicator's line
+                // (rail x=4, 6px left of the item column) so sub marks and
+                // the guide line can paint there despite the column inset
+                // and this drawer's own clipping; the column shifts back.
                 Item {
                     id: subDrawer
+                    x: -6
                     y: nav.height
-                    width: navGroup.width
+                    width: navGroup.width + 6
                     readonly property real rowHeight: 28
                     readonly property real targetHeight: navGroup.subOpen
                         ? (navGroup.subKeys.length * rowHeight + 6) : 0
@@ -225,9 +230,10 @@ Item {
                         NumberAnimation { duration: MotionTokens.slow; easing.type: Easing.OutQuint }
                     }
 
-                    // Thin vertical guide line anchoring sub-items under the page icon.
+                    // Thin vertical guide line through the sub marks, on the
+                    // same cross-axis as the main rail indicator.
                     Rectangle {
-                        x: Math.round(3 + 21 * root.expansionProgress)
+                        x: 2
                         y: 4
                         width: 1
                         height: Math.max(0, subDrawer.height - 8)
@@ -238,8 +244,9 @@ Item {
 
                     Column {
                         id: subCol
+                        x: 6
                         y: 3
-                        width: subDrawer.width
+                        width: navGroup.width
                         spacing: 0
                         opacity: subDrawer.targetHeight > 0
                             ? Math.min(1, subDrawer.height / Math.min(subDrawer.targetHeight, 44))
@@ -260,9 +267,11 @@ Item {
                                 height: subDrawer.rowHeight
                                 z: dragging ? 5 : 1
 
+                                // Sub-row surface stays just left of the aligned
+                                // icon instead of cutting through its glyph.
                                 Rectangle {
                                     id: subBg
-                                    x: Math.round(6 + 24 * root.expansionProgress)
+                                    x: Math.round(6 + 13 * root.expansionProgress)
                                     y: 1
                                     width: Math.max(0, parent.width - x - 2)
                                     height: parent.height - 2
@@ -275,12 +284,14 @@ Item {
                                     Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
                                 }
 
+                                // Sub mark on the main indicator's line:
+                                // rail x=4..8, thickness 4 like the TrailIndicator.
                                 Rectangle {
-                                    x: Math.round(2 + 21 * root.expansionProgress)
+                                    x: -6
                                     anchors.verticalCenter: parent.verticalCenter
-                                    width: 3
+                                    width: 4
                                     height: subRow.isActive ? 10 : 4
-                                    radius: 1.5
+                                    radius: 2
                                     color: subRow.isActive || subRow.dragging
                                         ? LazerTheme.accentColor : LazerTheme.textMuted
                                     opacity: subRow.isActive || subMouse.containsMouse || subRow.dragging ? 1 : 0.45
@@ -291,13 +302,14 @@ Item {
                                     Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
                                 }
 
+                                // Icon geometry mirrors the main nav icon exactly
+                                // (LazerSettingsNavItem: x=15+10*progress, 20px).
                                 Item {
                                     id: subIconSlot
-                                    readonly property real collapsedX: Math.round((subCol.width - 13) / 2) + 2
-                                    x: Math.round(collapsedX + (36 - collapsedX) * root.expansionProgress)
+                                    x: 15 + 10 * root.expansionProgress
                                     anchors.verticalCenter: parent.verticalCenter
-                                    width: 13
-                                    height: 13
+                                    width: 20
+                                    height: 20
                                     visible: subRow.iconSrc !== ""
 
                                     Image {
