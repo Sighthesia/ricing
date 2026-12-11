@@ -54,9 +54,13 @@ Item {
     }
 
     // Clickable & draggable category header directly on the section surface.
+    // The highlight itself is inset from the left edge (bar 3px + 4px
+    // padding) so the expanded-state bar sits outside it, on the surface.
     Rectangle {
         id: header
-        width: root.width
+        anchors.left: parent.left
+        anchors.leftMargin: 7
+        anchors.right: parent.right
         height: 40
         radius: 0
         color: root.dragging
@@ -65,21 +69,6 @@ Item {
                 ? LazerTheme.settingsRowHover
                 : LazerTheme.shade(LazerTheme.settingsRowHover, 0))
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-
-        // Leading accent bar indicating expanded state.
-        Rectangle {
-            x: 0
-            anchors.verticalCenter: parent.verticalCenter
-            width: 3
-            height: root.expanded ? 18 : 6
-            radius: 1.5
-            color: root.expanded || root.dragging ? LazerTheme.accentColor : LazerTheme.textMuted
-            Behavior on height {
-                enabled: !MotionTokens.reducedMotion
-                NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }
-            }
-            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-        }
 
         // Right-side drag handle zone, right of the chevron: only presses that
         // start here can reorder. Zero width when reordering is disabled, so
@@ -118,7 +107,7 @@ Item {
         // Category icon matching the rail sub-menu icon.
         Item {
             id: iconSlot
-            x: 12
+            x: 5
             anchors.verticalCenter: parent.verticalCenter
             width: root.iconSource !== "" ? 14 : 0
             height: 14
@@ -144,7 +133,7 @@ Item {
 
         Text {
             id: titleText
-            x: 12 + (root.iconSource !== "" ? 21 : 0)
+            x: 5 + (root.iconSource !== "" ? 21 : 0)
             anchors.verticalCenter: parent.verticalCenter
             width: Math.max(0, summaryTextItem.x - x - 8)
             text: root.title
@@ -211,7 +200,7 @@ Item {
         // Subtle hairline separating header from body when expanded.
         Rectangle {
             anchors.left: parent.left
-            anchors.leftMargin: 10
+            anchors.leftMargin: 3
             anchors.right: parent.right
             anchors.rightMargin: 10
             anchors.bottom: parent.bottom
@@ -285,6 +274,22 @@ Item {
                 }
             }
         }
+    }
+
+    // Leading accent bar indicating expanded state, parked on the section
+    // surface left of the header highlight rectangle with padding.
+    Rectangle {
+        x: 0
+        anchors.verticalCenter: header.verticalCenter
+        width: 3
+        height: root.expanded ? 18 : 6
+        radius: 1.5
+        color: root.expanded || root.dragging ? LazerTheme.accentColor : LazerTheme.textMuted
+        Behavior on height {
+            enabled: !MotionTokens.reducedMotion
+            NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }
+        }
+        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
     }
 
     // Smoothly expanding/collapsing clipped body drawer padded inside the category card.
