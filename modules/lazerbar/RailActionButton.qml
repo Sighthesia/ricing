@@ -91,10 +91,15 @@ Item {
     }
 
     // Keep icon-only actions centered; make room for the label as the rail opens.
+    // The expanded landing spot is in rail-root coordinates: every host mounts
+    // this button full width (x=0) while the nav column sits at x=10, and a
+    // nav item's icon lands at 10 + 15 + 10 = 35 expanded - so 35 here, not
+    // the nav item's own relative 25, or labelled actions (Scan, Clear, DND)
+    // sit 10px left of every menu icon.
     Image {
         id: actionIcon
         anchors.centerIn: actionSurface
-        anchors.horizontalCenterOffset: (25 - (root.width - width) / 2) * root.labelProgress
+        anchors.horizontalCenterOffset: (35 - (root.width - width) / 2) * root.labelProgress
         width: 20
         height: 20
         source: root.iconSource
@@ -112,8 +117,9 @@ Item {
     }
 
     // Optional action copy fades on the same geometry clock as the icon.
+    // x=70 is the nav label's rail-root landing spot (column 10 + item-relative 60).
     Text {
-        x: 60
+        x: 70
         width: Math.max(0, root.width - x - root.surfaceInset)
         anchors.verticalCenter: parent.verticalCenter
         visible: opacity > 0
