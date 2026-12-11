@@ -3303,7 +3303,7 @@ Item {
                                         Item {
                                             id: wiredProfileTextBlock
                                             anchors.left: parent.left
-                                            anchors.leftMargin: 14
+                                            anchors.leftMargin: 10
                                             anchors.right: wiredProfileRightCluster.left
                                             anchors.rightMargin: 6
                                             anchors.verticalCenter: parent.verticalCenter
