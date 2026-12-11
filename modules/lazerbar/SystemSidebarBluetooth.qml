@@ -512,7 +512,6 @@ Item {
                         y: sectionHost.y + sectionHost.implicitHeight + 10
                         width: parent.width
                         iconSource: Qt.resolvedUrl("icons/search.svg")
-                        iconAtLeft: true
                         labelText: root.scanning ? Services.Tr.q("common.scanning") : Services.Tr.q("cc.bluetooth.scanForDevices")
                         busy: root.scanning
                         onActivated: {
