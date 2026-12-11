@@ -44,12 +44,16 @@ Item {
     }
 
     // Unified square-edged category surface matching LazerSettingsSection.
+    // 激活区块以整块填充高亮（向强调色混合），不使用边框；相邻区块由
+    // 宿主间距隔开，与设置面板的区块排布一致。
     Rectangle {
         id: sectionSurface
         anchors.fill: parent
         radius: 0
-        color: LazerTheme.settingsSection
-        border.width: root.dragging || root.highlighted ? 1 : 0
+        color: root.highlighted
+            ? LazerTheme.mix(LazerTheme.settingsSection, LazerTheme.settingsAccent, 0.22)
+            : LazerTheme.settingsSection
+        border.width: root.dragging ? 1 : 0
         border.color: LazerTheme.accentColor
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
     }
