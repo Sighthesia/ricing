@@ -2076,36 +2076,19 @@ Item {
                             Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
                         }
 
-                        // Status mark and label share the right anchor.
-                        Row {
+                        // State label alone on the right, as in the sidebar hero:
+                        // the colored text carries the state, no tick beside it.
+                        Text {
+                            objectName: "batteryStateText"
                             anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
-                            spacing: 6
+                            text: root.batteryStateText
+                            color: root.batteryChargeMode ? LazerTheme.barPowerAccent
+                                : (root.batteryAttention ? LazerTheme.errorColor : LazerTheme.textMuted)
+                            font.pixelSize: 11
+                            font.weight: Font.DemiBold
 
-                            Rectangle {
-                                anchors.verticalCenter: parent.verticalCenter
-                                visible: !root.batteryFull
-                                width: 3
-                                height: 11
-                                radius: 1.5
-                                color: batteryContent.statusColor
-                                opacity: root.batteryReady ? 1 : 0.4
-
-                                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-                                Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
-                            }
-
-                            Text {
-                                objectName: "batteryStateText"
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: root.batteryStateText
-                                color: root.batteryChargeMode ? LazerTheme.barPowerAccent
-                                    : (root.batteryAttention ? LazerTheme.errorColor : LazerTheme.textMuted)
-                                font.pixelSize: 11
-                                font.weight: Font.DemiBold
-
-                                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-                            }
+                            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
                         }
                     }
 
