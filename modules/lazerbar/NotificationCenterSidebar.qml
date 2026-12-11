@@ -151,11 +151,10 @@ Item {
                 readonly property bool canReorderSubs: Logic.pageHasDraggableSections(navGroup.modelData)
                 readonly property bool subOpen: root.selectedIndex === navGroup.index
                     && subKeys.length > 0
-                // No match (fresh page switch keeps the previous page's
-                // key) falls back to the first sub, matching the page
-                // content resting at its top section.
+                // Activation follows the page's reported section; a key
+                // that belongs to another page leaves no sub active.
                 readonly property int activeSubIndex: root.selectedIndex === navGroup.index
-                    && subKeys.length > 0 ? Math.max(0, subKeys.indexOf(root.activeSubKey)) : -1
+                    && subKeys.length > 0 ? subKeys.indexOf(root.activeSubKey) : -1
                 width: parent.width
                 height: nav.height + subDrawer.height
 
@@ -437,12 +436,10 @@ Item {
                                         if (subRow.dragging) {
                                             subRow.dragging = false
                                         } else {
+                                            // Always report the click: whether it jumps,
+                                            // collapses or toggles the rail is the panel's call.
                                             subFlash.restart()
-                                            // Re-clicking the active sub toggles rail expansion.
-                                            if (subRow.isActive)
-                                                root.collapseToggleRequested()
-                                            else
-                                                root.sectionSelected(navGroup.modelData, subRow.modelData)
+                                            root.sectionSelected(navGroup.modelData, subRow.modelData)
                                         }
                                     }
 

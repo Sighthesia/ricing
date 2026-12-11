@@ -82,22 +82,51 @@ Item {
         }
     }
 
+    function pageItemFor(page): var {
+        if (page === "audio")
+            return audioPage
+        if (page === "network")
+            return networkPage
+        if (page === "bluetooth")
+            return bluetoothPage
+        if (page === "battery")
+            return batteryPage
+        if (page === "calendar")
+            return calendarPage
+        if (page === "notifications")
+            return notificationsPage
+        return null
+    }
+
     function jumpToSection(page, key): void {
-        root.activeSubKey = String(key || "")
+        const sectionKey = String(key || "")
         if (page === "notifications") {
+            // Re-clicking the active filter folds the rail instead of reloading it.
+            if (notificationsPage.filter === key) {
+                root.toggleRail()
+                return
+            }
+            root.activeSubKey = sectionKey
             notificationsPage.filter = key
             return
         }
-        if (page === "audio" && typeof audioPage.scrollToSection === "function")
-            audioPage.scrollToSection(key)
-        else if (page === "network" && typeof networkPage.scrollToSection === "function")
-            networkPage.scrollToSection(key)
-        else if (page === "bluetooth" && typeof bluetoothPage.scrollToSection === "function")
-            bluetoothPage.scrollToSection(key)
-        else if (page === "battery" && typeof batteryPage.scrollToSection === "function")
-            batteryPage.scrollToSection(key)
-        else if (page === "calendar" && typeof calendarPage.scrollToSection === "function")
-            calendarPage.scrollToSection(key)
+        const pageItem = root.pageItemFor(page)
+        if (sectionKey !== "" && root.activeSubKey === sectionKey) {
+            // Re-clicking the active section folds its block and clears activation.
+            if (pageItem && typeof pageItem.collapseSection === "function")
+                pageItem.collapseSection(sectionKey)
+            // No forced clear: the host derivation re-emits ("" when the
+            // collapsed block is the topmost visible one, else the new
+            // topmost expanded section), keeping rail and page in sync.
+            return
+        }
+        root.activeSubKey = sectionKey
+        // Pin activation on the host too, so a scroll that lands between
+        // sections keeps this one highlighted.
+        if (pageItem && pageItem.sectionHost && typeof pageItem.sectionHost.activateSection === "function")
+            pageItem.sectionHost.activateSection(sectionKey)
+        if (pageItem && typeof pageItem.scrollToSection === "function")
+            pageItem.scrollToSection(sectionKey)
     }
 
     function titleForPage(page): string {
@@ -194,6 +223,13 @@ Item {
         root.activePageSelected(normalized)
         if (root.activePage !== normalized)
             root.activePage = normalized
+        // System pages report activation from their viewport; notifications
+        // keep their rail binding on the filter instead.
+        if (normalized !== "notifications") {
+            const pageItem = root.pageItemFor(normalized)
+            if (pageItem && pageItem.sectionHost)
+                root.activeSubKey = String(pageItem.sectionHost.activeSectionKey || "")
+        }
         root.focusList()
     }
 
@@ -532,6 +568,49 @@ Item {
                 onSectionOrderEdited: nextOrder => root.updateSectionOrder("calendar", nextOrder)
                 opacity: root.pageOpacity("calendar")
                 visible: root.pageVisible("calendar")
+            }
+
+            // Viewport-driven activation: each system page's section host
+            // reports its topmost expanded section, accepted only while that
+            // page is current so a background page cannot steal activation.
+            Connections {
+                target: audioPage.sectionHost
+                function onActiveSectionChanged(key) {
+                    if (root._currentPage === "audio")
+                        root.activeSubKey = String(key || "")
+                }
+            }
+
+            Connections {
+                target: networkPage.sectionHost
+                function onActiveSectionChanged(key) {
+                    if (root._currentPage === "network")
+                        root.activeSubKey = String(key || "")
+                }
+            }
+
+            Connections {
+                target: bluetoothPage.sectionHost
+                function onActiveSectionChanged(key) {
+                    if (root._currentPage === "bluetooth")
+                        root.activeSubKey = String(key || "")
+                }
+            }
+
+            Connections {
+                target: batteryPage.sectionHost
+                function onActiveSectionChanged(key) {
+                    if (root._currentPage === "battery")
+                        root.activeSubKey = String(key || "")
+                }
+            }
+
+            Connections {
+                target: calendarPage.sectionHost
+                function onActiveSectionChanged(key) {
+                    if (root._currentPage === "calendar")
+                        root.activeSubKey = String(key || "")
+                }
             }
         }
     }

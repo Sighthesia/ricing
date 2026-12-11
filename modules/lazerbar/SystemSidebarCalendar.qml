@@ -15,6 +15,7 @@ Item {
     property real waveProgress: 1
     property int waveDirection: 1
     property var sectionOrder: ["calendar", "agenda", "clocks"]
+    property alias sectionHost: sectionHost
 
     signal sectionOrderEdited(var nextOrder)
 
@@ -181,6 +182,10 @@ Item {
         scrollAnim.stop()
         scrollAnim.to = clamped
         scrollAnim.restart()
+    }
+
+    function collapseSection(key) {
+        sectionHost.collapseSection(key)
     }
 
     NumberAnimation {

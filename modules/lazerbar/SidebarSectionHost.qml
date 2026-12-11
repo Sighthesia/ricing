@@ -15,6 +15,28 @@ Item {
     property bool _initialized: false
     property var _sectionMap: ({})
     property var _wiredKeys: ({})
+    // Active section is derived from the viewport: the topmost expanded
+    // section intersecting the Flickable viewport. Empty when none applies.
+    property string activeSectionKey: ""
+    property var _flickable: null
+    // Clicked section stays active until it leaves the viewport or collapses:
+    // a jump target near the page end cannot scroll to the viewport top, so
+    // pure topmost-visible derivation would pick the section above it.
+    property string _stickyKey: ""
+    property bool _stickySeen: false
+
+    signal activeSectionChanged(string key)
+
+    Timer {
+        id: _stickyTimer
+        interval: 1200
+        repeat: false
+        onTriggered: {
+            root._stickyKey = ""
+            root._stickySeen = false
+            root._recomputeActive()
+        }
+    }
 
     Timer {
         id: reorderAnimTimer
@@ -51,6 +73,7 @@ Item {
                     root._wiredKeys[key] = true
                     c.heightChanged.connect(root.relayout)
                     c.visibleChanged.connect(root.relayout)
+                    c.expandedChanged.connect(root._recomputeActive)
                     c.dragStarted.connect(root._onSectionDragStarted)
                     c.dragMoved.connect(root._onSectionDragMoved)
                     c.dragEnded.connect(root._onSectionDragEnded)
@@ -94,6 +117,83 @@ Item {
             visibleCount++
         }
         root.implicitHeight = cursorY
+        root._recomputeActive()
+    }
+
+    // Locate the Flickable ancestor once mounted; its scroll position and
+    // height are the viewport this host derives activation from.
+    function _detectFlickable() {
+        var node = root.parent
+        while (node) {
+            if (node.contentItem !== undefined && node.contentY !== undefined) {
+                root._flickable = node
+                node.contentYChanged.connect(root._recomputeActive)
+                node.heightChanged.connect(root._recomputeActive)
+                return
+            }
+            node = node.parent
+        }
+    }
+
+    // Apply an active key to the section items and report a change once.
+    function _applyActive(key) {
+        for (var n in root._sectionMap) {
+            var sec = root._sectionMap[n]
+            if (sec && sec.highlighted !== undefined)
+                sec.highlighted = (n === key)
+        }
+        if (key !== root.activeSectionKey) {
+            root.activeSectionKey = key
+            root.activeSectionChanged(key)
+        }
+    }
+
+    // Sticky activation for a clicked sub: its section cannot always reach
+    // the viewport top near the page end. Cleared on collapse, on leaving the
+    // viewport, or after the timer grace period if the jump never landed.
+    function activateSection(key) {
+        root._stickyKey = String(key || "")
+        root._stickySeen = false
+        _stickyTimer.restart()
+        root._applyActive(root._stickyKey)
+    }
+
+    function _recomputeActive() {
+        if (!root._flickable || !root._flickable.contentItem)
+            return
+        var top = root._flickable.contentY
+            - root.mapToItem(root._flickable.contentItem, 0, 0).y
+        var bottom = top + root._flickable.height
+        var key = ""
+        if (root._stickyKey !== "") {
+            var stickyItem = root._sectionMap[root._stickyKey]
+            if (stickyItem && stickyItem.visible && stickyItem.expanded
+                    && stickyItem.y + stickyItem.height > top
+                    && stickyItem.y < bottom) {
+                root._stickySeen = true
+                key = root._stickyKey
+            } else if (!root._stickySeen && _stickyTimer.running) {
+                key = root._stickyKey
+            } else {
+                root._stickyKey = ""
+                root._stickySeen = false
+                _stickyTimer.stop()
+            }
+        }
+        if (key === "") {
+            var order = root._effectiveOrder()
+            for (var i = 0; i < order.length; i++) {
+                var k = order[i]
+                var item = root._sectionMap[k]
+                if (!item || !item.visible)
+                    continue
+                if (item.y + item.height > top && item.y < bottom) {
+                    key = item.expanded ? k : ""
+                    break
+                }
+            }
+        }
+        root._applyActive(key)
     }
 
     function _onSectionDragStarted(key) {
@@ -176,6 +276,20 @@ Item {
             item.expanded = true
     }
 
+    function collapseSection(key) {
+        var k = String(key || "")
+        // Clear the sticky target before it collapses, or the recompute fired
+        // by expandedChanged would resurrect it as active.
+        if (k !== "" && k === root._stickyKey) {
+            root._stickyKey = ""
+            root._stickySeen = false
+            _stickyTimer.stop()
+        }
+        var item = root._sectionMap[k]
+        if (item && item.expanded === true)
+            item.expanded = false
+    }
+
     onSectionOrderChanged: {
         if (root._initialized && root._draggingKey === "") {
             root._reordering = true
@@ -189,6 +303,7 @@ Item {
         root.relayout()
     }
     Component.onCompleted: {
+        root._detectFlickable()
         root._rebuildMap()
         root.relayout()
         root._initialized = true

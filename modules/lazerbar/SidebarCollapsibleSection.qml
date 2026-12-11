@@ -19,6 +19,7 @@ Item {
     property bool draggable: false
     property bool dragging: false
     property bool animatePosition: false
+    property bool highlighted: false
     property real bodySpacing: 6
     default property alias content: bodyColumn.data
 
@@ -48,7 +49,7 @@ Item {
         anchors.fill: parent
         radius: 0
         color: LazerTheme.settingsSection
-        border.width: root.dragging ? 1 : 0
+        border.width: root.dragging || root.highlighted ? 1 : 0
         border.color: LazerTheme.accentColor
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
     }
