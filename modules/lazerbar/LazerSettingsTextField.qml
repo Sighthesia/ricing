@@ -137,14 +137,14 @@ FocusScope {
 
     // OsuTextField keeps native editing behaviour and adds the smooth osu
     // caret plus falling-ghost feedback for deleted characters. The text
-    // sits 6px inside the surface border; the placeholder follows the
-    // same edge.
+    // insets by the shared control padding on both sides so it never
+    // hugs either border; the placeholder follows the same edge.
     OsuTextField {
         id: editor
         anchors.left: parent.left
-        anchors.leftMargin: 6
+        anchors.leftMargin: LazerTheme.settingsControlPadding
         anchors.right: parent.right
-        anchors.rightMargin: 0
+        anchors.rightMargin: LazerTheme.settingsControlPadding
         anchors.verticalCenter: parent.verticalCenter
         clip: true
         enabled: root.effectiveEnabled
