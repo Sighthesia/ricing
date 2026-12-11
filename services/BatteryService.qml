@@ -2,9 +2,12 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import Quickshell.Services.UPower
+import "battery/BatteryLogic.js" as BatteryLogic
 
-// Expose the primary laptop battery as compact bar-friendly state.
+// Expose the primary laptop battery as compact bar-friendly state plus
+// on-demand UPower health metrics and charge history samples for the sidebar.
 Singleton {
     id: root
 
@@ -36,6 +39,21 @@ Singleton {
         ? root.getTimeEstimate(root.primaryDevice, "timeToFull") : 0
     readonly property bool low: root.ready && !root.charging && !root.pluggedIn && root.percentage <= 20 && root.percentage > 10
     readonly property bool critical: root.ready && !root.charging && !root.pluggedIn && root.percentage <= 10
+
+    // Detailed UPower health info & charge history (populated on demand by sidebar).
+    readonly property var healthInfo: _healthInfo
+    property var _healthInfo: ({
+        vendor: "", model: "", technology: "",
+        energy: 0, energyFull: 0, energyFullDesign: 0,
+        capacity: 0, voltage: 0, voltageMinDesign: 0,
+        cycles: -1, chargeThresholdSupported: false
+    })
+    readonly property var historyPoints: _historyPoints
+    property var _historyPoints: []
+    property int historySpanSeconds: 86400
+    property bool historyLoading: false
+    property string _upowerDevicePath: ""
+    readonly property var cEnvironment: ({ "LC_ALL": "C", "LANG": "C" })
     readonly property string iconText: {
         if (!root.available)
             return ""
@@ -131,5 +149,116 @@ Singleton {
                     || device.state === UPowerDeviceState.FullyCharged
                     || device.state === UPowerDeviceState.PendingCharge))
             root._fullLatched = true
+    }
+
+    // --- Health & History via UPower / busctl ---
+
+    function refreshDetails() {
+        if (!root.available)
+            return
+        if (root._upowerDevicePath === "") {
+            if (!upowerEnumProcess.running)
+                upowerEnumProcess.running = true
+            return
+        }
+        root._startInfoAndHistory()
+    }
+
+    function setHistorySpan(spanSeconds) {
+        var next = Math.max(3600, Math.round(Number(spanSeconds) || 86400))
+        if (root.historySpanSeconds === next && root._historyPoints.length > 0)
+            return
+        root.historySpanSeconds = next
+        if (root._upowerDevicePath === "") {
+            root.refreshDetails()
+            return
+        }
+        root._startHistoryFetch()
+    }
+
+    function _startInfoAndHistory() {
+        if (root._upowerDevicePath === "")
+            return
+        if (!upowerInfoProcess.running) {
+            upowerInfoProcess.command = ["upower", "-i", root._upowerDevicePath]
+            Qt.callLater(function () {
+                if (!upowerInfoProcess.running)
+                    upowerInfoProcess.running = true
+            })
+        }
+        root._startHistoryFetch()
+    }
+
+    function _startHistoryFetch() {
+        if (root._upowerDevicePath === "" || upowerHistoryProcess.running)
+            return
+        root.historyLoading = true
+        var span = String(root.historySpanSeconds)
+        var res = root.historySpanSeconds >= 172800 ? "80" : "60"
+        upowerHistoryProcess.command = [
+            "busctl", "--system", "call",
+            "org.freedesktop.UPower", root._upowerDevicePath,
+            "org.freedesktop.UPower.Device", "GetHistory",
+            "suu", "charge", span, res
+        ]
+        Qt.callLater(function () {
+            if (!upowerHistoryProcess.running)
+                upowerHistoryProcess.running = true
+        })
+    }
+
+    Process {
+        id: upowerEnumProcess
+        running: false
+        environment: root.cEnvironment
+        command: ["upower", "-e"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                var lines = text.split("\n")
+                for (var i = 0; i < lines.length; i++) {
+                    var p = lines[i].trim()
+                    if (p.indexOf("/battery_") !== -1) {
+                        root._upowerDevicePath = p
+                        Qt.callLater(root._startInfoAndHistory)
+                        return
+                    }
+                }
+            }
+        }
+        stderr: StdioCollector {}
+    }
+
+    Process {
+        id: upowerInfoProcess
+        running: false
+        environment: root.cEnvironment
+        command: ["true"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                if (text.trim())
+                    root._healthInfo = BatteryLogic.parseUpowerInfo(text)
+            }
+        }
+        stderr: StdioCollector {}
+    }
+
+    Process {
+        id: upowerHistoryProcess
+        running: false
+        environment: root.cEnvironment
+        command: ["true"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                root._historyPoints = BatteryLogic.parseUpowerHistory(text)
+                root.historyLoading = false
+            }
+        }
+        stderr: StdioCollector {
+            onStreamFinished: {
+                if (text.trim())
+                    root.historyLoading = false
+            }
+        }
+        onExited: root.historyLoading = false
     }
 }

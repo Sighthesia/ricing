@@ -70,6 +70,7 @@ BarPill {
 
     // Opt-in hover intent for BarPopupHost.
     hoverIntentEnabled: true
+    onClicked: NotificationCenterBridge.requestOpen(root.screenName, root, "battery")
 
     implicitWidth: contentRow.implicitWidth + 10
     implicitHeight: LazerTheme.barWidgetHeight

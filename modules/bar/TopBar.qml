@@ -1429,6 +1429,7 @@ Variants {
                 volumeService: Services.VolumeService
                 networkService: Services.NetworkService
                 bluetoothService: Services.BluetoothService
+                batteryService: Services.BatteryService
                 uiSettings: Services.SettingsService.ui
                 saveCallback: Services.SettingsService.save
                 onClosed: {

@@ -12,6 +12,7 @@ Item {
     property var volumeService: null
     property var networkService: null
     property var bluetoothService: null
+    property var batteryService: null
     property var uiSettings: null
     property var saveCallback: null
     property bool interactive: false
@@ -62,10 +63,19 @@ Item {
             return Services.Tr.q("widget.network")
         if (page === "bluetooth")
             return Services.Tr.q("widget.bluetooth")
+        if (page === "battery")
+            return Services.Tr.q("widget.battery")
         return Services.Tr.q("widget.notifications")
     }
 
     function statusTextForPage(page): string {
+        if (page === "battery") {
+            if (!root.batteryService || root.batteryService.available !== true)
+                return Services.Tr.q("widget.battery.none")
+            if (root.batteryService.ready !== true)
+                return Services.Tr.q("common.unknown")
+            return Math.round(Number(root.batteryService.percentage) || 0) + "%"
+        }
         if (page === "audio") {
             return root.audioMuted
                 ? Services.Tr.q("popup.audio.muted")
@@ -94,6 +104,13 @@ Item {
             return root.audioMuted ? LazerTheme.settingsAccent : LazerTheme.textMuted
         if (page === "bluetooth")
             return root.btConnectedCount > 0 ? LazerTheme.accentColor : LazerTheme.textMuted
+        if (page === "battery") {
+            if (root.batteryService && (root.batteryService.charging || root.batteryService.pluggedIn))
+                return LazerTheme.barPowerAccent
+            if (root.batteryService && (root.batteryService.low || root.batteryService.critical))
+                return LazerTheme.errorColor
+            return LazerTheme.textMuted
+        }
         return LazerTheme.textMuted
     }
 
@@ -170,6 +187,7 @@ Item {
         audioPage.beginSession()
         networkPage.beginSession()
         bluetoothPage.beginSession()
+        batteryPage.beginSession()
     }
 
     function endSession(): void {
@@ -178,6 +196,7 @@ Item {
         audioPage.endSession()
         networkPage.endSession()
         bluetoothPage.endSession()
+        batteryPage.endSession()
         sidebar.sessionActive = false
     }
 
@@ -196,6 +215,8 @@ Item {
             networkPage.focusPrimary()
         else if (root.activePage === "bluetooth")
             bluetoothPage.focusPrimary()
+        else if (root.activePage === "battery")
+            batteryPage.focusPrimary()
         else
             notificationsPage.focusList()
     }
@@ -282,6 +303,8 @@ Item {
                     + (root.volumeService.captureStreams ? root.volumeService.captureStreams.length : 0))
                 : 0
             bluetoothConnectedCount: root.btConnectedCount
+            batteryPercentage: root.batteryService && root.batteryService.ready === true
+                ? Number(root.batteryService.percentage) : -1
             dndEnabled: root.notificationService ? root.notificationService.dndEnabled : false
             networkScanning: root.networkService ? root.networkService.scanningActive === true : false
             bluetoothScanning: root.bluetoothService ? root.bluetoothService.scanningActive === true : false
@@ -405,8 +428,8 @@ Item {
                     text: root.statusTextForPage(root._currentPage)
                     color: root.statusColorForPage(root._currentPage)
                     opacity: root.titleSwapProgress
-                    font.family: root._currentPage === "audio" ? root.monoFamily : ""
-                    font.pixelSize: root._currentPage === "audio"
+                    font.family: (root._currentPage === "audio" || root._currentPage === "battery") ? root.monoFamily : ""
+                    font.pixelSize: (root._currentPage === "audio" || root._currentPage === "battery")
                         ? Math.round(12 * root.monoScale) : 12
                     elide: Text.ElideRight
                     Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
@@ -480,6 +503,23 @@ Item {
                 waveDirection: root.pageSlideSign
                 opacity: root.pageOpacity("bluetooth")
                 visible: root.pageVisible("bluetooth")
+            }
+
+            SystemSidebarBattery {
+                id: batteryPage
+                x: 0
+                y: root.pageY("battery")
+                width: pageStack.width
+                height: pageStack.height - titleBand.height
+                z: root._currentPage === "battery" ? 2 : 1
+                batteryService: root.batteryService
+                interactive: root.interactive && root._currentPage === "battery"
+                contentReady: root.contentReady
+                activePage: root._currentPage === "battery"
+                waveProgress: root.waveForPage("battery")
+                waveDirection: root.pageSlideSign
+                opacity: root.pageOpacity("battery")
+                visible: root.pageVisible("battery")
             }
         }
     }

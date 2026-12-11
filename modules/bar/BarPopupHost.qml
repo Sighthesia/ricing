@@ -188,6 +188,8 @@ PanelWindow {
             return "network"
         if (kind === "bluetooth")
             return "bluetooth"
+        if (kind === "battery")
+            return "battery"
         if (kind === "notifications")
             return "notifications"
         return ""
