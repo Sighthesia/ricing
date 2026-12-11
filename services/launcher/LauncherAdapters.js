@@ -895,6 +895,42 @@ function createClipboardAdapter(config) {
     var completionHandler = null
     var availabilityHandler = null
 
+    // Mapped-item reuse across streams: a reopen or poll restreams the
+    // same history, and remapping every row (classify + normalize +
+    // search-text build) bought nothing - the session then rebound
+    // every row on objects that differed only by identity. A raw row
+    // whose stamp is unchanged hands back the same object, so a
+    // no-change restream lands as poolMatches and the page is never
+    // touched. The stamp covers every field clipboardItem and the
+    // category resolver read; a finer stamp than the item needs only
+    // costs a rebuild, never a stale row.
+    var _itemCache = ({})
+    var _itemCacheSize = 0
+    function cachedItem(raw) {
+        var id = raw.id == null ? "" : String(raw.id)
+        var stamp = String(raw.preview) + "\u0001" + String(raw.previewText)
+                + "\u0001" + (raw.isImage ? "1" : "0") + "\u0001" + String(raw.mime)
+                + "\u0001" + String(raw.firstSeenMs)
+                + "\u0001" + (raw.metadataReady ? "1" : "0")
+                + "\u0001" + String(raw.imageWidth) + "\u0001" + String(raw.imageHeight)
+                + "\u0001" + String(raw.imageFormat) + "\u0001" + String(raw.imageBytes)
+                + "\u0001" + String(raw.textCharCount)
+        var hit = _itemCache[id]
+        if (hit && hit.stamp === stamp)
+            return hit.item
+        var item = clipboardItem(raw, categoryResolver)
+        if (!hit)
+            _itemCacheSize++
+        _itemCache[id] = { stamp: stamp, item: item }
+        if (_itemCacheSize > 2048) {
+            _itemCache = ({})
+            _itemCacheSize = 0
+            _itemCache[id] = { stamp: stamp, item: item }
+            _itemCacheSize = 1
+        }
+        return item
+    }
+
     function settle() {
         if (!completionHandler)
             return
@@ -911,7 +947,7 @@ function createClipboardAdapter(config) {
     function stream(needle, done) {
         createChunkStream({
             source: clipboardStreamSource(Array.isArray(backend.items) ? backend.items : []),
-            make: function(raw) { return clipboardItem(raw, categoryResolver) },
+            make: function(raw) { return cachedItem(raw) },
             matches: function(raw) {
                 return !needle || containsNormalized(raw.preview, needle)
             },

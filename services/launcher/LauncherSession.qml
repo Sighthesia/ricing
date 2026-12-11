@@ -197,12 +197,29 @@ QtObject {
         if (root._pooledMode !== root.mode)
             return
         root.summaryMode = String(root.mode || "")
-        if (root._categoryTally) {
-            root.categorySummary = LauncherLogic.categoryTallyToSummary(root._categoryTally)
-        } else {
-            root.categorySummary = LauncherLogic.categorySummary(
-                root.displayPool, LauncherLogic.parseQuery(root.query).text)
+        var nextSummary = root._categoryTally
+                ? LauncherLogic.categoryTallyToSummary(root._categoryTally)
+                : LauncherLogic.categorySummary(
+                    root.displayPool, LauncherLogic.parseQuery(root.query).text)
+        // An identical recount (a no-change restream: reopen, poll) keeps
+        // the published object, so the chip bar is not rebuilt - and its
+        // count rolls not restarted - over equal numbers.
+        var prevSummary = root.categorySummary
+        var unchanged = !!prevSummary && prevSummary.total === nextSummary.total
+                && prevSummary.categories && nextSummary.categories
+                && prevSummary.categories.length === nextSummary.categories.length
+        if (unchanged) {
+            for (var i = 0; i < nextSummary.categories.length; i++) {
+                var before = prevSummary.categories[i]
+                var after = nextSummary.categories[i]
+                if (!before || !after || before.id !== after.id || before.count !== after.count) {
+                    unchanged = false
+                    break
+                }
+            }
         }
+        if (!unchanged)
+            root.categorySummary = nextSummary
         if (final === true)
             root._categoryTally = null
     }
@@ -416,6 +433,14 @@ QtObject {
                     continue
                 var target = keptById[String(fresh.id)]
                 if (!target)
+                    continue
+                // Self-assignments (a restream that mapped to the same
+                // objects) must not read as a merge: the signal bumps
+                // the rows' meta revision and rebinds the whole window.
+                if (target.displayName === fresh.displayName
+                        && target.description === fresh.description
+                        && target.searchText === fresh.searchText
+                        && target.icon === fresh.icon)
                     continue
                 target.displayName = fresh.displayName
                 target.description = fresh.description
