@@ -151,6 +151,8 @@ Item {
                 readonly property bool canReorderSubs: Logic.pageHasDraggableSections(navGroup.modelData)
                 readonly property bool subOpen: root.selectedIndex === navGroup.index
                     && subKeys.length > 0
+                readonly property int activeSubIndex: root.selectedIndex === navGroup.index
+                    ? subKeys.indexOf(root.activeSubKey) : -1
                 width: parent.width
                 height: nav.height + subDrawer.height
 
@@ -206,6 +208,28 @@ Item {
                             easing.type: Easing.OutQuint
                         }
                     }
+                }
+
+                // Light neck joining the main selected surface to the
+                // active sub surface: shared fill, so the two highlight
+                // rectangles read as one connected path down the column.
+                // It sits behind the drawer rows (their inactive surfaces
+                // are transparent, so the path shows through) and its
+                // bottom follows the drawer clip, growing/shrinking with
+                // the unfold instead of sticking out of a closed drawer.
+                Rectangle {
+                    id: subNeck
+                    x: Math.round(6 + 13 * root.expansionProgress)
+                    y: nav.height - 2
+                    width: Math.max(0, navGroup.width - x - 2)
+                    readonly property real activeBottom: nav.height + subCol.y
+                        + Math.max(0, navGroup.activeSubIndex) * subDrawer.rowHeight
+                        + subDrawer.rowHeight - 1
+                    height: navGroup.activeSubIndex >= 0
+                        ? Math.max(0, Math.min(activeBottom, nav.height + subDrawer.height) - y) : 0
+                    visible: height > 0
+                    color: LazerTheme.settingsSelected
+                    opacity: 0.75
                 }
 
                 // Smoothly unfolding section sub-menu directly below the active page icon.
@@ -278,7 +302,7 @@ Item {
                                     width: Math.max(0, parent.width - x - 2)
                                     height: parent.height - 2
                                     radius: 4
-                                    color: subRow.dragging
+                                    color: subRow.isActive || subRow.dragging
                                         ? LazerTheme.settingsSelected
                                         : (subMouse.containsMouse
                                             ? LazerTheme.settingsRowHover
