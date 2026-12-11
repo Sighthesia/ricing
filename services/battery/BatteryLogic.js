@@ -98,6 +98,37 @@ function parseUpowerHistory(stdout) {
     return pts
 }
 
+// Parse `busctl get-property` output for the five charge-threshold
+// properties requested in this order: ChargeThresholdSupported ("b true"),
+// ChargeThresholdSettingsSupported ("u 4"), ChargeThresholdEnabled
+// ("b false"), ChargeEndThreshold ("u 0"), ChargeStartThreshold ("u 0").
+// A short or malformed reply keeps the defaults instead of guessing.
+function parseChargeThresholdProperties(text) {
+    var result = {
+        supported: false,
+        settingsSupported: 0,
+        enabled: false,
+        startThreshold: 0,
+        endThreshold: 0
+    }
+    var lines = String(text == null ? "" : text).split("\n")
+    if (lines.length < 5)
+        return result
+    function boolAt(i) {
+        return /true\s*$/.test(lines[i].trim())
+    }
+    function uintAt(i) {
+        var m = /^u\s+(\d+)\s*$/.exec(lines[i].trim())
+        return m ? parseInt(m[1], 10) : 0
+    }
+    result.supported = boolAt(0)
+    result.settingsSupported = uintAt(1)
+    result.enabled = boolAt(2)
+    result.endThreshold = uintAt(3)
+    result.startThreshold = uintAt(4)
+    return result
+}
+
 function pad2(n) {
     return n < 10 ? "0" + n : String(n)
 }

@@ -53,6 +53,16 @@ Singleton {
     property int historySpanSeconds: 86400
     property bool historyLoading: false
     property string _upowerDevicePath: ""
+
+    // Charge limiting through UPower: firmware conservation on IdeaPad-class
+    // machines, daemon-managed thresholds elsewhere. The Quickshell UPower
+    // wrapper exposes none of these, so they are read back over busctl and
+    // the UI always shows the daemon's word, never a guess.
+    property bool chargeThresholdSupported: false
+    property int chargeThresholdSettingsSupported: 0
+    property bool chargeThresholdEnabled: false
+    property int chargeStartThreshold: 0
+    property int chargeEndThreshold: 0
     readonly property var cEnvironment: ({ "LC_ALL": "C", "LANG": "C" })
     readonly property string iconText: {
         if (!root.available)
@@ -67,6 +77,8 @@ Singleton {
             return "AC"
         return "BAT"
     }
+
+    Component.onCompleted: root.refreshChargeThreshold()
 
     onReadyChanged: root._updateFullLatch()
     onPercentageChanged: root._updateFullLatch()
@@ -156,6 +168,7 @@ Singleton {
     function refreshDetails() {
         if (!root.available)
             return
+        root.refreshChargeThreshold()
         if (root._upowerDevicePath === "") {
             if (!upowerEnumProcess.running)
                 upowerEnumProcess.running = true
@@ -187,6 +200,43 @@ Singleton {
             })
         }
         root._startHistoryFetch()
+    }
+
+    function _chargeThresholdPath() {
+        if (root._upowerDevicePath !== "")
+            return root._upowerDevicePath
+        var native = root.primaryDevice ? String(root.primaryDevice.nativePath || "") : ""
+        return /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(native)
+            ? "/org/freedesktop/UPower/devices/battery_" + native : ""
+    }
+
+    function refreshChargeThreshold() {
+        var path = root._chargeThresholdPath()
+        if (path === "" || chargeThresholdReadProcess.running)
+            return
+        chargeThresholdReadProcess.command = [
+            "busctl", "--system", "get-property",
+            "org.freedesktop.UPower", path, "org.freedesktop.UPower.Device",
+            "ChargeThresholdSupported", "ChargeThresholdSettingsSupported",
+            "ChargeThresholdEnabled", "ChargeEndThreshold", "ChargeStartThreshold"
+        ]
+        chargeThresholdReadProcess.running = true
+    }
+
+    // The only write path: ask the daemon (polkit lets the active session do
+    // this without a password prompt), then re-read what it reports back.
+    function setChargeThresholdEnabled(enabled) {
+        if (!root.chargeThresholdSupported || chargeThresholdSetProcess.running)
+            return
+        var path = root._chargeThresholdPath()
+        if (path === "")
+            return
+        chargeThresholdSetProcess.command = [
+            "busctl", "--system", "call",
+            "org.freedesktop.UPower", path, "org.freedesktop.UPower.Device",
+            "EnableChargeThreshold", "b", enabled ? "true" : "false"
+        ]
+        chargeThresholdSetProcess.running = true
     }
 
     function _startHistoryFetch() {
@@ -260,5 +310,36 @@ Singleton {
             }
         }
         onExited: root.historyLoading = false
+    }
+
+    Process {
+        id: chargeThresholdReadProcess
+        running: false
+        environment: root.cEnvironment
+        command: ["true"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                if (!text.trim())
+                    return
+                var parsed = BatteryLogic.parseChargeThresholdProperties(text)
+                root.chargeThresholdSupported = parsed.supported
+                root.chargeThresholdSettingsSupported = parsed.settingsSupported
+                root.chargeThresholdEnabled = parsed.enabled
+                root.chargeEndThreshold = parsed.endThreshold
+                root.chargeStartThreshold = parsed.startThreshold
+            }
+        }
+        stderr: StdioCollector {}
+    }
+
+    Process {
+        id: chargeThresholdSetProcess
+        running: false
+        environment: root.cEnvironment
+        command: ["true"]
+        stderr: SplitParser {
+            onRead: line => console.warn("BatteryService: charge threshold:", String(line).trim())
+        }
+        onExited: root.refreshChargeThreshold()
     }
 }

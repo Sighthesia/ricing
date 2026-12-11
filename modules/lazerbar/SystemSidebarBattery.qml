@@ -758,6 +758,11 @@ Item {
                 LidPolicyRow {
                     width: parent.width
                 }
+
+                // Smart charge limiting, battery protection through UPower.
+                ChargeLimitRow {
+                    width: parent.width
+                }
             }
             }
         }
