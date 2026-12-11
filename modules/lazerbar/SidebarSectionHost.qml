@@ -15,31 +15,13 @@ Item {
     property bool _initialized: false
     property var _sectionMap: ({})
     property var _wiredKeys: ({})
-    // Active section is derived from the viewport: the topmost expanded
-    // section intersecting the Flickable viewport. Empty when none applies.
-    property string activeSectionKey: ""
+    // Derived activation set: every visible, expanded section intersecting the
+    // Flickable viewport is active. Membership is purely derived from the
+    // viewport and expanded state.
+    property var activeSectionKeys: []
     property var _flickable: null
-    // Clicked section stays active until it leaves the viewport or collapses:
-    // a jump target near the page end cannot scroll to the viewport top, so
-    // pure topmost-visible derivation would pick the section above it.
-    property string _stickyKey: ""
-    property bool _stickySeen: false
 
-    signal activeSectionChanged(string key)
-
-    Timer {
-        id: _stickyTimer
-        interval: 1200
-        repeat: false
-        onTriggered: {
-            // Grace period for the jump flight only: a landed sticky
-            // (seen) persists until it leaves the viewport or collapses.
-            if (!root._stickySeen) {
-                root._stickyKey = ""
-                root._recomputeActive()
-            }
-        }
-    }
+    signal activeSectionsChanged(var keys)
 
     // Page highlight is the shared click-flash wash after a rail click
     // jump, fully decoupled from derived activation.
@@ -141,15 +123,6 @@ Item {
         }
     }
 
-    // Report an active key change once. Page highlight is not driven from
-    // here: it is a temporary flash owned by flashSection().
-    function _applyActive(key) {
-        if (key !== root.activeSectionKey) {
-            root.activeSectionKey = key
-            root.activeSectionChanged(key)
-        }
-    }
-
     // Flash one section block after a rail click jump (shared ClickFlash).
     function flashSection(key) {
         var item = root._sectionMap[String(key || "")]
@@ -157,58 +130,31 @@ Item {
             item.flashSection()
     }
 
-    // Sticky activation for a clicked sub: its section cannot always reach
-    // the viewport top near the page end. Cleared on collapse, on leaving the
-    // viewport, or after the timer grace period if the jump never landed.
-    function activateSection(key) {
-        root._stickyKey = String(key || "")
-        root._stickySeen = false
-        _stickyTimer.restart()
-        // Evaluate now, not on the next scroll/layout tick: when the page
-        // fits the viewport nothing scrolls, and without this the sticky
-        // target never registers as seen and the timer abandons it.
-        if (root._flickable)
-            root._recomputeActive()
-        else
-            root._applyActive(root._stickyKey)
-    }
-
+    // Derived activation set: all visible, expanded sections intersecting the
+    // Flickable viewport, in layout order. Recomputed on scroll, resize,
+    // expand/collapse and layout changes; the panel never forces the set.
     function _recomputeActive() {
         if (!root._flickable || !root._flickable.contentItem)
             return
         var top = root._flickable.contentY
             - root.mapToItem(root._flickable.contentItem, 0, 0).y
         var bottom = top + root._flickable.height
-        var key = ""
-        if (root._stickyKey !== "") {
-            var stickyItem = root._sectionMap[root._stickyKey]
-            if (stickyItem && stickyItem.visible && stickyItem.expanded
-                    && stickyItem.y + stickyItem.height > top
-                    && stickyItem.y < bottom) {
-                root._stickySeen = true
-                key = root._stickyKey
-            } else if (!root._stickySeen && _stickyTimer.running) {
-                key = root._stickyKey
-            } else {
-                root._stickyKey = ""
-                root._stickySeen = false
-                _stickyTimer.stop()
-            }
+        var keys = []
+        var order = root._effectiveOrder()
+        for (var i = 0; i < order.length; i++) {
+            var k = order[i]
+            var item = root._sectionMap[k]
+            if (!item || !item.visible || !item.expanded)
+                continue
+            if (item.y + item.height > top && item.y < bottom)
+                keys.push(k)
         }
-        if (key === "") {
-            var order = root._effectiveOrder()
-            for (var i = 0; i < order.length; i++) {
-                var k = order[i]
-                var item = root._sectionMap[k]
-                if (!item || !item.visible)
-                    continue
-                if (item.y + item.height > top && item.y < bottom) {
-                    key = item.expanded ? k : ""
-                    break
-                }
-            }
+        var prev = Array.isArray(root.activeSectionKeys)
+            ? root.activeSectionKeys : []
+        if (keys.join(",") !== prev.join(",")) {
+            root.activeSectionKeys = keys.slice(0)
+            root.activeSectionsChanged(keys)
         }
-        root._applyActive(key)
     }
 
     function _onSectionDragStarted(key) {
@@ -292,15 +238,7 @@ Item {
     }
 
     function collapseSection(key) {
-        var k = String(key || "")
-        // Clear the sticky target before it collapses, or the recompute fired
-        // by expandedChanged would resurrect it as active.
-        if (k !== "" && k === root._stickyKey) {
-            root._stickyKey = ""
-            root._stickySeen = false
-            _stickyTimer.stop()
-        }
-        var item = root._sectionMap[k]
+        var item = root._sectionMap[String(key || "")]
         if (item && item.expanded === true)
             item.expanded = false
     }

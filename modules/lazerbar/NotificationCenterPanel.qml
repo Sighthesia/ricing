@@ -30,7 +30,7 @@ Item {
     property real titleSwapProgress: 1
     property real incomingWaveProgress: 1
     property var sectionLayout: ({})
-    property string activeSubKey: ""
+    property var activeSubKeys: []
 
     readonly property bool sidebarExpanded: !root.uiSettings || root.uiSettings.notificationCenterSidebarExpanded !== false
     property real collapseProgress: root.sidebarExpanded ? 1 : 0
@@ -102,32 +102,25 @@ Item {
         const sectionKey = String(key || "")
         if (page === "notifications") {
             // Re-clicking the active filter folds the rail instead of reloading it.
-            if (notificationsPage.filter === key) {
+            if (notificationsPage.filter === key)
                 root.toggleRail()
-                return
-            }
-            root.activeSubKey = sectionKey
-            notificationsPage.filter = key
+            else
+                notificationsPage.filter = key
             return
         }
         const pageItem = root.pageItemFor(page)
-        if (sectionKey !== "" && root.activeSubKey === sectionKey) {
-            // Re-clicking the active section folds its block and clears activation.
+        if (sectionKey !== "" && root.activeSubKeys.indexOf(sectionKey) >= 0) {
+            // Collapsing drops the block from the host-derived set.
             if (pageItem && typeof pageItem.collapseSection === "function")
                 pageItem.collapseSection(sectionKey)
-            // No forced clear: the host derivation re-emits ("" when the
-            // collapsed block is the topmost visible one, else the new
-            // topmost expanded section), keeping rail and page in sync.
             return
         }
-        root.activeSubKey = sectionKey
-        // Pin activation on the host too, so a scroll that lands between
-        // sections keeps this one highlighted.
-        if (pageItem && pageItem.sectionHost && typeof pageItem.sectionHost.activateSection === "function")
-            pageItem.sectionHost.activateSection(sectionKey)
-        // Page block highlight is only a temporary flash after the jump.
+        // Jump to the section and flash its block; membership in the active
+        // set stays owned by the host derivation.
         if (pageItem && pageItem.sectionHost && typeof pageItem.sectionHost.flashSection === "function")
             pageItem.sectionHost.flashSection(sectionKey)
+        else if (pageItem && typeof pageItem.flashSection === "function")
+            pageItem.flashSection(sectionKey)
         if (pageItem && typeof pageItem.scrollToSection === "function")
             pageItem.scrollToSection(sectionKey)
     }
@@ -230,8 +223,8 @@ Item {
         // keep their rail binding on the filter instead.
         if (normalized !== "notifications") {
             const pageItem = root.pageItemFor(normalized)
-            if (pageItem && pageItem.sectionHost)
-                root.activeSubKey = String(pageItem.sectionHost.activeSectionKey || "")
+            root.activeSubKeys = pageItem && pageItem.sectionHost
+                ? (pageItem.sectionHost.activeSectionKeys || []).slice(0) : []
         }
         root.focusList()
     }
@@ -339,7 +332,7 @@ Item {
             networkScanning: root.networkService ? root.networkService.scanningActive === true : false
             bluetoothScanning: root.bluetoothService ? root.bluetoothService.scanningActive === true : false
             sectionLayout: root.sectionLayout
-            activeSubKey: root._currentPage === "notifications" ? notificationsPage.filter : root.activeSubKey
+            activeSubKeys: root._currentPage === "notifications" ? [notificationsPage.filter] : root.activeSubKeys
             onPageSelected: index => root.selectPage(Logic.pages[index])
             onSectionSelected: (page, key) => root.jumpToSection(page, key)
             onSectionOrderChanged: (page, nextOrder) => root.updateSectionOrder(page, nextOrder)
@@ -574,45 +567,45 @@ Item {
             }
 
             // Viewport-driven activation: each system page's section host
-            // reports its topmost expanded section, accepted only while that
-            // page is current so a background page cannot steal activation.
+            // reports every expanded, visible section, accepted only while
+            // that page is current so a background page cannot steal it.
             Connections {
                 target: audioPage.sectionHost
-                function onActiveSectionChanged(key) {
+                function onActiveSectionsChanged(keys) {
                     if (root._currentPage === "audio")
-                        root.activeSubKey = String(key || "")
+                        root.activeSubKeys = keys ? keys.slice(0) : []
                 }
             }
 
             Connections {
                 target: networkPage.sectionHost
-                function onActiveSectionChanged(key) {
+                function onActiveSectionsChanged(keys) {
                     if (root._currentPage === "network")
-                        root.activeSubKey = String(key || "")
+                        root.activeSubKeys = keys ? keys.slice(0) : []
                 }
             }
 
             Connections {
                 target: bluetoothPage.sectionHost
-                function onActiveSectionChanged(key) {
+                function onActiveSectionsChanged(keys) {
                     if (root._currentPage === "bluetooth")
-                        root.activeSubKey = String(key || "")
+                        root.activeSubKeys = keys ? keys.slice(0) : []
                 }
             }
 
             Connections {
                 target: batteryPage.sectionHost
-                function onActiveSectionChanged(key) {
+                function onActiveSectionsChanged(keys) {
                     if (root._currentPage === "battery")
-                        root.activeSubKey = String(key || "")
+                        root.activeSubKeys = keys ? keys.slice(0) : []
                 }
             }
 
             Connections {
                 target: calendarPage.sectionHost
-                function onActiveSectionChanged(key) {
+                function onActiveSectionsChanged(keys) {
                     if (root._currentPage === "calendar")
-                        root.activeSubKey = String(key || "")
+                        root.activeSubKeys = keys ? keys.slice(0) : []
                 }
             }
         }

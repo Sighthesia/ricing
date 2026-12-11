@@ -24,7 +24,7 @@ Item {
     property bool networkScanning: false
     property bool bluetoothScanning: false
     property var sectionLayout: ({})
-    property string activeSubKey: ""
+    property var activeSubKeys: []
 
     signal pageSelected(int index)
     signal sectionSelected(string page, string sectionKey)
@@ -151,10 +151,6 @@ Item {
                 readonly property bool canReorderSubs: Logic.pageHasDraggableSections(navGroup.modelData)
                 readonly property bool subOpen: root.selectedIndex === navGroup.index
                     && subKeys.length > 0
-                // Activation follows the page's reported section; a key
-                // that belongs to another page leaves no sub active.
-                readonly property int activeSubIndex: root.selectedIndex === navGroup.index
-                    && subKeys.length > 0 ? subKeys.indexOf(root.activeSubKey) : -1
                 width: parent.width
                 height: nav.height + subDrawer.height
 
@@ -298,7 +294,7 @@ Item {
                                 required property int index
                                 required property string modelData
                                 readonly property bool isActive: navGroup.subOpen
-                                    && navGroup.activeSubIndex === subRow.index
+                                    && root.activeSubKeys.indexOf(subRow.modelData) >= 0
                                 readonly property string iconSrc: Logic.sectionIconFor(navGroup.modelData, subRow.modelData)
                                 property bool dragging: false
                                 width: subCol.width
