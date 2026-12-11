@@ -79,12 +79,12 @@ Item {
             Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
         }
 
-        // Right-side drag handle zone, left of the chevron: only presses that
+        // Right-side drag handle zone, right of the chevron: only presses that
         // start here can reorder. Zero width when reordering is disabled, so
-        // the summary keeps anchoring to its left edge either way.
+        // the chevron keeps its old edge position either way.
         Item {
             id: dragHandle
-            anchors.right: chevronSlot.left
+            anchors.right: parent.right
             anchors.rightMargin: 2
             anchors.verticalCenter: parent.verticalCenter
             width: root.draggable ? 24 : 0
@@ -162,7 +162,7 @@ Item {
 
         Text {
             id: summaryTextItem
-            anchors.right: dragHandle.left
+            anchors.right: chevronSlot.left
             anchors.rightMargin: 8
             anchors.verticalCenter: parent.verticalCenter
             width: visible ? Math.min(Math.ceil(summaryMetrics.width) + 2, 136) : 0
@@ -178,8 +178,8 @@ Item {
 
         Item {
             id: chevronSlot
-            anchors.right: parent.right
-            anchors.rightMargin: 10
+            anchors.right: dragHandle.left
+            anchors.rightMargin: root.draggable ? 2 : 8
             anchors.verticalCenter: parent.verticalCenter
             width: 14
             height: 14
