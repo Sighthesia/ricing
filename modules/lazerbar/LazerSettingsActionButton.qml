@@ -80,12 +80,20 @@ Item {
     // Keep the settings card under the label, lifting on hover. While the
     // ring is running the card takes the selected fill instead, so a scan
     // (or any busy action) reads as highlighted, not just re-labelled.
+    //
+    // Hover uses the rail's row-hover wash, NOT settingsCardHover: in the
+    // dark palette settingsCardHover and the section surface this card sits
+    // on are the same tone (both mSurfaceContainerHigh), so with no border
+    // the button used to vanish into the section background on hover. The
+    // row keeps cardHover because its accent edge carries the boundary;
+    // this button deliberately has no edge, so its hover tone must read
+    // over the section on its own - which is what settingsRowHover is for.
     Rectangle {
         id: card
         anchors.fill: parent
         radius: root.cardRadius
         color: root.ringActive ? LazerTheme.settingsSelected
-            : hoverHandler.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
+            : hoverHandler.hovered ? LazerTheme.settingsRowHover : LazerTheme.settingsCard
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
     }
 
