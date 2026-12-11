@@ -622,8 +622,6 @@ Item {
             labelText: pickerRow.valid ? root.sinkLabel(pickerRow.modelData) : ""
             nameObjectName: "mixerSinkName"
             stateText: {
-                if (pickerRow.selected)
-                    return Services.Tr.q("popup.audio.current")
                 if (pickerRow.isDefault)
                     return Services.Tr.q("popup.audio.systemDefault")
                 return ""

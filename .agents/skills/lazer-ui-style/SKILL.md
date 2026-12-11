@@ -38,7 +38,7 @@ Afloat 的视觉域：osu!lazer "sharp" 形态语言、风格权威样本（设�
 
 ### 几何拼接手法
 
-- **选中指示**：细矩形条带（侧栏 4px 竖条）或菱形色块，不靠圆角描边。
+- **选中指示**：导航与分区表头用细矩形条带（侧栏 4px 竖条）或菱形色块，不靠圆角描边；可选中列表行不用竖条，见高亮节。
 - **方向/指针**：三角形或切角（corner cut）制造锐利感。
 - **状态分层**：色块亮度差（分类区块 vs 内部卡片 vs 悬停加深），而不是边框粗细。
 - **区块划分**：相邻区块用细 Padding（4px 级）分隔，配合背景亮度差，不用分隔圆角容器。
@@ -93,6 +93,7 @@ Afloat 的视觉域：osu!lazer "sharp" 形态语言、风格权威样本（设�
 | 通用滚动系统（接管区 / 阻力 / 回弹 / 波浪挂起） | `modules/lazerbar/LazerSettingsSections.qml` |
 | 导航项高亮 / 侧栏点击闪烁 | `modules/lazerbar/LazerSettingsSidebar.qml`、`LazerSettingsNavItem.qml` |
 | 选中指示条（拖尾动效） | `modules/lazerbar/TrailIndicator.qml`；配方见 `lazer-motion-perf` |
+| 可选中列表行（选中高亮 + 尾随对钩） | `modules/lazerbar/LazerSelectableRow.qml` |
 | 命名色板（色块条 + 选中细条指示） | `modules/lazerbar/LazerSettingsSwatch.qml` |
 | 全部时长与缓动常量 | `modules/lazerbar/MotionTokens.qml` |
 | 颜色令牌 | `modules/lazerbar/LazerTheme.qml` |
@@ -104,6 +105,7 @@ Afloat 的视觉域：osu!lazer "sharp" 形态语言、风格权威样本（设�
 hover / focus / active / 禁用：用色块亮度、透明度、指示条切换，不走形态变化。
 
 - **hover 高亮**：表面颜色在 `<surface>` ↔ `<surface>Hover` 间用 `ColorAnimation { duration: MotionTokens.fast }` 过渡；禁止瞬时切换。
+- **可选中列表行选中态**：卡片高亮填充（`settingsSelected`）+ 右侧尾随对钩（`icons/check.svg`，`settingsAccent`），实现只有 `LazerSelectableRow` 一处；禁止左侧竖条（与分区表头同形，会被误读为表头）、禁止右侧叠加楔形/色块压状态文字。右侧状态文字只写对钩不能替代的信息（电量/信号/速率/级别/时间、连接中/断开等忙碌与动作态）；二元状态（当前/已连接）交给对钩，不写字。未选中时对钩槽宽度动画收起为 0（`fast`/`OutQuint`，`reducedMotion` 门控），状态文字位置保持不变。
 - **hover 基色不能写 `"transparent"`**：QML 里那个字面量是 rgba(0,0,0,0)——**透明黑**，`ColorAnimation` 会连 RGB 一起插值，于是动画前段经过一段深色半透明，叠加在浅色卡片上就是"先变灰再变成主题色"（实测浅色下中途 #bda9a4，比卡片低 0.285 亮度）。基色要写成目标色本身、alpha 归零：`LazerTheme.shade(<target>, 0)`，这样只有 alpha 在动。深色主题下不明显，但同样存在。
 - **焦点/强调环**：独立 Rectangle 层（z 高于内容、`enabled: false` 不参与输入），边框 `1.5px` 的 accent 色，宽度过渡用 `fast`。
 - **点击闪烁只有一个实现：`modules/lazerbar/ClickFlash.qml`**。不要在新宿主编写 `NumberAnimation` + 半透明覆盖层；指示条、电平条、行、卡片、按钮、密码格子全部复用它。用 `restart()` 触发（reducedMotion 内部已处理），用 `cancel()` 中止。

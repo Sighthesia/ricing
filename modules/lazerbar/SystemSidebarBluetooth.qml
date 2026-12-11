@@ -197,7 +197,7 @@ Item {
             var sig = root.bluetoothService && typeof root.bluetoothService.signalPercentFor === "function"
                 ? root.bluetoothService.signalPercentFor(device) : null
             if (sig !== null && sig !== undefined) parts.push(sig + "%")
-            if (parts.length === 0) parts.push(Services.Tr.q("common.connected"))
+            // No connected word: the row's trailing check already says it.
             return parts.join(" · ")
         }
         if (device.paired || device.trusted) return Services.Tr.q("popup.bluetooth.paired")
@@ -663,8 +663,6 @@ Item {
                                     width: audioProfileCol.width; height: 36
                                     selected: root.matchedAudioCard && root.matchedAudioCard.activeProfile === btProfRow.modelData.name
                                     labelText: root.audioProfileLabel(btProfRow.modelData)
-                                    stateText: btProfRow.selected ? Services.Tr.q("popup.audio.current") : ""
-                                    stateColor: LazerTheme.settingsAccent
                                     onActivated: { if (root.volumeService && root.matchedAudioCard) root.volumeService.setCardProfile(root.matchedAudioCard.name, btProfRow.modelData.name) }
                                 }
                             }

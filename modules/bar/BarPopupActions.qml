@@ -882,9 +882,8 @@ Item {
         if (device.connected) {
             var pct = root.bluetoothService && typeof root.bluetoothService.deviceBatteryPercent === "function"
                 ? root.bluetoothService.deviceBatteryPercent(device) : -1
-            return pct >= 0
-                ? (Services.Tr.q("common.connected") + " · " + pct + "%")
-                : Services.Tr.q("common.connected")
+            // No connected word: the row's trailing check already says it.
+            return pct >= 0 ? (pct + "%") : ""
         }
         if (device.paired || device.trusted)
             return Services.Tr.q("popup.bluetooth.paired")
@@ -1937,31 +1936,6 @@ Item {
                                     : LazerTheme.shade(LazerTheme.hoverFill, 0))
 
                             Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-
-                            // Slanted marker on the source the surface shows; lit
-                            // while the user pinned it, dim while automatic.
-                            Rectangle {
-                                id: mediaSourceSlash
-                                x: 5
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: 2.5
-                                height: 14
-                                radius: 1.25
-                                antialiasing: true
-                                color: LazerTheme.settingsAccent
-                                opacity: mediaSourceRow.sourceActive
-                                    ? (mediaSourceRow.sourcePinned ? 1 : 0.45) : 0
-                                transform: Matrix4x4 {
-                                    matrix: Qt.matrix4x4(
-                                        1, LazerTheme.barSlantShear, 0,
-                                        -LazerTheme.barSlantShear * mediaSourceSlash.height / 2,
-                                        0, 1, 0, 0,
-                                        0, 0, 1, 0,
-                                        0, 0, 0, 1)
-                                }
-
-                                Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
-                            }
 
                             // Click face: the row minus its pin control, so
                             // pinning never doubles as selecting.

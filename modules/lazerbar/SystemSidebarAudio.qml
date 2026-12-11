@@ -413,8 +413,6 @@ Item {
                                     height: 36
                                     selected: root.defaultSinkPorts && root.defaultSinkPorts.activePort === sinkPortRow.modelData.name
                                     labelText: String(sinkPortRow.modelData.description || sinkPortRow.modelData.name || "")
-                                    stateText: sinkPortRow.selected ? Services.Tr.q("popup.audio.current") : ""
-                                    stateColor: LazerTheme.settingsAccent
                                     onActivated: {
                                         if (root.volumeService && root.volumeService.defaultSinkNode)
                                             root.volumeService.setSinkPort(root.volumeService.defaultSinkNode.name, sinkPortRow.modelData.name)
@@ -537,8 +535,6 @@ Item {
                                     height: 36
                                     selected: root.defaultSourcePorts && root.defaultSourcePorts.activePort === sourcePortRow.modelData.name
                                     labelText: String(sourcePortRow.modelData.description || sourcePortRow.modelData.name || "")
-                                    stateText: sourcePortRow.selected ? Services.Tr.q("popup.audio.current") : ""
-                                    stateColor: LazerTheme.settingsAccent
                                     onActivated: {
                                         if (root.volumeService && root.volumeService.defaultSourceNode)
                                             root.volumeService.setSourcePort(root.volumeService.defaultSourceNode.name, sourcePortRow.modelData.name)
@@ -943,8 +939,6 @@ Item {
                                         height: 36
                                         selected: cardBox.modelData.activeProfile === profileRow.modelData.name
                                         labelText: root.profileLabel(profileRow.modelData)
-                                        stateText: profileRow.selected ? Services.Tr.q("popup.audio.current") : ""
-                                        stateColor: LazerTheme.settingsAccent
                                         onActivated: {
                                             if (root.volumeService)
                                                 root.volumeService.setCardProfile(cardBox.modelData.name, profileRow.modelData.name)
@@ -1072,10 +1066,8 @@ Item {
                                 ? root.captureRouteLabel(routeScroll.activeTarget) === root.deviceLabel(routeDeviceRow.modelData)
                                 : root.streamRouteLabel(routeScroll.activeTarget) === root.deviceLabel(routeDeviceRow.modelData))
                         labelText: root.deviceLabel(routeDeviceRow.modelData)
-                        stateText: routeDeviceRow.selected
-                            ? Services.Tr.q("popup.audio.current")
-                            : ((isCapture ? root.isDefaultSource(routeDeviceRow.modelData) : root.isDefaultSink(routeDeviceRow.modelData))
-                                ? Services.Tr.q("popup.audio.systemDefault") : "")
+                        stateText: (isCapture ? root.isDefaultSource(routeDeviceRow.modelData) : root.isDefaultSink(routeDeviceRow.modelData))
+                            ? Services.Tr.q("popup.audio.systemDefault") : ""
                         stateColor: routeDeviceRow.selected ? LazerTheme.settingsAccent : LazerTheme.textMuted
                         onActivated: {
                             if (root.volumeService && root.routeTarget) {
