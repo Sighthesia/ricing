@@ -482,8 +482,11 @@ Item {
                     y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 2, 28)
                 }
 
-                // Time-span segmented buttons (6h / 24h / 7d).
+                // Time-span segmented buttons (6h / 24h / 7d). Split the row's
+                // own width so the three buttons plus gaps end flush with the
+                // chart card below, which shares the same parent width.
                 Row {
+                    id: spanRow
                     width: parent.width
                     spacing: 6
 
@@ -494,7 +497,7 @@ Item {
                             id: spanBtn
                             required property var modelData
                             readonly property bool selected: root.historySpan === spanBtn.modelData.seconds
-                            width: (mainCol.width - 12) / 3
+                            width: (spanRow.width - 2 * spanRow.spacing) / 3
                             height: 28
                             radius: 4
                             color: spanBtn.selected
