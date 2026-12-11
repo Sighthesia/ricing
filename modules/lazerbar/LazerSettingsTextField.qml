@@ -14,10 +14,6 @@ FocusScope {
     property real requestedWidth: implicitWidth
     property string accessibleName: ""
     property bool fillWidth: true
-    // Settings-row hosts extend the surface 6px past the field's left edge
-    // (text stays flush with the row content edge); direct hosts that sit
-    // flush in a column turn this off so the surface aligns with siblings.
-    property bool ringExtendsLeft: true
     // Stack below a slider-style small label: full-width editor, left aligned.
     readonly property bool smallRowLabel: true
     readonly property bool effectiveEnabled: enabled && rowEnabled
@@ -122,14 +118,13 @@ FocusScope {
     // intensifies it; an invisible-at-rest ring popped in on click and
     // read as the box suddenly growing. Hover feedback still lives on
     // the row card, so the ring itself tracks keyboard focus only.
-    // The surface extends 6px past the field's left edge while the text
-    // stays flush with it: the text left edge aligns with slider values
-    // on the row content edge, the ring clears the glyphs by 6px, and it
-    // still sits 6px inside the card edge instead of merging into it.
+    // The surface sits flush with the field's left edge, so the box edge
+    // carries the same left padding as the row title above it; the text
+    // inset below keeps the glyphs clear of the border.
     Rectangle {
         id: fieldSurface
-        x: root.ringExtendsLeft ? -6 : 0
-        width: parent.width + (root.ringExtendsLeft ? 6 : 0)
+        x: 0
+        width: parent.width
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         radius: LazerTheme.settingsControlRadius
@@ -142,13 +137,12 @@ FocusScope {
 
     // OsuTextField keeps native editing behaviour and adds the smooth osu
     // caret plus falling-ghost feedback for deleted characters. The text
-    // stays flush with the field edge so it aligns with slider values on
-    // the row content edge; the surface ring (shifted 12px left) provides
-    // the breathing room instead. The placeholder follows the same edge.
+    // sits 6px inside the surface border; the placeholder follows the
+    // same edge.
     OsuTextField {
         id: editor
         anchors.left: parent.left
-        anchors.leftMargin: root.ringExtendsLeft ? 0 : 6
+        anchors.leftMargin: 6
         anchors.right: parent.right
         anchors.rightMargin: 0
         anchors.verticalCenter: parent.verticalCenter
