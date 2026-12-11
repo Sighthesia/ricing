@@ -170,7 +170,14 @@ Item {
                     x: 2
                     y: 2
                     width: Math.max(0, navGroup.width - 4)
+                    readonly property real drawerFullHeight: navGroup.subKeys.length * subDrawer.rowHeight + 6
+                    readonly property real drawerOpenProgress: drawerFullHeight > 0
+                        ? Math.min(1, subDrawer.height / drawerFullHeight) : 0
+                    // Extra bottom extension grows with the drawer so the
+                    // last sub icon ends up the same distance from the
+                    // bottom edge as the main icon is from the top (11px).
                     height: (nav.height - 4) + Math.max(0, subDrawer.height - 2)
+                        + 8 * drawerOpenProgress
                     radius: 10
                     visible: subDrawer.height > 0.5
                     opacity: Math.min(1, subDrawer.height / 40)
