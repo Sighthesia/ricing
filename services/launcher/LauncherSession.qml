@@ -691,7 +691,11 @@ QtObject {
         // over everything - and publish nothing, so the numbers do not step
         // while the list is still filling.
         root.tallyCategorySummary(batch)
-        if (!appending || complete)
+        // Shortcuts has no static taxonomy, so its tab set is exactly this
+        // summary's category list: publishing the first batch would build
+        // the bar from a partial set and rebuild it at completion,
+        // reflowing every tab twice. Hold it until the stream is whole.
+        if (complete || (!appending && pooledMode !== "shortcuts"))
             root.publishCategorySummary(complete === true)
         root._perf(complete ? "batch.commit.complete" : "batch.commit.first",
                    { mode: pooledMode, count: batch.length,

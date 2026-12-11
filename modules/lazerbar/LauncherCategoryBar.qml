@@ -78,7 +78,6 @@ Item {
         pressScaleOnPress: true
         labelPixelSize: 12
         leftInset: root.railPadding
-        fillWidth: false
         minTabWidth: 68
         onActivated: key => root.chipSelected(key)
     }

@@ -45,10 +45,19 @@ Item {
     implicitHeight: 30
 
     readonly property int tabCount: root.model ? root.model.length : 0
-    readonly property real tabWidth: root.tabCount > 0
+    property real tabWidth: root.tabCount > 0
         ? (root.fillWidth ? Math.max(width / root.tabCount, root.minTabWidth)
                             : root.minTabWidth)
         : width
+
+    // A tab-count change (the launcher's shortcuts publish their category
+    // set as data arrives) must glide the pitch, not snap it: every tab
+    // width, tab x and the indicator centre/length all ride this one
+    // property, so animating it here moves the whole bar as one piece.
+    Behavior on tabWidth {
+        enabled: !MotionTokens.reducedMotion
+        NumberAnimation { duration: MotionTokens.slow; easing.type: Easing.OutCubic }
+    }
     readonly property int selectedIndex: root.indexOfKey(root.selectedKey)
 
     function indexOfKey(key) {

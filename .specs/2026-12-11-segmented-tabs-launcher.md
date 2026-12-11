@@ -50,12 +50,13 @@
 - AC-05：`check-motion.py` 仍为既有 9 处偏差（HEAD 对照相同，非新增）；
   `check-theme-tokens.sh` 通过。实机键盘/悬停手感未验证，需打开启动器
   方向键走一遍分类条 + 三个 hover 菜单点页签确认。
-- 切快捷键模式页签抖动（2026-12-11 诊断）：shortcuts 无静态分类表，
-  页签集由 binds 池 summary 决定，切换时经历残留旧页签→首批→完成三段
-  重排，等宽均分使每次数量变化都整条重排+指示条中心跳变。修复：
-  SegmentedTabBar 新增 `fillWidth`，启动器关之（恒定 68px pitch，
-  数量变化只增删尾部）；LauncherPage 在 shortcuts 加载中保留页签条
-  高度，消除塌陷/弹出。
+- 切快捷键模式页签抖动（2026-12-11 诊断，探针逐帧采样确认）：shortcuts
+  无静态分类表，页签集由 binds 池 summary 决定，切换时经历残留旧页签→
+  首批→完成三段发布，等宽均分使每次数量变化都整条瞬间重排（指示条长
+  跳变 60px/帧）。修复：①`tabWidth` 加 `slow/OutCubic` 过渡（探针复测
+  最大帧跳变 60→15.6px，仅剩指示条拖尾首帧）；②会话层 shortcuts 只在
+  流完成时发布 summary，弱化为一段重排；③LauncherPage 加载中保留
+  页签条高度。恒定 pitch 方案实测导致长标签类别溢出挤压，已撤回。
 - 搜索栏↔页签间距：`queryGap` 8/6→4/2（随 chrome）、rail 搜索行高
   44→40（与 blocks 对齐）、分类页签行高 26→24，三段留白同步收紧。
 - 底部指示条：改用共享 `TrailIndicator`（横向轴、双速拖尾 + 切换闪光，
