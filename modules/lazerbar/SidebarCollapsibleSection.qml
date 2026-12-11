@@ -2,8 +2,9 @@ import QtQuick
 import QtQuick.Effects
 
 // Settings-style collapsible & drag-reorderable section card for flat-scrolling
-// sidebar pages. Quick click on the header toggles collapse; vertical drag past
-// threshold reorders the section inside its parent SidebarSectionHost.
+// sidebar pages. Click on the header toggles collapse; press-dragging the
+// right-side grip handle past a threshold reorders the section inside its
+// parent SidebarSectionHost.
 Item {
     id: root
 
@@ -78,24 +79,36 @@ Item {
             Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
         }
 
-        // Subtle 2x3 drag-grip dots when section reordering is enabled.
-        Grid {
-            id: gripDots
-            x: 9
+        // Right-side drag handle zone, left of the chevron: only presses that
+        // start here can reorder. Zero width when reordering is disabled, so
+        // the summary keeps anchoring to its left edge either way.
+        Item {
+            id: dragHandle
+            anchors.right: chevronSlot.left
+            anchors.rightMargin: 2
             anchors.verticalCenter: parent.verticalCenter
+            width: root.draggable ? 24 : 0
+            height: parent.height
             visible: root.draggable
-            columns: 2
-            spacing: 2
-            opacity: root.dragging ? 1 : (headerMouse.containsMouse ? 0.85 : 0.32)
-            Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
 
-            Repeater {
-                model: 6
-                Rectangle {
-                    width: 2
-                    height: 2
-                    radius: 1
-                    color: root.dragging ? LazerTheme.accentColor : LazerTheme.textMuted
+            // Subtle 2x3 drag-grip dots marking the handle zone.
+            Grid {
+                id: gripDots
+                anchors.centerIn: parent
+                columns: 2
+                spacing: 2
+                opacity: root.dragging ? 1
+                    : ((headerMouse.containsMouse && headerMouse.mouseX >= dragHandle.x) ? 0.85 : 0.32)
+                Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
+
+                Repeater {
+                    model: 6
+                    Rectangle {
+                        width: 2
+                        height: 2
+                        radius: 1
+                        color: root.dragging ? LazerTheme.accentColor : LazerTheme.textMuted
+                    }
                 }
             }
         }
@@ -103,7 +116,7 @@ Item {
         // Category icon matching the rail sub-menu icon.
         Item {
             id: iconSlot
-            x: root.draggable ? 21 : 12
+            x: 12
             anchors.verticalCenter: parent.verticalCenter
             width: root.iconSource !== "" ? 14 : 0
             height: 14
@@ -129,7 +142,7 @@ Item {
 
         Text {
             id: titleText
-            x: (root.draggable ? 21 : 12) + (root.iconSource !== "" ? 21 : 0)
+            x: 12 + (root.iconSource !== "" ? 21 : 0)
             anchors.verticalCenter: parent.verticalCenter
             width: Math.max(0, summaryTextItem.x - x - 8)
             text: root.title
@@ -149,7 +162,7 @@ Item {
 
         Text {
             id: summaryTextItem
-            anchors.right: chevronSlot.left
+            anchors.right: dragHandle.left
             anchors.rightMargin: 8
             anchors.verticalCenter: parent.verticalCenter
             width: visible ? Math.min(Math.ceil(summaryMetrics.width) + 2, 136) : 0
@@ -213,7 +226,9 @@ Item {
             surfaceColor: LazerTheme.settingsSection
         }
 
-        // Unified click-to-toggle + vertical press-and-drag reorder handler.
+        // Unified click-to-toggle + grip-zone press-drag reorder handler.
+        // Reorder only starts from presses inside the right handle zone;
+        // a plain release anywhere on the header toggles collapse.
         MouseArea {
             id: headerMouse
             anchors.fill: parent
@@ -222,19 +237,22 @@ Item {
             preventStealing: root.dragging
             cursorShape: root.dragging
                 ? Qt.ClosedHandCursor
-                : (root.draggable && containsMouse ? Qt.OpenHandCursor : Qt.PointingHandCursor)
+                : ((root.draggable && containsMouse && mouseX >= dragHandle.x)
+                    ? Qt.OpenHandCursor : Qt.PointingHandCursor)
 
             property real pressParentY: 0
             property real startSectionY: 0
+            property bool pressInDragZone: false
 
             onPressed: function (mouse) {
                 var pt = headerMouse.mapToItem(root.parent, mouse.x, mouse.y)
                 pressParentY = pt.y
                 startSectionY = root.y
+                pressInDragZone = root.draggable && mouse.x >= dragHandle.x
             }
 
             onPositionChanged: function (mouse) {
-                if (!pressed || !root.draggable || root.sectionKey === "")
+                if (!pressed || !pressInDragZone || !root.draggable || root.sectionKey === "")
                     return
                 var pt = headerMouse.mapToItem(root.parent, mouse.x, mouse.y)
                 var dy = pt.y - pressParentY
