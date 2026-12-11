@@ -305,11 +305,9 @@ Item {
                     color: tileHover.hovered ? LazerTheme.settingsCardHover
                                              : LazerTheme.settingsSection
                     border.width: 1
-                    border.color: tileHover.hovered ? LazerTheme.focusRing
-                                                    : LazerTheme.divider
+                    border.color: LazerTheme.divider
 
                     Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-                    Behavior on border.color { ColorAnimation { duration: MotionTokens.fast } }
                 }
 
                 // Tinted so the white stroke set reads on either scheme.

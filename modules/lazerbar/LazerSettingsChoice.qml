@@ -18,7 +18,9 @@ Item {
     readonly property bool effectiveEnabled: enabled && rowEnabled
     readonly property real effectiveAvailableWidth: isFinite(Number(availableWidth)) ? Math.max(0, Number(availableWidth)) : Infinity
     readonly property string displayLabel: labelFor(currentValue)
-    readonly property bool focusVisible: activeFocus
+    // Pointer-acquired focus must not paint the keyboard ring; Tab focus does.
+    property bool pointerFocus: false
+    readonly property bool focusVisible: activeFocus && !pointerFocus
     readonly property bool hovered: headerHover.hovered
     property bool menuOpen: false
     readonly property real optionListHeight: menuOpen && effectiveEnabled && model.length > 0
@@ -132,6 +134,7 @@ Item {
     Keys.onPressed: event => {
         if (!root.effectiveEnabled)
             return
+        root.pointerFocus = false
         if (root.menuOpen && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
             root.selectPreselected()
             event.accepted = true
@@ -160,6 +163,13 @@ Item {
         }
     }
 
+    // Clearing focus also clears the pointer origin, so the next Tab entrance
+    // gets the keyboard ring again.
+    onActiveFocusChanged: {
+        if (!activeFocus)
+            pointerFocus = false
+    }
+
     onVisibleChanged: {
         if (!visible && menuOpen)
             root.closeMenu()
@@ -173,12 +183,12 @@ Item {
         anchors.right: parent.right
         height: LazerTheme.settingsChoiceHeight
         radius: LazerTheme.settingsControlRadius
-        color: LazerTheme.settingsControlSurface
-        border.width: headerHover.hovered || root.menuOpen ? 2 : 0
+        color: headerHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsControlSurface
+        // Only an open menu owns an edge; hover is the fill lift above.
+        border.width: root.menuOpen ? 2 : 0
         border.color: LazerTheme.settingsAccent
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
         Behavior on border.width { NumberAnimation { duration: MotionTokens.fast } }
-        Behavior on border.color { ColorAnimation { duration: MotionTokens.fast } }
 
         // Confirm opening or committing the choice without owning input.
         ClickFlash {
@@ -233,6 +243,23 @@ Item {
             colorization: 1
             colorizationColor: LazerTheme.settingsNavInactive
         }
+    }
+
+    // Keyboard focus ring, kept outside the header so it never changes the
+    // header's hit box or the row metrics. The open edge already marks the
+    // menu, so the ring yields to it.
+    Rectangle {
+        z: 3
+        anchors.fill: headerSurface
+        anchors.margins: -2
+        radius: headerSurface.radius + 2
+        color: "transparent"
+        border.width: 1.5
+        border.color: LazerTheme.focusRing
+        visible: root.effectiveEnabled && root.focusVisible && !root.menuOpen
+        opacity: visible ? 1 : 0
+        enabled: false
+        Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
     }
 
     // Keep the expanded options inside the Choice layout tree.
@@ -345,6 +372,7 @@ Item {
     TapHandler {
         enabled: root.effectiveEnabled
         onTapped: {
+            root.pointerFocus = true
             root.forceActiveFocus()
             root.openMenu()
         }

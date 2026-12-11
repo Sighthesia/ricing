@@ -80,8 +80,6 @@ Item {
             "rowHighlighted": row.rowHighlighted === true,
             "rowHoverBlocking": row.rowHoverBlocking === true,
             "cardSurface": _surfaceSnapshot(row.cardItem),
-            "cardHighlight": _surfaceSnapshot(row.cardHighlightItem),
-            "cardBorderWidth": Number(row.cardItem ? row.cardItem.border.width : 0),
             "control": control ? {
                 "role": String(row.rowPresentation || "standard"), "rect": _rect(control),
                 "sceneRect": _sceneRect(control),

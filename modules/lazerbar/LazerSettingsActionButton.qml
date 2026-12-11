@@ -83,11 +83,11 @@ Item {
     //
     // Hover uses the rail's row-hover wash, NOT settingsCardHover: in the
     // dark palette settingsCardHover and the section surface this card sits
-    // on are the same tone (both mSurfaceContainerHigh), so with no border
-    // the button used to vanish into the section background on hover. The
-    // row keeps cardHover because its accent edge carries the boundary;
-    // this button deliberately has no edge, so its hover tone must read
-    // over the section on its own - which is what settingsRowHover is for.
+    // on are the same tone (both mSurfaceContainerHigh), so the button
+    // vanishes into the section background on hover. The settings row can
+    // use cardHover because card-to-cardHover is a step above its own base
+    // surface; this button has no card base under it, so its hover tone must
+    // read over the section on its own - which is what settingsRowHover is for.
     Rectangle {
         id: card
         anchors.fill: parent
@@ -98,8 +98,8 @@ Item {
     }
 
     // No hover/focus edge on this button: the card fill lift above is the
-    // whole hover language. (The settings row's 1.5px edge stays row-only;
-    // mirroring it here read as a focus frame hunting for a keyboard.)
+    // whole hover language, the same rule settings rows follow. Only keyboard
+    // focus paints an accent edge in this panel.
 
     // Center the icon+label group as one piece; the ring anchors to its
     // left edge so the text never shifts when a scan starts.

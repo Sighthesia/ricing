@@ -5,7 +5,7 @@ import "../../services" as Services
 // section so both speak the same two lines with the same words. Two lines,
 // because the switch's promise and its price are different facts - the
 // system stays awake, and only the screen goes dark. Not a
-// LazerSettingsRow for that reason, but the same card, radius, hover edge
+// LazerSettingsRow for that reason, but the same card, radius, hover lift
 // and capsule, so it still reads as a setting.
 Rectangle {
     id: root
@@ -16,12 +16,8 @@ Rectangle {
     radius: 6
     color: lidRowHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
     opacity: Services.LidService.available ? 1 : MotionTokens.disabledOpacity
-    border.width: lidRowHover.hovered && Services.LidService.available ? 1.5 : 0
-    border.color: LazerTheme.settingsAccent
 
     Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-    Behavior on border.width { NumberAnimation { duration: MotionTokens.fast } }
-    Behavior on border.color { ColorAnimation { duration: MotionTokens.fast } }
     HoverHandler { id: lidRowHover; blocking: false }
 
     Column {

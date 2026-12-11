@@ -23,7 +23,9 @@ Item {
     readonly property real displayValue: normalized(value)
     readonly property int displayDecimals: decimalPlaces(stepSize)
     readonly property string displayText: Number(displayValue).toLocaleString(Qt.locale(), 'f', displayDecimals) + suffix
-    readonly property bool focusVisible: activeFocus
+    // Pointer-acquired focus must not paint the keyboard ring; Tab focus does.
+    property bool pointerFocus: false
+    readonly property bool focusVisible: activeFocus && !pointerFocus
     readonly property bool hovered: trackHover.hovered
     readonly property bool dragging: dragHandler.active
     readonly property real normalizedFraction: Logic.sliderFraction(from, to, displayValue)
@@ -144,6 +146,7 @@ Item {
     Keys.onPressed: event => {
         if (!root.effectiveEnabled)
             return
+        root.pointerFocus = false
         if (event.key === Qt.Key_Left) {
             moveAlongTrack(-1)
             event.accepted = true
@@ -158,6 +161,13 @@ Item {
             focus = false
         if (!effectiveEnabled)
             restartFlash()
+    }
+
+    // Clearing focus also clears the pointer origin, so the next Tab entrance
+    // gets the keyboard ring again.
+    onActiveFocusChanged: {
+        if (!activeFocus)
+            pointerFocus = false
     }
 
     Connections {
@@ -177,15 +187,18 @@ Item {
         height: root.height
     }
 
-    // Draw a restrained focus outline around the trough.
+    // Draw a restrained keyboard-focus outline around the trough. Pointer
+    // hover is carried by the fill and thumb alone.
     Rectangle {
         id: focusGlow
+        z: 5
         anchors.fill: trackHost
         radius: 4
         color: "transparent"
         border.width: 2
         border.color: LazerTheme.focusRing
-        opacity: root.hovered && root.effectiveEnabled ? 0.7 : 0
+        opacity: root.focusVisible && root.effectiveEnabled ? 1 : 0
+        enabled: false
         Behavior on opacity { NumberAnimation { duration: MotionTokens.nubHover } }
     }
 
@@ -302,6 +315,7 @@ Item {
         objectName: "sliderTrackTap"
         enabled: root.effectiveEnabled
         onTapped: eventPoint => {
+            root.pointerFocus = true
             root.forceActiveFocus()
             root.setValue(root.valueFromPointerX(eventPoint.position.x))
         }
@@ -324,8 +338,10 @@ Item {
         xAxis.enabled: true
         yAxis.enabled: false
         onActiveChanged: {
-            if (dragHandler.active)
+            if (dragHandler.active) {
+                root.pointerFocus = true
                 root.scrubToPointer(dragHandler.centroid.pressPosition.x + dragHandler.translation.x)
+            }
         }
         onTranslationChanged: {
             if (dragHandler.active)
@@ -339,7 +355,10 @@ Item {
         parent: thumb
         gesturePolicy: TapHandler.DoubleTap
         enabled: root.effectiveEnabled && root.defaultValue !== undefined
-        onDoubleTapped: root.resetToDefault()
+        onDoubleTapped: {
+            root.pointerFocus = true
+            root.resetToDefault()
+        }
     }
 
     readonly property Item trackItem: trackRect

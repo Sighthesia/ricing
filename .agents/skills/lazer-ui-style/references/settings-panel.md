@@ -60,8 +60,9 @@ L\*，五层摊不开深色那种 10 L\* 的 header 台阶；`section − panel`
 ## Row hover 与输入隔离
 
 - row 的 hover/highlight 只覆盖 row 表面和内嵌控件，不覆盖默认按钮的可见区域。
+- row hover 只做 `settingsCardHover` 填充，不加 accent 描边；accent 环只属于键盘焦点，且绑 `focusVisible`（指针点击不画环）。
 - `rowHoverArea` 应在 `revertVisibleX` 处截止；不要重新使用 `anchors.fill: parent` 覆盖整个 row。
-- 根级 `HoverHandler` 即使被用于观察完整 row，也必须排除默认按钮区域；默认按钮 hover 不得触发 row 的 focus/highlight 边框。
+- 根级 `HoverHandler` 即使被用于观察完整 row，也必须排除默认按钮区域；默认按钮 hover 不得触发 row 的 hover 提亮。
 - 默认按钮位于较低 z 层时，检查上方的 `MouseArea`、`HoverHandler` 和 `Rectangle` 是否会吞掉它的 pointer/hover 事件。
 - 使用独立按钮 handler 解决输入，不要通过把按钮重新提到 row 背景之上来绕过事件问题，否则会破坏伪月牙裁切。
 

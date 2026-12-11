@@ -212,7 +212,8 @@ Item {
         }
     }
 
-    // Keep one shared card surface behind every setting presentation.
+    // Keep one shared card surface behind every setting presentation. Hover is
+    // the fill lift alone; an accent edge would read as keyboard focus.
     Rectangle {
         id: cardSurface
         z: 1
@@ -224,33 +225,9 @@ Item {
         visible: !root.choicePresentation
         opacity: root.enabled ? 1 : LazerTheme.settingsDisabledAlpha
         color: root.rowHighlighted ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
-        border.width: root.rowHighlighted ? 1.5 : 0
-        border.color: root.rowHighlighted ? LazerTheme.settingsAccent : "transparent"
         Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
         Behavior on width { enabled: !MotionTokens.reducedMotion; NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint } }
-        Behavior on border.width { NumberAnimation { duration: MotionTokens.fast } }
-        Behavior on border.color { ColorAnimation { duration: MotionTokens.fast } }
-
-    }
-
-    // Keep the row focus ring above embedded controls without owning input.
-    Rectangle {
-        id: cardHighlight
-        z: 2
-        anchors.left: parent.left
-        anchors.top: parent.top
-        height: root.bodyHeight
-        width: root.cardBodyWidth
-        radius: cardSurface.radius
-        visible: !root.choicePresentation
-        color: "transparent"
-        border.width: root.rowHighlighted ? 1.5 : 0
-        border.color: root.rowHighlighted ? LazerTheme.settingsAccent : "transparent"
-        enabled: false
-        Behavior on width { enabled: !MotionTokens.reducedMotion; NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint } }
-        Behavior on border.width { NumberAnimation { duration: MotionTokens.fast } }
-        Behavior on border.color { ColorAnimation { duration: MotionTokens.fast } }
     }
 
     // Propagate availability to the single injected control.
@@ -521,6 +498,5 @@ Item {
     readonly property Item contentItem: contentHost
     readonly property Item revertButtonItem: revertButton
     readonly property Item cardItem: cardSurface
-    readonly property Item cardHighlightItem: cardHighlight
     readonly property bool hovered: rowHovered
 }

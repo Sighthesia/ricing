@@ -2,7 +2,7 @@ import QtQuick
 import "../../services" as Services
 
 // Smart charge limiting switch, companion to LidPolicyRow in the sidebar
-// power section: same card, radius, hover edge and capsule, two text lines
+// power section: same card, radius, hover lift and capsule, two text lines
 // because the setting's name and its effect are different facts. Shown only
 // where UPower reports charge thresholds; on firmware-managed machines
 // (settings bit 4) the firmware picks the ceiling itself.
@@ -16,8 +16,6 @@ Rectangle {
     radius: 6
     color: chargeLimitHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
     opacity: Services.BatteryService.chargeThresholdSupported ? 1 : MotionTokens.disabledOpacity
-    border.width: chargeLimitHover.hovered && Services.BatteryService.chargeThresholdSupported ? 1.5 : 0
-    border.color: LazerTheme.settingsAccent
 
     readonly property string subtitleText: {
         var svc = Services.BatteryService
@@ -29,8 +27,6 @@ Rectangle {
     }
 
     Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-    Behavior on border.width { NumberAnimation { duration: MotionTokens.fast } }
-    Behavior on border.color { ColorAnimation { duration: MotionTokens.fast } }
     HoverHandler { id: chargeLimitHover; blocking: false }
 
     Column {

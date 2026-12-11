@@ -88,7 +88,8 @@ Afloat 的视觉域：osu!lazer "sharp" 形态语言、风格权威样本（设�
 
 | 模式 | 权威实现 |
 | --- | --- |
-| 行卡片 / hover 高亮 / 焦点环 / 点击闪烁 | `modules/lazerbar/LazerSettingsRow.qml` |
+| 行卡片 / hover 高亮 / 点击闪烁 | `modules/lazerbar/LazerSettingsRow.qml` |
+| 键盘焦点环（控件） | `modules/lazerbar/LazerSettingsSlider.qml`、`LazerSettingsToggle.qml`、`IconButton.qml` |
 | 分类区块 / 压暗遮罩 / 标题分隔线 | `modules/lazerbar/LazerSettingsSection.qml` |
 | 通用滚动系统（接管区 / 阻力 / 回弹 / 波浪挂起） | `modules/lazerbar/LazerSettingsSections.qml` |
 | 导航项高亮 / 侧栏点击闪烁 | `modules/lazerbar/LazerSettingsSidebar.qml`、`LazerSettingsNavItem.qml` |
@@ -105,9 +106,11 @@ Afloat 的视觉域：osu!lazer "sharp" 形态语言、风格权威样本（设�
 hover / focus / active / 禁用：用色块亮度、透明度、指示条切换，不走形态变化。
 
 - **hover 高亮**：表面颜色在 `<surface>` ↔ `<surface>Hover` 间用 `ColorAnimation { duration: MotionTokens.fast }` 过渡；禁止瞬时切换。
+- **hover 不画描边**：按钮、设置行、滑条、开关、下拉头的鼠标反馈只用填充/提亮（行换 `settingsCardHover`，控件用自身状态色）；accent 环只表示键盘焦点，悬浮出现描边会读成"焦点框在找键盘"。先例是 `LazerSettingsActionButton` 的无边悬停。
+- **焦点环只跟键盘焦点**：环绑 `focusVisible`（`activeFocus && !pointerFocus`；指针点击不画环，Tab/方向键进入才画）。把 hover 绑到环上（`LazerSettingsSlider` 曾如此）是回归。开关的 accent 边是自身状态：关闭=无描边、hover=accent、开启=accent 填充。颜色块的 0.35 白色 hover 环是例外，因为它不能在样本色上叠提亮。
 - **可选中列表行选中态**：卡片高亮填充（`settingsSelected`）+ 右侧尾随对钩（`icons/check.svg`，`settingsAccent`），实现只有 `LazerSelectableRow` 一处；禁止左侧竖条（与分区表头同形，会被误读为表头）、禁止右侧叠加楔形/色块压状态文字。右侧状态文字只写图标不能替代的信息（电量/信号/速率/级别/时间、连接中/断开中等忙碌态）；当前/已连接交给尾随对钩（有线端口与链路头用网线图标 `ethernet.svg`），断开用拔线图标（`unplug.svg`）、静音用静音图标（经 `LazerSelectableRow` 的 `stateIconSource`/`stateIconColor`），动作词（连接）不写字——点行本身即动作。未选中时对钩槽宽度动画收起为 0（`fast`/`OutQuint`，`reducedMotion` 门控），状态文字位置保持不变。
 - **hover 基色不能写 `"transparent"`**：QML 里那个字面量是 rgba(0,0,0,0)——**透明黑**，`ColorAnimation` 会连 RGB 一起插值，于是动画前段经过一段深色半透明，叠加在浅色卡片上就是"先变灰再变成主题色"（实测浅色下中途 #bda9a4，比卡片低 0.285 亮度）。基色要写成目标色本身、alpha 归零：`LazerTheme.shade(<target>, 0)`，这样只有 alpha 在动。深色主题下不明显，但同样存在。
-- **焦点/强调环**：独立 Rectangle 层（z 高于内容、`enabled: false` 不参与输入），边框 `1.5px` 的 accent 色，宽度过渡用 `fast`。
+- **焦点/强调环**：独立 Rectangle 层（z 高于内容、`enabled: false` 不参与输入），边框 `1.5px` 的 accent 色，透明度过渡用 `fast`；只在键盘焦点出现。
 - **点击闪烁只有一个实现：`modules/lazerbar/ClickFlash.qml`**。不要在新宿主编写 `NumberAnimation` + 半透明覆盖层；指示条、电平条、行、卡片、按钮、密码格子全部复用它。用 `restart()` 触发（reducedMotion 内部已处理），用 `cancel()` 中止。
   - `followItem`：由填充条承载的闪烁（滑条、电平条、进度条）传填充元素，光只覆盖走过的部分，不覆盖空轨道。
   - `surfaceColor`：宿主知道光晕落在哪个表面时**必须**传（bar 传 `LazerTheme.barSurface`，设置面板传 `settingsRail`/`settingsSection`，通知卡传 `settingsCard`），否则光晕会读成浮在有色表面上的一块白漆。
