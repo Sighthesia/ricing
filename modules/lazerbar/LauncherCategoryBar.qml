@@ -21,9 +21,6 @@ Item {
     // True while the mode's pool is still streaming (shortcuts): the
     // indicator mark hides until the category set settles.
     property bool tabsLoading: false
-    // False while the published counts are a stream's partial tally: every
-    // tab's count slot holds a loading ring until the settled publish.
-    property bool countsFinal: true
     // Tab-row inset from the rail edges. Writable so the hosting page can
     // flush the first tab against its own edge: the rail chrome's content
     // column already starts at the sidebar, so it overrides this to 0.
@@ -46,7 +43,6 @@ Item {
                 key: chip.id,
                 label: Services.Tr.q(String(chip.label)),
                 count: chip.count,
-                countLoading: !root.countsFinal,
                 icon: chip.icon ? Qt.resolvedUrl("icons/" + chip.icon) : ""
             })
         }

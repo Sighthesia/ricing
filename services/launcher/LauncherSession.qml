@@ -56,7 +56,6 @@ QtObject {
         // the mode has one) until the first publish for this mode.
         root.categorySummary = ({ total: 0, categories: [] })
         root.summaryMode = ""
-        root.summaryFinal = false
     }
 
     // True while navigation and execution are accepted; loading and error
@@ -172,14 +171,6 @@ QtObject {
     // (initially, and after a mode switch clears it). Consumers that key
     // off "no summary for this mode yet" read this, not the stream flags.
     property string summaryMode: ""
-    // True when the published summary counts the whole pooled set (stream
-    // complete, or a lens/query recount over the pooled whole); false
-    // while a stream's partial tally is on the bar. The page holds a
-    // loading ring in the count slot while false instead of showing
-    // numbers that will change when the tail lands. A same-mode stale
-    // refresh leaves it true: the counts on screen are exact for the
-    // pool still displayed.
-    property bool summaryFinal: false
     // Running tally for the set currently streaming in. Counting a batch as it
     // arrives costs one pass over that batch; recounting the pool per batch cost
     // a pass over all of it, six times over, on the frames the list is filling.
@@ -190,11 +181,6 @@ QtObject {
     // so the next set starts clean.
     function publishCategorySummary(final) {
         root.summaryMode = String(root.mode || "")
-        // Final only when the summary was counted over this mode's whole
-        // pool: a query edit that just switched modes publishes over the
-        // previous mode's pool under the new mode's stamp, which is not
-        // a settled count even though the caller passes final.
-        root.summaryFinal = final === true && root._pooledMode === root.summaryMode
         if (root._categoryTally) {
             root.categorySummary = LauncherLogic.categoryTallyToSummary(root._categoryTally)
         } else {

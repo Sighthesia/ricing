@@ -96,15 +96,6 @@
   关闭），快速连发按绘制中心交接不断续；探针逐时采样：起点=
   旧中心、+50ms 中途值、+120ms 落定。hover 三宿主共用同一
   组件，tab 数变化时的 morph 同理受益。
-- 计数未落定时加载环占位：会话新增 `summaryFinal`（流完成、或
-  池属当前模式时池内重算才为真；部分 tally 发布为假；切模式
-  清零；同模式 stale 刷新保持真——屏上数字仍为所显池的精确
-  计数）。经门面转发，页面喂 `LauncherCategoryBar.countsFinal`，
-  tab 模型带 `countLoading`；`SegmentedTabBar` 数字位以裸式
-  `LazerLoadingRing`（14px，选中 accent、其余 muted）占位，
-  落定换回数字由标签中心 glide 接管宽度变化。探针验证：组件
-  侧 ring 可见/active 且数字隐藏、落定后互换；真实会话剪贴板
-  流式期间 final=false（部分 total 24 不上屏）→完成 true（750）。
 - 搜索栏↔页签间距：`queryGap` 8/6→4/2（随 chrome）、rail 搜索行高
   44→40（与 blocks 对齐）、分类页签行高 26→24，三段留白同步收紧。
 - 底部指示条：改用共享 `TrailIndicator`（横向轴、双速拖尾 + 切换闪光，
