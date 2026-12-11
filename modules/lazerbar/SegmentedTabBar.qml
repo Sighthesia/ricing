@@ -61,16 +61,44 @@ Item {
     // (see the delegate's _centreOffset), so the label never jumps.
     property var _prevLabelCentres: ({})
 
+    // Displayed counts captured at each model swap, by tab key, plus the
+    // key sequence they belong to. An incoming delegate starts from its
+    // captured value and rolls to the target; a changed key sequence (a
+    // mode swap) clears the captures so every number restarts from 0,
+    // while a same-set recount rolls on from wherever it had reached.
+    property var _prevCounts: ({})
+    property var _lastModelKeys: []
+
     onModelChanged: {
         if (root.indicatorHeld)
             root._modelChangedDuringHold = true
         var centres = ({})
+        var counts = ({})
         for (var i = 0; i < tabRepeater.count; i++) {
             var tab = tabRepeater.itemAt(i)
-            if (tab && tab.modelData && typeof tab.labelCentre === "function")
-                centres[String(tab.modelData.key)] = tab.labelCentre()
+            if (tab && tab.modelData && typeof tab.labelCentre === "function") {
+                var key = String(tab.modelData.key)
+                centres[key] = tab.labelCentre()
+                counts[key] = tab._displayedCount
+            }
         }
+        var next = root.model || []
+        var lastKeys = root._lastModelKeys || []
+        var freshSet = next.length !== lastKeys.length
+        if (!freshSet) {
+            for (var n = 0; n < next.length; n++) {
+                if (String(next[n] ? next[n].key : "") !== lastKeys[n]) {
+                    freshSet = true
+                    break
+                }
+            }
+        }
+        var keys = []
+        for (var m = 0; m < next.length; m++)
+            keys.push(String(next[m] ? next[m].key : ""))
+        root._lastModelKeys = keys
         root._prevLabelCentres = centres
+        root._prevCounts = freshSet ? ({}) : counts
     }
     onIndicatorHeldChanged: {
         if (root.indicatorHeld) {
@@ -221,12 +249,32 @@ Item {
                         onTriggered: tab._centreOffset = 0
                     }
 
+                    // Count roll: the displayed value starts snapped at
+                    // the captured count (see _prevCounts on the bar) and
+                    // animates to the target under the Behavior; rapid
+                    // recounts rebuild the delegate and hand over at the
+                    // captured in-flight value, so numbers roll without
+                    // ever snapping or restarting mid-typing.
+                    property int _displayedCount: 0
+                    property bool _countRoll: false
+
+                    Behavior on _displayedCount {
+                        enabled: !MotionTokens.reducedMotion && tab._countRoll
+                        NumberAnimation { duration: MotionTokens.slow; easing.type: Easing.OutCubic }
+                    }
+
                     // Painted label centre in tab coordinates.
                     function labelCentre() {
                         return contentRow.x + labelText.x + labelText.width / 2
                     }
 
                     Component.onCompleted: {
+                        var startCount = root._prevCounts[String(modelData.key)]
+                        tab._countRoll = false
+                        tab._displayedCount = (startCount === undefined || startCount === null)
+                                ? 0 : Number(startCount)
+                        tab._countRoll = true
+                        tab._displayedCount = tab.count
                         if (MotionTokens.reducedMotion)
                             return
                         var prev = root._prevLabelCentres[String(modelData.key)]
@@ -324,7 +372,7 @@ Item {
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
                             visible: tab.count > 0
-                            text: String(tab.count)
+                            text: String(tab._displayedCount)
                             color: tab.selected ? LazerTheme.accentColor : LazerTheme.textMuted
                             font.family: Services.SettingsService.monoFontFamily
                             font.pixelSize: Math.round(10 * Services.SettingsService.monoFontScale)
