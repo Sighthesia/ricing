@@ -69,7 +69,7 @@ Item {
         if (page === "audio") {
             return root.audioMuted
                 ? Services.Tr.q("popup.audio.muted")
-                : Math.round(Math.max(0, Math.min(1, root.audioVolume)) * 100) + "%"
+                : Math.round(Math.max(0, Math.min(1.5, root.audioVolume)) * 100) + "%"
         }
         if (page === "network") {
             return root.networkService && typeof root.networkService.getStatusText === "function"
@@ -277,7 +277,10 @@ Item {
             interactive: root.interactive
             selectedIndex: root.selectedIndex
             unreadCount: root.notificationService ? root.notificationService.unreadCount : 0
-            audioStreamCount: root.volumeService && root.volumeService.streams ? root.volumeService.streams.length : 0
+            audioStreamCount: root.volumeService
+                ? ((root.volumeService.streams ? root.volumeService.streams.length : 0)
+                    + (root.volumeService.captureStreams ? root.volumeService.captureStreams.length : 0))
+                : 0
             bluetoothConnectedCount: root.btConnectedCount
             dndEnabled: root.notificationService ? root.notificationService.dndEnabled : false
             networkScanning: root.networkService ? root.networkService.scanningActive === true : false
