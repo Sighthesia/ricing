@@ -1,23 +1,25 @@
 import QtQuick
 import "../../services" as Services
 
-// Category lens for the launcher: one chip per category of the active mode
-// plus the unfiltered "All" chip, ordered by the mode taxonomy. It sits
-// between the search rail and the results, so the lens reads as part of the
-// query surface rather than a separate panel.
+// Category lens for the launcher: one segmented tab per category of the
+// active mode plus the unfiltered "All" tab, ordered by the mode taxonomy.
+// It sits between the search rail and the results, so the lens reads as
+// part of the query surface rather than a separate panel.
 //
-// The rail never scrolls itself: interactive stays off, so a wheel gesture
-// always scrolls the result list below and a drag never competes with text
-// selection. Off-screen chips are only reached by keyboard focus, which
-// nudges contentX manually.
+// The tab bar itself is the shared SegmentedTabBar the hover menus use;
+// this wrapper only adapts the launcher's chip model (i18n keys, icon
+// filenames, live counts) onto it and carries the launcher-only contract:
+// empty categories stay in place dimmed and unfocusable so the bar never
+// reflows while typing, arrow browsing wraps skipping them, and the bar
+// never takes the wheel - off-hour tabs are reached by keyboard focus,
+// which nudges the content offset to keep the focused tab visible.
 Item {
     id: root
 
     property var chips: []
     property string selected: ""
-    readonly property int chipSpacing: 6
-    // Chip-row inset from the rail edges. Writable so the hosting page can
-    // flush the first chip against its own edge: the rail chrome's content
+    // Tab-row inset from the rail edges. Writable so the hosting page can
+    // flush the first tab against its own edge: the rail chrome's content
     // column already starts at the sidebar, so it overrides this to 0.
     property int railPadding: 12
     signal chipSelected(string id)
@@ -25,91 +27,58 @@ Item {
     implicitHeight: 26
     height: implicitHeight
 
+    // Chip model adapted to tab entries: labels resolve through Tr here
+    // (the taxonomy carries keys), icon filenames resolve against this
+    // directory's icon set, and categories without an asset keep an
+    // empty icon slot.
+    readonly property var _tabs: {
+        var list = root.chips || []
+        var out = []
+        for (var i = 0; i < list.length; i++) {
+            var chip = list[i]
+            out.push({
+                key: chip.id,
+                label: Services.Tr.q(String(chip.label)),
+                count: chip.count,
+                icon: chip.icon ? Qt.resolvedUrl("icons/" + chip.icon) : ""
+            })
+        }
+        return out
+    }
+
     function chipAt(index) {
-        return chipRepeater.itemAt(index)
+        return tabBar.tabAt(index)
     }
 
     function indexOfChip(id) {
-        for (var i = 0; i < chips.length; i++)
-            if (chips[i].id === id)
-                return i
-        return -1
+        return tabBar.indexOfKey(id)
     }
 
-    // Keyboard browsing skips empty chips: they are not focusable, so moving
-    // by arrow should land on the next one the user could Tab to. Wraps
-    // around so the rail is a loop rather than a dead end.
     function focusSibling(fromIndex, direction) {
-        var count = chipRepeater.count
-        if (count <= 0)
-            return
-        var step = direction < 0 ? -1 : 1
-        for (var hop = 1; hop <= count; hop++) {
-            var index = (fromIndex + step * hop + count * count) % count
-            var candidate = chipRepeater.itemAt(index)
-            if (candidate && candidate.interactive) {
-                candidate.forceActiveFocus()
-                ensureVisible(candidate)
-                return
-            }
-        }
+        tabBar.focusSibling(fromIndex, direction)
     }
 
-    // Manual scroll: with interactive off the Flickable refuses to be driven,
-    // so focus moving past the rail edges nudges contentX here.
     function ensureVisible(item) {
-        if (!item)
-            return
-        var left = item.x + item.parent.x - railPadding
-        var right = left + item.width
-        if (left < rail.contentX) {
-            rail.contentX = Math.max(0, left)
-        } else if (right > rail.contentX + rail.width) {
-            var maximumX = Math.max(0, rail.contentWidth - rail.width)
-            rail.contentX = Math.max(0, Math.min(maximumX, right - rail.width))
-        }
+        tabBar.ensureVisible(item)
     }
 
     function activate(index) {
-        var chip = chipRepeater.itemAt(index)
-        if (!chip || !chip.interactive)
-            return
-        chip.activate()
+        tabBar.activateTab(index)
     }
 
-    // Horizontal viewport over the chip row; content width rides the row so a
-    // category leaving the taxonomy cannot leave a stale gap behind.
-    Flickable {
-        id: rail
+    SegmentedTabBar {
+        id: tabBar
+
         anchors.fill: parent
-        contentWidth: chipRow.x + chipRow.width
-        contentHeight: height
-        boundsBehavior: Flickable.StopAtBounds
-        interactive: false
-        clip: true
-
-        Row {
-            id: chipRow
-            x: root.railPadding
-            y: 0
-            height: rail.height
-            spacing: root.chipSpacing
-
-            Repeater {
-                id: chipRepeater
-                model: root.chips
-
-                delegate: LauncherCategoryChip {
-                    required property int index
-                    required property var modelData
-                    height: rail.height
-                    label: Services.Tr.q(String(modelData.label))
-                    count: modelData.count
-                    selected: root.selected === modelData.id
-                    onActivated: root.chipSelected(modelData.id)
-                    onMoveRequested: direction => root.focusSibling(index, direction)
-                }
-            }
-        }
+        tabObjectNamePrefix: "launcherCategoryTab"
+        model: root._tabs
+        selectedKey: root.selected
+        dimEmptyTabs: true
+        keyboardBrowsing: true
+        pressScaleOnPress: true
+        labelPixelSize: 12
+        leftInset: root.railPadding
+        minTabWidth: 68
+        onActivated: key => root.chipSelected(key)
     }
 }

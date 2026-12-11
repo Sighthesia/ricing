@@ -66,12 +66,14 @@ var appBuckets = [
     {
         id: "games",
         label: "launcher.chip.games",
+        icon: "podium.svg",
         exact: ["game", "shooter", "roleplaying", "amusement", "emulator"],
         prefixes: ["game"]
     },
     {
         id: "dev",
         label: "launcher.chip.dev",
+        icon: "code.svg",
         exact: ["development", "ide", "debugger", "profiling", "revisioncontrol",
                 "guidemaker", "guidesigner", "building", "coding", "sdk",
                 "terminalemulator"],
@@ -80,6 +82,7 @@ var appBuckets = [
     {
         id: "graphics",
         label: "launcher.chip.graphics",
+        icon: "desktop.svg",
         exact: ["graphics", "photography", "scanning", "screenshooter",
                 "imageprocessing", "2dgraphics", "3dgraphics", "rastegraphics",
                 "vectorgraphics", "cad", "chart", "datavisualization",
@@ -89,6 +92,7 @@ var appBuckets = [
     {
         id: "media",
         label: "launcher.chip.media",
+        icon: "music.svg",
         exact: ["audiovideo", "audio", "video", "music", "player", "tv",
                 "discburning", "midi", "mixer", "sequencer", "recording",
                 "tuner", "television", "photocapture"],
@@ -97,6 +101,7 @@ var appBuckets = [
     {
         id: "network",
         label: "launcher.chip.network",
+        icon: "globe.svg",
         exact: ["network", "webbrowser", "telephony", "telephonytools", "chat",
                 "instantmessaging", "messaging", "email", "contactmanagement",
                 "p2p", "remoteaccess", "remotedesktop", "ftp", "videoconference",
@@ -106,6 +111,7 @@ var appBuckets = [
     {
         id: "office",
         label: "launcher.chip.office",
+        icon: "book.svg",
         exact: ["office", "wordprocessor", "spreadsheet", "presentation",
                 "publisher", "flowoffice", "calendar", "finance", "dictionary",
                 "texttools", "ocr", "translation", "documentation",
@@ -116,6 +122,7 @@ var appBuckets = [
     {
         id: "system",
         label: "launcher.chip.system",
+        icon: "settings.svg",
         exact: ["system", "filesystem", "filesystems", "security", "accessibility",
                 "desktopsettings", "display", "displaysettings", "keyboard",
                 "mouse", "printing", "packagemanager", "applet", "preferences",
@@ -125,6 +132,7 @@ var appBuckets = [
     {
         id: "utility",
         label: "launcher.chip.utilities",
+        icon: "control-center.svg",
         exact: ["utility", "utilities", "calculator", "compression", "archive",
                 "benchmark", "education", "engineering", "medical", "physics",
                 "math", "numericalanalysis", "astronomy", "biology", "chemistry",
@@ -137,6 +145,7 @@ var appBuckets = [
     {
         id: "other",
         label: "launcher.chip.other",
+        icon: "apps.svg",
         exact: [],
         prefixes: []
     }
@@ -193,12 +202,12 @@ function appCategoryOf(entry) {
 // ---- Clipboard ----
 
 var clipboardTaxonomy = [
-    { id: "text", label: "launcher.chip.text" },
-    { id: "link", label: "launcher.chip.links" },
-    { id: "code", label: "launcher.chip.code" },
-    { id: "image", label: "launcher.chip.images" },
-    { id: "color", label: "launcher.chip.colors" },
-    { id: "number", label: "launcher.chip.numbers" }
+    { id: "text", label: "launcher.chip.text", icon: "news.svg" },
+    { id: "link", label: "launcher.chip.links", icon: "globe.svg" },
+    { id: "code", label: "launcher.chip.code", icon: "code.svg" },
+    { id: "image", label: "launcher.chip.images", icon: "desktop.svg" },
+    { id: "color", label: "launcher.chip.colors", icon: "" },
+    { id: "number", label: "launcher.chip.numbers", icon: "playlist.svg" }
 ]
 
 var linkPattern = /^(?:https?|ftps?|file|ssh|git|mailto|irc|ircs|magnet|news|nntp):\S+$|^www\.[^\s/]+\.\S{2,}$/i
@@ -311,7 +320,7 @@ function chipsFor(mode, summary) {
     var total = summary ? Number(summary.total) : 0
     if (!isFinite(total) || total < 0)
         total = 0
-    var chips = [{ id: allId, label: allLabel(mode), count: Math.round(total) }]
+    var chips = [{ id: allId, label: allLabel(mode), count: Math.round(total), icon: "layout.svg" }]
     var counts = summary && summary.categories ? summary.categories : []
     var byId = ({})
     for (var i = 0; i < counts.length; i++) {
@@ -333,7 +342,8 @@ function chipsFor(mode, summary) {
         chips.push({
             id: def.id,
             label: def.label,
-            count: hasKey(byId, key) ? byId[key] : 0
+            count: hasKey(byId, key) ? byId[key] : 0,
+            icon: def.icon || ""
         })
     }
     var extras = []
@@ -348,7 +358,7 @@ function chipsFor(mode, summary) {
     for (var e = 0; e < extras.length; e++) {
         var extraKey = extras[e]
         var extraId = extraKey.slice(1)
-        chips.push({ id: extraId, label: prettyLabel(extraId), count: byId[extraKey] })
+        chips.push({ id: extraId, label: prettyLabel(extraId), count: byId[extraKey], icon: "" })
     }
     return chips
 }

@@ -24,6 +24,7 @@ WallpaperBackground 1.0 WallpaperBackground.qml
 WallpaperReveal 1.0 WallpaperReveal.qml
 ScreenCornerMask 1.0 ScreenCornerMask.qml
 ScreenRoundedCorners 1.0 ScreenRoundedCorners.qml
+SegmentedTabBar 1.0 SegmentedTabBar.qml
 LazerLoadingRing 1.0 LazerLoadingRing.qml
 RippleGlow 1.0 RippleGlow.qml
 TopBar 1.0 TopBar.qml
@@ -80,7 +81,6 @@ OverlaySectionTab 1.0 OverlaySectionTab.qml
 FullscreenSidebar 1.0 FullscreenSidebar.qml
 LauncherPage 1.0 LauncherPage.qml
 LauncherCategoryBar 1.0 LauncherCategoryBar.qml
-LauncherCategoryChip 1.0 LauncherCategoryChip.qml
 LauncherListFooter 1.0 LauncherListFooter.qml
 LauncherResultRow 1.0 LauncherResultRow.qml
 LauncherThumbScheduler 1.0 LauncherThumbScheduler.qml

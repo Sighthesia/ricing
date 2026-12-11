@@ -1,0 +1,55 @@
+# 统一 SegmentedTabBar 组件：hover 菜单 + 启动器分类条
+
+## 目标
+
+把音频/网络/蓝牙 hover 菜单的三处内联分段页签抽成共享组件
+`SegmentedTabBar`（`modules/lazerbar/`，注册 qmldir），四处复用
+（含启动器分类条）。启动器分类条由变宽芯片改为真 segmented tab：
+等宽页签（溢出时最小宽度横滚）+ 单条滑动指示条 + 图标。
+
+## 组件契约
+
+- `model`: `[{key, label(已解析文本), count, icon(url 或 "")}]`
+- `selectedKey` / `activated(key)`；`tabObjectNamePrefix` 保持各宿主旧对象名
+  （`volumeTab_` / `networkTab_` / `btTab_`）。
+- 视觉：30px 页签条、底部 hairline、选中标签 DemiBold 主色、计数（mono，
+  选中 accent）、14px 图标（选中/悬停 accent、其余 muted，与侧栏区块头同规格）、
+  滑动指示条（`fast/OutQuint`，reducedMotion 关闭）、共享 `ClickFlash`。
+- 启动器模式开关：`dimEmptyTabs`（空页签变暗且不可激活、选中除外）、
+  `keyboardBrowsing`（Tab 焦点 + 左右循环跳过空页签 + ensureVisible 横滚）、
+  `pressScaleOnPress`；`leftInset` 对应旧 `railPadding`。
+- 图标在 lazerbar 层用 Image+MultiEffect 着色（与 `SidebarCollapsibleSection`
+  同实现），不跨层引用 bar 的 BarIcon。
+
+## 硬性约束
+
+- 不改各宿主的切页机制（`switchTab/btTabX/tabClipHeight` 等原样保留），
+  只替换页签条本体；宿主引用的 `tabBar.height/y/objectName` 保持可用。
+- `LauncherCategoryBar` 对外 API 不变（chips/selected/railPadding/chipSelected/
+  focusSibling/activate/indexOfChip/chipAt/ensureVisible），内部改为委托组件；
+  `LauncherPage` 不改。
+- 启动器类别图标走 `LauncherCategories` 分类表新增 `icon` 字段
+  （lazerbar/icons 下现有资产；无合适资产的类别 icon 为空、槽位收起）。
+- `OverlayPageBand` 的页面条不在本次范围。`LauncherCategoryChip` 迁后无引用，连同 qmldir 注册一并删除。
+- 时长/缓动只用 MotionTokens；位移（指示条横滑、横滚）须 reducedMotion 门控。
+
+## 验收清单
+
+- AC-01 组件：`SegmentedTabBar` 注册完成，四处宿主引用编译通过，`check-shell.sh` 无 QML 错误。
+- AC-02 Hover 三处：视觉与行为与迁移前一致（计数、指示条滑动、点击闪烁落点表面、网络页签随 hasWired 折叠、蓝牙页签随抽屉淡入），对象名不变。
+- AC-03 启动器：分类条为等宽 segmented（溢出最小宽度横滚）、单滑动指示条、图标+计数；空类别变暗不可选（选中项除外）；键盘左右循环跳过空项、焦点滚动可见、回车/空格激活、激活后焦点回搜索框（LauncherPage 既有逻辑）。
+- AC-04 图标数据：应用 9 类+全部、剪贴板 6 类在分类表中有 icon 字段，`chipsFor` 透传；资产缺失类别槽位收起不破版。
+- AC-05 门禁：`check-motion.py` 无新增偏差，`check-theme-tokens.sh` 通过（如存在）。
+
+## 验证记录（2026-12-11）
+
+- AC-01/02/03/04：四处宿主迁移后 `check-shell.sh` 无 QML 错误（含删除
+  `LauncherCategoryChip` 后复核）；对象名 `volumeTabBar/volumeTab_<key>`、
+  `networkTabBar/networkTab_<key>`、`btTabBar/btTab_<key>` 由组件前缀保留；
+  `LauncherCategoryBar` 对外 API 与 `LauncherPage` 零改动。
+- AC-05：`check-motion.py` 仍为既有 9 处偏差（HEAD 对照相同，非新增）；
+  `check-theme-tokens.sh` 通过。实机键盘/悬停手感未验证，需打开启动器
+  方向键走一遍分类条 + 三个 hover 菜单点页签确认。
+- 底部指示条：改用共享 `TrailIndicator`（横向轴、双速拖尾 + 切换闪光，
+  与工作区指示条同款），几何（长度/厚度/圆角）保持页签条主题值，
+  目标中心由页签 pitch 推导；旧手写 Rectangle 已删。

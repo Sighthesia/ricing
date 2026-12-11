@@ -1386,119 +1386,16 @@ Item {
                 }
 
                 // Sharp segmented tab strip with a sliding accent bar underneath.
-                Item {
+                SegmentedTabBar {
                     id: volumeTabBar
                     objectName: "volumeTabBar"
+                    tabObjectNamePrefix: "volumeTab"
                     width: parent.width
                     height: 30
-                    readonly property real tabWidth: width / 3
-
-                    // Bottom hairline separating tabs from the active list.
-                    Rectangle {
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.bottom: parent.bottom
-                        height: 1
-                        color: LazerTheme.divider
-                        opacity: 0.7
-                    }
-
-                    Repeater {
-                        model: volumeContent.tabModel
-
-                        delegate: Item {
-                            id: volumeTab
-
-                            required property var modelData
-                            required property int index
-
-                            readonly property bool selected: volumeContent.activeTab === modelData.key
-
-                            objectName: "volumeTab_" + modelData.key
-                            x: index * volumeTabBar.tabWidth
-                            width: volumeTabBar.tabWidth
-                            height: volumeTabBar.height
-
-                            // Square hover wash under inactive tabs.
-                            Rectangle {
-                                anchors.fill: parent
-                                radius: 0
-                                color: tabHover.hovered && !volumeTab.selected
-                                    ? LazerTheme.settingsRowHover
-                                    : LazerTheme.shade(LazerTheme.settingsRowHover, 0)
-
-                                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-                            }
-
-                            Row {
-                                anchors.centerIn: parent
-                                spacing: 4
-
-                                BarIcon {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: 14
-                                    height: 14
-                                    source: volumeTab.modelData.icon
-                                    tint: volumeTab.selected || tabHover.hovered ? LazerTheme.accentColor : LazerTheme.textMuted
-                                }
-
-                                Text {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: volumeTab.modelData.label
-                                    color: volumeTab.selected || tabHover.hovered
-                                        ? LazerTheme.textPrimary : LazerTheme.settingsNavInactive
-                                    font.pixelSize: 11
-                                    font.bold: volumeTab.selected
-
-                                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-                                }
-
-                                Text {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    visible: volumeTab.modelData.count > 0
-                                    text: String(volumeTab.modelData.count)
-                                    color: volumeTab.selected ? LazerTheme.accentColor : LazerTheme.textMuted
-                                    font.family: Services.SettingsService.monoFontFamily
-                                    font.pixelSize: Math.round(10 * Services.SettingsService.monoFontScale)
-                                    font.bold: volumeTab.selected
-
-                                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-                                }
-                            }
-
-                            ClickFlash {
-                                id: tabFlash
-                                anchors.fill: parent
-                                radius: 0
-                                surfaceColor: LazerTheme.popupBackground
-                            }
-
-                            HoverHandler { id: tabHover }
-                            TapHandler {
-                                onTapped: {
-                                    tabFlash.restart()
-                                    volumeContent.switchTab(volumeTab.modelData.key)
-                                }
-                            }
-                        }
-                    }
-
-                    // Sliding accent strip marking the active tab.
-                    Rectangle {
-                        id: volumeTabIndicator
-                        objectName: "volumeTabIndicator"
-                        y: volumeTabBar.height - height
-                        x: volumeContent.activeTabIndex * volumeTabBar.tabWidth + 10
-                        width: Math.max(16, volumeTabBar.tabWidth - 20)
-                        height: LazerTheme.barIndicatorHeight
-                        radius: LazerTheme.barIndicatorRadius
-                        color: LazerTheme.accentColor
-
-                        Behavior on x {
-                            enabled: !MotionTokens.reducedMotion
-                            NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }
-                        }
-                    }
+                    model: volumeContent.tabModel
+                    selectedKey: volumeContent.activeTab
+                    flashSurfaceColor: LazerTheme.popupBackground
+                    onActivated: key => volumeContent.switchTab(key)
                 }
 
                 // Single bounded scroll body whose height interpolates with the drawer slide.
@@ -1653,7 +1550,7 @@ Item {
                 objectName: "mediaCard"
                 anchors.fill: parent
                 radius: 6
-                color: mediaCardHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
+                color: mediaCardHover.hovered ? LazerTheme.settingsRowHover : LazerTheme.settingsCard
                 Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
             }
             HoverHandler { id: mediaCardHover; blocking: false }
@@ -2531,123 +2428,20 @@ Item {
 
                 // Segmented tab bar: Paired devices / Nearby, with the sliding
                 // accent strip marking the active tab, as on the volume panel.
-                Item {
+                SegmentedTabBar {
                     id: btTabBar
                     objectName: "btTabBar"
+                    tabObjectNamePrefix: "btTab"
                     y: 8
                     width: parent.width
                     height: 30
                     opacity: btBodyDrawer.targetHeight > 0
                         ? Math.min(1, btBodyDrawer.height / Math.min(btBodyDrawer.targetHeight, 48))
                         : Math.min(1, btBodyDrawer.height / 48)
-                    readonly property real tabWidth: width / 2
-
-                    // Bottom hairline separating tabs from the active list.
-                    Rectangle {
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.bottom: parent.bottom
-                        height: 1
-                        color: LazerTheme.divider
-                        opacity: 0.7
-                    }
-
-                    Repeater {
-                        model: bluetoothContent.btTabModel
-
-                        delegate: Item {
-                            id: btTab
-
-                            required property var modelData
-                            required property int index
-
-                            readonly property bool selected: bluetoothContent.activeBtTab === modelData.key
-
-                            objectName: "btTab_" + modelData.key
-                            x: index * btTabBar.tabWidth
-                            width: btTabBar.tabWidth
-                            height: btTabBar.height
-
-                            // Square hover wash under inactive tabs.
-                            Rectangle {
-                                anchors.fill: parent
-                                radius: 0
-                                color: btTabHover.hovered && !btTab.selected
-                                    ? LazerTheme.settingsRowHover
-                                    : LazerTheme.shade(LazerTheme.settingsRowHover, 0)
-
-                                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-                            }
-
-                            Row {
-                                anchors.centerIn: parent
-                                spacing: 4
-
-                                BarIcon {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: 14
-                                    height: 14
-                                    source: btTab.modelData.icon
-                                    tint: btTab.selected || btTabHover.hovered ? LazerTheme.accentColor : LazerTheme.textMuted
-                                }
-
-                                Text {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: btTab.modelData.label
-                                    color: btTab.selected || btTabHover.hovered
-                                        ? LazerTheme.textPrimary : LazerTheme.settingsNavInactive
-                                    font.pixelSize: 11
-                                    font.bold: btTab.selected
-
-                                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-                                }
-
-                                Text {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    visible: btTab.modelData.count > 0
-                                    text: String(btTab.modelData.count)
-                                    color: btTab.selected ? LazerTheme.accentColor : LazerTheme.textMuted
-                                    font.family: Services.SettingsService.monoFontFamily
-                                    font.pixelSize: Math.round(10 * Services.SettingsService.monoFontScale)
-                                    font.bold: btTab.selected
-
-                                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-                                }
-                            }
-
-                            ClickFlash {
-                                id: btTabFlash
-                                anchors.fill: parent
-                                radius: 0
-                                surfaceColor: LazerTheme.popupBackground
-                            }
-
-                            HoverHandler { id: btTabHover }
-                            TapHandler {
-                                onTapped: {
-                                    btTabFlash.restart()
-                                    bluetoothContent.switchBtTab(btTab.modelData.key)
-                                }
-                            }
-                        }
-                    }
-
-                    // Sliding accent strip marking the active tab.
-                    Rectangle {
-                        id: btTabIndicator
-                        objectName: "btTabIndicator"
-                        y: btTabBar.height - height
-                        x: bluetoothContent.activeBtTabIndex * btTabBar.tabWidth + 10
-                        width: Math.max(16, btTabBar.tabWidth - 20)
-                        height: LazerTheme.barIndicatorHeight
-                        radius: LazerTheme.barIndicatorRadius
-                        color: LazerTheme.accentColor
-
-                        Behavior on x {
-                            enabled: !MotionTokens.reducedMotion
-                            NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }
-                        }
-                    }
+                    model: bluetoothContent.btTabModel
+                    selectedKey: bluetoothContent.activeBtTab
+                    flashSurfaceColor: LazerTheme.popupBackground
+                    onActivated: key => bluetoothContent.switchBtTab(key)
                 }
 
                 // Page host: one page at a time, height following the slide clock.
@@ -3129,118 +2923,18 @@ Item {
             }
 
             // Conditional Wi-Fi / Wired segmented tab bar, hidden when no wired ports exist.
-            Item {
+            SegmentedTabBar {
                 id: networkTabBar
                 objectName: "networkTabBar"
+                tabObjectNamePrefix: "networkTab"
                 width: parent.width
                 y: linkDetailsDrawer.height
                 height: networkContent.hasWired ? 30 : 0
                 visible: networkContent.hasWired
-                readonly property real tabWidth: width / 2
-
-                Rectangle {
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.bottom: parent.bottom
-                    height: 1
-                    color: LazerTheme.divider
-                    opacity: 0.7
-                }
-
-                Repeater {
-                    model: networkContent.tabModel
-
-                    delegate: Item {
-                        id: netTab
-
-                        required property var modelData
-                        required property int index
-
-                        readonly property bool selected: networkContent.activeTab === modelData.key
-
-                        objectName: "networkTab_" + modelData.key
-                        x: index * networkTabBar.tabWidth
-                        width: networkTabBar.tabWidth
-                        height: networkTabBar.height
-
-                        Rectangle {
-                            anchors.fill: parent
-                            radius: 0
-                            color: netTabHover.hovered && !netTab.selected
-                                ? LazerTheme.settingsRowHover
-                                : LazerTheme.shade(LazerTheme.settingsRowHover, 0)
-
-                            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-                        }
-
-                        Row {
-                            anchors.centerIn: parent
-                            spacing: 4
-
-                            BarIcon {
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: 14
-                                height: 14
-                                source: netTab.modelData.icon
-                                tint: netTab.selected || netTabHover.hovered ? LazerTheme.accentColor : LazerTheme.textMuted
-                            }
-
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: netTab.modelData.label
-                                color: netTab.selected || netTabHover.hovered
-                                    ? LazerTheme.textPrimary : LazerTheme.settingsNavInactive
-                                font.pixelSize: 11
-                                font.bold: netTab.selected
-
-                                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-                            }
-
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                visible: netTab.modelData.count > 0
-                                text: String(netTab.modelData.count)
-                                color: netTab.selected ? LazerTheme.accentColor : LazerTheme.textMuted
-                                font.family: networkContent.monoFamily
-                                font.pixelSize: Math.round(10 * networkContent.monoScale)
-                                font.bold: netTab.selected
-
-                                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-                            }
-                        }
-
-                        ClickFlash {
-                            id: netTabFlash
-                            anchors.fill: parent
-                            radius: 0
-                            surfaceColor: LazerTheme.popupBackground
-                        }
-
-                        HoverHandler { id: netTabHover }
-                        TapHandler {
-                            onTapped: {
-                                netTabFlash.restart()
-                                networkContent.switchTab(netTab.modelData.key)
-                            }
-                        }
-                    }
-                }
-
-                Rectangle {
-                    id: networkTabIndicator
-                    objectName: "networkTabIndicator"
-                    y: networkTabBar.height - height
-                    x: networkContent.activeTabIndex * networkTabBar.tabWidth + 10
-                    width: Math.max(16, networkTabBar.tabWidth - 20)
-                    height: LazerTheme.barIndicatorHeight
-                    radius: LazerTheme.barIndicatorRadius
-                    color: LazerTheme.accentColor
-
-                    Behavior on x {
-                        enabled: !MotionTokens.reducedMotion
-                        NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }
-                    }
-                }
+                model: networkContent.tabModel
+                selectedKey: networkContent.activeTab
+                flashSurfaceColor: LazerTheme.popupBackground
+                onActivated: key => networkContent.switchTab(key)
             }
 
             // Clipped drawer host sliding between Wi-Fi and Wired pages.
@@ -3688,7 +3382,7 @@ Item {
                                         color: wiredProfileRow.active
                                             ? LazerTheme.settingsSelected
                                             : (wiredProfileHover.hovered
-                                                ? LazerTheme.settingsCardHover : LazerTheme.shade(LazerTheme.settingsCardHover, 0))
+                                                ? LazerTheme.settingsRowHover : LazerTheme.shade(LazerTheme.settingsRowHover, 0))
 
                                         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
 
