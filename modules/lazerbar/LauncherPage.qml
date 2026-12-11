@@ -2333,31 +2333,22 @@ Item {
         // page-level wait (its `MainContents` tops out at 80; this page's
         // viewport wants a little less), so the plate reads as a plate and the
         // 0.6 inset arc inside it keeps the ring's weight.
-        Column {
+        // Ring only, no caption: the wait is short and self-evident, and
+        // a text line under the plate only adds a second object to
+        // notice appearing and disappearing with it.
+        LazerLoadingRing {
+            objectName: "launcherLoadingRing"
             anchors.centerIn: parent
-            spacing: 10
-
-            LazerLoadingRing {
-                objectName: "launcherLoadingRing"
-                width: 44
-                height: 44
-                withBox: true
-                // The plate is always the opposite side of the arc, so it takes
-                // the scheme's polarity rather than a token: on this page's dark
-                // card the default black plate would be invisible, which is
-                // exactly the case lazer answers with `inverted`.
-                inverted: !LazerTheme.lightScheme
-                active: root.sessionLoading
-                running: root.sessionLoading
-            }
-
-            Text {
-                objectName: "launcherLoadingText"
-                anchors.horizontalCenter: parent.horizontalCenter
-                text: Services.Tr.q("common.searching")
-                color: LazerTheme.textMuted
-                font.pixelSize: 14
-            }
+            width: 44
+            height: 44
+            withBox: true
+            // The plate is always the opposite side of the arc, so it takes
+            // the scheme's polarity rather than a token: on this page's dark
+            // card the default black plate would be invisible, which is
+            // exactly the case lazer answers with `inverted`.
+            inverted: !LazerTheme.lightScheme
+            active: root.sessionLoading
+            running: root.sessionLoading
         }
     }
 
