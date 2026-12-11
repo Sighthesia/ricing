@@ -11,8 +11,10 @@ sub again collapses that section block and clears activation.
   active only if expanded; if that section is collapsed, nothing is active.
   Exception: a clicked section is sticky-active while expanded and visible
   (jump targets near the page end cannot scroll to the viewport top);
-  stickiness ends on collapse, on leaving the viewport, or after a 1.2s
-  jump grace period if it never became visible.
+  stickiness ends on collapse or on leaving the viewport; the 1.2s timer
+  only abandons a jump that never became visible.
+- Page block highlight is NOT persistent activation: it is a temporary
+  1s flash (`flashSection`) after a rail click jump only.
 - `SidebarSectionHost` owns derivation: auto-detects its Flickable ancestor,
   recomputes on contentY / height / expanded / visible changes, exposes
   `activeSectionKey`, signal `activeSectionChanged(string key)`, and

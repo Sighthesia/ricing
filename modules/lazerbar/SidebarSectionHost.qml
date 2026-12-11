@@ -32,9 +32,28 @@ Item {
         interval: 1200
         repeat: false
         onTriggered: {
-            root._stickyKey = ""
-            root._stickySeen = false
-            root._recomputeActive()
+            // Grace period for the jump flight only: a landed sticky
+            // (seen) persists until it leaves the viewport or collapses.
+            if (!root._stickySeen) {
+                root._stickyKey = ""
+                root._recomputeActive()
+            }
+        }
+    }
+
+    // Page highlight is a temporary flash after a rail click jump, fully
+    // decoupled from derived activation.
+    property string _flashKey: ""
+
+    Timer {
+        id: _flashTimer
+        interval: 1000
+        repeat: false
+        onTriggered: {
+            var item = root._sectionMap[root._flashKey]
+            if (item && item.highlighted !== undefined)
+                item.highlighted = false
+            root._flashKey = ""
         }
     }
 
@@ -135,17 +154,28 @@ Item {
         }
     }
 
-    // Apply an active key to the section items and report a change once.
+    // Report an active key change once. Page highlight is not driven from
+    // here: it is a temporary flash owned by flashSection().
     function _applyActive(key) {
-        for (var n in root._sectionMap) {
-            var sec = root._sectionMap[n]
-            if (sec && sec.highlighted !== undefined)
-                sec.highlighted = (n === key)
-        }
         if (key !== root.activeSectionKey) {
             root.activeSectionKey = key
             root.activeSectionChanged(key)
         }
+    }
+
+    // Temporarily highlight one section block after a rail click jump.
+    function flashSection(key) {
+        var k = String(key || "")
+        if (root._flashKey !== "" && root._flashKey !== k) {
+            var prev = root._sectionMap[root._flashKey]
+            if (prev && prev.highlighted !== undefined)
+                prev.highlighted = false
+        }
+        var item = root._sectionMap[k]
+        if (item && item.highlighted !== undefined)
+            item.highlighted = true
+        root._flashKey = k
+        _flashTimer.restart()
     }
 
     // Sticky activation for a clicked sub: its section cannot always reach
@@ -284,6 +314,13 @@ Item {
             root._stickyKey = ""
             root._stickySeen = false
             _stickyTimer.stop()
+        }
+        if (k !== "" && k === root._flashKey) {
+            var flashItem = root._sectionMap[k]
+            if (flashItem && flashItem.highlighted !== undefined)
+                flashItem.highlighted = false
+            root._flashKey = ""
+            _flashTimer.stop()
         }
         var item = root._sectionMap[k]
         if (item && item.expanded === true)

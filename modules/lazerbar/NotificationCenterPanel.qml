@@ -125,6 +125,9 @@ Item {
         // sections keeps this one highlighted.
         if (pageItem && pageItem.sectionHost && typeof pageItem.sectionHost.activateSection === "function")
             pageItem.sectionHost.activateSection(sectionKey)
+        // Page block highlight is only a temporary flash after the jump.
+        if (pageItem && pageItem.sectionHost && typeof pageItem.sectionHost.flashSection === "function")
+            pageItem.sectionHost.flashSection(sectionKey)
         if (pageItem && typeof pageItem.scrollToSection === "function")
             pageItem.scrollToSection(sectionKey)
     }
