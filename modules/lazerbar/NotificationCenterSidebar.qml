@@ -190,7 +190,6 @@ Item {
                     expansionProgress: root.expansionProgress
                     appearOpacity: 0
                     selected: root.selectedIndex === navGroup.index
-                    highlightSelectedIcon: true
                     sharedSelectionIndicator: selection
                     flashSurface: LazerTheme.settingsRail
                     interactive: root.interactive && appearOpacity > 0

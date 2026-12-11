@@ -10,9 +10,6 @@ Item {
     property color flashSurface: "transparent"
     property string iconSource: ""
     property bool selected: false
-    // Opt-in: paint a highlighted rectangle behind the selected icon (the
-    // rail scanning surface), leaving unselected hosts on the bare glyph.
-    property bool highlightSelectedIcon: false
     property bool interactive: true
     property bool expanded: true
     property real expansionProgress: expanded ? 1 : 0
@@ -34,12 +31,15 @@ Item {
     Accessible.role: Accessible.ListItem
     Accessible.name: root.badgeText === "" ? root.label : root.label + " " + root.badgeText
 
-    // Paint the selected category surface without owning the shared indicator.
+    // Paint the category surface without owning the shared indicator. The
+    // selected fill uses this same rectangle as hover, so selection and
+    // hover can never describe two different shapes (the rail contract).
     Rectangle {
         anchors.fill: parent
         anchors.margins: 2
         radius: 10
-        color: hoverHandler.hovered ? LazerTheme.settingsRowHover
+        color: root.selected ? LazerTheme.settingsSelected
+            : hoverHandler.hovered ? LazerTheme.settingsRowHover
             : root.badgeText !== "" ? LazerTheme.shade(LazerTheme.settingsRowHover, 0) : "transparent"
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
     }
@@ -56,18 +56,6 @@ Item {
 
     readonly property Item selectionIndicatorItem: root.sharedSelectionIndicator || selectionIndicator
     readonly property alias labelItem: labelText
-
-    // Highlighted rectangle behind the selected icon, centered on the glyph.
-    Rectangle {
-        x: 9 + 10 * root.expansionProgress
-        anchors.verticalCenter: parent.verticalCenter
-        width: 32
-        height: 32
-        radius: 10
-        color: root.highlightSelectedIcon && root.selected
-            ? LazerTheme.settingsSelected : LazerTheme.shade(LazerTheme.settingsSelected, 0)
-        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-    }
 
     // Show the category icon at osu's left margin, centered when contracted.
     Image {
@@ -89,8 +77,7 @@ Item {
         source: iconImage
         visible: iconImage.visible
         colorization: 1
-        colorizationColor: root.selected
-            ? (root.highlightSelectedIcon ? LazerTheme.settingsAccent : LazerTheme.textPrimary)
+        colorizationColor: root.selected ? LazerTheme.settingsAccent
             : (hoverHandler.hovered ? LazerTheme.textPrimary : LazerTheme.settingsNavInactive)
 
         Behavior on colorizationColor { ColorAnimation { duration: MotionTokens.fast } }
