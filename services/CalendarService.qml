@@ -46,7 +46,26 @@ Singleton {
     property var _reminderPinned: []
     property bool _remindersReady: false
 
-    readonly property var allEvents: (root.localEvents || []).concat(root.icsEvents || []).concat(root.ticktickEvents || [])
+    // Events whose notification the user snoozed and whose time editor is
+    // still open: scans leave them alone until the edit saves (or cancels,
+    // which restores the notification). In-memory only, like the editor.
+    property var _snoozedKeys: []
+
+    // Local done/time overrides for imported (read-only) events, keyed by
+    // event id: the subscription feed stays the source of newer titles, this
+    // table only carries what the user changed here (complete, snooze time).
+    readonly property string overridesPath: root.configDir + "/calendar-overrides.json"
+    property var _eventOverrides: ({})
+
+    // Icon carried by every calendar notification (absolute file URL, so the
+    // card's icon resolution passes it through unchanged).
+    readonly property string calendarIcon: Qt.resolvedUrl("../modules/lazerbar/icons/clock.svg").toString()
+
+    // A calendar notification's snooze action asks the view layer to open the
+    // calendar page with this event's time editor focused.
+    signal snoozeRequested(string eventId, string dateKey)
+
+    readonly property var allEvents: root._withOverrides((root.localEvents || []).concat(root.icsEvents || []).concat(root.ticktickEvents || []))
 
     Timer {
         interval: 1000
@@ -137,6 +156,7 @@ Singleton {
 
     function toggleEventDone(eventId) {
         var target = String(eventId || "")
+        root._clearSnooze(target)
         var next = (root.localEvents || []).slice(0)
         var changed = false
         for (var i = 0; i < next.length; i++) {
@@ -153,10 +173,132 @@ Singleton {
                 break
             }
         }
-        if (!changed) return
-        root.localEvents = next
+        if (changed) {
+            root.localEvents = next
+            root.eventsRevision++
+            root._saveEvents()
+            return
+        }
+        // Imported event: flip through the override table instead.
+        var ev = root._eventById(target)
+        if (ev)
+            root._setOverride(target, { done: !ev.done })
+    }
+
+    // Set one event's clock time ("" clears it to all-day). Local events edit
+    // in place; imported events record a time override. False when the value
+    // is not an HH:mm time or the event is unknown.
+    function setEventTime(eventId, timeStr) {
+        var target = String(eventId || "")
+        var clean = String(timeStr == null ? "" : timeStr).trim()
+        if (clean !== "" && Logic.clockMinutes(clean) < 0)
+            return false
+        var next = (root.localEvents || []).slice(0)
+        for (var i = 0; i < next.length; i++) {
+            if (next[i] && next[i].id === target) {
+                next[i] = {
+                    id: next[i].id,
+                    dateKey: next[i].dateKey,
+                    time: clean,
+                    title: next[i].title,
+                    done: next[i].done === true,
+                    readOnly: false
+                }
+                root.localEvents = next
+                root.eventsRevision++
+                root._saveEvents()
+                root._clearSnooze(target)
+                return true
+            }
+        }
+        if (root._eventById(target)) {
+            root._setOverride(target, { time: clean })
+            root._clearSnooze(target)
+            return true
+        }
+        return false
+    }
+
+    // The effective (override-applied) event with this id, or null.
+    function _eventById(eventId) {
+        var target = String(eventId || "")
+        var list = root.allEvents || []
+        for (var i = 0; i < list.length; i++) {
+            if (list[i] && String(list[i].id || "") === target)
+                return list[i]
+        }
+        return null
+    }
+
+    // Apply the override table to a merged event list. Rows without an
+    // override pass through untouched; overridden rows are rebuilt so the
+    // feed's own objects are never mutated.
+    function _withOverrides(list) {
+        var overrides = root._eventOverrides || ({})
+        var out = []
+        for (var i = 0; i < (list || []).length; i++) {
+            var ev = list[i]
+            var o = ev ? overrides[String(ev.id || "")] : null
+            if (!o) {
+                out.push(ev)
+                continue
+            }
+            out.push({
+                id: ev.id,
+                dateKey: ev.dateKey,
+                time: o.time !== undefined ? o.time : (ev.time || ""),
+                title: ev.title || "",
+                done: o.done !== undefined ? o.done : ev.done === true,
+                readOnly: ev.readOnly === true
+            })
+        }
+        return out
+    }
+
+    // Merge one patch ({done} and/or {time}) into an event's override,
+    // persist the table and refresh derived views.
+    function _setOverride(eventId, patch) {
+        var next = ({})
+        for (var k in root._eventOverrides)
+            next[k] = root._eventOverrides[k]
+        var cur = next[eventId] ? JSON.parse(JSON.stringify(next[eventId])) : ({})
+        for (var p in patch)
+            cur[p] = patch[p]
+        next[eventId] = cur
+        root._eventOverrides = next
+        root._persistOverrides()
         root.eventsRevision++
-        root._saveEvents()
+    }
+
+    function _persistOverrides() {
+        overridesFile.setText(JSON.stringify(root._eventOverrides || {}))
+    }
+
+    function _adoptOverrides(text) {
+        var parsed = null
+        try {
+            parsed = text ? JSON.parse(String(text)) : null
+        } catch (e) {
+            console.warn("[Calendar] unreadable calendar-overrides.json:", e)
+            return
+        }
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+            return
+        var clean = ({})
+        for (var id in parsed) {
+            var o = parsed[id]
+            if (!o || typeof o !== "object")
+                continue
+            var entry = ({})
+            if (o.done === true || o.done === false)
+                entry.done = o.done
+            if (typeof o.time === "string")
+                entry.time = o.time
+            if (entry.done !== undefined || entry.time !== undefined)
+                clean[String(id)] = entry
+        }
+        root._eventOverrides = clean
+        root.eventsRevision++
     }
 
     function removeEvent(eventId) {
@@ -439,20 +581,30 @@ Singleton {
         for (var i = 0; i < timed.length; i++) {
             var ev = timed[i]
             var key = root._reminderKey(ev)
-            if (root._reminderHandled.indexOf(key) !== -1)
+            if (root._reminderHandled.indexOf(key) !== -1 || root._isSnoozed(ev))
                 continue
-            Services.TransientMessageService.announce(
-                String(ev.title || ""),
-                Services.Tr.q("calendar.reminderTimedBody", { time: String(ev.time || "") }),
-                key)
+            var nidTimed = root._timedNotifId(ev)
+            var timedBody = Services.Tr.q("calendar.reminderTimedBody", { time: String(ev.time || "") })
+            Services.NotificationService.recordNotification({
+                id: nidTimed,
+                appName: Services.Tr.q("calendar.appName"),
+                summary: String(ev.title || ""),
+                body: timedBody,
+                appIcon: root.calendarIcon,
+                actionsText: JSON.stringify(root._calendarActions())
+            })
+            root._registerCalendarActions(nidTimed, String(ev.id || ""), String(ev.dateKey || ""))
+            root._showCalendarPopup(nidTimed, String(ev.title || ""), timedBody)
             root._reminderHandled = root._reminderHandled.concat([key])
             changed = true
         }
 
         var desired = ({})
         var allday = Logic.allDayEvents(root.allEvents, todayKey)
-        for (var j = 0; j < allday.length; j++)
-            desired[root._allDayNotifId(allday[j])] = allday[j]
+        for (var j = 0; j < allday.length; j++) {
+            if (!root._isSnoozed(allday[j]))
+                desired[root._allDayNotifId(allday[j])] = allday[j]
+        }
 
         var keptPinned = []
         for (var p = 0; p < (root._reminderPinned || []).length; p++) {
@@ -480,8 +632,10 @@ Singleton {
                 appName: Services.Tr.q("calendar.appName"),
                 summary: String(wanted.title || ""),
                 body: Services.Tr.q("calendar.reminderAllDayBody", { date: todayKey }),
-                appIcon: ""
+                appIcon: root.calendarIcon,
+                actionsText: JSON.stringify(root._calendarActions())
             })
+            root._registerCalendarActions(nid, String(wanted.id || ""), String(wanted.dateKey || ""))
             Services.NotificationService.setSticky(nid, true)
             keptPinned.push({ notifId: nid, dateKey: todayKey })
             changed = true
@@ -525,6 +679,137 @@ Singleton {
         }
         root._remindersReady = true
         _reminderFirstTimer.restart()
+    }
+
+    function _timedNotifId(ev) {
+        return "calendar-notif:" + String(ev.id || "") + "@" + String(ev.dateKey || "")
+    }
+
+    // The two actions every calendar notification carries, in display order.
+    function _calendarActions() {
+        return [
+            { identifier: "complete", text: Services.Tr.q("calendar.actionComplete") },
+            { identifier: "snooze", text: Services.Tr.q("calendar.actionSnooze") }
+        ]
+    }
+
+    // Wire one synthesized calendar notification's actions back to the event
+    // they belong to; resolution happens at tap time, not injection time, so
+    // an event edited since still completes/snoozes the right row.
+    function _registerCalendarActions(notifId, evId, dateKey) {
+        Services.NotificationService.registerSyntheticActions(notifId, {
+            complete: function () { root._handleCalendarComplete(evId, dateKey) },
+            snooze: function () { root._handleCalendarSnooze(evId, dateKey) }
+        })
+    }
+
+    // Show one calendar popup through the same gates the D-Bus path uses
+    // (suppressed/DND record silently, cap evicts the oldest popup).
+    function _showCalendarPopup(notifId, summary, body) {
+        var ns = Services.NotificationService
+        if (ns.popupSuppressed || ns.dndEnabled)
+            return
+        if (ns.popupList.count >= Services.SettingsService.notifications.maxVisible)
+            ns.removeNotification(ns.popupList.get(0).notifId)
+        ns.popupList.append({
+            notifId: notifId,
+            appName: Services.Tr.q("calendar.appName"),
+            summary: summary,
+            body: body,
+            icon: root.calendarIcon,
+            timestamp: Date.now(),
+            actionsJson: JSON.stringify(root._calendarActions())
+        })
+    }
+
+    // The effective event matching id+date, or null when it no longer exists.
+    function _findEvent(evId, dateKey) {
+        var list = root.allEvents || []
+        for (var i = 0; i < list.length; i++) {
+            if (list[i] && String(list[i].id || "") === evId
+                    && String(list[i].dateKey || "") === dateKey)
+                return list[i]
+        }
+        return null
+    }
+
+    // Drop an event's reminder bookkeeping (handled key + pin) and persist.
+    function _forgetReminderState(evId, dateKey) {
+        var key = "t:" + evId + "@" + dateKey
+        var nid = "calendar-allday:" + evId + "@" + dateKey
+        var changed = false
+        var handled = (root._reminderHandled || []).filter(function(k) { return k !== key })
+        if (handled.length !== (root._reminderHandled || []).length) {
+            root._reminderHandled = handled
+            changed = true
+        }
+        var pinned = (root._reminderPinned || []).filter(function(e) { return e.notifId !== nid })
+        if (pinned.length !== (root._reminderPinned || []).length) {
+            root._reminderPinned = pinned
+            changed = true
+        }
+        if (changed)
+            root._persistReminders()
+    }
+
+    // "完成" action: mark the event done (locally or by override) and clear
+    // every notification it owns. Safe to fire repeatedly.
+    function _handleCalendarComplete(evId, dateKey) {
+        root._clearSnooze(evId)
+        var ev = root._findEvent(evId, dateKey)
+        if (ev && !ev.done) {
+            var isLocal = false
+            var locals = root.localEvents || []
+            for (var i = 0; i < locals.length; i++) {
+                if (locals[i] && String(locals[i].id || "") === evId)
+                    isLocal = true
+            }
+            if (isLocal)
+                root.toggleEventDone(evId)
+            else
+                root._setOverride(evId, { done: true })
+        }
+        Services.NotificationService.removeHistory("calendar-notif:" + evId + "@" + dateKey)
+        Services.NotificationService.removeHistory("calendar-allday:" + evId + "@" + dateKey)
+        root._forgetReminderState(evId, dateKey)
+    }
+
+    // "推迟提醒" action: clear the notification now, suppress rescans while
+    // the time editor is open, and ask the view layer to open that editor —
+    // the user picks the new time there. Saving a time (setEventTime) or
+    // completing the event lifts the suppression; cancelling the edit
+    // (cancelSnooze) restores the notification on the next scan.
+    function _handleCalendarSnooze(evId, dateKey) {
+        Services.NotificationService.removeHistory("calendar-notif:" + evId + "@" + dateKey)
+        Services.NotificationService.removeHistory("calendar-allday:" + evId + "@" + dateKey)
+        root._forgetReminderState(evId, dateKey)
+        var key = "s:" + evId + "@" + dateKey
+        if (root._snoozedKeys.indexOf(key) === -1)
+            root._snoozedKeys = root._snoozedKeys.concat([key])
+        root.snoozeRequested(evId, dateKey)
+    }
+
+    function _snoozeKeyFor(ev) {
+        return "s:" + String(ev.id || "") + "@" + String(ev.dateKey || "")
+    }
+
+    function _isSnoozed(ev) {
+        return root._snoozedKeys.indexOf(root._snoozeKeyFor(ev)) !== -1
+    }
+
+    // Lift snooze suppression for one event id (any date suffix).
+    function _clearSnooze(eventId) {
+        var prefix = "s:" + String(eventId || "") + "@"
+        var kept = (root._snoozedKeys || []).filter(function(k) {
+            return String(k).indexOf(prefix) !== 0
+        })
+        if (kept.length !== (root._snoozedKeys || []).length)
+            root._snoozedKeys = kept
+    }
+
+    // The time editor closed without saving: the notification comes back.
+    function cancelSnooze(eventId) {
+        root._clearSnooze(eventId)
     }
 
     function refreshTimezoneOffsets() {
@@ -637,6 +922,20 @@ Singleton {
             if (error !== FileViewError.FileNotFound)
                 console.warn("[Calendar] ticktick cache load failed:", error)
             root._adoptTicktickCache("")
+        }
+    }
+
+    // The local done/time overrides for imported events, adopted at
+    // construction so the agenda and the reminder scan see effective values.
+    FileView {
+        id: overridesFile
+        path: root.overridesPath
+        watchChanges: false
+        onLoaded: root._adoptOverrides(overridesFile.text())
+        onLoadFailed: function (error) {
+            if (error !== FileViewError.FileNotFound)
+                console.warn("[Calendar] overrides load failed:", error)
+            root._adoptOverrides("")
         }
     }
 

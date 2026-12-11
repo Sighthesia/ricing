@@ -237,6 +237,15 @@ Item {
         root.focusList()
     }
 
+    // Snooze landing pad: switch to the calendar page and open the event's
+    // time editor there. TopBar delivers this only once the panel is up on
+    // the calendar page, so beginSession has already run its closes.
+    function focusCalendarEvent(eventId, dateKey) {
+        root.selectPage("calendar")
+        if (calendarPage && typeof calendarPage.focusEventTimeEdit === "function")
+            calendarPage.focusEventTimeEdit(eventId, dateKey)
+    }
+
     function focusList(): void {
         if (root.activePage === "audio")
             audioPage.focusPrimary()

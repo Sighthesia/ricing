@@ -54,6 +54,12 @@ Singleton {
     // can invoke them long after the D-Bus callback returned.
     property var _trackedNotifications: ({})
 
+    // Action handlers for shell-synthesized notifications (no D-Bus object to
+    // invoke): notifId -> { identifier: function }. Registered by the owning
+    // service beside its recordNotification() call; dropped with the history
+    // row so a closed notice can never fire again.
+    property var _syntheticActions: ({})
+
     // Remove transient popups from one deterministic timer owned by the service.
     property Timer popupExpiryTimer: Timer {
         interval: 250
@@ -224,6 +230,7 @@ Singleton {
         historyList.setProperty(index, "sticky", entry.sticky)
         historyList.setProperty(index, "sourceName", entry.sourceName)
         historyList.setProperty(index, "defaultSticky", entry.defaultSticky)
+        historyList.setProperty(index, "actionsText", entry.actionsText || "")
         _refreshDerivedState()
         historyRevision += 1
     }
@@ -242,7 +249,10 @@ Singleton {
             timestamp: Date.now(),
             read: false,
             sticky: root._defaultStickyForSource(sourceName),
-            defaultSticky: root._defaultStickyForSource(sourceName)
+            defaultSticky: root._defaultStickyForSource(sourceName),
+            // Only explicit synthetic actions ride the history row; a real
+            // D-Bus notification's actions stay on its popup (see _server).
+            actionsText: typeof n.actionsText === "string" ? n.actionsText : ""
         }
 
         const existingIndex = root._findHistoryIndex(entry.notifId)
@@ -320,6 +330,7 @@ Singleton {
 
     function removeHistory(notifId) {
         const key = String(notifId)
+        delete root._syntheticActions[key]
         const tracked = root._trackedNotifications[key]
         if (tracked) {
             delete root._trackedNotifications[key]
@@ -342,12 +353,30 @@ Singleton {
         historyRevision += 1
     }
 
-    // Invoke a tracked popup's D-Bus action by identifier; no-op when the
-    // notification or the action is gone.
+    // Register the action handlers for one synthesized notification. The map
+    // is keyed by action identifier, mirroring a D-Bus action's invoke().
+    function registerSyntheticActions(notifId, actions) {
+        root._syntheticActions[String(notifId)] = actions || ({})
+    }
+
+    // Fire one synthesized action; false when the notice or handler is gone.
+    function invokeSyntheticAction(notifId, identifier) {
+        const actions = root._syntheticActions[String(notifId)]
+        const handler = actions ? actions[String(identifier)] : null
+        if (typeof handler !== "function")
+            return false
+        handler()
+        return true
+    }
+
+    // Invoke a tracked popup's D-Bus action by identifier, falling back to a
+    // synthesized notice's registered handler; no-op when neither exists.
     function invokePopupAction(notifId, identifier) {
         const tracked = root._trackedNotifications[String(notifId)]
-        if (!tracked)
+        if (!tracked) {
+            root.invokeSyntheticAction(notifId, identifier)
             return
+        }
 
         const actions = tracked.actions || []
         for (let i = 0; i < actions.length; ++i) {
@@ -416,6 +445,7 @@ Singleton {
             return
 
         historyList.clear()
+        root._syntheticActions = ({})
         unreadCount = 0
         stickyCarouselIndex = 0
         _refreshDerivedState()

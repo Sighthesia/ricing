@@ -34,6 +34,9 @@ Item {
     property string newEventTime: ""
     property bool addZoneOpen: false
     property string ticktickNewUrl: ""
+    property string editingEventId: ""
+    property string editTimeText: ""
+    property bool snoozeEditPending: false
 
     readonly property string todayKey: CalLogic.dateKeyFor(
         root.now.getFullYear(), root.now.getMonth() + 1, root.now.getDate())
@@ -157,6 +160,65 @@ Item {
         root.newEventTime = ""
     }
 
+    function openTimeEdit(eventId) {
+        root.editingEventId = String(eventId || "")
+        root.editTimeText = ""
+        var events = root.selectedEvents
+        for (var i = 0; i < events.length; i++) {
+            if (events[i] && String(events[i].id || "") === root.editingEventId)
+                root.editTimeText = String(events[i].time || "")
+        }
+        Qt.callLater(function () { root.focusEditFieldFor(root.editingEventId) })
+    }
+
+    function closeTimeEdit() {
+        if (root.editingEventId !== "") {
+            if (root.snoozeEditPending && root.calendarService
+                    && typeof root.calendarService.cancelSnooze === "function")
+                root.calendarService.cancelSnooze(root.editingEventId)
+            Qt.inputMethod.reset()
+        }
+        root.editingEventId = ""
+        root.editTimeText = ""
+        root.snoozeEditPending = false
+    }
+
+    function saveTimeEdit() {
+        if (!root.calendarService || root.editingEventId === "")
+            return
+        if (root.calendarService.setEventTime(root.editingEventId, root.editTimeText)) {
+            root.snoozeEditPending = false
+            root.editingEventId = ""
+            root.editTimeText = ""
+            Qt.inputMethod.reset()
+        }
+    }
+
+    function focusEditFieldFor(eventId) {
+        var target = String(eventId || "")
+        for (var i = 0; i < eventsRepeater.count; i++) {
+            var item = eventsRepeater.itemAt(i)
+            if (item && item.eventId === target && item.editField) {
+                item.editField.focusEditor()
+                return
+            }
+        }
+    }
+
+    // Snooze landing pad: select the event's day, scroll to the agenda and
+    // open (and focus) its time editor.
+    function focusEventTimeEdit(eventId, dateKey) {
+        var parts = String(dateKey || "").split("-")
+        if (parts.length === 3) {
+            root.viewYear = parseInt(parts[0], 10)
+            root.viewMonth = parseInt(parts[1], 10)
+            root.selectedDateKey = String(dateKey)
+        }
+        root.snoozeEditPending = true
+        root.scrollToSection("agenda")
+        root.openTimeEdit(eventId)
+    }
+
     function submitEvent() {
         var title = root.newEventTitle.trim()
         if (title === "" || !root.calendarService)
@@ -184,6 +246,7 @@ Item {
 
     function beginSession() {
         root.closeAddEvent()
+        root.closeTimeEdit()
         root.addZoneOpen = false
         root.ticktickNewUrl = ""
         if (root.calendarService && typeof root.calendarService.refreshTimezoneOffsets === "function")
@@ -192,6 +255,7 @@ Item {
 
     function endSession() {
         root.closeAddEvent()
+        root.closeTimeEdit()
         root.addZoneOpen = false
     }
 
@@ -229,6 +293,7 @@ Item {
     onActivePageChanged: {
         if (!activePage) {
             root.closeAddEvent()
+            root.closeTimeEdit()
             root.addZoneOpen = false
             root.ticktickNewUrl = ""
         }
@@ -624,34 +689,53 @@ Item {
                 }
 
                 Repeater {
+                    id: eventsRepeater
                     model: root.selectedEvents
 
                     delegate: Item {
                         id: evWrap
                         required property var modelData
+                        readonly property string eventId: String(evWrap.modelData.id || "")
+                        readonly property bool editing: root.editingEventId === evWrap.eventId && evWrap.eventId !== ""
                         width: parent.width
-                        height: 40
+                        height: 40 + editDrawer.height
 
                         LazerSelectableRow {
-                            width: evWrap.modelData.readOnly ? parent.width : parent.width - 40
-                            height: parent.height
+                            width: parent.width - 34 - (evWrap.modelData.readOnly ? 0 : 40)
+                            height: 40
                             selected: evWrap.modelData.done === true
+                            labelDone: evWrap.modelData.done === true
                             labelText: String(evWrap.modelData.title || "")
                             stateText: String(evWrap.modelData.time || "")
                             stateFontFamily: root.monoFamily
                             stateColor: evWrap.modelData.done ? LazerTheme.osuGreen : LazerTheme.textMuted
                             onActivated: {
-                                if (!evWrap.modelData.readOnly && root.calendarService)
+                                if (root.calendarService)
                                     root.calendarService.toggleEventDone(evWrap.modelData.id)
                             }
                         }
 
                         LazerSettingsActionButton {
+                            anchors.top: parent.top
+                            anchors.topMargin: 6
+                            anchors.right: evWrap.modelData.readOnly ? parent.right : deleteEventBtn.left
+                            anchors.rightMargin: evWrap.modelData.readOnly ? 0 : 6
+                            width: 28
+                            height: 28
+                            iconSource: Qt.resolvedUrl("icons/clock.svg")
+                            iconSize: 13
+                            accessibleName: Services.Tr.q("sidebar.calendar.editEventTime")
+                            onActivated: evWrap.editing ? root.closeTimeEdit() : root.openTimeEdit(evWrap.eventId)
+                        }
+
+                        LazerSettingsActionButton {
+                            id: deleteEventBtn
                             visible: !evWrap.modelData.readOnly
+                            anchors.top: parent.top
+                            anchors.topMargin: 6
                             anchors.right: parent.right
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 34
-                            height: 34
+                            width: 28
+                            height: 28
                             danger: true
                             iconSource: Qt.resolvedUrl("icons/close.svg")
                             iconSize: 14
@@ -661,6 +745,73 @@ Item {
                                     root.calendarService.removeEvent(evWrap.modelData.id)
                             }
                         }
+
+                        // Inline time editor for this event, unfolding below its row.
+                        Item {
+                            id: editDrawer
+                            y: 40
+                            width: parent.width
+                            readonly property real targetHeight: evWrap.editing ? editCard.height : 0
+                            height: targetHeight
+                            visible: evWrap.editing || height > 0.5
+                            clip: true
+
+                            Behavior on height {
+                                enabled: !MotionTokens.reducedMotion
+                                NumberAnimation { duration: MotionTokens.slow; easing.type: Easing.OutCubic }
+                            }
+
+                            Rectangle {
+                                id: editCard
+                                width: parent.width
+                                height: editTimeCol.implicitHeight + 16
+                                radius: 6
+                                color: LazerTheme.settingsCard
+
+                                Column {
+                                    id: editTimeCol
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.top: parent.top
+                                    anchors.margins: 8
+                                    spacing: 6
+
+                                    Row {
+                                        width: parent.width
+                                        spacing: 6
+
+                                        LazerSettingsTextField {
+                                            id: editTimeField
+                                            width: (parent.width - 6) * 0.65
+                                            requestedWidth: (parent.width - 6) * 0.65
+                                            text: root.editTimeText
+                                            placeholderText: Services.Tr.q("sidebar.calendar.eventTimeEditPlaceholder")
+                                            onTextCommitted: function(v) { root.editTimeText = v }
+                                            Connections {
+                                                target: editTimeField.editorItem
+                                                function onTextChanged() { root.editTimeText = editTimeField.editorItem.text }
+                                            }
+                                        }
+
+                                        LazerSettingsActionButton {
+                                            width: (parent.width - 6) * 0.35
+                                            enabled: root.editTimeText.trim() === "" || CalLogic.clockMinutes(root.editTimeText.trim()) >= 0
+                                            iconSource: Qt.resolvedUrl("icons/check.svg")
+                                            labelText: Services.Tr.q("sidebar.calendar.saveTime")
+                                            onActivated: root.saveTimeEdit()
+                                        }
+                                    }
+
+                                    LazerSettingsActionButton {
+                                        width: parent.width
+                                        labelText: Services.Tr.q("common.cancel")
+                                        onActivated: root.closeTimeEdit()
+                                    }
+                                }
+                            }
+                        }
+
+                        property alias editField: editTimeField
                     }
                 }
 

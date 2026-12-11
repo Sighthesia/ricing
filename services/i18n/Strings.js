@@ -234,9 +234,14 @@ var strings = {
     "calendar.ticktick.requestFailed": { zh: "滴答清单订阅请求失败，稍后自动重试", en: "TickTick subscription request failed; retrying automatically" },
     "calendar.ticktick.timeout": { zh: "滴答清单订阅请求超时，稍后自动重试", en: "TickTick subscription request timed out; retrying automatically" },
     "calendar.ticktick.httpFailed": { zh: "滴答清单订阅请求失败（网络 {status}），稍后自动重试", en: "TickTick subscription request failed (HTTP {status}); retrying automatically" },
-    "calendar.appName": { zh: "Afloat 日历", en: "Afloat Calendar" },
+    "calendar.appName": { zh: "日程", en: "Calendar" },
     "calendar.reminderTimedBody": { zh: "今天 {time}", en: "Today {time}" },
     "calendar.reminderAllDayBody": { zh: "全天 · {date}", en: "All-day · {date}" },
+    "calendar.actionComplete": { zh: "完成", en: "Complete" },
+    "calendar.actionSnooze": { zh: "推迟提醒", en: "Snooze" },
+    "sidebar.calendar.editEventTime": { zh: "修改时间", en: "Edit time" },
+    "sidebar.calendar.eventTimeEditPlaceholder": { zh: "时间（HH:mm，留空为全天）", en: "Time (HH:mm, empty for all-day)" },
+    "sidebar.calendar.saveTime": { zh: "保存时间", en: "Save time" },
 
     // ── Launcher ─────────────────────────────────────────────────────────
     "launcher.title": { zh: "启动器", en: "Launcher" },

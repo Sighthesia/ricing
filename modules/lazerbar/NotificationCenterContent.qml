@@ -183,9 +183,12 @@ Item {
                 appName: model.appName ?? ""
                 summary: model.summary ?? ""
                 body: model.body ?? ""
-                iconSource: model.icon ?? ""
+                iconSource: model.iconSource ?? model.icon ?? ""
+                actionsText: model.actionsText ?? ""
                 metaTimestamp: model.timestamp ?? 0
                 pinned: model.sticky ?? false
+                onActionRequested: identifier =>
+                    root.notificationService.invokePopupAction(model.notificationId, identifier)
                 selected: list.activeFocus && list.currentItem === card
                 onReadRequested: {
                     list.currentIndex = index

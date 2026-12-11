@@ -932,6 +932,59 @@ Variants {
             }
         }
 
+        // Snooze actions land here: open the calendar page through the bridge
+        // and deliver the pending time-editor focus once the lazy panel is
+        // up on that page (brief poll, then give up silently).
+        property string _pendingSnoozeEventId: ""
+        property string _pendingSnoozeDateKey: ""
+
+        function deliverPendingSnooze() {
+            if (screenScope._pendingSnoozeEventId === "")
+                return true
+            var panel = notificationCenterOverlay.panel
+            if (panel && notificationCenterOverlay.activePage === "calendar"
+                    && typeof panel.focusCalendarEvent === "function") {
+                panel.focusCalendarEvent(screenScope._pendingSnoozeEventId, screenScope._pendingSnoozeDateKey)
+                screenScope._pendingSnoozeEventId = ""
+                screenScope._pendingSnoozeDateKey = ""
+                return true
+            }
+            return false
+        }
+
+        Timer {
+            id: snoozePollTimer
+            interval: 200
+            repeat: true
+            running: false
+            property int attempts: 0
+            onTriggered: {
+                attempts++
+                if (screenScope.deliverPendingSnooze() || attempts >= 15) {
+                    running = false
+                    attempts = 0
+                    screenScope._pendingSnoozeEventId = ""
+                    screenScope._pendingSnoozeDateKey = ""
+                }
+            }
+        }
+
+        Connections {
+            target: Services.CalendarService
+            function onSnoozeRequested(eventId, dateKey) {
+                screenScope._pendingSnoozeEventId = String(eventId || "")
+                screenScope._pendingSnoozeDateKey = String(dateKey || "")
+                if (notificationCenterOverlay.interactive
+                        && notificationCenterOverlay.activePage === "calendar") {
+                    screenScope.deliverPendingSnooze()
+                    return
+                }
+                NotificationCenterBridge.requestOpen(screenScope.screenName, null, "calendar")
+                snoozePollTimer.attempts = 0
+                snoozePollTimer.restart()
+            }
+        }
+
         // Drive the hold-key window hint through the shared popup host. One
         // connection per screen scope, so every screen shows the same snapshot
         // anchored over its own bar; the service is a singleton, so this is the

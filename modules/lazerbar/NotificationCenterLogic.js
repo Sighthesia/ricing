@@ -159,6 +159,7 @@ function rowsFor(history, filter) {
             summary: row.summary || "",
             body: row.body || "",
             iconSource: row.icon || "",
+            actionsText: row.actionsText || "",
             timestamp: Number(row.timestamp) || 0,
             unread: !row.read,
             sticky: !!row.sticky

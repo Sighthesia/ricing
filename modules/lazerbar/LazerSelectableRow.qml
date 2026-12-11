@@ -19,6 +19,10 @@ Item {
     property color stateIconColor: LazerTheme.textMuted
     property string stateFontFamily: ""
     property bool selected: false
+    // Completed-task reading of the row: the label strikes through and quiets
+    // down beside the selection check, so "done" survives a glance anywhere
+    // in the list rather than only at the trailing mark.
+    property bool labelDone: false
     property string iconSource: ""
     property int iconSize: 14
     property color iconColor: LazerTheme.textMuted
@@ -45,14 +49,17 @@ Item {
     Accessible.name: root.labelText
 
     // Keep the card, its selection marks and the flash in one clipped
-    // surface, like the rows this component replaces.
+    // surface, like the rows this component replaces. Hover is the rail
+    // row-hover wash, not settingsCardHover: this row has no edge, and in
+    // the dark palette cardHover resolves to the section tone it sits on,
+    // which made hover invisible (see LazerSettingsActionButton).
     Rectangle {
         id: card
         anchors.fill: parent
         radius: 6
         clip: true
         color: root.selected ? LazerTheme.settingsSelected
-            : (hoverHandler.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard)
+            : (hoverHandler.hovered ? LazerTheme.settingsRowHover : LazerTheme.settingsCard)
 
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
 
@@ -93,11 +100,14 @@ Item {
                             ? stateIconSlot.x
                             : (root.selected ? checkSlot.x : root.width))) - x - 8)
             text: root.labelText
-            color: LazerTheme.textPrimary
+            color: root.labelDone ? LazerTheme.textMuted : LazerTheme.textPrimary
             font.pixelSize: 11
             font.bold: true
+            font.strikeout: root.labelDone
             elide: Text.ElideRight
             maximumLineCount: 1
+
+            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
         }
 
         // What the row is doing, or where it goes, at the right edge.
