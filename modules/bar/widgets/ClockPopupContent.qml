@@ -3,10 +3,11 @@ import "../../lazerbar"
 import "../../../services" as Services
 import "../../../services/calendar/CalendarLogic.js" as CalLogic
 
-// Clock hover card body: live rolling HH:MM:SS above the month calendar,
-// styled after the sidebar calendar page (settingsCard, Monday-first,
-// lunar/holiday sublabels, event dots). Self-sufficient (own 1s clock);
-// the host only toggles section visibility and calls resetView() on open.
+// Clock hover card body: the sidebar local clock card above the month
+// calendar, both styled after the sidebar calendar page (settingsCard,
+// Monday-first, lunar/holiday sublabels, event dots). Self-sufficient
+// (own 1s clock); the host only toggles section visibility and calls
+// resetView() on open.
 Item {
     id: root
 
@@ -42,14 +43,21 @@ Item {
         root.viewMonth = root.now.getMonth() + 1
     }
 
+    function localUtcLabel() {
+        var offMin = -root.now.getTimezoneOffset()
+        var h = offMin / 60
+        var sign = h >= 0 ? "+" : ""
+        return "UTC" + sign + (Number.isInteger(h) ? h : h.toFixed(1))
+    }
+
     implicitWidth: calendarColumn.implicitWidth
     // Explicit measure: positioners (Row/Grid/Column) expose read-only
     // implicit sizes driven only by unanchored children, so the fixed rows
     // and the delegate-measured grid are summed here directly.
-    implicitHeight: timePart.implicitHeight + monthCard.height + calendarColumn.spacing
+    implicitHeight: clockCard.height + monthCard.height + calendarColumn.spacing
     height: implicitHeight
 
-    // Tick every second so the rolling seconds track wall time.
+    // Tick every second so the clock seconds track wall time.
     Timer {
         interval: 1000
         repeat: true
@@ -63,22 +71,53 @@ Item {
         width: parent.width
         spacing: 10
 
-        // Live time with rolling seconds, larger than the bar readout.
-        RollingClockTime {
-            id: timePart
-            anchors.horizontalCenter: parent.horizontalCenter
-            currentTime: root.now
-            showSeconds: true
-            digitPixelSize: 20
-            digitFontFamily: "monospace"
-            digitWeight: Font.Bold
-            digitColor: LazerTheme.textPrimary
-            mutedDigitColor: LazerTheme.textMuted
-            separatorColor: LazerTheme.textPrimary
-            hourTransitionDuration: MotionTokens.clockHourFlip
-            minuteTransitionDuration: MotionTokens.clockMinuteFlip
-            secondTransitionDuration: MotionTokens.clockSecondFlip
-            transitionEasing: MotionTokens.clockFlipEasing
+        // Local clock card, styled after the sidebar world-clocks hero.
+        Rectangle {
+            id: clockCard
+            width: parent.width
+            height: localClockCol.implicitHeight + 20
+            radius: 6
+            color: LazerTheme.settingsCard
+
+            Column {
+                id: localClockCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: 10
+                spacing: 3
+
+                Item {
+                    width: parent.width
+                    height: 26
+
+                    Text {
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: Qt.formatTime(root.now, "HH:mm:ss")
+                        color: LazerTheme.textPrimary
+                        font.family: root.monoFamily
+                        font.pixelSize: Math.round(22 * root.monoScale)
+                        font.bold: true
+                    }
+
+                    Text {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: root.localUtcLabel()
+                        color: LazerTheme.accentColor
+                        font.family: root.monoFamily
+                        font.pixelSize: Math.round(11 * root.monoScale)
+                        font.bold: true
+                    }
+                }
+
+                Text {
+                    text: root.now.toLocaleString(Qt.locale(Services.Tr.qtLocaleName), "yyyy-MM-dd dddd")
+                    color: LazerTheme.textMuted
+                    font.pixelSize: 11
+                }
+            }
         }
 
         // Month calendar card, styled after the sidebar calendar section.
