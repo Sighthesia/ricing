@@ -176,6 +176,12 @@ Item {
     readonly property var categoryChips: LauncherCategories.chipsFor(
         root.activeMode,
         root.session ? root.session.categorySummary : null)
+    // Shortcuts categories come from the streaming binds pool; while it
+    // fills, the tab bar keeps its height and hides its indicator mark so
+    // the stale->final model swap lands as one settle, not a wake flight
+    // across the old tab set followed by a reflow.
+    readonly property bool shortcutsLoading: root.activeMode === "shortcuts" && root.session
+        && (root.session.loadingMore === true || root.session.loading === true)
 
     function setCategory(id) {
         if (!root.session)
@@ -1055,9 +1061,8 @@ Item {
             // pool, so while that pool is still streaming the bar keeps its
             // height (showing at least "All") instead of collapsing and
             // popping back in when the first categories publish.
-            visible: root.categoryChips.length > 1
-                || (root.activeMode === "shortcuts" && root.session
-                    && (root.session.loadingMore === true || root.session.loading === true))
+            visible: root.categoryChips.length > 1 || root.shortcutsLoading
+            tabsLoading: root.shortcutsLoading
             chips: root.categoryChips
             // Rail chrome: the content column already starts at the sidebar's
             // right edge, so the first chip sits flush with it instead of

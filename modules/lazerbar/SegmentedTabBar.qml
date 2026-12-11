@@ -36,10 +36,36 @@ Item {
     property int labelPixelSize: 11
     property int leftInset: 0
     property bool fillWidth: true
+    // Host-held indicator: while the host's model is being replaced (the
+    // launcher's shortcuts pool streaming in), the wake would otherwise
+    // fly across a stale tab set and then reflow again at publication.
+    // Hiding the mark lets the tracker settle unseen; it reappears at its
+    // final geometry in one glide. The tracker keeps flying while hidden.
+    property bool indicatorHeld: false
+    // Set when the model changed under the hold; the mark then stays
+    // hidden until its tracker settles, so a fast load cannot reveal a
+    // half-flown wake across the stale tab set.
+    property bool _modelChangedDuringHold: false
     property real minTabWidth: 60
     property color flashSurfaceColor: "transparent"
 
     signal activated(string key)
+
+    onModelChanged: {
+        if (root.indicatorHeld)
+            root._modelChangedDuringHold = true
+    }
+    onIndicatorHeldChanged: {
+        if (!root.indicatorHeld && !tabIndicator.inFlight)
+            root._modelChangedDuringHold = false
+    }
+    Connections {
+        target: tabIndicator
+        function onInFlightChanged() {
+            if (!tabIndicator.inFlight && !root.indicatorHeld)
+                root._modelChangedDuringHold = false
+        }
+    }
 
     implicitWidth: 260
     implicitHeight: 30
@@ -287,7 +313,8 @@ Item {
                 targetCenter: root.leftInset + Math.max(0, root.selectedIndex) * root.tabWidth + root.tabWidth / 2
                 targetKey: root.selectedKey
                 targetValid: root.selectedIndex >= 0
-                visible: root.selectedIndex >= 0
+                visible: root.selectedIndex >= 0 && !root.indicatorHeld
+                    && !(root._modelChangedDuringHold && tabIndicator.inFlight)
             }
         }
     }

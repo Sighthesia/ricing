@@ -18,6 +18,9 @@ Item {
 
     property var chips: []
     property string selected: ""
+    // True while the mode's pool is still streaming (shortcuts): the
+    // indicator mark hides until the category set settles.
+    property bool tabsLoading: false
     // Tab-row inset from the rail edges. Writable so the hosting page can
     // flush the first tab against its own edge: the rail chrome's content
     // column already starts at the sidebar, so it overrides this to 0.
@@ -78,6 +81,7 @@ Item {
         pressScaleOnPress: true
         labelPixelSize: 12
         leftInset: root.railPadding
+        indicatorHeld: root.tabsLoading
         minTabWidth: 68
         onActivated: key => root.chipSelected(key)
     }
