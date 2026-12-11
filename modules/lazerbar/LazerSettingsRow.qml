@@ -430,8 +430,12 @@ Item {
             text: root.splitPresentation && root.controlItem && root.controlItem.displayText !== undefined
                   ? String(root.controlItem.displayText) : ""
             color: LazerTheme.textPrimary
+            // The value greys with the control it belongs to; the label and
+            // footer reason stay readable so the row still says what it is.
+            opacity: root.enabled ? 1 : LazerTheme.settingsDisabledAlpha
             font.pixelSize: 14
             font.weight: Font.DemiBold
+            Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
             Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
         }
 
