@@ -528,6 +528,7 @@ Item {
 
                 // D-Bus action buttons as sharp detail-level chips.
                 Row {
+                    id: actionsRow
                     visible: root.actionList.length > 0
                     spacing: 6
                     topPadding: 4
@@ -585,12 +586,16 @@ Item {
             }
 
             // History rows read on a body tap; the close column keeps removal.
+            // The tap area stops above the action row: the TapHandler would
+            // otherwise grab presses over the chips and starve their buttons.
             Item {
                 id: historyReadTarget
                 anchors.left: parent.left
                 anchors.top: parent.top
-                anchors.bottom: parent.bottom
                 anchors.right: closeButton.left
+                height: root.actionList.length > 0
+                    ? Math.max(0, parent.mapFromItem(actionsRow, 0, 0).y)
+                    : parent.height
                 visible: root.historyMode
                 enabled: root.historyMode
                 TapHandler { onTapped: root.markRead() }

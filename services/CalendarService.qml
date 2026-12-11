@@ -599,6 +599,18 @@ Singleton {
             changed = true
         }
 
+        // Timed notices of events completed through the agenda retire here
+        // (the notification's own complete action clears its entry directly).
+        var todayEvents = root.allEvents || []
+        for (var d = 0; d < todayEvents.length; d++) {
+            var doneEv = todayEvents[d]
+            if (doneEv && doneEv.dateKey === todayKey && doneEv.done) {
+                var doneNid = root._timedNotifId(doneEv)
+                if (Services.NotificationService.hasNotification(doneNid))
+                    Services.NotificationService.removeHistory(doneNid)
+            }
+        }
+
         var desired = ({})
         var allday = Logic.allDayEvents(root.allEvents, todayKey)
         for (var j = 0; j < allday.length; j++) {
