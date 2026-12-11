@@ -34,27 +34,16 @@ Item {
     // Paint the category surface without owning the shared indicator. The
     // selected fill uses this same rectangle as hover, so selection and
     // hover can never describe two different shapes (the rail contract).
+    // Hover colour wins even on the selected row: a selected row still
+    // answers the pointer by covering to the plain hover colour.
     Rectangle {
         anchors.fill: parent
         anchors.margins: 2
         radius: 10
-        color: root.selected ? LazerTheme.settingsSelected
-            : hoverHandler.hovered ? LazerTheme.settingsRowHover
+        color: hoverHandler.hovered ? LazerTheme.settingsRowHover
+            : root.selected ? LazerTheme.settingsSelected
             : root.badgeText !== "" ? LazerTheme.shade(LazerTheme.settingsRowHover, 0) : "transparent"
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-    }
-
-    // Hover feedback on the selected row too: the base surface stays at
-    // full selected strength, this accent wash deepens it under the
-    // pointer. The neutral hover wash is far too faint over the saturated
-    // selected fill on the light scheme (8% alpha), so it cannot do this.
-    Rectangle {
-        anchors.fill: parent
-        anchors.margins: 2
-        radius: 10
-        color: LazerTheme.settingsAccent
-        opacity: root.selected && hoverHandler.hovered ? 0.25 : 0
-        Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
     }
 
     // Confirm category activation without changing the navigation item's bounds.
