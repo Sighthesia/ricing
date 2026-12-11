@@ -121,9 +121,9 @@ Item {
     height: geometryHeld ? 0 : implicitHeight + listGap
     // Stay rendered until the exit geometry and fade have fully landed.
     visible: !geometryHeld || height > 0.5 || opacity > 0.01
-    // Disabled dimming lives on the card and content below, not here: the
-    // footer reason must stay at full opacity or it greys out with the row
-    // it explains. Root opacity only carries the search-exit fade.
+    // Disabled dimming lives on the card surface below, not here: the label
+    // and footer reason must stay readable so the row still says what it is
+    // and why it is off. Root opacity only carries the search-exit fade.
     opacity: geometryHeld ? 0 : 1
     x: geometryHeld ? -8 : 0
 
@@ -241,12 +241,10 @@ Item {
         width: root.cardBodyWidth
         radius: cardSurface.radius
         visible: !root.choicePresentation
-        opacity: root.enabled ? 1 : LazerTheme.settingsDisabledAlpha
         color: "transparent"
         border.width: root.rowHighlighted ? 1.5 : 0
         border.color: root.rowHighlighted ? LazerTheme.settingsAccent : "transparent"
         enabled: false
-        Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
         Behavior on width { enabled: !MotionTokens.reducedMotion; NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint } }
         Behavior on border.width { NumberAnimation { duration: MotionTokens.fast } }
         Behavior on border.color { ColorAnimation { duration: MotionTokens.fast } }
@@ -395,8 +393,6 @@ Item {
     Item {
         id: contentHost
         z: 1
-        opacity: root.enabled ? 1 : LazerTheme.settingsDisabledAlpha
-        Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
         x: root.choicePresentation ? 0 : contentPadding
         y: root.choicePresentation || root.inlinePresentation || root.splitPresentation ? 0 : 10
         width: Math.max(0, root.width - (root.choicePresentation
