@@ -53,9 +53,24 @@ Item {
 
     property int _tabCountAtHoldStart: 0
 
+    // Label centres captured at each model swap, by tab key. A counts-only
+    // publish (the launcher's lens recounts on every query edit and at
+    // stream completion) rebuilds every delegate, and a digit-width
+    // change used to snap each label to its new centre in one frame.
+    // Incoming delegates start from the captured centre and glide home
+    // (see the delegate's _centreOffset), so the label never jumps.
+    property var _prevLabelCentres: ({})
+
     onModelChanged: {
         if (root.indicatorHeld)
             root._modelChangedDuringHold = true
+        var centres = ({})
+        for (var i = 0; i < tabRepeater.count; i++) {
+            var tab = tabRepeater.itemAt(i)
+            if (tab && tab.modelData && typeof tab.labelCentre === "function")
+                centres[String(tab.modelData.key)] = tab.labelCentre()
+        }
+        root._prevLabelCentres = centres
     }
     onIndicatorHeldChanged: {
         if (root.indicatorHeld) {
@@ -186,6 +201,46 @@ Item {
                     opacity: root.dimEmptyTabs && !tab.interactive ? LazerTheme.settingsDisabledAlpha : 1
                     scale: root.pressScaleOnPress && tabPress.pressed ? MotionTokens.pressScale : 1
 
+                    // Centre-glide offset: the delegate starts displaced by
+                    // (previous centre - its own), snapped, then the timer
+                    // below releases it to 0 under the Behavior. Painted
+                    // centre includes any in-flight offset, so rapid
+                    // publishes hand over mid-glide without a seam.
+                    property real _centreOffset: 0
+                    property bool _centreGlide: false
+
+                    Behavior on _centreOffset {
+                        enabled: !MotionTokens.reducedMotion && tab._centreGlide
+                        NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }
+                    }
+
+                    Timer {
+                        id: centreGlideTimer
+                        interval: 0
+                        repeat: false
+                        onTriggered: tab._centreOffset = 0
+                    }
+
+                    // Painted label centre in tab coordinates.
+                    function labelCentre() {
+                        return contentRow.x + labelText.x + labelText.width / 2
+                    }
+
+                    Component.onCompleted: {
+                        if (MotionTokens.reducedMotion)
+                            return
+                        var prev = root._prevLabelCentres[String(modelData.key)]
+                        if (prev === undefined || prev === null)
+                            return
+                        var delta = Number(prev) - tab.labelCentre()
+                        if (Math.abs(delta) < 0.5)
+                            return
+                        tab._centreGlide = false
+                        tab._centreOffset = delta
+                        tab._centreGlide = true
+                        centreGlideTimer.restart()
+                    }
+
                     Behavior on opacity {
                         enabled: !MotionTokens.reducedMotion
                         NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }
@@ -217,8 +272,14 @@ Item {
                         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
                     }
 
+                    // Manual centre (not anchors.centerIn) so the
+                    // centre-glide offset above can displace the row: the
+                    // anchor would snap it home the frame the delegate is
+                    // rebuilt, before any glide could start.
                     Row {
-                        anchors.centerIn: parent
+                        id: contentRow
+                        x: (tab.width - width) / 2 + tab._centreOffset
+                        anchors.verticalCenter: parent.verticalCenter
                         spacing: 4
 
                         // Tab glyph, tinted like the sidebar section heads:
@@ -249,6 +310,7 @@ Item {
                         }
 
                         Text {
+                            id: labelText
                             anchors.verticalCenter: parent.verticalCenter
                             text: String(modelData.label)
                             color: tab.selected || tabHover.hovered
