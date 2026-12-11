@@ -97,6 +97,10 @@ QtObject {
         // shipping default because that is what the switch replaces: the
         // distro's own logind policy suspends on the same event.
         lidScreenOff: true,
+        // Custom charge ceiling in percent, 0 = off. Hardware without
+        // settable thresholds (firmware conservation only) emulates the
+        // ceiling in software: see BatteryService charge-limit management.
+        chargeLimitPercent: 0,
     })
     property int widgetSettingsRevision: 0
     property int traySettingsRevision: 0
@@ -692,6 +696,7 @@ QtObject {
                 // Lid policy (see LidService): closing the lid darkens the
                 // panel and holds logind's lid suspend off while it is on.
                 property bool lidScreenOff: true
+                property int chargeLimitPercent: 0
             }
 
             property JsonObject media: JsonObject {

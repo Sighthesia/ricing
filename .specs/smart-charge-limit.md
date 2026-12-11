@@ -24,3 +24,12 @@
 - AC-04 Subtitle reflects capability: firmware-managed (bit 4), reported end
   threshold, or generic hint.
 - AC-05 Shell restarts clean; check-shell.sh passes.
+
+## Addendum: custom threshold (software hysteresis)
+Firmware values are not settable on this class (bit 4 only), so a custom
+ceiling is emulated: charge with the firmware limit off, turn it on at the
+ceiling, turn it back off 5 points below. Persisted as
+`power.chargeLimitPercent` (0 = off, clamped 60-100).
+- AC-06 clampChargeLimit / chargeLimitAction pure logic verified by node harness.
+- AC-07 Sidebar shows slider row (60-100 step 5) + turn-off button when active;
+  manager resumes on shell start and after every threshold re-read.

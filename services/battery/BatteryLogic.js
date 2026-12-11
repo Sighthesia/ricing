@@ -129,6 +129,31 @@ function parseChargeThresholdProperties(text) {
     return result
 }
 
+// Custom-ceiling values the hysteresis manager accepts: 0 is off, anything
+// else clamps to the 60-100 band (below the firmware conservation ceiling
+// around 60 a custom limit cannot be honoured at all).
+function clampChargeLimit(value) {
+    var n = Math.round(Number(value) || 0)
+    if (n <= 0)
+        return 0
+    return Math.max(60, Math.min(100, n))
+}
+
+// Decide whether the custom ceiling needs the firmware limit toggled.
+// Enable at the ceiling, re-enable charging 5 points below it so the
+// threshold does not flap on a single percentage step.
+function chargeLimitAction(percentage, limit, enabled) {
+    var lim = clampChargeLimit(limit)
+    if (lim <= 0)
+        return ""
+    var pct = Number(percentage) || 0
+    if (!enabled && pct >= lim)
+        return "enable"
+    if (enabled && pct <= lim - 5)
+        return "disable"
+    return ""
+}
+
 function pad2(n) {
     return n < 10 ? "0" + n : String(n)
 }

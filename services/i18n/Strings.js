@@ -202,6 +202,8 @@ var strings = {
     "sidebar.battery.smartChargeFirmware": { zh: "固件管理充电上限，保护电池", en: "Firmware manages the charge limit to protect the battery" },
     "sidebar.battery.chargeLimitValue": { zh: "充电上限 {limit}%", en: "Charge limit {limit}%" },
     "sidebar.battery.chargeLimitHint": { zh: "限制充电上限，保护电池", en: "Limit the charge ceiling to protect the battery" },
+    "sidebar.battery.customChargeLimit": { zh: "自定义充电上限", en: "Custom charge limit" },
+    "sidebar.battery.customChargeLimitOff": { zh: "关闭自定义上限", en: "Turn off custom limit" },
     "sidebar.calendar.tabCalendar": { zh: "日历", en: "Calendar" },
     "sidebar.calendar.tabClocks": { zh: "时钟", en: "World Clocks" },
     "sidebar.calendar.today": { zh: "今日", en: "Today" },

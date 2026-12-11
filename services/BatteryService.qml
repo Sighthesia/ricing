@@ -4,6 +4,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import Quickshell.Services.UPower
+import "./" as Services
 import "battery/BatteryLogic.js" as BatteryLogic
 
 // Expose the primary laptop battery as compact bar-friendly state plus
@@ -63,6 +64,12 @@ Singleton {
     property bool chargeThresholdEnabled: false
     property int chargeStartThreshold: 0
     property int chargeEndThreshold: 0
+    // User-chosen charge ceiling (0 = off), persisted in power settings.
+    // Machines whose firmware exposes no settable thresholds get the
+    // ceiling emulated by _applyChargeLimitManagement toggling the
+    // firmware limit at the crossing points.
+    readonly property int chargeLimitPercent: Services.SettingsService && Services.SettingsService.power
+        ? BatteryLogic.clampChargeLimit(Services.SettingsService.power.chargeLimitPercent) : 0
     readonly property var cEnvironment: ({ "LC_ALL": "C", "LANG": "C" })
     readonly property string iconText: {
         if (!root.available)
@@ -81,7 +88,10 @@ Singleton {
     Component.onCompleted: root.refreshChargeThreshold()
 
     onReadyChanged: root._updateFullLatch()
-    onPercentageChanged: root._updateFullLatch()
+    onPercentageChanged: {
+        root._updateFullLatch()
+        root._applyChargeLimitManagement()
+    }
     onOnAcPowerChanged: root._updateFullLatch()
     onPrimaryDeviceChanged: root._updateFullLatch()
 
@@ -239,6 +249,31 @@ Singleton {
         chargeThresholdSetProcess.running = true
     }
 
+    function setChargeLimitPercent(percent) {
+        if (!Services.SettingsService || !Services.SettingsService.power)
+            return
+        var next = BatteryLogic.clampChargeLimit(percent)
+        if (Services.SettingsService.power.chargeLimitPercent !== next) {
+            Services.SettingsService.power.chargeLimitPercent = next
+            Services.SettingsService.save()
+        }
+        root._applyChargeLimitManagement()
+    }
+
+    // Emulated ceiling for firmware-only machines: turn the firmware limit
+    // on at the chosen ceiling, back off 5 points below it. No-op whenever
+    // the daemon already reports the wanted side, so this is safe to call
+    // on every percentage change and every threshold re-read.
+    function _applyChargeLimitManagement() {
+        if (root.chargeLimitPercent <= 0 || !root.chargeThresholdSupported || !root.ready)
+            return
+        var action = BatteryLogic.chargeLimitAction(root.percentage, root.chargeLimitPercent, root.chargeThresholdEnabled)
+        if (action === "enable")
+            root.setChargeThresholdEnabled(true)
+        else if (action === "disable")
+            root.setChargeThresholdEnabled(false)
+    }
+
     function _startHistoryFetch() {
         if (root._upowerDevicePath === "" || upowerHistoryProcess.running)
             return
@@ -327,6 +362,7 @@ Singleton {
                 root.chargeThresholdEnabled = parsed.enabled
                 root.chargeEndThreshold = parsed.endThreshold
                 root.chargeStartThreshold = parsed.startThreshold
+                root._applyChargeLimitManagement()
             }
         }
         stderr: StdioCollector {}

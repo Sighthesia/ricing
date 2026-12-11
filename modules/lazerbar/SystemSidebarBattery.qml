@@ -763,6 +763,38 @@ Item {
                 ChargeLimitRow {
                     width: parent.width
                 }
+
+                // Custom ceiling: firmware thresholds are fixed on this
+                // class of hardware, so the ceiling is emulated by toggling
+                // the firmware limit at the crossing points (BatteryService).
+                LazerSettingsRow {
+                    width: parent.width
+                    visible: Services.BatteryService.chargeThresholdSupported
+                    labelText: Services.BatteryService.chargeLimitPercent > 0
+                        ? Services.Tr.q("sidebar.battery.chargeLimitValue", { "limit": Services.BatteryService.chargeLimitPercent })
+                        : Services.Tr.q("sidebar.battery.customChargeLimit")
+                    currentValue: Services.BatteryService.chargeLimitPercent
+
+                    LazerSettingsSlider {
+                        from: 60
+                        to: 100
+                        stepSize: 5
+                        suffix: "%"
+                        value: Services.BatteryService.chargeLimitPercent > 0
+                            ? Services.BatteryService.chargeLimitPercent : 80
+                        onValueModified: function(next) {
+                            Services.BatteryService.setChargeLimitPercent(Math.round(next))
+                        }
+                    }
+                }
+
+                LazerSettingsActionButton {
+                    width: parent.width
+                    visible: Services.BatteryService.chargeLimitPercent > 0
+                    iconSource: Qt.resolvedUrl("icons/undo.svg")
+                    labelText: Services.Tr.q("sidebar.battery.customChargeLimitOff")
+                    onActivated: Services.BatteryService.setChargeLimitPercent(0)
+                }
             }
             }
         }
