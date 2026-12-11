@@ -128,19 +128,25 @@ QtObject {
     // previous-mode pool never paints under a new mode.
     readonly property string poolMode: root._pooledMode
 
-    // True while the current refresh is still streaming batches. The first
-    // batch ends the loading state and paints; the rest append behind a
-    // footer spinner, which is what "front to back" loading looks like.
+    // True while a same-mode stale refresh streams in behind the visible
+    // pool (the footer spinner). Cold loads hold the loading state until
+    // their stream completes instead - see _holdForComplete.
     property bool loadingMore: false
     // Set while a refresh is mid-stream, so a following batch appends to the
     // pool instead of replacing it. Cleared when the stream completes.
     property bool _streamActive: false
 
-    // A pooled clipboard reopen keeps its old rows visible while the fresh
-    // history stream is collected. Replacing the pool with its first batch
+    // A same-mode pooled refresh keeps its old rows visible while the
+    // fresh stream is collected. Replacing the pool with its first batch
     // made the opening animation visibly shrink and rebuild the list.
     property bool _staleRefresh: false
     property var _staleRefreshItems: []
+    // Non-stale counterpart: a mode-switch or first-load refresh has no
+    // usable rows on screen, so its whole stream collects off to the
+    // side and commits once at completion (the loading state covers
+    // the wait). Committing the first batch and then the completed
+    // pool ran the full page cascade twice per switch.
+    property bool _holdForComplete: false
 
     // ---- Input priority ---------------------------------------------------
     // An appended batch costs a full re-filter of the pool, a results swap and
@@ -476,6 +482,7 @@ QtObject {
         root._heldBatches = []
         root._clearTailBatches()
         root._staleRefresh = false
+        root._holdForComplete = false
         root._staleRefreshItems = []
         root._inputActive = false
         root._metadataQuietDeadline = 0
@@ -577,14 +584,15 @@ QtObject {
 
         var adapter = _adapterFor(parsed.mode)
         var token = ++_refreshToken
-        // Stale-while-revalidate for clipboard only: history polls land every
-        // few seconds, and raising loading would hide the list behind
-        // "Searching..." on each of them. When same-mode rows are already on
-        // screen the fetch commits in the background instead. First paints
-        // and mode switches have no stale rows and keep the loading state;
-        // apps keeps its existing refresh semantics untouched.
-        var hasStaleRows = parsed.mode === "clipboard" && root._pooledMode === "clipboard"
-                && root.displayPool.length > 0 && root.results && root.results.length > 0
+        // Two collect-until-complete shapes, one commit each:
+        // - same-mode pooled rows on screen (hasStaleRows): keep them
+        //   visible (no loading state) while the fresh stream collects
+        //   in the background - clipboard polls land every few seconds
+        //   and must not hide the list behind "Searching..." each time.
+        // - first paint / mode switch: the loading state covers the
+        //   wait, and the stream still commits only once, at completion.
+        var hasStaleRows = root._pooledMode === parsed.mode
+                && root.displayPool.length > 0
         root.loading = !hasStaleRows
         root.error = ""
         root.loadingMore = false
@@ -592,6 +600,7 @@ QtObject {
         root._heldBatches = []
         root._clearTailBatches()
         root._staleRefresh = hasStaleRows
+        root._holdForComplete = !hasStaleRows
         root._staleRefreshItems = []
         if (hasStaleRows) {
             root._streamActive = true
@@ -603,10 +612,9 @@ QtObject {
     }
 
     // Commits one batch of a refresh while it is still the newest request.
-    // Batches arrive in their final order (the adapters pre-sort the source),
-    // so the first one replaces the pool and every later one appends: no
-    // reshuffle, no rebuilt delegates, and the head of the list is usable
-    // while the tail is still streaming.
+    // Refreshes collect until complete (see refresh), so the committing
+    // batch is normally the whole stream in final order; the append path
+    // below still serves held tail batches.
     function _applyBatch(token, outcome, complete, pooledMode, requestText) {
         if (token !== _refreshToken)
             return
@@ -617,12 +625,14 @@ QtObject {
                        { mode: pooledMode,
                          count: outcome && Array.isArray(outcome) ? outcome.length : 0,
                          complete: complete, pool: root.displayPool.length })
-        // A stale clipboard pool is already useful content. Collect the fresh
-        // stream off to the side and commit it only once it is complete, so a
-        // small head never replaces a full visible history during an open.
-        if (root._staleRefresh) {
+        // Collect-until-complete (see refresh): a stale pool stays on
+        // screen, a cold switch stays behind the loading state, and in
+        // both cases the fresh stream commits exactly once, whole - a
+        // small head batch never replaces (and re-cascades) the pool.
+        if (root._staleRefresh || root._holdForComplete) {
             if (outcome && !Array.isArray(outcome)) {
                 root._staleRefresh = false
+                root._holdForComplete = false
                 root._staleRefreshItems = []
                 root._streamActive = false
                 root.loading = false
@@ -636,9 +646,16 @@ QtObject {
             outcome = root._staleRefreshItems
             root._staleRefreshItems = []
             root._staleRefresh = false
+            root._holdForComplete = false
             root._streamActive = false
             root.loadingMore = false
             complete = true
+            // Typing during the collect rode the pooled fast path over
+            // the old pool; commit for the text now current, not the
+            // text at dispatch, or the filter visibly rewinds a beat.
+            var liveQuery = LauncherLogic.parseQuery(root.query)
+            if (liveQuery.mode === pooledMode)
+                requestText = liveQuery.text
         }
         // Only a tail append waits. The first batch of a refresh replaces the
         // pool - it is the content the new query or the new mode asked for -
