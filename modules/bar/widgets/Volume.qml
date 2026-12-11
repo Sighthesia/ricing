@@ -281,7 +281,7 @@ BarPill {
                     textStyle: Text.Outline
                     textStyleColor: LazerTheme.barSubtitleOutline
                     fontFamily: Services.SettingsService.monoFontFamily
-                    pixelSize: Math.round(10 * Services.SettingsService.monoFontScale)
+                    pixelSize: Math.round(11 * Services.SettingsService.monoFontScale)
                 }
             }
         }

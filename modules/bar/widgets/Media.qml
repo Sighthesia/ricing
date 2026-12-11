@@ -122,7 +122,7 @@ BarPill {
     // (FallingDownContainer's DrawSize.Y), and a text box only ever has ONE
     // font size - so "every character falls the same distance" is a
     // consequence of one size, not a separate rule. Two lines at two sizes
-    // have to share the number explicitly, or the 10px line visibly falls
+    // have to share the number explicitly, or the 11px line visibly falls
     // less than the 12px one for a reason osu never had.
     //
     // Derived from the two pixel sizes rather than from the labels' own
@@ -134,7 +134,7 @@ BarPill {
     readonly property string uiFamily: Services.SettingsService.uiFontFamily
     readonly property real uiScale: Services.SettingsService.uiFontScale
     readonly property int titlePixelSize: Math.round(12 * root.uiScale)
-    readonly property int subtitlePixelSize: Math.round(10 * root.uiScale)
+    readonly property int subtitlePixelSize: Math.round(11 * root.uiScale)
 
     TextMetrics {
         id: dropProbe
@@ -585,7 +585,7 @@ BarPill {
                 textColor: LazerTheme.barSubtitle
                 fontFamily: root.uiFamily
                 pixelSize: root.subtitlePixelSize
-                // Persistent edge separation for the 10px line: the outline
+                // Persistent edge separation for the 11px line: the outline
                 // no longer waits for live spectrum bars, so the subtitle
                 // reads the same over a paused pill, a wallpaper behind it,
                 // and a beat-driven bar field. Tone and fill stay untouched.

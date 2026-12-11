@@ -125,7 +125,7 @@ Item {
     // (FallingDownContainer's DrawSize.Y), and a text box only ever has ONE
     // font size - so "every character falls the same distance" is a
     // consequence of one size, not a separate rule. Two lines at two sizes
-    // have to share the number explicitly, or the 10px line visibly falls
+    // have to share the number explicitly, or the 11px line visibly falls
     // less than the 12px one for a reason osu never had.
     //
     // Derived from the two pixel sizes rather than from the labels' own
@@ -137,7 +137,7 @@ Item {
     readonly property string uiFamily: Services.SettingsService.uiFontFamily
     readonly property real uiScale: Services.SettingsService.uiFontScale
     readonly property int titlePixelSize: Math.round(12 * root.uiScale)
-    readonly property int subtitlePixelSize: Math.round(10 * root.uiScale)
+    readonly property int subtitlePixelSize: Math.round(11 * root.uiScale)
 
     TextMetrics {
         id: dropProbe
@@ -480,7 +480,7 @@ Item {
                 // has one font size - so osu's "same distance for every
                 // character" is a consequence of one size, not a choice against
                 // it. Two lines at two sizes need the shared number spelled out,
-                // or the 10px line appears to fall less than the 12px one.
+                // or the 11px line appears to fall less than the 12px one.
                 fallDistanceOverride: root.lineFallDistance
                 textColor: LazerTheme.textPrimary
                 maxWidth: root.maxTitleWidth
@@ -517,7 +517,7 @@ Item {
                 fontFamily: root.uiFamily
                 pixelSize: root.subtitlePixelSize
                 // Same persistent secondary-line outline as Media's artist
-                // line, so every 10px bar subtitle reads with one edge
+                // line, so every 11px bar subtitle reads with one edge
                 // contract instead of per-widget improvisation.
                 textStyle: Text.Outline
                 textStyleColor: LazerTheme.barSubtitleOutline

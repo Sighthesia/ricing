@@ -82,10 +82,10 @@ QtObject {
     readonly property color textPrimary: adapt && colorService ? colorService.mOnSurface : "#FFFFFF"
     readonly property color textMuted: adapt && colorService ? colorService.mOnSurfaceVariant : "#B8B4BC"
     // Top-bar secondary text — A+C: brighter muted derived from
-    // textPrimary (white/mOnSurface) at 0.82 alpha so 10px subtitles
+    // textPrimary (white/mOnSurface) at 0.82 alpha so 11px subtitles
     // stay readable on bgDark/mSurface without collapsing hierarchy.
     readonly property color barSubtitle: shade(textPrimary, 0.82)
-    // Persistent edge separation for 10px secondary lines. A very light
+    // Persistent edge separation for 11px secondary lines. A very light
     // outline has to follow the scheme's polarity, not its background: an
     // outline in the surface's own direction (white on a light surface)
     // disappears into the wash it is meant to separate from, so both
