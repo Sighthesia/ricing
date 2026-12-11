@@ -30,6 +30,9 @@ Item {
     implicitHeight: header.height + bodyDrawer.height
     height: implicitHeight
     z: root.dragging ? 20 : 1
+    // No Behavior on opacity: hosts bind it to the page wave clock, and
+    // smoothing that clock lags its reset to 0 (the full section flashes
+    // before vanishing, then the stagger entrance catches up).
     opacity: root.dragging ? 0.94 : 1
 
     // Only animate y during drag/sub-menu reorders so sibling height changes stay
@@ -38,7 +41,6 @@ Item {
         enabled: !MotionTokens.reducedMotion && !root.dragging && root.animatePosition
         NumberAnimation { duration: MotionTokens.medium; easing.type: Easing.OutQuint }
     }
-    Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
 
     // Unified square-edged category surface matching LazerSettingsSection.
     Rectangle {

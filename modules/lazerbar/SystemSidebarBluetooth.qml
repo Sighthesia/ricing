@@ -331,21 +331,28 @@ Item {
                     clip: true
                     Behavior on height { enabled: !MotionTokens.reducedMotion; NumberAnimation { duration: MotionTokens.slow; easing.type: Easing.OutCubic } }
 
-                    LazerSettingsRow {
-                        id: discoverableRow
+                    // Opacity lives on this plain wrapper, not the row: the
+                    // row's own opacity Behavior would lag the wave reset.
+                    Item {
                         y: 6
                         width: parent.width
-                        labelText: Services.Tr.q("sidebar.bluetooth.discoverable")
-                        currentValue: root.discoverable
+                        height: discoverableRow.implicitHeight
                         opacity: (discoverableDrawer.targetHeight > 0
                             ? Math.min(1, discoverableDrawer.height / Math.min(discoverableDrawer.targetHeight, 44))
                             : Math.min(1, discoverableDrawer.height / 44)) * Logic.staggerEase(root.waveProgress, 1)
 
-                        LazerSettingsToggle {
-                            checked: root.discoverable
-                            onToggled: function(next) {
-                                if (root.bluetoothService)
-                                    root.bluetoothService.setDiscoverable(next)
+                        LazerSettingsRow {
+                            id: discoverableRow
+                            width: parent.width
+                            labelText: Services.Tr.q("sidebar.bluetooth.discoverable")
+                            currentValue: root.discoverable
+
+                            LazerSettingsToggle {
+                                checked: root.discoverable
+                                onToggled: function(next) {
+                                    if (root.bluetoothService)
+                                        root.bluetoothService.setDiscoverable(next)
+                                }
                             }
                         }
                     }

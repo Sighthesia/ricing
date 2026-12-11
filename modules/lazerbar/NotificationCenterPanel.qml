@@ -192,9 +192,11 @@ Item {
         const toIdx = Logic.pageIndex(normalized)
         root.pageSlideSign = toIdx >= fromIdx ? 1 : -1
         root._outgoingTitle = root.titleForPage(root._currentPage)
-        root._currentPage = normalized
+        // Reset both clocks before publishing the new page, so no frame
+        // can paint it at the previous transition's completed values.
         root.titleSwapProgress = 0
         root.incomingWaveProgress = 0
+        root._currentPage = normalized
         titleSwapMotion.restart()
         waveMotion.restart()
     }

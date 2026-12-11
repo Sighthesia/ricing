@@ -288,6 +288,7 @@ Item {
                 required property int index
                 width: list.width
                 historyMode: true
+                waveDrivenOpacity: root.waveProgress < 1
                 opacity: card.openState ? Logic.staggerEase(root.waveProgress, 1 + card.index) : 0
                 transform: Translate {
                     x: MotionTokens.reducedMotion || root.waveProgress >= 1
@@ -338,7 +339,12 @@ Item {
             color: LazerTheme.textMuted
             font.pixelSize: 15
             Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-            Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
+            // Disabled while the wave owns opacity, or its reset to 0 lags
+            // behind the switch and flashes the empty state at full alpha.
+            Behavior on opacity {
+                enabled: root.waveProgress >= 1
+                NumberAnimation { duration: MotionTokens.fast }
+            }
         }
     }
 

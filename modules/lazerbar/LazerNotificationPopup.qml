@@ -39,6 +39,9 @@ Item {
     onResolvedIconChanged: iconLoadFailed = false
     property bool openState: false
     property bool closing: false
+    // True while an outer wave clock owns opacity (sidebar history rows):
+    // the entry-fade Behavior must not smooth (and lag) that clock.
+    property bool waveDrivenOpacity: false
     readonly property bool reducedMotion: MotionTokens.reducedMotion
     // The shell's single glow pulse, injected by the host. The card is not a
     // separate glow: a notification arriving is simply this pulse triggered,
@@ -184,7 +187,10 @@ Item {
     }
 
     // osu LoadComplete FadeInFromZero(200).
-    Behavior on opacity { NumberAnimation { duration: root.reducedMotion ? 0 : MotionTokens.notificationEntryFade } }
+    Behavior on opacity {
+        enabled: !root.waveDrivenOpacity
+        NumberAnimation { duration: root.reducedMotion ? 0 : MotionTokens.notificationEntryFade }
+    }
 
     function _easeInOutQuart(t) {
         return t < 0.5 ? 8 * t * t * t * t : 1 - Math.pow(-2 * t + 2, 4) / 2
