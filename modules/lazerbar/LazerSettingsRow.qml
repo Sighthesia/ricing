@@ -121,9 +121,10 @@ Item {
     height: geometryHeld ? 0 : implicitHeight + listGap
     // Stay rendered until the exit geometry and fade have fully landed.
     visible: !geometryHeld || height > 0.5 || opacity > 0.01
-    opacity: root.enabled
-             ? (geometryHeld ? 0 : 1)
-             : LazerTheme.settingsDisabledAlpha * (geometryHeld ? 0 : 1)
+    // Disabled dimming lives on the card and content below, not here: the
+    // footer reason must stay at full opacity or it greys out with the row
+    // it explains. Root opacity only carries the search-exit fade.
+    opacity: geometryHeld ? 0 : 1
     x: geometryHeld ? -8 : 0
 
     Behavior on height {
@@ -218,9 +219,11 @@ Item {
         width: root.cardBodyWidth
         radius: root.cardRadius
         visible: !root.choicePresentation
+        opacity: root.enabled ? 1 : LazerTheme.settingsDisabledAlpha
         color: root.rowHighlighted ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
         border.width: root.rowHighlighted ? 1.5 : 0
         border.color: root.rowHighlighted ? LazerTheme.settingsAccent : "transparent"
+        Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
         Behavior on width { enabled: !MotionTokens.reducedMotion; NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint } }
         Behavior on border.width { NumberAnimation { duration: MotionTokens.fast } }
@@ -238,10 +241,12 @@ Item {
         width: root.cardBodyWidth
         radius: cardSurface.radius
         visible: !root.choicePresentation
+        opacity: root.enabled ? 1 : LazerTheme.settingsDisabledAlpha
         color: "transparent"
         border.width: root.rowHighlighted ? 1.5 : 0
         border.color: root.rowHighlighted ? LazerTheme.settingsAccent : "transparent"
         enabled: false
+        Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
         Behavior on width { enabled: !MotionTokens.reducedMotion; NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint } }
         Behavior on border.width { NumberAnimation { duration: MotionTokens.fast } }
         Behavior on border.color { ColorAnimation { duration: MotionTokens.fast } }
@@ -390,6 +395,8 @@ Item {
     Item {
         id: contentHost
         z: 1
+        opacity: root.enabled ? 1 : LazerTheme.settingsDisabledAlpha
+        Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
         x: root.choicePresentation ? 0 : contentPadding
         y: root.choicePresentation || root.inlinePresentation || root.splitPresentation ? 0 : 10
         width: Math.max(0, root.width - (root.choicePresentation
@@ -447,55 +454,61 @@ Item {
             Behavior on x { enabled: !MotionTokens.reducedMotion; NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint } }
             Behavior on width { enabled: !MotionTokens.reducedMotion; NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint } }
         }
+    }
 
-        // Inline footer hint: warning "!" badge + muted text. The card
-        // expansion itself animates through the row height Behavior; the
-        // line grows and fades with the shared slow/fast pair.
-        Item {
-            id: footerHost
-            y: root.inlinePresentation
-               ? root.inlineHeight + root.footerGap
-               : root.splitPresentation
-                 ? 52 + root.footerGap
-                 : root.choicePresentation
-                   ? root.safeControlHeight + root.footerGap
-                   : labelItem.implicitHeight + root.labelControlGap + root.safeControlHeight + root.footerGap
-            width: parent.width
-            height: root.footerVisible ? root.footerHeight : 0
-            visible: root.footerVisible && (height > 0.5 || footerRow.opacity > 0.01)
-            enabled: false
-            Behavior on height {
+    // Inline footer hint: warning "!" badge + muted text. Kept outside
+    // contentHost so the disabled dimming above does not grey out the very
+    // reason the row is disabled; it still follows the row's search-exit
+    // fade through root.opacity. The card expansion itself animates through
+    // the row height Behavior; the line grows and fades with the shared
+    // slow/fast pair.
+    Item {
+        id: footerHost
+        z: 3
+        x: contentHost.x
+        y: contentHost.y + (root.inlinePresentation
+           ? root.inlineHeight + root.footerGap
+           : root.splitPresentation
+             ? 52 + root.footerGap
+             : root.choicePresentation
+               ? root.safeControlHeight + root.footerGap
+               : labelItem.implicitHeight + root.labelControlGap + root.safeControlHeight + root.footerGap)
+        width: contentHost.width
+        height: root.footerVisible ? root.footerHeight : 0
+        opacity: root.opacity
+        visible: root.footerVisible && (height > 0.5 || footerRow.opacity > 0.01)
+        enabled: false
+        Behavior on height {
+            enabled: !MotionTokens.reducedMotion
+            NumberAnimation { duration: MotionTokens.slow; easing.type: Easing.OutQuint }
+        }
+
+        Row {
+            id: footerRow
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 6
+            opacity: root.footerVisible ? 1 : 0
+            Behavior on opacity {
                 enabled: !MotionTokens.reducedMotion
-                NumberAnimation { duration: MotionTokens.slow; easing.type: Easing.OutQuint }
+                NumberAnimation { duration: MotionTokens.fast }
             }
 
-            Row {
-                id: footerRow
-                anchors.left: parent.left
-                anchors.right: parent.right
+            Text {
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 6
-                opacity: root.footerVisible ? 1 : 0
-                Behavior on opacity {
-                    enabled: !MotionTokens.reducedMotion
-                    NumberAnimation { duration: MotionTokens.fast }
-                }
-
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "!"
-                    color: LazerTheme.settingsWarning
-                    font.pixelSize: 12
-                    font.weight: Font.Black
-                }
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: Math.max(0, parent.width - x)
-                    text: root.footerText
-                    color: LazerTheme.textMuted
-                    font.pixelSize: 11
-                    elide: Text.ElideRight
-                }
+                text: "!"
+                color: LazerTheme.settingsWarning
+                font.pixelSize: 12
+                font.weight: Font.Black
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.max(0, parent.width - x)
+                text: root.footerText
+                color: LazerTheme.textMuted
+                font.pixelSize: 11
+                elide: Text.ElideRight
             }
         }
     }
