@@ -17,6 +17,11 @@ import "../../services" as Services
 // ten categories in a narrow rail). Scrolling is programmatic only: the
 // viewport never takes the wheel, so gestures keep scrolling whatever
 // list sits below, exactly as the chip rail behaved.
+//
+// `fillWidth: false` pins every tab to `minTabWidth` instead, so a model
+// whose tab count changes as data arrives (the launcher's shortcuts,
+// whose categories come from the binds pool) only grows or shrinks at
+// the tail - existing tabs and the indicator centre never move.
 Item {
     id: root
 
@@ -30,6 +35,7 @@ Item {
     property bool pressScaleOnPress: false
     property int labelPixelSize: 11
     property int leftInset: 0
+    property bool fillWidth: true
     property real minTabWidth: 60
     property color flashSurfaceColor: "transparent"
 
@@ -40,7 +46,9 @@ Item {
 
     readonly property int tabCount: root.model ? root.model.length : 0
     readonly property real tabWidth: root.tabCount > 0
-        ? Math.max(width / root.tabCount, root.minTabWidth) : width
+        ? (root.fillWidth ? Math.max(width / root.tabCount, root.minTabWidth)
+                            : root.minTabWidth)
+        : width
     readonly property int selectedIndex: root.indexOfKey(root.selectedKey)
 
     function indexOfKey(key) {

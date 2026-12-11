@@ -24,7 +24,7 @@ Item {
     property int railPadding: 12
     signal chipSelected(string id)
 
-    implicitHeight: 26
+    implicitHeight: 24
     height: implicitHeight
 
     // Chip model adapted to tab entries: labels resolve through Tr here
@@ -78,6 +78,7 @@ Item {
         pressScaleOnPress: true
         labelPixelSize: 12
         leftInset: root.railPadding
+        fillWidth: false
         minTabWidth: 68
         onActivated: key => root.chipSelected(key)
     }

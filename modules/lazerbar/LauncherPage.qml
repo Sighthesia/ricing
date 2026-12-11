@@ -938,7 +938,7 @@ Item {
         // zero and the field carries its own 12px text margin, which is exactly
         // the full-bleed strip this page had before the stack.
         readonly property int cardPadding: root.insetQuery ? 10 : 0
-        readonly property int queryGap: root.insetQuery ? 8 : 6
+        readonly property int queryGap: root.insetQuery ? 4 : 2
         // The lens collapses to zero height for a mode with no categories, and
         // the column's height folds that away with it — so everything below
         // still starts under the field rather than under a gap.
@@ -962,7 +962,7 @@ Item {
             anchors.leftMargin: queryColumn.cardPadding
             anchors.right: parent.right
             anchors.rightMargin: queryColumn.cardPadding
-            height: root.insetQuery ? 40 : 44
+            height: 40
 
             // Last query value pushed from this page into the session; external
             // session changes always differ from it and are adopted below.
@@ -994,9 +994,9 @@ Item {
             OsuTextField {
                 id: editor
                 anchors.left: parent.left
-                // Rail chrome: text starts flush with the sidebar edge like
-                // the chips below; blocks keeps the 12px text margin.
-                anchors.leftMargin: root.insetQuery ? 12 : 0
+                // 12px text inset in both chromes, matching the settings
+                // sidebar search field: the first glyph never hugs the edge.
+                anchors.leftMargin: 12
                 anchors.right: parent.right
                 anchors.rightMargin: 12
                 anchors.verticalCenter: parent.verticalCenter
@@ -1051,7 +1051,13 @@ Item {
             anchors.right: parent.right
             anchors.rightMargin: queryColumn.cardPadding
             height: visible ? implicitHeight : 0
+            // Shortcuts has no static taxonomy: its tabs come from the binds
+            // pool, so while that pool is still streaming the bar keeps its
+            // height (showing at least "All") instead of collapsing and
+            // popping back in when the first categories publish.
             visible: root.categoryChips.length > 1
+                || (root.activeMode === "shortcuts" && root.session
+                    && (root.session.loadingMore === true || root.session.loading === true))
             chips: root.categoryChips
             // Rail chrome: the content column already starts at the sidebar's
             // right edge, so the first chip sits flush with it instead of
