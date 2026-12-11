@@ -34,7 +34,9 @@ PanelWindow {
     property var pendingIntent: null
     property int transitionSerial: 0
     readonly property bool closeTimerRunning: closeTimer.running
-    readonly property bool contentInteractive: popup.interactable
+    // Content answers hover and taps from the first painted frame: gating
+    // on the settled reveal left controls dark until the slide finished.
+    readonly property bool contentInteractive: root.popupPainted
     property bool open: false
     property bool widgetHovered: false
     property bool popupHovered: false
