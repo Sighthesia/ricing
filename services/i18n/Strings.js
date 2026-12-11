@@ -27,6 +27,7 @@ var strings = {
     "common.disconnect": { zh: "断开", en: "Disconnect" },
     "common.retry": { zh: "重试", en: "Retry" },
     "common.clear": { zh: "清空", en: "Clear" },
+    "common.clearNotifications": { zh: "清空通知", en: "Clear notifications" },
     "common.close": { zh: "关闭", en: "Close" },
     "common.loading": { zh: "加载中…", en: "Loading…" },
     "common.searching": { zh: "搜索中…", en: "Searching…" },

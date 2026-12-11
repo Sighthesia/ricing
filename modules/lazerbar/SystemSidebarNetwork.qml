@@ -810,6 +810,7 @@ Item {
                                     LazerSettingsActionButton {
                                         width: (parent.width - 6) * 0.5
                                         iconSource: Qt.resolvedUrl("icons/search.svg")
+                                        iconAtLeft: true
                                         labelText: {
                                             if (root.wifiConnecting) return Services.Tr.q("common.connecting")
                                             if (root.wifiScanning) return Services.Tr.q("common.scanning")

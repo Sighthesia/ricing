@@ -22,13 +22,18 @@ Item {
     property int iconSize: 14
     property color iconColor: LazerTheme.textPrimary
     property real iconOpacity: 1
+    // Park the glyph at the button's left edge instead of the label's
+    // shoulder; the loading ring then takes the glyph's slot while
+    // running instead of sitting beside it.
+    property bool iconAtLeft: false
     property int labelPixelSize: 11
     property string accessibleName: ""
     // ClickFlash reach; -1 keeps the shared default.
     property real glowSpread: -1
-    // Chips nested inside a hover-observing row pass false so the row's
-    // own hover state survives over the button.
-    property bool hoverBlocking: true
+    // Passive by default: the popup host's hover bridge is also a
+    // HoverHandler, and a blocking handler here makes the host read the
+    // pointer as gone the moment it enters the button.
+    property bool hoverBlocking: false
     signal activated()
 
     // Row-tier buttons clamp to the settings card radius; chips scale down.
@@ -120,7 +125,9 @@ Item {
         width: root.iconSize
         height: root.iconSize
         anchors.verticalCenter: parent.verticalCenter
-        x: root.labelText !== "" ? labelItem.x - 6 - width : (root.width - width) / 2
+        x: root.labelText !== ""
+            ? (root.iconAtLeft ? 12 : labelItem.x - 6 - width)
+            : (root.width - width) / 2
         source: root.iconSource
         fillMode: Image.PreserveAspectFit
         visible: false
@@ -133,7 +140,8 @@ Item {
         source: glyphSource
         colorization: 1
         colorizationColor: root.iconColor
-        opacity: root.iconOpacity
+        opacity: (root.iconAtLeft && root.ringActive) ? 0 : root.iconOpacity
+        Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
         Behavior on colorizationColor { ColorAnimation { duration: MotionTokens.fast } }
     }
 
@@ -144,7 +152,9 @@ Item {
         width: 16
         height: 16
         anchors.verticalCenter: parent.verticalCenter
-        x: (root.iconSource !== "" ? glyphSource.x : labelItem.x) - 6 - width
+        x: (root.iconAtLeft && root.iconSource !== "")
+            ? glyphSource.x + (glyphSource.width - width) / 2
+            : (root.iconSource !== "" ? glyphSource.x : labelItem.x) - 6 - width
         active: root.ringActive
         running: active
     }
