@@ -34,7 +34,7 @@ Item {
     // Time type size shared by both renderers; the date keeps the bar's
     // subtitle size below it. Both follow the monospace scale.
     readonly property int timePixelSize: Math.round(16 * root.monoScale)
-    readonly property int datePixelSize: Math.round(10 * root.monoScale)
+    readonly property int datePixelSize: Math.round(11 * root.monoScale)
     // Ink-to-ink gap between the time and date lines, matching Media's
     // title/subtitle pair so every two-line bar widget shares one spacing.
     readonly property real clockLineGap: 1
@@ -89,7 +89,7 @@ Item {
     // clock is precise to the second. Sized to the subtitle glyphs it sits
     // beside, so the date line keeps one height with or without it.
     readonly property bool showSecondDial: root.showSeconds && root.showDate
-    readonly property real secondDialSize: Math.max(8, Math.round(10 * root.monoScale))
+    readonly property real secondDialSize: Math.max(8, Math.round(11 * root.monoScale))
     readonly property real secondDialGap: 4
     readonly property real secondDialSlotWidth: root.secondDialSize + root.secondDialGap
     // The hand's angle is cumulative, never wrapped: a binding to
@@ -237,7 +237,7 @@ Item {
             font.bold: true
         }
 
-        // Secondary line: same size, tone and persistent outline as every other
+        // Secondary line: same tone and persistent outline as every other
         // bar subtitle (Media's artist, the active-window app name, the network
         // rates), so a two-line widget reads as one contract over any background.
         //
