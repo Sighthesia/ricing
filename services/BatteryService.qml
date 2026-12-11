@@ -93,7 +93,13 @@ Singleton {
         root._applyChargeLimitManagement()
     }
     onOnAcPowerChanged: root._updateFullLatch()
-    onPrimaryDeviceChanged: root._updateFullLatch()
+    onPrimaryDeviceChanged: {
+        root._updateFullLatch()
+        // The startup read can lose the race against device enumeration
+        // (no native path yet, nothing to read); retry once a device lands
+        // so the charge-limit rows do not stay hidden until the next open.
+        root.refreshChargeThreshold()
+    }
 
     // Raw pack-state changes drive the full latch between percentage steps.
     Connections {
@@ -304,6 +310,7 @@ Singleton {
                     var p = lines[i].trim()
                     if (p.indexOf("/battery_") !== -1) {
                         root._upowerDevicePath = p
+                        Qt.callLater(root.refreshChargeThreshold)
                         Qt.callLater(root._startInfoAndHistory)
                         return
                     }
