@@ -123,6 +123,10 @@ QtObject {
     // surface can fold/reveal instead of reloading the whole list.
     property var displayPool: []
     property string _pooledMode: ""
+    // Mode the current displayPool belongs to ("" before the first batch).
+    // Consumers gate list paint on poolMode === active mode so a retained
+    // previous-mode pool never paints under a new mode.
+    readonly property string poolMode: root._pooledMode
 
     // True while the current refresh is still streaming batches. The first
     // batch ends the loading state and paints; the rest append behind a

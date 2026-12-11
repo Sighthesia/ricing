@@ -74,6 +74,17 @@
   `summaryMode` 未转发时判据恒真、冻结永不解除——已在服务层补
   别名转发（真实服务探针复测：clipboard→shortcuts 后正确变为
   `"shortcuts"` 且计数 114）。
+- 切模式列表先原样出现再消失再入场（探针逐回合采样实证）：会话在
+  首批到达回合同回合提交新池，页面持握编排滞后一回合
+  （`rowsCommitTimer`），复用 delegate 在间隙以 settled 状态
+  （opacity 1、未持握）画出一帧，随后被持握消失、再级联入场。
+  修复：会话暴露 `poolMode` 并经门面转发；页面声明式绘制门——
+  池属旧模式（mismatch，覆盖 open 与首批之间的间隙）或跨模式
+  换集未提交（swapPending）时列表不绘制，提交持握新行时同步
+  推进已提交模式，级联首帧即首绘；同模式折叠/轮询/追加不受
+  影响。真实服务+页面探针复测：切换回合 `viewVis=false`
+  （swapPending=true），提交回合行已持握且列表可见，全程无
+  settled 闪帧。
 - 搜索栏↔页签间距：`queryGap` 8/6→4/2（随 chrome）、rail 搜索行高
   44→40（与 blocks 对齐）、分类页签行高 26→24，三段留白同步收紧。
 - 底部指示条：改用共享 `TrailIndicator`（横向轴、双速拖尾 + 切换闪光，

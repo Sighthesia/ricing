@@ -582,6 +582,8 @@ Item {
                                          && !root.session.loading
                                          && !root.streamingResults
                                          && !root.session.error
+                                         && !root._poolModeMismatch
+                                         && !root._listSwapPending
                                          && (!root.session.results || root.session.results.length === 0)
     readonly property bool stateVisible: sessionLoading || sessionError || sessionEmpty
 
@@ -776,6 +778,51 @@ Item {
     // release instantly instead of waving.
     readonly property int largeListWaveThreshold: 24
     property var _lastRowIds: []
+    // Mode the committed id list belongs to (the pool's owner, which may
+    // lag the active mode while a swap is in flight).
+    property string _lastRowMode: ""
+    // Paint gates for a mode swap. The session commits the new pool the
+    // turn its first batch lands, but the hold choreography above runs a
+    // turn later (rowsCommitTimer): reused delegates would paint the new
+    // rows fully settled for one frame, fold away when the hold lands,
+    // then cascade in - appearing as-is, vanishing, then entering. The
+    // mismatch gate covers the gap before the first batch (the retained
+    // pool of the previous mode, e.g. between openShortcuts() and its
+    // deferred refresh); the swap gate covers the gap between the pool
+    // landing and the commit holding it. _holdAndScheduleReleases
+    // advances the committed mode as it holds, so the cascade's first
+    // frame is the first paint. Same-mode commits never engage either
+    // gate: folds, polls and appends keep their survivors in view.
+    readonly property bool _poolModeMismatch: !!root.session && root.session.visible === true
+        && root.session.poolMode != null && root.activeMode !== ""
+        && String(root.session.poolMode) !== root.activeMode
+    readonly property bool _listSwapPending: {
+        if (!root.session || root.session.visible !== true)
+            return false
+        if (root._lastRowMode === root.activeMode)
+            return false
+        var pool = root.windowedResults || []
+        if (pool.length === 0)
+            return false
+        var ids = []
+        for (var i = 0; i < pool.length; i++)
+            ids.push(String(pool[i] ? pool[i].id : ""))
+        var prev = root._lastRowIds
+        var same = ids.length === prev.length
+        if (same) {
+            for (var c = 0; c < ids.length; c++)
+                if (ids[c] !== prev[c]) {
+                    same = false
+                    break
+                }
+        }
+        if (same)
+            return false
+        if (prev.length > 0
+                && (root._isPrefixAppend(ids, prev) || root._sameIdSet(ids, prev)))
+            return false
+        return true
+    }
     function _releaseAllRowsInstantly() {
         var children = resultsColumn.children
         for (var i = 0; i < children.length; i++) {
@@ -834,6 +881,8 @@ Item {
         // rows straight down, and let the next open find them settled.
         if (!root.session || !root.session.visible) {
             root._lastRowIds = ids
+            root._lastRowMode = root.session && root.session.poolMode != null
+                    ? String(root.session.poolMode) : root.activeMode
             root._firstFillPending = false
             root._releaseAllRowsInstantly()
             return
@@ -875,6 +924,8 @@ Item {
             return
         }
         root._lastRowIds = ids
+        root._lastRowMode = root.session && root.session.poolMode != null
+                ? String(root.session.poolMode) : root.activeMode
         if (root._firstFillPending) {
             root._firstFillPending = false
             if (resultsView.resultCount > root.largeListWaveThreshold
@@ -1870,6 +1921,7 @@ Item {
                 : (root.insetQuery ? 14 : 8)
         clip: true
         visible: !root.sessionLoading && !root.sessionError
+                 && !root._poolModeMismatch && !root._listSwapPending
         contentWidth: width
         contentHeight: resultsColumn.height + listFooter.height
         // The decode queue ranks rows against this viewport, so every shape

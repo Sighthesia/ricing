@@ -212,6 +212,9 @@ Singleton {
     // Mode the current summary was published for; the page keys its
     // shortcuts freeze on this, so it must be re-exposed like the summary.
     readonly property alias summaryMode: session.summaryMode
+    // Mode the pooled rows belong to; the page gates list paint on it so a
+    // retained previous-mode pool never flashes under a new mode.
+    readonly property alias poolMode: session.poolMode
     property alias results: session.results
     // Stable per-mode pool the surface renders; text filtering is local.
     property alias displayPool: session.displayPool
