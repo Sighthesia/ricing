@@ -29,7 +29,16 @@ Item {
     // which is a persistent state (DND on) and must never spin.
     property bool busy: false
     property color flashSurface: "transparent"
-    readonly property real labelProgress: labelText === "" ? 0 : Math.max(0, Math.min(1, (width - 130) / 30))
+    // Rail expansion clock (0 contracted .. 1 expanded), supplied by hosts
+    // that know it. The label (and the icon's travel) must ride THIS clock,
+    // the same one nav item labels fade on: deriving progress from width
+    // alone hit zero at 130px, so during contraction these buttons paled
+    // out well ahead of every menu item beside them. -1 keeps the legacy
+    // width-derived clock for hosts that don't supply it.
+    property real expansionProgress: -1
+    readonly property real labelProgress: labelText === "" ? 0
+        : root.expansionProgress >= 0 ? Math.max(0, Math.min(1, root.expansionProgress))
+        : Math.max(0, Math.min(1, (width - 130) / 30))
     // False disables pointer, keyboard and the click flash together.
     property bool interactive: true
     // Corner radius of the painted surface and of the flash that fills it.

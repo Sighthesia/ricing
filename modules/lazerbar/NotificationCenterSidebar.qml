@@ -476,6 +476,7 @@ Item {
                 width: root.width
                 height: 40
                 interactive: root.interactive && dndSlot.activeSlot
+                expansionProgress: root.expansionProgress
                 active: root.dndEnabled
                 labelText: Services.Tr.q("settings.dnd")
                 iconSource: root.dndEnabled ? "icons/bell-off.svg" : "icons/bell.svg"
@@ -502,6 +503,7 @@ Item {
                 width: root.width
                 height: 40
                 interactive: root.interactive && clearSlot.activeSlot
+                expansionProgress: root.expansionProgress
                 labelText: Services.Tr.q("notificationCenter.clearNotifications")
                 iconSource: "icons/check.svg"
                 flashSurface: LazerTheme.settingsRail
@@ -527,6 +529,7 @@ Item {
                 width: root.width
                 height: 40
                 interactive: root.interactive && netScanSlot.activeSlot
+                expansionProgress: root.expansionProgress
                 active: root.networkScanning
                 busy: root.networkScanning
                 labelText: Services.Tr.q(root.networkScanning ? "common.scanning" : "common.scanDevices")
@@ -554,6 +557,7 @@ Item {
                 width: root.width
                 height: 40
                 interactive: root.interactive && btScanSlot.activeSlot
+                expansionProgress: root.expansionProgress
                 active: root.bluetoothScanning
                 busy: root.bluetoothScanning
                 labelText: Services.Tr.q(root.bluetoothScanning ? "common.scanning" : "common.scanDevices")
