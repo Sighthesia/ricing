@@ -105,9 +105,12 @@ Item {
     readonly property real footerGap: 4
     readonly property real footerHeight: 16
     readonly property real footerReserved: root.footerVisible ? root.footerGap + root.footerHeight : 0
-    readonly property real cardContentHeight: inlinePresentation ? root.inlineHeight + footerReserved
-                                           : (choicePresentation ? safeControlHeight + footerReserved
-                                              : (splitPresentation ? 52 + footerReserved
+    // Bottom padding under the footer hint, matching the standard row's
+    // trailing 10px; the other presentations reserve none of their own.
+    readonly property real footerBottomPadding: root.footerVisible ? 10 : 0
+    readonly property real cardContentHeight: inlinePresentation ? root.inlineHeight + footerReserved + footerBottomPadding
+                                           : (choicePresentation ? safeControlHeight + footerReserved + footerBottomPadding
+                                              : (splitPresentation ? 52 + footerReserved + footerBottomPadding
                                                   : 10 + labelItem.implicitHeight + labelControlGap + safeControlHeight + 10 + footerReserved))
 
     implicitWidth: 640
