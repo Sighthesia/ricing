@@ -454,7 +454,7 @@ Item {
                                     }
                                 }
 
-                                // Connected reads as the check icon, not a word.
+                                // Connected reads as the ethernet icon, not a word.
                                 Item {
                                     anchors.right: parent.right
                                     anchors.verticalCenter: parent.verticalCenter
@@ -464,7 +464,7 @@ Item {
                                     Image {
                                         id: linkConnectedSource
                                         anchors.fill: parent
-                                        source: Qt.resolvedUrl("icons/check.svg")
+                                        source: Qt.resolvedUrl("icons/ethernet.svg")
                                         fillMode: Image.PreserveAspectFit
                                         visible: false
                                     }
@@ -885,7 +885,7 @@ Item {
                                             color: root.wiredPortStateColor(root.wiredPortState(wiredCard.modelData).tone)
                                             font.pixelSize: 10
                                         }
-                                        // Connected reads as the check icon, not a word.
+                                        // Connected reads as the ethernet icon, not a word.
                                         Item {
                                             anchors.right: parent.right; anchors.rightMargin: 4; anchors.verticalCenter: parent.verticalCenter
                                             width: 14; height: 14
@@ -894,7 +894,7 @@ Item {
                                             Image {
                                                 id: wiredConnectedSource
                                                 anchors.fill: parent
-                                                source: Qt.resolvedUrl("icons/check.svg")
+                                                source: Qt.resolvedUrl("icons/ethernet.svg")
                                                 fillMode: Image.PreserveAspectFit
                                                 visible: false
                                             }
@@ -925,7 +925,7 @@ Item {
                                                 return ""
                                             }
                                             stateIconSource: (wiredProfileRow.selected && !wiredProfileRow.busy)
-                                                ? Qt.resolvedUrl("icons/power.svg") : ""
+                                                ? Qt.resolvedUrl("icons/unplug.svg") : ""
                                             stateIconColor: LazerTheme.osuGreen
                                             stateColor: wiredProfileRow.busy ? LazerTheme.settingsAccent : LazerTheme.textMuted
                                             onActivated: {
@@ -978,7 +978,7 @@ Item {
                                 labelText: String(vpnRow.modelData.name || "")
                                 stateText: busy ? Services.Tr.q("common.connecting") : ""
                                 stateIconSource: (vpnRow.modelData.active && !busy)
-                                    ? Qt.resolvedUrl("icons/power.svg") : ""
+                                    ? Qt.resolvedUrl("icons/unplug.svg") : ""
                                 stateIconColor: LazerTheme.osuGreen
                                 stateColor: busy ? LazerTheme.settingsAccent : LazerTheme.textMuted
                                 onActivated: {

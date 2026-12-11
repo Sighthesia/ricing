@@ -2604,7 +2604,7 @@ Item {
                                 }
                             }
 
-                            // Connected reads as the check icon, not a word.
+                            // Connected reads as the ethernet icon, not a word.
                             Item {
                                 anchors.right: parent.right
                                 anchors.verticalCenter: parent.verticalCenter
@@ -2614,7 +2614,7 @@ Item {
                                 Image {
                                     id: linkConnectedSource
                                     anchors.fill: parent
-                                    source: Qt.resolvedUrl("../lazerbar/icons/check.svg")
+                                    source: Qt.resolvedUrl("../lazerbar/icons/ethernet.svg")
                                     fillMode: Image.PreserveAspectFit
                                     visible: false
                                 }
@@ -3221,7 +3221,7 @@ Item {
                                         font.pixelSize: 10
                                     }
 
-                                    // Connected reads as the check icon, not a word.
+                                    // Connected reads as the ethernet icon, not a word.
                                     Item {
                                         anchors.right: parent.right
                                         anchors.rightMargin: 10
@@ -3233,7 +3233,7 @@ Item {
                                         Image {
                                             id: wiredPortConnectedSource
                                             anchors.fill: parent
-                                            source: Qt.resolvedUrl("../lazerbar/icons/check.svg")
+                                            source: Qt.resolvedUrl("../lazerbar/icons/ethernet.svg")
                                             fillMode: Image.PreserveAspectFit
                                             visible: false
                                         }
@@ -3350,7 +3350,7 @@ Item {
                                                 Image {
                                                     id: wiredDisconnectSource
                                                     anchors.fill: parent
-                                                    source: Qt.resolvedUrl("../lazerbar/icons/power.svg")
+                                                    source: Qt.resolvedUrl("../lazerbar/icons/unplug.svg")
                                                     fillMode: Image.PreserveAspectFit
                                                     visible: false
                                                 }
