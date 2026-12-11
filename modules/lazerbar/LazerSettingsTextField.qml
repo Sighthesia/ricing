@@ -113,10 +113,11 @@ FocusScope {
         clearRequested()
     }
 
-    // Provide the outlined field surface and focus ring. The ring tracks
-    // keyboard focus only: hover feedback already lives on the row card,
-    // so gating the ring on hover would show it on mere mouse-over and
-    // hide it from keyboard (Tab) focus.
+    // Provide the outlined field surface and focus ring. The surface is
+    // always drawn (control fill + hairline border) so focusing only
+    // intensifies it; an invisible-at-rest ring popped in on click and
+    // read as the box suddenly growing. Hover feedback still lives on
+    // the row card, so the ring itself tracks keyboard focus only.
     // The surface extends 6px past the field's left edge while the text
     // stays flush with it: the text left edge aligns with slider values
     // on the row content edge, the ring clears the glyphs by 6px, and it
@@ -128,9 +129,9 @@ FocusScope {
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         radius: LazerTheme.settingsControlRadius
-        color: "transparent"
-        border.width: editor.activeFocus ? 2 : 0
-        border.color: LazerTheme.settingsAccent
+        color: LazerTheme.settingsControlSurface
+        border.width: editor.activeFocus ? 2 : 1
+        border.color: editor.activeFocus ? LazerTheme.settingsAccent : LazerTheme.divider
         Behavior on border.width { NumberAnimation { duration: MotionTokens.fast } }
         Behavior on border.color { ColorAnimation { duration: MotionTokens.fast } }
     }
