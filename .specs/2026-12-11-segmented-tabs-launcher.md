@@ -146,9 +146,11 @@
   复用已映射对象（戳记覆盖 clipboardItem 与分类器全部输入），
   无变化重流 poolMatches 放行、页面零级联；计数不变不重发布
   （tab 不重建、数字不重滚）；元数据合并自赋值不再触发整窗
-  meta 重绑。复测：重开提交回合 21→14ms（余为 sort/filter/
-  tally 三趟 O(750)），分块回合 22-27ms→10-24ms（余为服务 list
-  解析与首块）。首次流映射与完成提交级联为固有成本。
+  meta 重绑。复测：重开提交回合 21→3ms（集合恒等短路跳过
+  sort/preferStableIcons/tally 三趟 O(750) 与同值结果赋值通知；
+  分段计时 poolMs/filterMs/tallyMs/restMs 入 perf 埋点），分块
+  回合 22-27ms→10-21ms（余为流启动源排序、服务 list 解析与首帧
+  绘制）。首次流映射与完成提交级联为固有成本。
 - 搜索栏↔页签间距：`queryGap` 8/6→4/2（随 chrome）、rail 搜索行高
   44→40（与 blocks 对齐）、分类页签行高 26→24，三段留白同步收紧。
 - 底部指示条：改用共享 `TrailIndicator`（横向轴、双速拖尾 + 切换闪光，

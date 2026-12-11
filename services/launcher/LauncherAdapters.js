@@ -918,10 +918,23 @@ function createClipboardAdapter(config) {
         var hit = _itemCache[id]
         if (hit && hit.stamp === stamp)
             return hit.item
-        var item = clipboardItem(raw, categoryResolver)
-        if (!hit)
+        var built = clipboardItem(raw, categoryResolver)
+        var item
+        if (hit) {
+            // Metadata landed since this entry was mapped: refresh the
+            // cached object in place rather than minting a new identity
+            // (the session's own merge copies fields the same way). The
+            // pool keeps its objects across the merge restream, so a
+            // later no-change restream is identity-identical end to end.
+            for (var field in built)
+                hit.item[field] = built[field]
+            hit.stamp = stamp
+            item = hit.item
+        } else {
+            item = built
+            _itemCache[id] = { stamp: stamp, item: item }
             _itemCacheSize++
-        _itemCache[id] = { stamp: stamp, item: item }
+        }
         if (_itemCacheSize > 2048) {
             _itemCache = ({})
             _itemCacheSize = 0

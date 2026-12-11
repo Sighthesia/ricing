@@ -602,8 +602,10 @@ QtObject {
             // Keep the previous array when the ids did not change: a fresh
             // array fires resultsChanged and replays the refill cascade,
             // which read as the list jittering on every background poll.
-            root.results = LauncherLogic.poolMatches(previous, filtered)
-                    ? previous : filtered
+            // Skip the assignment outright then - even reassigning the
+            // same array notifies every results binding on the page.
+            if (!LauncherLogic.poolMatches(previous, filtered))
+                root.results = filtered
             return
         }
 
@@ -730,10 +732,31 @@ QtObject {
         root.error = ""
         // Keep the pooled array (and its live delegates) when a pull returns
         // the same ordered ids, so redundant refreshes never rebuild the list.
-        var sorted = appending ? root.displayPool.concat(batch)
-                                : (complete ? LauncherLogic.sortResults(batch) : batch)
-        sorted = LauncherLogic.preferStableIcons(root.displayPool, sorted)
-        var poolStable = appending ? false : LauncherLogic.poolMatches(sorted, root.displayPool)
+        // Set-identical batches (the clipboard adapter hands back the
+        // same objects on a no-change restream) skip the sort/icon
+        // passes entirely: the pool already holds exactly these objects
+        // in final order - stream order differs only where same-ms ties
+        // were title-broken at pool build, and the kept pool array
+        // preserves that order untouched.
+        var identicalSet = false
+        if (!appending && batch.length === root.displayPool.length && batch.length > 0) {
+            var poolSet = new Set(root.displayPool)
+            identicalSet = true
+            for (var identityIndex = 0; identityIndex < batch.length; identityIndex++) {
+                if (!poolSet.has(batch[identityIndex])) {
+                    identicalSet = false
+                    break
+                }
+                poolSet.delete(batch[identityIndex])
+            }
+        }
+        var sorted = identicalSet ? batch
+                : appending ? root.displayPool.concat(batch)
+                : (complete ? LauncherLogic.sortResults(batch) : batch)
+        if (!identicalSet)
+            sorted = LauncherLogic.preferStableIcons(root.displayPool, sorted)
+        var poolStable = identicalSet
+                || (!appending && LauncherLogic.poolMatches(sorted, root.displayPool))
         var previous = root.results
         if (!poolStable)
             root.displayPool = sorted
@@ -742,7 +765,9 @@ QtObject {
         // survives, and without this every keystroke would re-hit the data
         // source after a reopen.
         root._pooledMode = pooledMode
+        var segPoolDoneAt = Date.now()
         var filtered = LauncherLogic.filterResults(root.displayPool, requestText, root.category)
+        var segFilterDoneAt = Date.now()
         // A first batch is a fresh commit and starts at the top like any
         // other; a batch that only appends keeps the row the user is on, and
         // falls back to clamping the old index when that row is gone.
@@ -752,25 +777,39 @@ QtObject {
                    ? LauncherLogic.refilterSelection(previous, root.selectedIndex, filtered)
                    : LauncherLogic.clampSelection(0, filtered.length))
         // Same array-identity guard as the pooled path: unchanged ids must
-        // not reassign results or the surface replays its refill animation.
-        root.results = LauncherLogic.poolMatches(previous, filtered)
-                ? previous : filtered
+        // not reassign results or the surface replays its refill animation
+        // (and even a same-array assignment notifies every results binding).
+        if (!LauncherLogic.poolMatches(previous, filtered))
+            root.results = filtered
         // The chip counts follow the data, but only where they are true: the
         // opening batch is what the rail can show at all, and the completing
         // batch is when the numbers are final. The batches in between are only
         // counted into the running tally - a pass over the batch rather than
         // over everything - and publish nothing, so the numbers do not step
         // while the list is still filling.
-        root.tallyCategorySummary(batch)
+        // A set-identical pool already has its counts published
+        // (at pool build, and by the pooled fast path for any text edit
+        // during the collect), so recounting it would only re-derive
+        // the same summary to skip assigning it.
+        if (!identicalSet)
+            root.tallyCategorySummary(batch)
+        var segTallyDoneAt = Date.now()
         // Shortcuts has no static taxonomy, so its tab set is exactly this
         // summary's category list: publishing the first batch would build
         // the bar from a partial set and rebuild it at completion,
         // reflowing every tab twice. Hold it until the stream is whole.
-        if (complete || (!appending && pooledMode !== "shortcuts"))
+        if (!identicalSet && (complete || (!appending && pooledMode !== "shortcuts")))
             root.publishCategorySummary(complete === true)
+        // Segment breakdown for the perf trace: poolMs includes the page
+        // cascade the displayPool assignment triggers synchronously,
+        // restMs the selected/results/publish assignments after tally.
         root._perf(complete ? "batch.commit.complete" : "batch.commit.first",
                    { mode: pooledMode, count: batch.length,
                      ms: Date.now() - commitStartedAt,
+                     poolMs: segPoolDoneAt - commitStartedAt,
+                     filterMs: segFilterDoneAt - segPoolDoneAt,
+                     tallyMs: segTallyDoneAt - segFilterDoneAt,
+                     restMs: Date.now() - segTallyDoneAt,
                      pool: root.displayPool.length })
     }
 
