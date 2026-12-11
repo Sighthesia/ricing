@@ -35,6 +35,7 @@ OsuPasswordField 1.0 OsuPasswordField.qml
 MusicControlButton 1.0 MusicControlButton.qml
 OsuMusicOverlay 1.0 OsuMusicOverlay.qml
 LazerSettingsRow 1.0 LazerSettingsRow.qml
+LidPolicyRow 1.0 LidPolicyRow.qml
 LazerSettingsNub 1.0 LazerSettingsNub.qml
 LazerSettingsToggle 1.0 LazerSettingsToggle.qml
 LazerSettingsActionButton 1.0 LazerSettingsActionButton.qml

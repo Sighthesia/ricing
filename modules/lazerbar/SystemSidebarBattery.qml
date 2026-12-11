@@ -750,15 +750,10 @@ Item {
                     y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 3, 28)
                 }
 
-                LazerSettingsRow {
+                // Same two-line lid row as the battery hover menu, shared
+                // component so the wording and hierarchy cannot drift.
+                LidPolicyRow {
                     width: parent.width
-                    labelText: Services.Tr.q("popup.battery.lidScreenOff")
-                    currentValue: Services.LidService.enabled
-
-                    LazerSettingsToggle {
-                        checked: Services.LidService.enabled
-                        onToggled: function(value) { Services.LidService.setEnabled(value) }
-                    }
                 }
             }
             }
