@@ -5,6 +5,7 @@ import "../lazerbar"
 import "widgets" as ClockWidgets
 import "widgets/BatteryMetrics.js" as BatteryMetrics
 import "./BarTrayMenuLogic.js" as Logic
+import "../lazerbar/NotificationCenterLogic.js" as SectionIcons
 import "../../services" as Services
 
 // Content body for volume, brightness, media, notifications, tray and clock.
@@ -360,7 +361,13 @@ Item {
         var vals = root.bluetoothService.devices.values
         if (!vals || !vals.length)
             return []
-        var arr = vals.slice()
+        // Paired page, same derivation as the sidebar paired section:
+        // connected, paired, trusted or blocked.
+        // Everything else belongs to the nearby tab, so the two tabs partition
+        // the discovered set without overlap.
+        var arr = vals.slice().filter(function (device) {
+            return device && (device.connected || device.paired || device.trusted || device.blocked)
+        })
         arr.sort(function (a, b) {
             var aConn = a && a.connected ? 1 : 0
             var bConn = b && b.connected ? 1 : 0
@@ -374,6 +381,40 @@ Item {
         })
         return arr.slice(0, 6)
     }
+    // Nearby = discovered but not connected, paired, trusted or blocked: the
+    // same derivation the sidebar page uses, so the hover page and the full
+    // page never disagree about which devices are pairable here.
+    readonly property var btNearbyDeviceList: {
+        if (!root.bluetoothService || !root.bluetoothService.devices)
+            return []
+        var vals = root.bluetoothService.devices.values
+        if (!vals || !vals.length)
+            return []
+        var arr = vals.filter(function (device) {
+            return device && !device.connected && !device.paired
+                && !device.trusted && !device.blocked
+        })
+        arr.sort(function (a, b) {
+            return String(root.btDeviceName(a)).localeCompare(String(root.btDeviceName(b)))
+        })
+        return arr
+    }
+    // Paired count for the paired tab's readout (uncapped); the page itself
+    // stays capped like the drawer always was.
+    readonly property int btPairedDeviceCount: {
+        if (!root.bluetoothService || !root.bluetoothService.devices)
+            return 0
+        var vals = root.bluetoothService.devices.values
+        if (!vals)
+            return 0
+        var count = 0
+        for (var i = 0; i < vals.length; i++) {
+            var device = vals[i]
+            if (device && (device.connected || device.paired || device.trusted || device.blocked))
+                count++
+        }
+        return count
+    }
     // The last service a network payload bound. Another kind's payload carries
     // no networkService, so without this the hidden drawers read a dead radio
     // and collapse to zero height — the Wi-Fi list then re-expands on every
@@ -384,6 +425,12 @@ Item {
     function rememberNetworkService() {
         if (payload && payload.networkService)
             root._lastNetworkService = payload.networkService
+    }
+    // Segmented-tab glyphs come from the sidebar sections' own icon table, so
+    // a hover tab and its sidebar section head always carry the same icon.
+    // The table's paths are relative to modules/lazerbar; resolve from there.
+    function sectionIconUrl(page, key) {
+        return Qt.resolvedUrl("../lazerbar/" + SectionIcons.sectionIconFor(page, key))
     }
     property var pendingWifiNetwork: null
     property string wifiPassword: ""
@@ -1227,9 +1274,9 @@ Item {
             readonly property real tabSlideDistance: Math.max(volumeScroll.width, 260)
             readonly property int activeTabIndex: tabIndexOf(activeTab)
             readonly property var tabModel: [
-                { key: "output", label: Services.Tr.q("popup.audio.output"), count: root.audioSinks.length },
-                { key: "input", label: Services.Tr.q("popup.audio.input"), count: root.audioSources.length },
-                { key: "apps", label: Services.Tr.q("popup.audio.applications"), count: root.audioStreams.length }
+                { key: "output", label: Services.Tr.q("popup.audio.output"), count: root.audioSinks.length, icon: root.sectionIconUrl("audio", "output") },
+                { key: "input", label: Services.Tr.q("popup.audio.input"), count: root.audioSources.length, icon: root.sectionIconUrl("audio", "input") },
+                { key: "apps", label: Services.Tr.q("popup.audio.applications"), count: root.audioStreams.length, icon: root.sectionIconUrl("audio", "apps") }
             ]
 
             function tabIndexOf(key) {
@@ -1386,6 +1433,14 @@ Item {
                             Row {
                                 anchors.centerIn: parent
                                 spacing: 4
+
+                                BarIcon {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 14
+                                    height: 14
+                                    source: volumeTab.modelData.icon
+                                    tint: volumeTab.selected || tabHover.hovered ? LazerTheme.accentColor : LazerTheme.textMuted
+                                }
 
                                 Text {
                                     anchors.verticalCenter: parent.verticalCenter
@@ -2315,13 +2370,105 @@ Item {
             }
         }
 
-        // Bluetooth content: power toggle with a smoothly expanding device drawer.
+        // Bluetooth content: power toggle with a smoothly expanding device
+        // drawer. Inside the drawer, segmented Paired/Nearby tabs swap pages
+        // the same way the volume panel's Output/Input/Apps tabs do, so nothing
+        // escapes the popup surface.
         Item {
             id: bluetoothContent
             objectName: "bluetoothContent"
             width: parent.width
             height: btBodyDrawer.y + btBodyDrawer.height
             visible: root.actionKind === "bluetooth"
+
+            onVisibleChanged: {
+                if (!visible)
+                    bluetoothContent.resetBtTabImmediate()
+            }
+
+            // Segmented tabs, the volume panel's Output/Input/Apps shape:
+            // "devices" lists paired/connected first, "nearby" is pairable
+            // discoveries only. One slide clock drives page x/opacity and the
+            // page-host height interpolation together.
+            property string activeBtTab: "devices"
+            property string _outgoingBtTab: ""
+            property real _btTabFromHeight: 0
+            property bool _btTabSwapActive: false
+            property real btTabSlideProgress: 1
+            property int btTabSlideSign: 1
+            readonly property real btTabSlideDistance: Math.max(btPageHost.width, 260)
+            readonly property int activeBtTabIndex: bluetoothContent.btTabIndexOf(bluetoothContent.activeBtTab)
+            readonly property var btTabModel: [
+                { key: "devices", label: Services.Tr.q("popup.bluetooth.pairedDevices"), count: root.btPairedDeviceCount, icon: root.sectionIconUrl("bluetooth", "paired") },
+                { key: "nearby", label: Services.Tr.q("popup.bluetooth.nearbyDevices"), count: root.btNearbyDeviceList.length, icon: root.sectionIconUrl("bluetooth", "nearby") }
+            ]
+
+            function btTabIndexOf(key) {
+                return key === "nearby" ? 1 : 0
+            }
+
+            function btTabContentHeight(key) {
+                return key === "nearby" ? btNearbyColumn.implicitHeight : btMainColumn.implicitHeight
+            }
+
+            readonly property real activeBtTabHeight: bluetoothContent.btTabContentHeight(bluetoothContent.activeBtTab)
+            readonly property real btPageClipHeight: !bluetoothContent._btTabSwapActive
+                ? bluetoothContent.activeBtTabHeight
+                : bluetoothContent._btTabFromHeight
+                    + (bluetoothContent.activeBtTabHeight - bluetoothContent._btTabFromHeight) * bluetoothContent.btTabSlideProgress
+
+            function btTabVisible(key) {
+                return bluetoothContent.activeBtTab === key || bluetoothContent._outgoingBtTab === key
+            }
+
+            function btTabX(key) {
+                if (bluetoothContent.activeBtTab === key)
+                    return bluetoothContent.btTabSlideSign * bluetoothContent.btTabSlideDistance * (1 - bluetoothContent.btTabSlideProgress)
+                if (bluetoothContent._outgoingBtTab === key)
+                    return -bluetoothContent.btTabSlideSign * bluetoothContent.btTabSlideDistance * bluetoothContent.btTabSlideProgress
+                return 0
+            }
+
+            function btTabOpacity(key) {
+                if (bluetoothContent.activeBtTab === key)
+                    return bluetoothContent.btTabSlideProgress
+                if (bluetoothContent._outgoingBtTab === key)
+                    return 1 - bluetoothContent.btTabSlideProgress
+                return 0
+            }
+
+            function switchBtTab(nextKey) {
+                if (nextKey === bluetoothContent.activeBtTab && bluetoothContent._outgoingBtTab === "")
+                    return
+                if (bluetoothContent.btTabSlideProgress < 1) {
+                    btTabMotion.stop()
+                    bluetoothContent.btTabSlideProgress = 1
+                }
+                bluetoothContent._btTabFromHeight = bluetoothContent.btPageClipHeight
+                bluetoothContent.btTabSlideSign = bluetoothContent.btTabIndexOf(nextKey) >= bluetoothContent.btTabIndexOf(bluetoothContent.activeBtTab) ? 1 : -1
+                if (nextKey === "nearby" && !root.btScanning)
+                    root.handleBluetoothRescan()
+                if (MotionTokens.reducedMotion) {
+                    bluetoothContent._btTabSwapActive = false
+                    bluetoothContent._outgoingBtTab = ""
+                    bluetoothContent.activeBtTab = nextKey
+                    bluetoothContent.btTabSlideProgress = 1
+                    return
+                }
+                bluetoothContent._btTabSwapActive = true
+                bluetoothContent.btTabSlideProgress = 0
+                bluetoothContent._outgoingBtTab = bluetoothContent.activeBtTab
+                bluetoothContent.activeBtTab = nextKey
+                btTabMotion.restart()
+            }
+
+            function resetBtTabImmediate() {
+                btTabMotion.stop()
+                bluetoothContent._outgoingBtTab = ""
+                bluetoothContent._btTabSwapActive = false
+                bluetoothContent.activeBtTab = "devices"
+                bluetoothContent.btTabSlideProgress = 1
+            }
 
             LazerSettingsRow {
                 id: btPowerRow
@@ -2358,74 +2505,301 @@ Item {
                 width: parent.width
                 y: btPowerRow.height + (btNoAdapterText.visible ? btNoAdapterText.height + 8 : 0)
                 readonly property bool open: root.btAvailable && root.btEnabled
-                readonly property real targetHeight: open ? btColumn.implicitHeight + 8 : 0
+                readonly property real targetHeight: open ? btPageHost.y + btPageHost.height : 0
+
+                onOpenChanged: {
+                    if (!open)
+                        bluetoothContent.resetBtTabImmediate()
+                }
                 height: targetHeight
                 visible: open || height > 0.5
                 clip: true
 
+                // Tab swaps drive the height off the slide clock directly; the
+                // drawer Behavior only owns open/close and list growth.
                 Behavior on height {
-                    enabled: !MotionTokens.reducedMotion
+                    enabled: !MotionTokens.reducedMotion && !bluetoothContent._btTabSwapActive
                     NumberAnimation { duration: MotionTokens.slow; easing.type: Easing.OutCubic }
                 }
 
-                Column {
-                    id: btColumn
-                    objectName: "btColumn"
+                // Segmented tab bar: Paired devices / Nearby, with the sliding
+                // accent strip marking the active tab, as on the volume panel.
+                Item {
+                    id: btTabBar
+                    objectName: "btTabBar"
                     y: 8
                     width: parent.width
-                    spacing: 8
+                    height: 30
                     opacity: btBodyDrawer.targetHeight > 0
                         ? Math.min(1, btBodyDrawer.height / Math.min(btBodyDrawer.targetHeight, 48))
                         : Math.min(1, btBodyDrawer.height / 48)
+                    readonly property real tabWidth: width / 2
 
-                    // Empty-state line, and a claim about results rather than about
-                    // progress: "no devices found" would be a claim about a search
-                    // that has not finished, so a live scan states the fact here
-                    // instead.
-                    Text {
-                        objectName: "btEmptyText"
-                        width: parent.width
-                        horizontalAlignment: Text.AlignHCenter
-                        visible: root.btAvailable && root.btEnabled
-                            && root.btDeviceList.length === 0
-                        text: root.btScanning ? Services.Tr.q("common.scanning") : Services.Tr.q("popup.bluetooth.noDevices")
-                        color: LazerTheme.textMuted
-                        font.pixelSize: 11
+                    // Bottom hairline separating tabs from the active list.
+                    Rectangle {
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        height: 1
+                        color: LazerTheme.divider
+                        opacity: 0.7
                     }
 
                     Repeater {
-                        id: btRepeater
-                        model: root.btAvailable && root.btEnabled ? root.btDeviceList : []
+                        model: bluetoothContent.btTabModel
 
-                        delegate: LazerSelectableRow {
-                            id: btDeviceRow
+                        delegate: Item {
+                            id: btTab
 
                             required property var modelData
                             required property int index
 
-                            objectName: "btDeviceRow" + index
-                            width: btColumn.width
-                            height: 36
-                            selected: !!(btDeviceRow.modelData && btDeviceRow.modelData.connected)
-                            labelText: root.btDeviceName(btDeviceRow.modelData)
-                            stateText: root.btDeviceStatus(btDeviceRow.modelData)
-                            stateColor: btDeviceRow.selected ? LazerTheme.settingsAccent : LazerTheme.textMuted
-                            onActivated: root.handleBluetoothDeviceTap(btDeviceRow.modelData)
+                            readonly property bool selected: bluetoothContent.activeBtTab === modelData.key
+
+                            objectName: "btTab_" + modelData.key
+                            x: index * btTabBar.tabWidth
+                            width: btTabBar.tabWidth
+                            height: btTabBar.height
+
+                            // Square hover wash under inactive tabs.
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 0
+                                color: btTabHover.hovered && !btTab.selected
+                                    ? LazerTheme.settingsRowHover
+                                    : LazerTheme.shade(LazerTheme.settingsRowHover, 0)
+
+                                Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                            }
+
+                            Row {
+                                anchors.centerIn: parent
+                                spacing: 4
+
+                                BarIcon {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 14
+                                    height: 14
+                                    source: btTab.modelData.icon
+                                    tint: btTab.selected || btTabHover.hovered ? LazerTheme.accentColor : LazerTheme.textMuted
+                                }
+
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: btTab.modelData.label
+                                    color: btTab.selected || btTabHover.hovered
+                                        ? LazerTheme.textPrimary : LazerTheme.settingsNavInactive
+                                    font.pixelSize: 11
+                                    font.bold: btTab.selected
+
+                                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                                }
+
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    visible: btTab.modelData.count > 0
+                                    text: String(btTab.modelData.count)
+                                    color: btTab.selected ? LazerTheme.accentColor : LazerTheme.textMuted
+                                    font.family: Services.SettingsService.monoFontFamily
+                                    font.pixelSize: Math.round(10 * Services.SettingsService.monoFontScale)
+                                    font.bold: btTab.selected
+
+                                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                                }
+                            }
+
+                            ClickFlash {
+                                id: btTabFlash
+                                anchors.fill: parent
+                                radius: 0
+                                surfaceColor: LazerTheme.popupBackground
+                            }
+
+                            HoverHandler { id: btTabHover }
+                            TapHandler {
+                                onTapped: {
+                                    btTabFlash.restart()
+                                    bluetoothContent.switchBtTab(btTab.modelData.key)
+                                }
+                            }
                         }
                     }
 
-                    // Foot refresh, the same shape and contract as the network
-                    // panel's: the list is the content, the refresh action reads as
-                    // the foot, and the ring that rides the label is the only
-                    // report of scan progress in the panel.
-                    LazerSettingsActionButton {
-                        objectName: "btRescanButton"
-                        width: parent.width
-                        visible: root.btAvailable && root.btEnabled
-                        iconSource: Qt.resolvedUrl("../lazerbar/icons/search.svg")
-                        labelText: root.btScanning ? Services.Tr.q("common.scanning") : Services.Tr.q("common.scanDevices")
-                        busy: root.btScanning
-                        onActivated: root.handleBluetoothRescan()
+                    // Sliding accent strip marking the active tab.
+                    Rectangle {
+                        id: btTabIndicator
+                        objectName: "btTabIndicator"
+                        y: btTabBar.height - height
+                        x: bluetoothContent.activeBtTabIndex * btTabBar.tabWidth + 10
+                        width: Math.max(16, btTabBar.tabWidth - 20)
+                        height: LazerTheme.barIndicatorHeight
+                        radius: LazerTheme.barIndicatorRadius
+                        color: LazerTheme.accentColor
+
+                        Behavior on x {
+                            enabled: !MotionTokens.reducedMotion
+                            NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }
+                        }
+                    }
+                }
+
+                // Page host: one page at a time, height following the slide clock.
+                Item {
+                    id: btPageHost
+                    objectName: "btPageHost"
+                    y: btTabBar.y + btTabBar.height + 8
+                    width: parent.width
+                    height: bluetoothContent.btPageClipHeight
+                    clip: true
+                    opacity: btBodyDrawer.targetHeight > 0
+                        ? Math.min(1, btBodyDrawer.height / Math.min(btBodyDrawer.targetHeight, 48))
+                        : Math.min(1, btBodyDrawer.height / 48)
+
+                    NumberAnimation {
+                        id: btTabMotion
+                        target: bluetoothContent
+                        property: "btTabSlideProgress"
+                        from: 0
+                        to: 1
+                        duration: MotionTokens.reducedMotion ? 0 : MotionTokens.slow
+                        easing.type: Easing.OutCubic
+                        onFinished: {
+                            if (bluetoothContent.btTabSlideProgress >= 1) {
+                                bluetoothContent._outgoingBtTab = ""
+                                bluetoothContent._btTabSwapActive = false
+                            }
+                        }
+                    }
+
+                    // Devices page: paired/connected list and rescan foot.
+                    Item {
+                        id: btMainPage
+                        objectName: "btMainPage"
+                        width: btPageHost.width
+                        height: btMainColumn.implicitHeight
+                        x: bluetoothContent.btTabX("devices")
+                        opacity: bluetoothContent.btTabOpacity("devices")
+                        visible: bluetoothContent.btTabVisible("devices")
+                        enabled: bluetoothContent.activeBtTab === "devices"
+
+                        Column {
+                            id: btMainColumn
+                            objectName: "btColumn"
+                            width: parent.width
+                            spacing: 8
+
+                            // Empty-state line, and a claim about results rather than about
+                            // progress: "no devices found" would be a claim about a search
+                            // that has not finished, so a live scan states the fact here
+                            // instead.
+                            Text {
+                                objectName: "btEmptyText"
+                                width: parent.width
+                                horizontalAlignment: Text.AlignHCenter
+                                visible: root.btAvailable && root.btEnabled
+                                    && root.btDeviceList.length === 0
+                                text: root.btScanning ? Services.Tr.q("common.scanning") : Services.Tr.q("popup.bluetooth.noDevices")
+                                color: LazerTheme.textMuted
+                                font.pixelSize: 11
+                            }
+
+                            Repeater {
+                                id: btRepeater
+                                model: root.btAvailable && root.btEnabled ? root.btDeviceList : []
+
+                                delegate: LazerSelectableRow {
+                                    id: btDeviceRow
+
+                                    required property var modelData
+                                    required property int index
+
+                                    objectName: "btDeviceRow" + index
+                                    width: btMainColumn.width
+                                    height: 36
+                                    selected: !!(btDeviceRow.modelData && btDeviceRow.modelData.connected)
+                                    labelText: root.btDeviceName(btDeviceRow.modelData)
+                                    stateText: root.btDeviceStatus(btDeviceRow.modelData)
+                                    stateColor: btDeviceRow.selected ? LazerTheme.settingsAccent : LazerTheme.textMuted
+                                    onActivated: root.handleBluetoothDeviceTap(btDeviceRow.modelData)
+                                }
+                            }
+
+                            // Foot refresh, the same shape and contract as the network
+                            // panel's: the list is the content, the refresh action reads as
+                            // the foot, and the ring that rides the label is the only
+                            // report of scan progress in the panel.
+                            LazerSettingsActionButton {
+                                objectName: "btRescanButton"
+                                width: parent.width
+                                visible: root.btAvailable && root.btEnabled
+                                iconSource: Qt.resolvedUrl("../lazerbar/icons/search.svg")
+                                labelText: root.btScanning ? Services.Tr.q("common.scanning") : Services.Tr.q("common.scanDevices")
+                                busy: root.btScanning
+                                onActivated: root.handleBluetoothRescan()
+                            }
+                        }
+                    }
+
+                    // Nearby page: pairable list and rescan foot.
+                    Item {
+                        id: btNearbyPage
+                        objectName: "btNearbyPage"
+                        width: btPageHost.width
+                        height: btNearbyColumn.implicitHeight
+                        x: bluetoothContent.btTabX("nearby")
+                        opacity: bluetoothContent.btTabOpacity("nearby")
+                        visible: bluetoothContent.btTabVisible("nearby")
+                        enabled: bluetoothContent.activeBtTab === "nearby"
+
+                        Column {
+                            id: btNearbyColumn
+                            objectName: "btNearbyColumn"
+                            width: parent.width
+                            spacing: 8
+
+                            // Same empty-state contract as the main page: a live
+                            // scan states progress, a finished one states the result.
+                            Text {
+                                objectName: "btNearbyEmptyText"
+                                width: parent.width
+                                horizontalAlignment: Text.AlignHCenter
+                                visible: root.btAvailable && root.btEnabled
+                                    && root.btNearbyDeviceList.length === 0
+                                text: root.btScanning ? Services.Tr.q("common.scanning") : Services.Tr.q("popup.bluetooth.noDevices")
+                                color: LazerTheme.textMuted
+                                font.pixelSize: 11
+                            }
+
+                            Repeater {
+                                id: btNearbyRepeater
+                                model: root.btAvailable && root.btEnabled ? root.btNearbyDeviceList.slice(0, 6) : []
+
+                                delegate: LazerSelectableRow {
+                                    id: btNearbyRow
+
+                                    required property var modelData
+                                    required property int index
+
+                                    objectName: "btNearbyRow" + index
+                                    width: btNearbyColumn.width
+                                    height: 36
+                                    labelText: root.btDeviceName(btNearbyRow.modelData)
+                                    stateText: root.btDeviceStatus(btNearbyRow.modelData)
+                                    stateColor: LazerTheme.textMuted
+                                    onActivated: root.handleBluetoothDeviceTap(btNearbyRow.modelData)
+                                }
+                            }
+
+                            LazerSettingsActionButton {
+                                objectName: "btNearbyRescanButton"
+                                width: parent.width
+                                visible: root.btAvailable && root.btEnabled
+                                iconSource: Qt.resolvedUrl("../lazerbar/icons/search.svg")
+                                labelText: root.btScanning ? Services.Tr.q("common.scanning") : Services.Tr.q("common.scanDevices")
+                                busy: root.btScanning
+                                onActivated: root.handleBluetoothRescan()
+                            }
+                        }
                     }
                 }
             }
@@ -2452,8 +2826,8 @@ Item {
             readonly property real tabSlideDistance: Math.max(networkPageHost.width, 260)
             readonly property int activeTabIndex: activeTab === "wired" && hasWired ? 1 : 0
             readonly property var tabModel: [
-                { key: "wifi", label: Services.Tr.q("popup.network.title"), count: root.wifiEnabled ? root.wifiList.length : 0 },
-                { key: "wired", label: Services.Tr.q("common.wired"), count: root.wiredVisibleGroups.length }
+                { key: "wifi", label: Services.Tr.q("popup.network.title"), count: root.wifiEnabled ? root.wifiList.length : 0, icon: root.sectionIconUrl("network", "wifi") },
+                { key: "wired", label: Services.Tr.q("common.wired"), count: root.wiredVisibleGroups.length, icon: root.sectionIconUrl("network", "wired") }
             ]
 
             // Row metrics for the bounded network list.
@@ -2795,6 +3169,14 @@ Item {
                         Row {
                             anchors.centerIn: parent
                             spacing: 4
+
+                            BarIcon {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 14
+                                height: 14
+                                source: netTab.modelData.icon
+                                tint: netTab.selected || netTabHover.hovered ? LazerTheme.accentColor : LazerTheme.textMuted
+                            }
 
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter

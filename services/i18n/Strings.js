@@ -442,6 +442,8 @@ var strings = {
     "popup.bluetooth.unknownDevice": { zh: "未知设备", en: "Unknown device" },
     "popup.bluetooth.paired": { zh: "已配对", en: "Paired" },
     "popup.bluetooth.noDevices": { zh: "未找到设备", en: "No devices found" },
+    "popup.bluetooth.pairedDevices": { zh: "已配对设备", en: "Paired devices" },
+    "popup.bluetooth.nearbyDevices": { zh: "附近设备", en: "Nearby devices" },
     "popup.network.excellent": { zh: "极佳", en: "Excellent" },
     "popup.network.good": { zh: "良好", en: "Good" },
     "popup.network.fair": { zh: "一般", en: "Fair" },
