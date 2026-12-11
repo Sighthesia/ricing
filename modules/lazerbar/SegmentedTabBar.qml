@@ -85,14 +85,12 @@ Item {
                             : root.minTabWidth)
         : width
 
-    // A tab-count change (the launcher's shortcuts publish their category
-    // set as data arrives) must glide the pitch, not snap it: every tab
-    // width, tab x and the indicator centre/length all ride this one
-    // property, so animating it here moves the whole bar as one piece.
-    Behavior on tabWidth {
-        enabled: !MotionTokens.reducedMotion
-        NumberAnimation { duration: MotionTokens.slow; easing.type: Easing.OutCubic }
-    }
+    // No Behavior on tabWidth: tab counts only change at a mode swap,
+    // where the whole set must land at its final pitch in the same frame
+    // the results arrive. Gliding it first stretches the bar to the old
+    // pitch and then shrinks it - the exact cycle this component exists
+    // to avoid. Within a mode the count never changes (the session holds
+    // shortcuts publishes until the stream is whole).
     readonly property int selectedIndex: root.indexOfKey(root.selectedKey)
 
     function indexOfKey(key) {
