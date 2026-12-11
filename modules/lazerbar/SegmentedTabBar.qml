@@ -85,12 +85,16 @@ Item {
                             : root.minTabWidth)
         : width
 
-    // No Behavior on tabWidth: tab counts only change at a mode swap,
-    // where the whole set must land at its final pitch in the same frame
-    // the results arrive. Gliding it first stretches the bar to the old
-    // pitch and then shrinks it - the exact cycle this component exists
-    // to avoid. Within a mode the count never changes (the session holds
-    // shortcuts publishes until the stream is whole).
+    // Tab counts only change at a mode swap, and the swap now lands as
+    // one step (the session holds shortcuts publishes until the stream
+    // is whole, the previous set freezes meanwhile), so gliding the
+    // pitch here reads as a single morph to the final geometry rather
+    // than a stretch-and-shrink cycle. The indicator stays held until
+    // its wake settles, by which time the glide has finished.
+    Behavior on tabWidth {
+        enabled: !MotionTokens.reducedMotion
+        NumberAnimation { duration: MotionTokens.slow; easing.type: Easing.OutCubic }
+    }
     readonly property int selectedIndex: root.indexOfKey(root.selectedKey)
 
     function indexOfKey(key) {
