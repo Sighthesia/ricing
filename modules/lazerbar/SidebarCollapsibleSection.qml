@@ -1,34 +1,53 @@
 import QtQuick
 import QtQuick.Effects
 
-// Collapsible section block for spacious flat-scrolling sidebar pages.
-// Square-edged header with title, optional summary readout, rotating chevron,
-// ClickFlash confirmation, and a clipped height-animated body drawer.
+// Collapsible & drag-reorderable section block for flat-scrolling sidebar pages.
+// Quick click on the header toggles collapse; vertical drag past threshold
+// reorders the section inside its parent SidebarSectionHost.
 Item {
     id: root
 
+    property string sectionKey: ""
     property string title: ""
     property string summaryText: ""
     property color summaryColor: LazerTheme.textMuted
     property string summaryFontFamily: ""
     property bool expanded: true
     property bool interactive: true
+    property bool draggable: false
+    property bool dragging: false
     property real bodySpacing: 6
     default property alias content: bodyColumn.data
+
+    signal dragStarted(string key)
+    signal dragMoved(string key, real headerCenterY)
+    signal dragEnded(string key)
 
     implicitWidth: 360
     implicitHeight: header.height + bodyDrawer.height
     height: implicitHeight
+    z: root.dragging ? 20 : 1
+    opacity: root.dragging ? 0.94 : 1
 
-    // Clickable square-edged section header matching LazerSettingsSection.
+    Behavior on y {
+        enabled: !MotionTokens.reducedMotion && !root.dragging
+        NumberAnimation { duration: MotionTokens.medium; easing.type: Easing.OutQuint }
+    }
+    Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
+
+    // Clickable & draggable square-edged section header matching LazerSettingsSection.
     Rectangle {
         id: header
         width: root.width
         height: 32
         radius: 0
-        color: headerHover.hovered
-            ? LazerTheme.settingsRowHover
-            : LazerTheme.shade(LazerTheme.settingsRowHover, 0)
+        color: root.dragging
+            ? LazerTheme.settingsSelected
+            : (headerMouse.containsMouse
+                ? LazerTheme.settingsRowHover
+                : LazerTheme.shade(LazerTheme.settingsRowHover, 0))
+        border.width: root.dragging ? 1 : 0
+        border.color: LazerTheme.accentColor
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
 
         // Leading accent tick indicating expanded state.
@@ -38,7 +57,7 @@ Item {
             width: 3
             height: root.expanded ? 14 : 6
             radius: 1.5
-            color: root.expanded ? LazerTheme.accentColor : LazerTheme.textMuted
+            color: root.expanded || root.dragging ? LazerTheme.accentColor : LazerTheme.textMuted
             Behavior on height {
                 enabled: !MotionTokens.reducedMotion
                 NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }
@@ -46,17 +65,46 @@ Item {
             Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
         }
 
+        // Subtle 2x3 drag-grip dots when section reordering is enabled.
+        Grid {
+            id: gripDots
+            x: 10
+            anchors.verticalCenter: parent.verticalCenter
+            visible: root.draggable
+            columns: 2
+            spacing: 2
+            opacity: root.dragging ? 1 : (headerMouse.containsMouse ? 0.85 : 0.35)
+            Behavior on opacity { NumberAnimation { duration: MotionTokens.fast } }
+
+            Repeater {
+                model: 6
+                Rectangle {
+                    width: 2
+                    height: 2
+                    radius: 1
+                    color: root.dragging ? LazerTheme.accentColor : LazerTheme.textMuted
+                }
+            }
+        }
+
         Text {
             id: titleText
-            x: 11
+            x: root.draggable ? 21 : 11
             anchors.verticalCenter: parent.verticalCenter
             width: Math.max(0, summaryTextItem.x - x - 8)
             text: root.title
-            color: headerHover.hovered || root.expanded ? LazerTheme.textPrimary : LazerTheme.settingsNavInactive
+            color: headerMouse.containsMouse || root.expanded || root.dragging
+                ? LazerTheme.textPrimary : LazerTheme.settingsNavInactive
             font.pixelSize: 12
             font.weight: Font.DemiBold
             elide: Text.ElideRight
             Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+        }
+
+        TextMetrics {
+            id: summaryMetrics
+            font: summaryTextItem.font
+            text: root.summaryText
         }
 
         Text {
@@ -64,7 +112,7 @@ Item {
             anchors.right: chevronSlot.left
             anchors.rightMargin: 8
             anchors.verticalCenter: parent.verticalCenter
-            width: visible ? Math.min(implicitWidth, 140) : 0
+            width: visible ? Math.min(Math.ceil(summaryMetrics.width) + 2, 140) : 0
             visible: root.summaryText !== ""
             horizontalAlignment: Text.AlignRight
             elide: Text.ElideRight
@@ -95,7 +143,7 @@ Item {
                 anchors.fill: chevronImg
                 source: chevronImg
                 colorization: 1
-                colorizationColor: headerHover.hovered ? LazerTheme.textPrimary : LazerTheme.textMuted
+                colorizationColor: headerMouse.containsMouse ? LazerTheme.textPrimary : LazerTheme.textMuted
                 rotation: root.expanded ? 0 : -90
                 Behavior on rotation {
                     enabled: !MotionTokens.reducedMotion
@@ -105,14 +153,14 @@ Item {
             }
         }
 
-        // Bottom hairline separating header from body when collapsed or expanded.
+        // Bottom hairline separating header from body.
         Rectangle {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             height: 1
             color: LazerTheme.divider
-            opacity: 0.65
+            opacity: root.dragging ? 0 : 0.65
         }
 
         ClickFlash {
@@ -122,12 +170,56 @@ Item {
             surfaceColor: LazerTheme.settingsSection
         }
 
-        HoverHandler { id: headerHover; enabled: root.interactive }
-        TapHandler {
+        // Unified click-to-toggle + vertical press-and-drag reorder handler.
+        MouseArea {
+            id: headerMouse
+            anchors.fill: parent
             enabled: root.interactive
-            onTapped: {
-                headerFlash.restart()
-                root.expanded = !root.expanded
+            hoverEnabled: true
+            preventStealing: root.dragging
+            cursorShape: root.dragging
+                ? Qt.ClosedHandCursor
+                : (root.draggable && containsMouse ? Qt.OpenHandCursor : Qt.PointingHandCursor)
+
+            property real pressParentY: 0
+            property real startSectionY: 0
+
+            onPressed: function (mouse) {
+                var pt = headerMouse.mapToItem(root.parent, mouse.x, mouse.y)
+                pressParentY = pt.y
+                startSectionY = root.y
+            }
+
+            onPositionChanged: function (mouse) {
+                if (!pressed || !root.draggable || root.sectionKey === "")
+                    return
+                var pt = headerMouse.mapToItem(root.parent, mouse.x, mouse.y)
+                var dy = pt.y - pressParentY
+                if (!root.dragging && Math.abs(dy) >= 6) {
+                    root.dragging = true
+                    root.dragStarted(root.sectionKey)
+                }
+                if (root.dragging) {
+                    root.y = Math.max(0, startSectionY + dy)
+                    root.dragMoved(root.sectionKey, root.y + header.height / 2)
+                }
+            }
+
+            onReleased: {
+                if (root.dragging) {
+                    root.dragging = false
+                    root.dragEnded(root.sectionKey)
+                } else {
+                    headerFlash.restart()
+                    root.expanded = !root.expanded
+                }
+            }
+
+            onCanceled: {
+                if (root.dragging) {
+                    root.dragging = false
+                    root.dragEnded(root.sectionKey)
+                }
             }
         }
     }

@@ -3,7 +3,9 @@ import QtQuick
 import "NotificationCenterLogic.js" as Logic
 import "../../services" as Services
 
-// Hold the right system sidebar's top-level pages and page-specific rail actions.
+// Hold the right system sidebar's top-level pages, an expandable section
+// sub-menu directly under the active page's icon (with click-to-jump and
+// drag-to-reorder), and page-specific bottom rail actions.
 Item {
     id: root
 
@@ -20,8 +22,12 @@ Item {
     property bool dndEnabled: false
     property bool networkScanning: false
     property bool bluetoothScanning: false
+    property var sectionLayout: ({})
+    property string activeSubKey: ""
 
     signal pageSelected(int index)
+    signal sectionSelected(string page, string sectionKey)
+    signal sectionOrderChanged(string page, var nextOrder)
     signal closeRequested()
     signal dndToggleRequested()
     signal clearAllRequested()
@@ -52,6 +58,41 @@ Item {
         return Services.Tr.q("widget.notifications")
     }
 
+    function sectionLabelFor(page: string, key: string): string {
+        if (page === "notifications")
+            return Services.Tr.q("notificationCenter.filter." + key)
+        if (page === "audio") {
+            if (key === "output") return Services.Tr.q("popup.audio.output")
+            if (key === "input") return Services.Tr.q("popup.audio.input")
+            if (key === "apps") return Services.Tr.q("popup.audio.applications")
+            if (key === "config") return Services.Tr.q("sidebar.audio.config")
+        }
+        if (page === "network") {
+            if (key === "wifi") return Services.Tr.q("popup.network.title")
+            if (key === "wired") return Services.Tr.q("common.wired")
+            if (key === "profiles") return Services.Tr.q("sidebar.network.profiles")
+        }
+        if (page === "bluetooth") {
+            if (key === "paired") return Services.Tr.q("sidebar.bluetooth.pairedDevices")
+            if (key === "nearby") return Services.Tr.q("sidebar.bluetooth.nearbyDevices")
+        }
+        if (page === "battery") {
+            if (key === "health") return Services.Tr.q("sidebar.battery.health")
+            if (key === "history") return Services.Tr.q("sidebar.battery.chargeHistory")
+            if (key === "power") return Services.Tr.q("sidebar.battery.powerOptions")
+        }
+        if (page === "calendar") {
+            if (key === "calendar") return Services.Tr.q("sidebar.calendar.tabCalendar")
+            if (key === "agenda") return Services.Tr.q("sidebar.calendar.agenda")
+            if (key === "clocks") return Services.Tr.q("sidebar.calendar.tabClocks")
+        }
+        return key
+    }
+
+    function sectionsFor(page: string): var {
+        return Logic.orderedSectionsFor(page, root.sectionLayout)
+    }
+
     function badgeFor(index: int): string {
         if (index === 0)
             return root.unreadCount > 0 ? String(root.unreadCount) : ""
@@ -67,9 +108,9 @@ Item {
     }
 
     function focusPage(index: int): void {
-        const item = navRepeater.itemAt(index)
-        if (item && root.interactive)
-            item.forceActiveFocus()
+        const group = navRepeater.itemAt(index)
+        if (group && root.interactive)
+            group.forceActiveFocus()
     }
 
     // Paint an unbroken rail above the moving content background.
@@ -79,7 +120,7 @@ Item {
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
     }
 
-    // Carry the settings selection wake between page rows.
+    // Carry the settings selection wake between page rows, tracking live y across sub-menus.
     TrailIndicator {
         id: selection
         z: 2
@@ -89,7 +130,8 @@ Item {
         markRadius: 2
         markColor: LazerTheme.settingsAccent
         flashSurface: LazerTheme.settingsRail
-        targetCenter: 62 + root.selectedIndex * (46 + 4) + 23
+        readonly property Item activeGroup: navRepeater.itemAt(root.selectedIndex)
+        targetCenter: 62 + (activeGroup ? activeGroup.y : root.selectedIndex * 50) + 23
         targetKey: String(root.selectedIndex)
         opacity: root.sessionActive ? 1 : 0
         Behavior on opacity {
@@ -110,7 +152,7 @@ Item {
         onActivated: root.closeRequested()
     }
 
-    // Stagger the four page entries on the same clock as settings navigation.
+    // Stagger the page entries and unfold each active page's section sub-menu underneath.
     Column {
         id: pageColumn
         x: 10
@@ -122,73 +164,237 @@ Item {
             id: navRepeater
             model: Logic.pages
 
-            LazerSettingsNavItem {
-                id: nav
+            Item {
+                id: navGroup
                 required property int index
                 required property string modelData
+                readonly property var subKeys: root.sectionsFor(navGroup.modelData)
+                readonly property bool canReorderSubs: Logic.pageHasDraggableSections(navGroup.modelData)
+                readonly property bool subOpen: root.selectedIndex === navGroup.index
+                    && root.expanded && root.expansionProgress > 0.55 && subKeys.length > 0
                 width: pageColumn.width
-                label: root.labelFor(nav.modelData)
-                badgeText: root.badgeFor(nav.index)
-                iconSource: root.pageIcons[nav.index]
-                expanded: root.expanded
-                expansionProgress: root.expansionProgress
-                appearOpacity: 0
-                selected: root.selectedIndex === nav.index
-                sharedSelectionIndicator: selection
-                flashSurface: LazerTheme.settingsRail
-                interactive: root.interactive && appearOpacity > 0
-                onActivated: root.pageSelected(nav.index)
-                onMoveRequested: direction => {
-                    const next = Math.max(0, Math.min(navRepeater.count - 1, nav.index + direction))
-                    root.pageSelected(next)
-                    root.focusPage(next)
-                }
+                height: nav.height + subDrawer.height
 
-                function syncEntrance(): void {
-                    entrance.stop()
-                    if (root.sessionActive && !MotionTokens.reducedMotion)
-                        entrance.restart()
-                    else
-                        nav.appearOpacity = root.sessionActive ? 1 : 0
-                }
+                LazerSettingsNavItem {
+                    id: nav
+                    width: navGroup.width
+                    label: root.labelFor(navGroup.modelData)
+                    badgeText: root.badgeFor(navGroup.index)
+                    iconSource: root.pageIcons[navGroup.index]
+                    expanded: root.expanded
+                    expansionProgress: root.expansionProgress
+                    appearOpacity: 0
+                    selected: root.selectedIndex === navGroup.index
+                    sharedSelectionIndicator: selection
+                    flashSurface: LazerTheme.settingsRail
+                    interactive: root.interactive && appearOpacity > 0
+                    onActivated: root.pageSelected(navGroup.index)
+                    onMoveRequested: direction => {
+                        const next = Math.max(0, Math.min(navRepeater.count - 1, navGroup.index + direction))
+                        root.pageSelected(next)
+                        root.focusPage(next)
+                    }
 
-                Connections {
-                    target: root
-                    function onSessionActiveChanged() { nav.syncEntrance() }
-                }
-                Connections {
-                    target: MotionTokens
-                    function onReducedMotionChanged() {
-                        if (MotionTokens.reducedMotion)
-                            nav.syncEntrance()
+                    function syncEntrance(): void {
+                        entrance.stop()
+                        if (root.sessionActive && !MotionTokens.reducedMotion)
+                            entrance.restart()
+                        else
+                            nav.appearOpacity = root.sessionActive ? 1 : 0
+                    }
+
+                    Connections {
+                        target: root
+                        function onSessionActiveChanged() { nav.syncEntrance() }
+                    }
+                    Connections {
+                        target: MotionTokens
+                        function onReducedMotionChanged() {
+                            if (MotionTokens.reducedMotion)
+                                nav.syncEntrance()
+                        }
+                    }
+
+                    SequentialAnimation {
+                        id: entrance
+                        PauseAnimation { duration: navGroup.index * MotionTokens.settingsSidebarStagger }
+                        NumberAnimation {
+                            target: nav
+                            property: "appearOpacity"
+                            from: 0
+                            to: 1
+                            duration: MotionTokens.settingsSidebarFade
+                            easing.type: Easing.OutQuint
+                        }
                     }
                 }
 
-                SequentialAnimation {
-                    id: entrance
-                    PauseAnimation { duration: nav.index * MotionTokens.settingsSidebarStagger }
-                    NumberAnimation {
-                        target: nav
-                        property: "appearOpacity"
-                        from: 0
-                        to: 1
-                        duration: MotionTokens.settingsSidebarFade
-                        easing.type: Easing.OutQuint
+                // Smoothly unfolding section sub-menu directly below the active page icon.
+                Item {
+                    id: subDrawer
+                    y: nav.height
+                    width: navGroup.width
+                    readonly property real rowHeight: 28
+                    readonly property real targetHeight: navGroup.subOpen
+                        ? (navGroup.subKeys.length * rowHeight + 6) : 0
+                    height: targetHeight
+                    visible: navGroup.subOpen || height > 0.5
+                    clip: true
+
+                    Behavior on height {
+                        enabled: !MotionTokens.reducedMotion
+                        NumberAnimation { duration: MotionTokens.slow; easing.type: Easing.OutQuint }
+                    }
+
+                    // Thin vertical guide line anchoring sub-items under the page icon.
+                    Rectangle {
+                        x: 24
+                        y: 4
+                        width: 1
+                        height: Math.max(0, subDrawer.height - 8)
+                        color: LazerTheme.divider
+                        opacity: 0.75 * (subDrawer.targetHeight > 0
+                            ? Math.min(1, subDrawer.height / Math.min(subDrawer.targetHeight, 40)) : 0)
+                    }
+
+                    Column {
+                        id: subCol
+                        y: 3
+                        width: subDrawer.width
+                        spacing: 0
+                        opacity: subDrawer.targetHeight > 0
+                            ? Math.min(1, subDrawer.height / Math.min(subDrawer.targetHeight, 44))
+                            : Math.min(1, subDrawer.height / 44)
+
+                        Repeater {
+                            model: navGroup.subKeys
+
+                            delegate: Item {
+                                id: subRow
+                                required property int index
+                                required property string modelData
+                                readonly property bool isActive: root.selectedIndex === navGroup.index
+                                    && root.activeSubKey === subRow.modelData
+                                property bool dragging: false
+                                width: subCol.width
+                                height: subDrawer.rowHeight
+                                z: dragging ? 5 : 1
+
+                                Rectangle {
+                                    x: 32
+                                    y: 1
+                                    width: Math.max(0, parent.width - 34)
+                                    height: parent.height - 2
+                                    radius: 4
+                                    color: subRow.dragging
+                                        ? LazerTheme.settingsSelected
+                                        : (subMouse.containsMouse
+                                            ? LazerTheme.settingsRowHover
+                                            : LazerTheme.shade(LazerTheme.settingsRowHover, 0))
+                                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                                }
+
+                                Rectangle {
+                                    x: 23
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 3
+                                    height: subRow.isActive ? 10 : 4
+                                    radius: 1.5
+                                    color: subRow.isActive || subRow.dragging
+                                        ? LazerTheme.accentColor : LazerTheme.textMuted
+                                    opacity: subRow.isActive || subMouse.containsMouse || subRow.dragging ? 1 : 0.45
+                                    Behavior on height {
+                                        enabled: !MotionTokens.reducedMotion
+                                        NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }
+                                    }
+                                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                                }
+
+                                Text {
+                                    x: 38
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: Math.max(0, parent.width - 44)
+                                    text: root.sectionLabelFor(navGroup.modelData, subRow.modelData)
+                                    color: subRow.isActive || subMouse.containsMouse || subRow.dragging
+                                        ? LazerTheme.textPrimary : LazerTheme.settingsNavInactive
+                                    font.pixelSize: 11
+                                    font.bold: subRow.isActive
+                                    elide: Text.ElideRight
+                                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                                }
+
+                                ClickFlash {
+                                    id: subFlash
+                                    x: 32
+                                    y: 1
+                                    width: Math.max(0, parent.width - 34)
+                                    height: parent.height - 2
+                                    radius: 4
+                                    surfaceColor: LazerTheme.settingsRail
+                                }
+
+                                MouseArea {
+                                    id: subMouse
+                                    anchors.fill: parent
+                                    enabled: root.interactive && navGroup.subOpen
+                                    hoverEnabled: true
+                                    preventStealing: subRow.dragging
+                                    cursorShape: subRow.dragging
+                                        ? Qt.ClosedHandCursor
+                                        : (navGroup.canReorderSubs && containsMouse ? Qt.OpenHandCursor : Qt.PointingHandCursor)
+
+                                    property real pressColY: 0
+                                    property int lastSwapIndex: -1
+
+                                    onPressed: function (mouse) {
+                                        var pt = subMouse.mapToItem(subCol, mouse.x, mouse.y)
+                                        pressColY = pt.y
+                                        lastSwapIndex = subRow.index
+                                    }
+
+                                    onPositionChanged: function (mouse) {
+                                        if (!pressed || !navGroup.canReorderSubs)
+                                            return
+                                        var pt = subMouse.mapToItem(subCol, mouse.x, mouse.y)
+                                        if (!subRow.dragging && Math.abs(pt.y - pressColY) >= 6)
+                                            subRow.dragging = true
+                                        if (subRow.dragging) {
+                                            var targetIdx = Math.max(0, Math.min(navGroup.subKeys.length - 1,
+                                                Math.floor(pt.y / subDrawer.rowHeight)))
+                                            if (targetIdx !== lastSwapIndex) {
+                                                lastSwapIndex = targetIdx
+                                                var next = Logic.moveKeyToIndex(navGroup.subKeys, subRow.modelData, targetIdx)
+                                                root.sectionOrderChanged(navGroup.modelData, next)
+                                            }
+                                        }
+                                    }
+
+                                    onReleased: {
+                                        if (subRow.dragging) {
+                                            subRow.dragging = false
+                                        } else {
+                                            subFlash.restart()
+                                            root.sectionSelected(navGroup.modelData, subRow.modelData)
+                                        }
+                                    }
+
+                                    onCanceled: subRow.dragging = false
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
     }
 
-    // Keep page-specific actions above the same bottom collapse slot as settings,
-    // folding slot spacing into animated heights so page changes glide smoothly.
+    // Keep page-specific actions above the same bottom collapse slot as settings.
     Column {
         width: root.width
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 12
         spacing: 0
 
-        // Notifications page: DND toggle.
         Item {
             id: dndSlot
             readonly property bool activeSlot: root.selectedIndex === 0
@@ -215,7 +421,6 @@ Item {
             }
         }
 
-        // Notifications page: bulk clear.
         Item {
             id: clearSlot
             readonly property bool activeSlot: root.selectedIndex === 0
@@ -241,7 +446,6 @@ Item {
             }
         }
 
-        // Network page: quick Wi-Fi rescan.
         Item {
             id: netScanSlot
             readonly property bool activeSlot: root.selectedIndex === 2
@@ -268,7 +472,6 @@ Item {
             }
         }
 
-        // Bluetooth page: quick device scan.
         Item {
             id: btScanSlot
             readonly property bool activeSlot: root.selectedIndex === 3
@@ -295,7 +498,6 @@ Item {
             }
         }
 
-        // Point the collapse affordance toward the screen edge.
         RailActionButton {
             width: root.width
             height: 40

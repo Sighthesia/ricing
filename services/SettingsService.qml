@@ -716,6 +716,7 @@ QtObject {
             property JsonObject ui: JsonObject {
                 property bool settingsSidebarExpanded: true
                 property bool notificationCenterSidebarExpanded: true
+                property string sidebarSectionLayoutJson: ""
             }
 
             property JsonObject widgetSettings: JsonObject {

@@ -3,6 +3,77 @@
 var filters = ["all", "unread", "sticky"]
 var pages = ["notifications", "audio", "network", "bluetooth", "battery", "calendar"]
 
+var defaultSectionKeys = {
+    notifications: ["all", "unread", "sticky"],
+    audio: ["output", "input", "apps", "config"],
+    network: ["wifi", "wired", "profiles"],
+    bluetooth: ["paired", "nearby"],
+    battery: ["health", "history", "power"],
+    calendar: ["calendar", "agenda", "clocks"]
+}
+
+function defaultSectionsFor(page) {
+    var list = defaultSectionKeys[String(page || "")]
+    return list ? list.slice(0) : []
+}
+
+function pageHasDraggableSections(page) {
+    return String(page || "") !== "notifications"
+}
+
+function parseSectionLayout(rawJson) {
+    if (!rawJson || typeof rawJson !== "string")
+        return {}
+    try {
+        var parsed = JSON.parse(rawJson)
+        return (parsed && typeof parsed === "object" && !Array.isArray(parsed)) ? parsed : {}
+    } catch (e) {
+        return {}
+    }
+}
+
+function serializeSectionLayout(layoutObj) {
+    try {
+        return JSON.stringify(layoutObj || {})
+    } catch (e) {
+        return "{}"
+    }
+}
+
+// Merge persisted section order with canonical defaults so new sections never disappear.
+function orderedSectionsFor(page, layoutObj) {
+    var defaults = defaultSectionsFor(page)
+    if (defaults.length === 0)
+        return []
+    var saved = layoutObj && Array.isArray(layoutObj[page]) ? layoutObj[page] : null
+    if (!saved || saved.length === 0)
+        return defaults
+    var result = []
+    for (var i = 0; i < saved.length; i++) {
+        var key = String(saved[i] || "")
+        if (defaults.indexOf(key) !== -1 && result.indexOf(key) === -1)
+            result.push(key)
+    }
+    for (var j = 0; j < defaults.length; j++) {
+        if (result.indexOf(defaults[j]) === -1)
+            result.push(defaults[j])
+    }
+    return result
+}
+
+function moveKeyToIndex(list, key, targetIndex) {
+    var arr = Array.isArray(list) ? list.slice(0) : []
+    var fromIdx = arr.indexOf(key)
+    if (fromIdx === -1)
+        return arr
+    var clamped = Math.max(0, Math.min(arr.length - 1, Math.round(Number(targetIndex) || 0)))
+    if (clamped === fromIdx)
+        return arr
+    arr.splice(fromIdx, 1)
+    arr.splice(clamped, 0, key)
+    return arr
+}
+
 function pageIndex(page) {
     var idx = pages.indexOf(String(page || ""))
     return idx >= 0 ? idx : 0

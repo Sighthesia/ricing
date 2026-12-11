@@ -15,6 +15,9 @@ Item {
     property bool activePage: false
     property real waveProgress: 1
     property int waveDirection: 1
+    property var sectionOrder: ["health", "history", "power"]
+
+    signal sectionOrderEdited(var nextOrder)
 
     readonly property string monoFamily: Services.SettingsService.monoFontFamily
     readonly property real monoScale: Services.SettingsService.monoFontScale
@@ -121,6 +124,28 @@ Item {
     function focusPrimary() {
         if (root.interactive && root.contentReady)
             scrollView.forceActiveFocus()
+    }
+
+    function scrollToSection(key) {
+        sectionHost.expandSection(key)
+        var target = sectionHost.y + sectionHost.yForSection(key) - 8
+        var maxY = Math.max(0, scrollView.contentHeight - scrollView.height)
+        var clamped = Math.max(0, Math.min(maxY, target))
+        if (MotionTokens.reducedMotion) {
+            scrollView.contentY = clamped
+            return
+        }
+        scrollAnim.stop()
+        scrollAnim.to = clamped
+        scrollAnim.restart()
+    }
+
+    NumberAnimation {
+        id: scrollAnim
+        target: scrollView
+        property: "contentY"
+        duration: MotionTokens.settingsScroll
+        easing.type: Easing.OutQuint
     }
 
     onActivePageChanged: {
@@ -240,20 +265,30 @@ Item {
                 }
             }
 
-            // Collapsible Section 1: Battery Health & Hardware Diagnostics.
-            SidebarCollapsibleSection {
+            // Draggable & collapsible section stack.
+            SidebarSectionHost {
+                id: sectionHost
                 width: parent.width
-                visible: root.available
-                interactive: root.interactive
-                title: Services.Tr.q("sidebar.battery.health")
-                summaryText: root.healthPct > 0 ? root.healthPct.toFixed(1) + "%" : "—"
-                summaryColor: root.healthPct > 0 ? root.healthColor : LazerTheme.textMuted
-                summaryFontFamily: root.monoFamily
-                opacity: Logic.staggerEase(root.waveProgress, 1)
-                transform: Translate {
-                    x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 1, 20)
-                    y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 1, 28)
-                }
+                spacing: 10
+                sectionOrder: root.sectionOrder
+                onOrderChanged: function (nextOrder) { root.sectionOrderEdited(nextOrder) }
+
+                // Collapsible Section 1: Battery Health & Hardware Diagnostics.
+                SidebarCollapsibleSection {
+                    sectionKey: "health"
+                    draggable: true
+                    width: sectionHost.width
+                    visible: root.available
+                    interactive: root.interactive
+                    title: Services.Tr.q("sidebar.battery.health")
+                    summaryText: root.healthPct > 0 ? root.healthPct.toFixed(1) + "%" : "—"
+                    summaryColor: root.healthPct > 0 ? root.healthColor : LazerTheme.textMuted
+                    summaryFontFamily: root.monoFamily
+                    opacity: Logic.staggerEase(root.waveProgress, 1)
+                    transform: Translate {
+                        x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 1, 20)
+                        y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 1, 28)
+                    }
 
                 Rectangle {
                     width: parent.width
@@ -407,7 +442,9 @@ Item {
 
             // Collapsible Section 2: Charge History Curve (6h / 24h / 7d).
             SidebarCollapsibleSection {
-                width: parent.width
+                sectionKey: "history"
+                draggable: true
+                width: sectionHost.width
                 visible: root.available
                 interactive: root.interactive
                 title: Services.Tr.q("sidebar.battery.chargeHistory")
@@ -674,7 +711,9 @@ Item {
 
             // Collapsible Section 3: Power Options (Lid close sleep).
             SidebarCollapsibleSection {
-                width: parent.width
+                sectionKey: "power"
+                draggable: true
+                width: sectionHost.width
                 interactive: root.interactive
                 title: Services.Tr.q("sidebar.battery.powerOptions")
                 opacity: Logic.staggerEase(root.waveProgress, 3)
@@ -693,6 +732,7 @@ Item {
                         onToggled: function(value) { Services.LidService.setEnabled(value) }
                     }
                 }
+            }
             }
         }
     }

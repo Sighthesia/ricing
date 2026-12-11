@@ -30,6 +30,8 @@ Item {
     property real outgoingFade: 0
     property real titleSwapProgress: 1
     property real incomingWaveProgress: 1
+    property var sectionLayout: ({})
+    property string activeSubKey: ""
 
     readonly property bool sidebarExpanded: !root.uiSettings || root.uiSettings.notificationCenterSidebarExpanded !== false
     property real collapseProgress: root.sidebarExpanded ? 1 : 0
@@ -58,7 +60,49 @@ Item {
     activeFocusOnTab: root.interactive
 
     function pageHasTabs(page): bool {
-        return page !== "battery" && page !== "calendar"
+        return page === "notifications"
+    }
+
+    function loadSectionLayout(): void {
+        const raw = root.uiSettings ? String(root.uiSettings.sidebarSectionLayoutJson || "") : ""
+        root.sectionLayout = Logic.parseSectionLayout(raw)
+    }
+
+    function sectionsOrderFor(page): var {
+        return Logic.orderedSectionsFor(page, root.sectionLayout)
+    }
+
+    function updateSectionOrder(page, nextOrder): void {
+        if (!page || !Array.isArray(nextOrder))
+            return
+        var next = {}
+        for (var k in root.sectionLayout)
+            next[k] = root.sectionLayout[k]
+        next[String(page)] = nextOrder.slice(0)
+        root.sectionLayout = next
+        if (root.uiSettings) {
+            root.uiSettings.sidebarSectionLayoutJson = Logic.serializeSectionLayout(next)
+            if (root.saveCallback)
+                root.saveCallback()
+        }
+    }
+
+    function jumpToSection(page, key): void {
+        root.activeSubKey = String(key || "")
+        if (page === "notifications") {
+            notificationsPage.filter = key
+            return
+        }
+        if (page === "audio" && typeof audioPage.scrollToSection === "function")
+            audioPage.scrollToSection(key)
+        else if (page === "network" && typeof networkPage.scrollToSection === "function")
+            networkPage.scrollToSection(key)
+        else if (page === "bluetooth" && typeof bluetoothPage.scrollToSection === "function")
+            bluetoothPage.scrollToSection(key)
+        else if (page === "battery" && typeof batteryPage.scrollToSection === "function")
+            batteryPage.scrollToSection(key)
+        else if (page === "calendar" && typeof calendarPage.scrollToSection === "function")
+            calendarPage.scrollToSection(key)
     }
 
     function titleForPage(page): string {
@@ -245,7 +289,11 @@ Item {
     }
 
     onActivePageChanged: root._syncPageTransition(root.activePage, root.interactive)
-    Component.onCompleted: root._snapToPage(root.activePage)
+    onUiSettingsChanged: root.loadSectionLayout()
+    Component.onCompleted: {
+        root.loadSectionLayout()
+        root._snapToPage(root.activePage)
+    }
 
     Behavior on collapseProgress {
         enabled: !MotionTokens.reducedMotion && root.interactive
@@ -334,7 +382,11 @@ Item {
             dndEnabled: root.notificationService ? root.notificationService.dndEnabled : false
             networkScanning: root.networkService ? root.networkService.scanningActive === true : false
             bluetoothScanning: root.bluetoothService ? root.bluetoothService.scanningActive === true : false
+            sectionLayout: root.sectionLayout
+            activeSubKey: root._currentPage === "notifications" ? notificationsPage.filter : root.activeSubKey
             onPageSelected: index => root.selectPage(Logic.pages[index])
+            onSectionSelected: (page, key) => root.jumpToSection(page, key)
+            onSectionOrderChanged: (page, nextOrder) => root.updateSectionOrder(page, nextOrder)
             onCloseRequested: root.closeRequested()
             onDndToggleRequested: {
                 if (root.notificationService)
@@ -498,6 +550,8 @@ Item {
                 activePage: root._currentPage === "audio"
                 waveProgress: root.waveForPage("audio")
                 waveDirection: root.pageSlideSign
+                sectionOrder: root.sectionsOrderFor("audio")
+                onSectionOrderEdited: nextOrder => root.updateSectionOrder("audio", nextOrder)
                 opacity: root.pageOpacity("audio")
                 visible: root.pageVisible("audio")
             }
@@ -515,6 +569,8 @@ Item {
                 activePage: root._currentPage === "network"
                 waveProgress: root.waveForPage("network")
                 waveDirection: root.pageSlideSign
+                sectionOrder: root.sectionsOrderFor("network")
+                onSectionOrderEdited: nextOrder => root.updateSectionOrder("network", nextOrder)
                 opacity: root.pageOpacity("network")
                 visible: root.pageVisible("network")
             }
@@ -533,6 +589,8 @@ Item {
                 activePage: root._currentPage === "bluetooth"
                 waveProgress: root.waveForPage("bluetooth")
                 waveDirection: root.pageSlideSign
+                sectionOrder: root.sectionsOrderFor("bluetooth")
+                onSectionOrderEdited: nextOrder => root.updateSectionOrder("bluetooth", nextOrder)
                 opacity: root.pageOpacity("bluetooth")
                 visible: root.pageVisible("bluetooth")
             }
@@ -550,6 +608,8 @@ Item {
                 activePage: root._currentPage === "battery"
                 waveProgress: root.waveForPage("battery")
                 waveDirection: root.pageSlideSign
+                sectionOrder: root.sectionsOrderFor("battery")
+                onSectionOrderEdited: nextOrder => root.updateSectionOrder("battery", nextOrder)
                 opacity: root.pageOpacity("battery")
                 visible: root.pageVisible("battery")
             }
@@ -567,6 +627,8 @@ Item {
                 activePage: root._currentPage === "calendar"
                 waveProgress: root.waveForPage("calendar")
                 waveDirection: root.pageSlideSign
+                sectionOrder: root.sectionsOrderFor("calendar")
+                onSectionOrderEdited: nextOrder => root.updateSectionOrder("calendar", nextOrder)
                 opacity: root.pageOpacity("calendar")
                 visible: root.pageVisible("calendar")
             }

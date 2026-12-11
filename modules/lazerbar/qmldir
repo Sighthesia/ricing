@@ -64,6 +64,7 @@ SystemSidebarBluetooth 1.0 SystemSidebarBluetooth.qml
 SystemSidebarBattery 1.0 SystemSidebarBattery.qml
 SystemSidebarCalendar 1.0 SystemSidebarCalendar.qml
 SidebarCollapsibleSection 1.0 SidebarCollapsibleSection.qml
+SidebarSectionHost 1.0 SidebarSectionHost.qml
 LazerNotificationPopup 1.0 LazerNotificationPopup.qml
 LazerNotificationStack 1.0 LazerNotificationStack.qml
 NotificationHost 1.0 NotificationHost.qml

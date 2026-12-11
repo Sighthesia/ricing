@@ -4,10 +4,9 @@ import "NotificationCenterLogic.js" as Logic
 import "../../services" as Services
 import "../../services/volume/VolumeLogic.js" as VolumeLogic
 
-// Right system sidebar audio page (pavucontrol parity): chromeless view under
-// pinned panel header with 4 sliding tabs (Output / Input / Apps / Cards),
-// 0-150% volume boost sliders, hardware port switching, playback + capture
-// stream mixers with unified route picker drawer, and card profile switching.
+// Right system sidebar audio page (pavucontrol parity): flat scrollable layout
+// with drag-reorderable collapsible sections (Output / Input / Apps / Cards)
+// and a horizontal slide-in route picker drawer.
 Item {
     id: root
 
@@ -17,15 +16,11 @@ Item {
     property bool activePage: false
     property real waveProgress: 1
     property int waveDirection: 1
+    property var sectionOrder: ["output", "input", "apps", "config"]
 
-    property string activeTab: "output"
-    property string _outgoingTab: ""
-    property bool _tabSwapActive: false
-    property real tabSlideProgress: 1
-    property int tabSlideSign: 1
-    readonly property real tabSlideDistance: Math.max(tabViewport.width, 320)
+    signal sectionOrderEdited(var nextOrder)
 
-    // Unified route picker state: routeKind is "playback" (sinks) or "capture" (sources).
+    // Unified route picker drill-down drawer state ("playback" or "capture").
     property var routeTarget: null
     property var _displayRouteTarget: null
     property string routeKind: "playback"
@@ -34,7 +29,7 @@ Item {
     property real routeSlideProgress: 1
     property int routeSlideSign: 1
     readonly property bool routeMode: routeTarget !== null
-    readonly property real routeSlideDistance: Math.max(appsPageHost.width, 320)
+    readonly property real routeSlideDistance: Math.max(pageHost.width, 320)
 
     property var _polledService: null
 
@@ -58,69 +53,6 @@ Item {
         ? root.volumeService.portsForSource(root.volumeService.defaultSourceNode) : null
     readonly property bool hasMultipleSinkPorts: !!(defaultSinkPorts && defaultSinkPorts.ports && defaultSinkPorts.ports.length > 1)
     readonly property bool hasMultipleSourcePorts: !!(defaultSourcePorts && defaultSourcePorts.ports && defaultSourcePorts.ports.length > 1)
-
-    readonly property int activeTabIndex: tabIndexOf(activeTab)
-    readonly property var tabModel: [
-        { key: "output", label: Services.Tr.q("popup.audio.output"), count: root.sinks.length },
-        { key: "input", label: Services.Tr.q("popup.audio.input"), count: root.sources.length },
-        { key: "apps", label: Services.Tr.q("popup.audio.applications"), count: root.streams.length + root.captureStreams.length },
-        { key: "config", label: Services.Tr.q("sidebar.audio.config"), count: root.cards.length }
-    ]
-
-    function tabIndexOf(key) {
-        if (key === "input") return 1
-        if (key === "apps") return 2
-        if (key === "config") return 3
-        return 0
-    }
-
-    function tabVisible(key) {
-        return root.activeTab === key || root._outgoingTab === key
-    }
-
-    function tabX(key) {
-        if (!root._tabSwapActive)
-            return 0
-        if (root.activeTab === key)
-            return root.tabSlideSign * root.tabSlideDistance * (1 - root.tabSlideProgress)
-        if (root._outgoingTab === key)
-            return -root.tabSlideSign * root.tabSlideDistance * root.tabSlideProgress
-        return 0
-    }
-
-    function tabOpacity(key) {
-        if (!root._tabSwapActive)
-            return root.activeTab === key ? 1 : 0
-        if (root.activeTab === key)
-            return root.tabSlideProgress
-        if (root._outgoingTab === key)
-            return 1 - root.tabSlideProgress
-        return 0
-    }
-
-    function switchTab(nextKey) {
-        if (nextKey === root.activeTab && root._outgoingTab === "")
-            return
-        if (root.tabSlideProgress < 1) {
-            tabSlideMotion.stop()
-            root.tabSlideProgress = 1
-        }
-        root.tabSlideSign = root.tabIndexOf(nextKey) >= root.tabIndexOf(root.activeTab) ? 1 : -1
-        if (MotionTokens.reducedMotion) {
-            root._tabSwapActive = false
-            root._outgoingTab = ""
-            root.activeTab = nextKey
-            root.tabSlideProgress = 1
-            if (nextKey !== "apps")
-                root.resetRoutePickerImmediate()
-            return
-        }
-        root._tabSwapActive = true
-        root.tabSlideProgress = 0
-        root._outgoingTab = root.activeTab
-        root.activeTab = nextKey
-        tabSlideMotion.restart()
-    }
 
     function openRoutePicker(stream, kind) {
         var resolvedKind = kind === "capture" ? "capture" : "playback"
@@ -204,19 +136,11 @@ Item {
     }
 
     function beginSession() {
-        tabSlideMotion.stop()
-        root._outgoingTab = ""
-        root._tabSwapActive = false
-        root.tabSlideProgress = 1
         root.resetRoutePickerImmediate()
         root.syncRoutePolling()
     }
 
     function endSession() {
-        tabSlideMotion.stop()
-        root._outgoingTab = ""
-        root._tabSwapActive = false
-        root.tabSlideProgress = 1
         root.resetRoutePickerImmediate()
         root.stopRoutePolling()
     }
@@ -224,19 +148,27 @@ Item {
     function focusPrimary() {
         if (!root.interactive || !root.contentReady)
             return
-        if (root.activeTab === "input")
-            inputScroll.forceActiveFocus()
-        else if (root.activeTab === "apps")
-            (root.routeMode ? routeScroll : streamsScroll).forceActiveFocus()
-        else if (root.activeTab === "config")
-            configScroll.forceActiveFocus()
-        else
-            outputScroll.forceActiveFocus()
+        (root.routeMode ? routeScroll : mainScroll).forceActiveFocus()
+    }
+
+    function scrollToSection(key) {
+        if (root.routeMode)
+            root.closeRoutePicker()
+        sectionHost.expandSection(key)
+        var target = sectionHost.y + sectionHost.yForSection(key) - 8
+        var maxY = Math.max(0, mainScroll.contentHeight - mainScroll.height)
+        var clamped = Math.max(0, Math.min(maxY, target))
+        if (MotionTokens.reducedMotion) {
+            mainScroll.contentY = clamped
+            return
+        }
+        scrollAnim.stop()
+        scrollAnim.to = clamped
+        scrollAnim.restart()
     }
 
     function deviceLabel(node) {
-        if (!node)
-            return ""
+        if (!node) return ""
         if (root.volumeService && typeof root.volumeService.deviceLabel === "function")
             return root.volumeService.deviceLabel(node)
         var desc = node.description == null ? "" : String(node.description).trim()
@@ -244,13 +176,10 @@ Item {
     }
 
     function deviceLevelLabel(node) {
-        if (!node || !node.audio)
-            return ""
-        if (node.audio.muted === true)
-            return Services.Tr.q("popup.audio.muted")
+        if (!node || !node.audio) return ""
+        if (node.audio.muted === true) return Services.Tr.q("popup.audio.muted")
         var raw = Number(node.audio.volume)
-        if (!isFinite(raw))
-            return ""
+        if (!isFinite(raw)) return ""
         return Math.round(Math.max(0, Math.min(root.boostCap, raw)) * 100) + "%"
     }
 
@@ -298,8 +227,7 @@ Item {
     }
 
     function profileLabel(profile) {
-        if (!profile)
-            return ""
+        if (!profile) return ""
         if (profile.isOff || profile.name === "off")
             return Services.Tr.q("sidebar.audio.profileOff")
         return String(profile.description || profile.name || "")
@@ -314,26 +242,14 @@ Item {
     onVolumeServiceChanged: root.syncRoutePolling()
     Component.onDestruction: root.stopRoutePolling()
 
-    // Single clock driving horizontal tab transitions.
     NumberAnimation {
-        id: tabSlideMotion
-        target: root
-        property: "tabSlideProgress"
-        from: 0
-        to: 1
-        duration: MotionTokens.reducedMotion ? 0 : MotionTokens.slow
-        easing.type: Easing.OutCubic
-        onFinished: {
-            if (root.tabSlideProgress >= 1) {
-                root._outgoingTab = ""
-                root._tabSwapActive = false
-                if (root.activeTab !== "apps")
-                    root.resetRoutePickerImmediate()
-            }
-        }
+        id: scrollAnim
+        target: mainScroll
+        property: "contentY"
+        duration: MotionTokens.settingsScroll
+        easing.type: Easing.OutQuint
     }
 
-    // Single clock driving the applications <-> route picker drill-down drawer.
     NumberAnimation {
         id: routeSlideMotion
         target: root
@@ -351,140 +267,59 @@ Item {
         }
     }
 
-    // Segmented Output / Input / Applications / Cards tab strip over pinned rail backing.
     Item {
-        id: tabBand
-        z: 2
-        width: root.width
-        height: 34
-        opacity: Logic.staggerEase(root.waveProgress, 0)
-        transform: Translate {
-            y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 0, 14)
-        }
-        readonly property real tabWidth: width / root.tabModel.length
-
-        Repeater {
-            model: root.tabModel
-
-            delegate: Item {
-                id: audioTab
-                required property int index
-                required property var modelData
-                readonly property bool selected: root.activeTab === audioTab.modelData.key
-                x: audioTab.index * tabBand.tabWidth
-                width: tabBand.tabWidth
-                height: tabBand.height
-
-                Rectangle {
-                    anchors.fill: parent
-                    radius: 0
-                    color: tabHover.hovered && !audioTab.selected
-                        ? LazerTheme.settingsRowHover
-                        : LazerTheme.shade(LazerTheme.settingsRowHover, 0)
-                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-                }
-
-                Row {
-                    anchors.centerIn: parent
-                    spacing: 4
-
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: audioTab.modelData.label
-                        color: audioTab.selected || tabHover.hovered
-                            ? LazerTheme.textPrimary : LazerTheme.settingsNavInactive
-                        font.pixelSize: 11
-                        font.bold: audioTab.selected
-                        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-                    }
-
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        visible: audioTab.modelData.count > 0
-                        text: String(audioTab.modelData.count)
-                        color: audioTab.selected ? LazerTheme.accentColor : LazerTheme.textMuted
-                        font.family: root.monoFamily
-                        font.pixelSize: Math.round(10 * root.monoScale)
-                        font.bold: audioTab.selected
-                        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-                    }
-                }
-
-                ClickFlash {
-                    id: tabFlash
-                    anchors.fill: parent
-                    radius: 0
-                    surfaceColor: LazerTheme.settingsRail
-                }
-
-                HoverHandler { id: tabHover; enabled: root.interactive }
-                TapHandler {
-                    enabled: root.interactive
-                    onTapped: {
-                        tabFlash.restart()
-                        root.switchTab(audioTab.modelData.key)
-                    }
-                }
-            }
-        }
-
-        Rectangle {
-            y: tabBand.height - height
-            x: root.activeTabIndex * tabBand.tabWidth + 10
-            width: Math.max(16, tabBand.tabWidth - 20)
-            height: LazerTheme.barIndicatorHeight
-            radius: LazerTheme.barIndicatorRadius
-            color: LazerTheme.accentColor
-            Behavior on x {
-                enabled: !MotionTokens.reducedMotion
-                NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }
-            }
-        }
-    }
-
-    // Clipped viewport over the pinned section backing.
-    Item {
-        id: tabViewport
-        anchors.top: tabBand.bottom
-        anchors.bottom: parent.bottom
-        anchors.left: parent.left
-        anchors.right: parent.right
+        id: pageHost
+        anchors.fill: parent
         clip: true
 
-        // Output tab: master 0-150% volume, mute, device picker, and hardware port selector.
+        // Primary flat scrollable page with drag-reorderable collapsible sections.
         Flickable {
-            id: outputScroll
-            x: root.tabX("output")
+            id: mainScroll
+            x: !root._routeSwapActive ? 0
+                : (!root.routeMode
+                    ? root.routeSlideSign * root.routeSlideDistance * (1 - root.routeSlideProgress)
+                    : -root.routeSlideSign * root.routeSlideDistance * root.routeSlideProgress)
             y: 0
-            width: tabViewport.width
-            height: tabViewport.height
-            visible: root.tabVisible("output")
-            opacity: root.tabOpacity("output")
-            enabled: root.interactive && root.activeTab === "output"
+            width: pageHost.width
+            height: pageHost.height
+            visible: !root.routeMode || root._routeSwapActive
+            opacity: !root._routeSwapActive ? (!root.routeMode ? 1 : 0)
+                : (!root.routeMode ? root.routeSlideProgress : 1 - root.routeSlideProgress)
+            enabled: root.interactive && !root.routeMode
             contentWidth: width
-            contentHeight: outputColumn.implicitHeight + 24
+            contentHeight: sectionHost.implicitHeight + 24
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             interactive: enabled && contentHeight > height
 
-            Column {
-                id: outputColumn
+            SidebarSectionHost {
+                id: sectionHost
                 x: 12
                 y: 12
-                width: outputScroll.width - 24
-                spacing: 6
+                width: mainScroll.width - 24
+                spacing: 10
+                sectionOrder: root.sectionOrder
+                onOrderChanged: function (nextOrder) { root.sectionOrderEdited(nextOrder) }
 
-                Item {
-                    width: parent.width
-                    height: outputVolRow.height
-                    opacity: Logic.staggerEase(root.waveProgress, 1)
+                // Output section: 0-150% volume, mute, device list, and port switcher.
+                SidebarCollapsibleSection {
+                    sectionKey: "output"
+                    draggable: true
+                    width: sectionHost.width
+                    interactive: mainScroll.enabled
+                    title: Services.Tr.q("popup.audio.output")
+                    summaryText: root.sinkMuted
+                        ? Services.Tr.q("popup.audio.muted")
+                        : Math.round(Math.max(0, Math.min(root.boostCap, root.sinkVolume)) * 100) + "%"
+                    summaryColor: root.sinkMuted ? LazerTheme.settingsAccent : LazerTheme.textMuted
+                    summaryFontFamily: root.monoFamily
+                    opacity: Logic.staggerEase(root.waveProgress, 0)
                     transform: Translate {
-                        x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 1, 20)
-                        y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 1, 28)
+                        x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 0, 20)
+                        y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 0, 28)
                     }
 
                     LazerSettingsRow {
-                        id: outputVolRow
                         width: parent.width
                         labelText: Services.Tr.q("sidebar.audio.outputVolume")
                         currentValue: Math.round(Math.max(0, Math.min(root.boostCap, root.sinkVolume)) * 100)
@@ -502,19 +337,8 @@ Item {
                             }
                         }
                     }
-                }
-
-                Item {
-                    width: parent.width
-                    height: outputMuteRow.height
-                    opacity: Logic.staggerEase(root.waveProgress, 2)
-                    transform: Translate {
-                        x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 2, 20)
-                        y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 2, 28)
-                    }
 
                     LazerSettingsRow {
-                        id: outputMuteRow
                         width: parent.width
                         labelText: Services.Tr.q("popup.audio.mute")
                         currentValue: root.sinkMuted
@@ -524,125 +348,94 @@ Item {
                             onToggled: if (root.volumeService) root.volumeService.toggleSinkMute()
                         }
                     }
-                }
 
-                Text {
-                    width: parent.width
-                    height: visible ? 28 : 0
-                    visible: root.sinks.length === 0
-                    opacity: Logic.staggerEase(root.waveProgress, 3)
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                    text: Services.Tr.q("popup.audio.noOutputDevices")
-                    color: LazerTheme.textMuted
-                    font.pixelSize: 12
-                }
+                    Text {
+                        width: parent.width
+                        height: visible ? 28 : 0
+                        visible: root.sinks.length === 0
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        text: Services.Tr.q("popup.audio.noOutputDevices")
+                        color: LazerTheme.textMuted
+                        font.pixelSize: 12
+                    }
 
-                Repeater {
-                    model: root.sinks
+                    Repeater {
+                        model: root.sinks
 
-                    delegate: Item {
-                        id: sinkWrap
-                        required property var modelData
-                        required property int index
-                        width: outputColumn.width
-                        height: 40
-                        opacity: Logic.staggerEase(root.waveProgress, 3 + sinkWrap.index)
-                        transform: Translate {
-                            x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 3 + sinkWrap.index, 20)
-                            y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 3 + sinkWrap.index, 28)
-                        }
-
-                        LazerSelectableRow {
+                        delegate: LazerSelectableRow {
                             id: sinkRow
-                            anchors.fill: parent
-                            selected: root.isDefaultSink(sinkWrap.modelData)
-                            labelText: root.deviceLabel(sinkWrap.modelData)
-                            stateText: root.deviceLevelLabel(sinkWrap.modelData)
+                            required property var modelData
+                            width: sectionHost.width
+                            height: 40
+                            selected: root.isDefaultSink(sinkRow.modelData)
+                            labelText: root.deviceLabel(sinkRow.modelData)
+                            stateText: root.deviceLevelLabel(sinkRow.modelData)
                             stateFontFamily: root.monoFamily
                             stateColor: sinkRow.selected ? LazerTheme.settingsAccent : LazerTheme.textMuted
-                            onActivated: if (root.volumeService) root.volumeService.setAudioSink(sinkWrap.modelData)
+                            onActivated: if (root.volumeService) root.volumeService.setAudioSink(sinkRow.modelData)
                         }
                     }
-                }
 
-                // Hardware port switcher when the active output exposes multiple ports.
-                Item {
-                    id: sinkPortDrawer
-                    width: parent.width
-                    readonly property real targetHeight: root.hasMultipleSinkPorts ? sinkPortCol.implicitHeight + 6 : 0
-                    height: targetHeight
-                    visible: root.hasMultipleSinkPorts || height > 0.5
-                    clip: true
-
-                    Behavior on height {
-                        enabled: !MotionTokens.reducedMotion
-                        NumberAnimation { duration: MotionTokens.slow; easing.type: Easing.OutCubic }
-                    }
-
-                    Column {
-                        id: sinkPortCol
-                        y: 6
+                    Item {
                         width: parent.width
-                        spacing: 6
-
-                        Text {
-                            width: parent.width
-                            text: Services.Tr.q("sidebar.audio.port")
-                            color: LazerTheme.textMuted
-                            font.pixelSize: 11
-                            font.weight: Font.DemiBold
+                        readonly property real targetHeight: root.hasMultipleSinkPorts ? sinkPortCol.implicitHeight + 4 : 0
+                        height: targetHeight
+                        visible: root.hasMultipleSinkPorts || height > 0.5
+                        clip: true
+                        Behavior on height {
+                            enabled: !MotionTokens.reducedMotion
+                            NumberAnimation { duration: MotionTokens.slow; easing.type: Easing.OutCubic }
                         }
 
-                        Repeater {
-                            model: root.hasMultipleSinkPorts ? root.defaultSinkPorts.ports : []
+                        Column {
+                            id: sinkPortCol
+                            y: 4
+                            width: parent.width
+                            spacing: 6
 
-                            delegate: LazerSelectableRow {
-                                id: sinkPortRow
-                                required property var modelData
-                                width: sinkPortCol.width
-                                height: 36
-                                selected: root.defaultSinkPorts && root.defaultSinkPorts.activePort === sinkPortRow.modelData.name
-                                labelText: String(sinkPortRow.modelData.description || sinkPortRow.modelData.name || "")
-                                stateText: sinkPortRow.selected ? Services.Tr.q("popup.audio.current") : ""
-                                stateColor: LazerTheme.settingsAccent
-                                onActivated: {
-                                    if (root.volumeService && root.volumeService.defaultSinkNode)
-                                        root.volumeService.setSinkPort(root.volumeService.defaultSinkNode.name, sinkPortRow.modelData.name)
+                            Text {
+                                width: parent.width
+                                text: Services.Tr.q("sidebar.audio.port")
+                                color: LazerTheme.textMuted
+                                font.pixelSize: 11
+                                font.weight: Font.DemiBold
+                            }
+
+                            Repeater {
+                                model: root.hasMultipleSinkPorts ? root.defaultSinkPorts.ports : []
+
+                                delegate: LazerSelectableRow {
+                                    id: sinkPortRow
+                                    required property var modelData
+                                    width: sinkPortCol.width
+                                    height: 36
+                                    selected: root.defaultSinkPorts && root.defaultSinkPorts.activePort === sinkPortRow.modelData.name
+                                    labelText: String(sinkPortRow.modelData.description || sinkPortRow.modelData.name || "")
+                                    stateText: sinkPortRow.selected ? Services.Tr.q("popup.audio.current") : ""
+                                    stateColor: LazerTheme.settingsAccent
+                                    onActivated: {
+                                        if (root.volumeService && root.volumeService.defaultSinkNode)
+                                            root.volumeService.setSinkPort(root.volumeService.defaultSinkNode.name, sinkPortRow.modelData.name)
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
-        }
 
-        // Input tab: master 0-150% gain, mute, source picker, and hardware port selector.
-        Flickable {
-            id: inputScroll
-            x: root.tabX("input")
-            y: 0
-            width: tabViewport.width
-            height: tabViewport.height
-            visible: root.tabVisible("input")
-            opacity: root.tabOpacity("input")
-            enabled: root.interactive && root.activeTab === "input"
-            contentWidth: width
-            contentHeight: inputColumn.implicitHeight + 24
-            clip: true
-            boundsBehavior: Flickable.StopAtBounds
-            interactive: enabled && contentHeight > height
-
-            Column {
-                id: inputColumn
-                x: 12
-                y: 12
-                width: inputScroll.width - 24
-                spacing: 6
-
-                Item {
-                    width: parent.width
-                    height: inputVolRow.height
+                // Input section: 0-150% gain, mute, source list, and port switcher.
+                SidebarCollapsibleSection {
+                    sectionKey: "input"
+                    draggable: true
+                    width: sectionHost.width
+                    interactive: mainScroll.enabled
+                    title: Services.Tr.q("popup.audio.input")
+                    summaryText: root.sourceMuted
+                        ? Services.Tr.q("popup.audio.muted")
+                        : Math.round(Math.max(0, Math.min(root.boostCap, root.sourceVolume)) * 100) + "%"
+                    summaryColor: root.sourceMuted ? LazerTheme.settingsAccent : LazerTheme.textMuted
+                    summaryFontFamily: root.monoFamily
                     opacity: Logic.staggerEase(root.waveProgress, 1)
                     transform: Translate {
                         x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 1, 20)
@@ -650,7 +443,6 @@ Item {
                     }
 
                     LazerSettingsRow {
-                        id: inputVolRow
                         width: parent.width
                         labelText: Services.Tr.q("sidebar.audio.inputVolume")
                         currentValue: Math.round(Math.max(0, Math.min(root.boostCap, root.sourceVolume)) * 100)
@@ -668,19 +460,8 @@ Item {
                             }
                         }
                     }
-                }
-
-                Item {
-                    width: parent.width
-                    height: inputMuteRow.height
-                    opacity: Logic.staggerEase(root.waveProgress, 2)
-                    transform: Translate {
-                        x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 2, 20)
-                        y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 2, 28)
-                    }
 
                     LazerSettingsRow {
-                        id: inputMuteRow
                         width: parent.width
                         labelText: Services.Tr.q("sidebar.audio.inputMute")
                         currentValue: root.sourceMuted
@@ -690,152 +471,109 @@ Item {
                             onToggled: if (root.volumeService) root.volumeService.toggleSourceMute()
                         }
                     }
-                }
 
-                Text {
-                    width: parent.width
-                    height: visible ? 28 : 0
-                    visible: root.sources.length === 0
-                    opacity: Logic.staggerEase(root.waveProgress, 3)
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                    text: Services.Tr.q("popup.audio.noInputDevices")
-                    color: LazerTheme.textMuted
-                    font.pixelSize: 12
-                }
+                    Text {
+                        width: parent.width
+                        height: visible ? 28 : 0
+                        visible: root.sources.length === 0
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        text: Services.Tr.q("popup.audio.noInputDevices")
+                        color: LazerTheme.textMuted
+                        font.pixelSize: 12
+                    }
 
-                Repeater {
-                    model: root.sources
+                    Repeater {
+                        model: root.sources
 
-                    delegate: Item {
-                        id: sourceWrap
-                        required property var modelData
-                        required property int index
-                        width: inputColumn.width
-                        height: 40
-                        opacity: Logic.staggerEase(root.waveProgress, 3 + sourceWrap.index)
-                        transform: Translate {
-                            x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 3 + sourceWrap.index, 20)
-                            y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 3 + sourceWrap.index, 28)
-                        }
-
-                        LazerSelectableRow {
+                        delegate: LazerSelectableRow {
                             id: sourceRow
-                            anchors.fill: parent
-                            selected: root.isDefaultSource(sourceWrap.modelData)
-                            labelText: root.deviceLabel(sourceWrap.modelData)
-                            stateText: root.deviceLevelLabel(sourceWrap.modelData)
+                            required property var modelData
+                            width: sectionHost.width
+                            height: 40
+                            selected: root.isDefaultSource(sourceRow.modelData)
+                            labelText: root.deviceLabel(sourceRow.modelData)
+                            stateText: root.deviceLevelLabel(sourceRow.modelData)
                             stateFontFamily: root.monoFamily
                             stateColor: sourceRow.selected ? LazerTheme.settingsAccent : LazerTheme.textMuted
-                            onActivated: if (root.volumeService) root.volumeService.setAudioSource(sourceWrap.modelData)
+                            onActivated: if (root.volumeService) root.volumeService.setAudioSource(sourceRow.modelData)
                         }
                     }
-                }
 
-                // Hardware port switcher when the active input exposes multiple ports.
-                Item {
-                    id: sourcePortDrawer
-                    width: parent.width
-                    readonly property real targetHeight: root.hasMultipleSourcePorts ? sourcePortCol.implicitHeight + 6 : 0
-                    height: targetHeight
-                    visible: root.hasMultipleSourcePorts || height > 0.5
-                    clip: true
-
-                    Behavior on height {
-                        enabled: !MotionTokens.reducedMotion
-                        NumberAnimation { duration: MotionTokens.slow; easing.type: Easing.OutCubic }
-                    }
-
-                    Column {
-                        id: sourcePortCol
-                        y: 6
+                    Item {
                         width: parent.width
-                        spacing: 6
-
-                        Text {
-                            width: parent.width
-                            text: Services.Tr.q("sidebar.audio.port")
-                            color: LazerTheme.textMuted
-                            font.pixelSize: 11
-                            font.weight: Font.DemiBold
+                        readonly property real targetHeight: root.hasMultipleSourcePorts ? sourcePortCol.implicitHeight + 4 : 0
+                        height: targetHeight
+                        visible: root.hasMultipleSourcePorts || height > 0.5
+                        clip: true
+                        Behavior on height {
+                            enabled: !MotionTokens.reducedMotion
+                            NumberAnimation { duration: MotionTokens.slow; easing.type: Easing.OutCubic }
                         }
 
-                        Repeater {
-                            model: root.hasMultipleSourcePorts ? root.defaultSourcePorts.ports : []
+                        Column {
+                            id: sourcePortCol
+                            y: 4
+                            width: parent.width
+                            spacing: 6
 
-                            delegate: LazerSelectableRow {
-                                id: sourcePortRow
-                                required property var modelData
-                                width: sourcePortCol.width
-                                height: 36
-                                selected: root.defaultSourcePorts && root.defaultSourcePorts.activePort === sourcePortRow.modelData.name
-                                labelText: String(sourcePortRow.modelData.description || sourcePortRow.modelData.name || "")
-                                stateText: sourcePortRow.selected ? Services.Tr.q("popup.audio.current") : ""
-                                stateColor: LazerTheme.settingsAccent
-                                onActivated: {
-                                    if (root.volumeService && root.volumeService.defaultSourceNode)
-                                        root.volumeService.setSourcePort(root.volumeService.defaultSourceNode.name, sourcePortRow.modelData.name)
+                            Text {
+                                width: parent.width
+                                text: Services.Tr.q("sidebar.audio.port")
+                                color: LazerTheme.textMuted
+                                font.pixelSize: 11
+                                font.weight: Font.DemiBold
+                            }
+
+                            Repeater {
+                                model: root.hasMultipleSourcePorts ? root.defaultSourcePorts.ports : []
+
+                                delegate: LazerSelectableRow {
+                                    id: sourcePortRow
+                                    required property var modelData
+                                    width: sourcePortCol.width
+                                    height: 36
+                                    selected: root.defaultSourcePorts && root.defaultSourcePorts.activePort === sourcePortRow.modelData.name
+                                    labelText: String(sourcePortRow.modelData.description || sourcePortRow.modelData.name || "")
+                                    stateText: sourcePortRow.selected ? Services.Tr.q("popup.audio.current") : ""
+                                    stateColor: LazerTheme.settingsAccent
+                                    onActivated: {
+                                        if (root.volumeService && root.volumeService.defaultSourceNode)
+                                            root.volumeService.setSourcePort(root.volumeService.defaultSourceNode.name, sourcePortRow.modelData.name)
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
-        }
 
-        // Applications tab: Playback + Recording mixers and unified route picker drawer.
-        Item {
-            id: appsPageHost
-            x: root.tabX("apps")
-            y: 0
-            width: tabViewport.width
-            height: tabViewport.height
-            visible: root.tabVisible("apps")
-            opacity: root.tabOpacity("apps")
-            enabled: root.interactive && root.activeTab === "apps"
-            clip: true
+                // Applications section: Playback + Recording mixers.
+                SidebarCollapsibleSection {
+                    sectionKey: "apps"
+                    draggable: true
+                    width: sectionHost.width
+                    interactive: mainScroll.enabled
+                    title: Services.Tr.q("popup.audio.applications")
+                    summaryText: String(root.streams.length + root.captureStreams.length)
+                    summaryFontFamily: root.monoFamily
+                    opacity: Logic.staggerEase(root.waveProgress, 2)
+                    transform: Translate {
+                        x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 2, 20)
+                        y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 2, 28)
+                    }
 
-            Flickable {
-                id: streamsScroll
-                x: !root._routeSwapActive ? 0
-                    : (!root.routeMode
-                        ? root.routeSlideSign * root.routeSlideDistance * (1 - root.routeSlideProgress)
-                        : -root.routeSlideSign * root.routeSlideDistance * root.routeSlideProgress)
-                y: 0
-                width: appsPageHost.width
-                height: appsPageHost.height
-                visible: !root.routeMode || root._routeSwapActive
-                opacity: !root._routeSwapActive ? (!root.routeMode ? 1 : 0)
-                    : (!root.routeMode ? root.routeSlideProgress : 1 - root.routeSlideProgress)
-                enabled: appsPageHost.enabled && !root.routeMode
-                contentWidth: width
-                contentHeight: streamsColumn.implicitHeight + 24
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
-                interactive: enabled && contentHeight > height
-
-                Column {
-                    id: streamsColumn
-                    x: 12
-                    y: 12
-                    width: streamsScroll.width - 24
-                    spacing: 6
-
-                    // Playback section header.
                     Text {
                         width: parent.width
                         text: Services.Tr.q("sidebar.audio.playback")
                         color: LazerTheme.textMuted
                         font.pixelSize: 11
                         font.weight: Font.DemiBold
-                        opacity: Logic.staggerEase(root.waveProgress, 1)
                     }
 
                     Text {
                         width: parent.width
-                        height: visible ? 32 : 0
+                        height: visible ? 28 : 0
                         visible: root.streams.length === 0
-                        opacity: Logic.staggerEase(root.waveProgress, 1)
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
                         text: Services.Tr.q("popup.audio.nothingPlaying")
@@ -849,20 +587,13 @@ Item {
                         delegate: Rectangle {
                             id: streamCard
                             required property var modelData
-                            required property int index
                             readonly property real level: root.streamLevel(streamCard.modelData)
                             readonly property bool muted: root.streamMuted(streamCard.modelData)
                             readonly property string routeText: root.streamRouteLabel(streamCard.modelData)
                             readonly property string mediaText: root.streamMediaName(streamCard.modelData)
-
-                            width: streamsColumn.width
+                            width: sectionHost.width
                             height: 58
                             radius: 6
-                            opacity: Logic.staggerEase(root.waveProgress, 1 + streamCard.index)
-                            transform: Translate {
-                                x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 1 + streamCard.index, 20)
-                                y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 1 + streamCard.index, 28)
-                            }
                             color: streamHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
                             Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
 
@@ -982,23 +713,18 @@ Item {
                         }
                     }
 
-                    // Recording (capture) section divider and header.
-                    Item { width: parent.width; height: 4 }
-
                     Text {
                         width: parent.width
                         text: Services.Tr.q("sidebar.audio.recording")
                         color: LazerTheme.textMuted
                         font.pixelSize: 11
                         font.weight: Font.DemiBold
-                        opacity: Logic.staggerEase(root.waveProgress, 2 + Math.min(3, root.streams.length))
                     }
 
                     Text {
                         width: parent.width
-                        height: visible ? 32 : 0
+                        height: visible ? 28 : 0
                         visible: root.captureStreams.length === 0
-                        opacity: Logic.staggerEase(root.waveProgress, 2 + Math.min(3, root.streams.length))
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
                         text: Services.Tr.q("sidebar.audio.nothingRecording")
@@ -1012,21 +738,13 @@ Item {
                         delegate: Rectangle {
                             id: captureCard
                             required property var modelData
-                            required property int index
                             readonly property real level: root.streamLevel(captureCard.modelData)
                             readonly property bool muted: root.streamMuted(captureCard.modelData)
                             readonly property string routeText: root.captureRouteLabel(captureCard.modelData)
                             readonly property string mediaText: root.streamMediaName(captureCard.modelData)
-                            readonly property int waveSlot: 2 + Math.min(3, root.streams.length) + captureCard.index
-
-                            width: streamsColumn.width
+                            width: sectionHost.width
                             height: 58
                             radius: 6
-                            opacity: Logic.staggerEase(root.waveProgress, captureCard.waveSlot)
-                            transform: Translate {
-                                x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, captureCard.waveSlot, 20)
-                                y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, captureCard.waveSlot, 28)
-                            }
                             color: captureHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
                             Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
 
@@ -1146,136 +864,89 @@ Item {
                         }
                     }
                 }
-            }
 
-            // Unified route picker drawer: sinks for playback, sources for capture.
-            Flickable {
-                id: routeScroll
-                x: !root._routeSwapActive ? 0
-                    : (root.routeMode
-                        ? root.routeSlideSign * root.routeSlideDistance * (1 - root.routeSlideProgress)
-                        : -root.routeSlideSign * root.routeSlideDistance * root.routeSlideProgress)
-                y: 0
-                width: appsPageHost.width
-                height: appsPageHost.height
-                visible: root.routeMode || root._routeSwapActive
-                opacity: !root._routeSwapActive ? (root.routeMode ? 1 : 0)
-                    : (root.routeMode ? root.routeSlideProgress : 1 - root.routeSlideProgress)
-                enabled: appsPageHost.enabled && root.routeMode
-                contentWidth: width
-                contentHeight: routeColumn.implicitHeight + 24
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
-                interactive: enabled && contentHeight > height
+                // Sound cards configuration section.
+                SidebarCollapsibleSection {
+                    sectionKey: "config"
+                    draggable: true
+                    width: sectionHost.width
+                    interactive: mainScroll.enabled
+                    title: Services.Tr.q("sidebar.audio.config")
+                    summaryText: String(root.cards.length)
+                    summaryFontFamily: root.monoFamily
+                    opacity: Logic.staggerEase(root.waveProgress, 3)
+                    transform: Translate {
+                        x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 3, 20)
+                        y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 3, 28)
+                    }
 
-                readonly property string effectiveKind: root.routeMode ? root.routeKind : root._displayRouteKind
-                readonly property var activeTarget: root.routeTarget || root._displayRouteTarget
-
-                Column {
-                    id: routeColumn
-                    x: 12
-                    y: 12
-                    width: routeScroll.width - 24
-                    spacing: 6
-
-                    Item {
-                        id: routeBackRow
+                    Text {
                         width: parent.width
-                        height: 30
-
-                        Rectangle {
-                            anchors.fill: parent
-                            radius: 4
-                            color: routeBackHover.hovered
-                                ? LazerTheme.settingsRowHover
-                                : LazerTheme.shade(LazerTheme.settingsRowHover, 0)
-                            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-                        }
-
-                        Item {
-                            id: backChevronWrap
-                            x: 8
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 12
-                            height: 12
-
-                            Image {
-                                id: backChevronImg
-                                anchors.fill: parent
-                                source: "icons/chevron-left.svg"
-                                fillMode: Image.PreserveAspectFit
-                                visible: false
-                            }
-
-                            MultiEffect {
-                                anchors.fill: backChevronImg
-                                source: backChevronImg
-                                colorization: 1
-                                colorizationColor: routeBackHover.hovered ? LazerTheme.textPrimary : LazerTheme.settingsNavInactive
-                                Behavior on colorizationColor { ColorAnimation { duration: MotionTokens.fast } }
-                            }
-                        }
-
-                        Text {
-                            x: 26
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: parent.width - 34
-                            text: routeScroll.activeTarget
-                                ? Services.Tr.q(routeScroll.effectiveKind === "capture"
-                                    ? "sidebar.audio.inputFor" : "popup.audio.outputFor",
-                                    { name: root.streamAppName(routeScroll.activeTarget) })
-                                : ""
-                            color: routeBackHover.hovered ? LazerTheme.textPrimary : LazerTheme.settingsNavInactive
-                            font.pixelSize: 12
-                            font.weight: Font.DemiBold
-                            elide: Text.ElideRight
-                            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-                        }
-
-                        ClickFlash {
-                            id: routeBackFlash
-                            anchors.fill: parent
-                            radius: 4
-                            surfaceColor: LazerTheme.settingsSection
-                        }
-
-                        HoverHandler { id: routeBackHover; enabled: routeScroll.enabled }
-                        TapHandler {
-                            enabled: routeScroll.enabled
-                            onTapped: {
-                                routeBackFlash.restart()
-                                root.closeRoutePicker()
-                            }
-                        }
+                        height: visible ? 28 : 0
+                        visible: root.cards.length === 0
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        text: Services.Tr.q("sidebar.audio.noCards")
+                        color: LazerTheme.textMuted
+                        font.pixelSize: 12
                     }
 
                     Repeater {
-                        model: routeScroll.effectiveKind === "capture" ? root.sources : root.sinks
+                        model: root.cards
 
-                        delegate: LazerSelectableRow {
-                            id: routeDeviceRow
+                        delegate: Rectangle {
+                            id: cardBox
                             required property var modelData
-                            readonly property bool isCapture: routeScroll.effectiveKind === "capture"
-                            width: routeColumn.width
-                            height: 40
-                            selected: routeScroll.activeTarget !== null
-                                && (isCapture
-                                    ? root.captureRouteLabel(routeScroll.activeTarget) === root.deviceLabel(routeDeviceRow.modelData)
-                                    : root.streamRouteLabel(routeScroll.activeTarget) === root.deviceLabel(routeDeviceRow.modelData))
-                            labelText: root.deviceLabel(routeDeviceRow.modelData)
-                            stateText: routeDeviceRow.selected
-                                ? Services.Tr.q("popup.audio.current")
-                                : ((isCapture ? root.isDefaultSource(routeDeviceRow.modelData) : root.isDefaultSink(routeDeviceRow.modelData))
-                                    ? Services.Tr.q("popup.audio.systemDefault") : "")
-                            stateColor: routeDeviceRow.selected ? LazerTheme.settingsAccent : LazerTheme.textMuted
-                            onActivated: {
-                                if (root.volumeService && root.routeTarget) {
-                                    if (routeDeviceRow.isCapture)
-                                        root.volumeService.moveCaptureStreamToSource(root.routeTarget, routeDeviceRow.modelData)
-                                    else
-                                        root.volumeService.moveStreamToSink(root.routeTarget, routeDeviceRow.modelData)
+                            width: sectionHost.width
+                            height: cardCol.implicitHeight + 16
+                            radius: 6
+                            color: LazerTheme.settingsCard
+                            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+
+                            Column {
+                                id: cardCol
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.margins: 8
+                                spacing: 6
+
+                                Item {
+                                    width: parent.width
+                                    height: 18
+
+                                    Text {
+                                        anchors.left: parent.left
+                                        anchors.leftMargin: 4
+                                        anchors.right: parent.right
+                                        anchors.rightMargin: 4
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: String(cardBox.modelData.description || cardBox.modelData.name || "")
+                                        color: LazerTheme.textPrimary
+                                        font.pixelSize: 12
+                                        font.bold: true
+                                        elide: Text.ElideRight
+                                    }
                                 }
-                                root.closeRoutePicker()
+
+                                Repeater {
+                                    model: cardBox.modelData.profiles || []
+
+                                    delegate: LazerSelectableRow {
+                                        id: profileRow
+                                        required property var modelData
+                                        width: cardCol.width
+                                        height: 36
+                                        selected: cardBox.modelData.activeProfile === profileRow.modelData.name
+                                        labelText: root.profileLabel(profileRow.modelData)
+                                        stateText: profileRow.selected ? Services.Tr.q("popup.audio.current") : ""
+                                        stateColor: LazerTheme.settingsAccent
+                                        onActivated: {
+                                            if (root.volumeService)
+                                                root.volumeService.setCardProfile(cardBox.modelData.name, profileRow.modelData.name)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1283,103 +954,133 @@ Item {
             }
         }
 
-        // Configuration tab: sound cards and available profile switchers.
+        // Unified horizontal drill-down route picker drawer.
         Flickable {
-            id: configScroll
-            x: root.tabX("config")
+            id: routeScroll
+            x: !root._routeSwapActive ? 0
+                : (root.routeMode
+                    ? root.routeSlideSign * root.routeSlideDistance * (1 - root.routeSlideProgress)
+                    : -root.routeSlideSign * root.routeSlideDistance * root.routeSlideProgress)
             y: 0
-            width: tabViewport.width
-            height: tabViewport.height
-            visible: root.tabVisible("config")
-            opacity: root.tabOpacity("config")
-            enabled: root.interactive && root.activeTab === "config"
+            width: pageHost.width
+            height: pageHost.height
+            visible: root.routeMode || root._routeSwapActive
+            opacity: !root._routeSwapActive ? (root.routeMode ? 1 : 0)
+                : (root.routeMode ? root.routeSlideProgress : 1 - root.routeSlideProgress)
+            enabled: root.interactive && root.routeMode
             contentWidth: width
-            contentHeight: configColumn.implicitHeight + 24
+            contentHeight: routeColumn.implicitHeight + 24
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             interactive: enabled && contentHeight > height
 
+            readonly property string effectiveKind: root.routeMode ? root.routeKind : root._displayRouteKind
+            readonly property var activeTarget: root.routeTarget || root._displayRouteTarget
+
             Column {
-                id: configColumn
+                id: routeColumn
                 x: 12
                 y: 12
-                width: configScroll.width - 24
-                spacing: 8
+                width: routeScroll.width - 24
+                spacing: 6
 
-                Text {
+                Item {
+                    id: routeBackRow
                     width: parent.width
-                    height: visible ? 32 : 0
-                    visible: root.cards.length === 0
-                    opacity: Logic.staggerEase(root.waveProgress, 1)
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                    text: Services.Tr.q("sidebar.audio.noCards")
-                    color: LazerTheme.textMuted
-                    font.pixelSize: 12
+                    height: 30
+
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: 4
+                        color: routeBackHover.hovered
+                            ? LazerTheme.settingsRowHover
+                            : LazerTheme.shade(LazerTheme.settingsRowHover, 0)
+                        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                    }
+
+                    Item {
+                        x: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 12
+                        height: 12
+
+                        Image {
+                            id: backChevronImg
+                            anchors.fill: parent
+                            source: "icons/chevron-left.svg"
+                            fillMode: Image.PreserveAspectFit
+                            visible: false
+                        }
+
+                        MultiEffect {
+                            anchors.fill: backChevronImg
+                            source: backChevronImg
+                            colorization: 1
+                            colorizationColor: routeBackHover.hovered ? LazerTheme.textPrimary : LazerTheme.settingsNavInactive
+                            Behavior on colorizationColor { ColorAnimation { duration: MotionTokens.fast } }
+                        }
+                    }
+
+                    Text {
+                        x: 26
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width - 34
+                        text: routeScroll.activeTarget
+                            ? Services.Tr.q(routeScroll.effectiveKind === "capture"
+                                ? "sidebar.audio.inputFor" : "popup.audio.outputFor",
+                                { name: root.streamAppName(routeScroll.activeTarget) })
+                            : ""
+                        color: routeBackHover.hovered ? LazerTheme.textPrimary : LazerTheme.settingsNavInactive
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideRight
+                        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                    }
+
+                    ClickFlash {
+                        id: routeBackFlash
+                        anchors.fill: parent
+                        radius: 4
+                        surfaceColor: LazerTheme.settingsSection
+                    }
+
+                    HoverHandler { id: routeBackHover; enabled: routeScroll.enabled }
+                    TapHandler {
+                        enabled: routeScroll.enabled
+                        onTapped: {
+                            routeBackFlash.restart()
+                            root.closeRoutePicker()
+                        }
+                    }
                 }
 
                 Repeater {
-                    model: root.cards
+                    model: routeScroll.effectiveKind === "capture" ? root.sources : root.sinks
 
-                    delegate: Rectangle {
-                        id: cardBox
+                    delegate: LazerSelectableRow {
+                        id: routeDeviceRow
                         required property var modelData
-                        required property int index
-                        width: configColumn.width
-                        height: cardCol.implicitHeight + 16
-                        radius: 6
-                        color: LazerTheme.settingsCard
-                        opacity: Logic.staggerEase(root.waveProgress, 1 + cardBox.index)
-                        transform: Translate {
-                            x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 1 + cardBox.index, 20)
-                            y: MotionTokens.reducedMotion ? 0 : root.waveDirection * Logic.staggerOffset(root.waveProgress, 1 + cardBox.index, 28)
-                        }
-                        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-
-                        Column {
-                            id: cardCol
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.top: parent.top
-                            anchors.margins: 8
-                            spacing: 6
-
-                            Item {
-                                width: parent.width
-                                height: 18
-
-                                Text {
-                                    anchors.left: parent.left
-                                    anchors.leftMargin: 4
-                                    anchors.right: parent.right
-                                    anchors.rightMargin: 4
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: String(cardBox.modelData.description || cardBox.modelData.name || "")
-                                    color: LazerTheme.textPrimary
-                                    font.pixelSize: 12
-                                    font.bold: true
-                                    elide: Text.ElideRight
-                                }
+                        readonly property bool isCapture: routeScroll.effectiveKind === "capture"
+                        width: routeColumn.width
+                        height: 40
+                        selected: routeScroll.activeTarget !== null
+                            && (isCapture
+                                ? root.captureRouteLabel(routeScroll.activeTarget) === root.deviceLabel(routeDeviceRow.modelData)
+                                : root.streamRouteLabel(routeScroll.activeTarget) === root.deviceLabel(routeDeviceRow.modelData))
+                        labelText: root.deviceLabel(routeDeviceRow.modelData)
+                        stateText: routeDeviceRow.selected
+                            ? Services.Tr.q("popup.audio.current")
+                            : ((isCapture ? root.isDefaultSource(routeDeviceRow.modelData) : root.isDefaultSink(routeDeviceRow.modelData))
+                                ? Services.Tr.q("popup.audio.systemDefault") : "")
+                        stateColor: routeDeviceRow.selected ? LazerTheme.settingsAccent : LazerTheme.textMuted
+                        onActivated: {
+                            if (root.volumeService && root.routeTarget) {
+                                if (routeDeviceRow.isCapture)
+                                    root.volumeService.moveCaptureStreamToSource(root.routeTarget, routeDeviceRow.modelData)
+                                else
+                                    root.volumeService.moveStreamToSink(root.routeTarget, routeDeviceRow.modelData)
                             }
-
-                            Repeater {
-                                model: cardBox.modelData.profiles || []
-
-                                delegate: LazerSelectableRow {
-                                    id: profileRow
-                                    required property var modelData
-                                    width: cardCol.width
-                                    height: 36
-                                    selected: cardBox.modelData.activeProfile === profileRow.modelData.name
-                                    labelText: root.profileLabel(profileRow.modelData)
-                                    stateText: profileRow.selected ? Services.Tr.q("popup.audio.current") : ""
-                                    stateColor: LazerTheme.settingsAccent
-                                    onActivated: {
-                                        if (root.volumeService)
-                                            root.volumeService.setCardProfile(cardBox.modelData.name, profileRow.modelData.name)
-                                    }
-                                }
-                            }
+                            root.closeRoutePicker()
                         }
                     }
                 }

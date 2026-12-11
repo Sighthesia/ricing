@@ -14,6 +14,9 @@ Item {
     property bool activePage: false
     property real waveProgress: 1
     property int waveDirection: 1
+    property var sectionOrder: ["calendar", "agenda", "clocks"]
+
+    signal sectionOrderEdited(var nextOrder)
 
     readonly property date now: root.calendarService ? root.calendarService.now : new Date()
     readonly property bool isZh: String(Services.Tr.qtLocaleName || "").indexOf("zh") === 0
@@ -166,6 +169,28 @@ Item {
             scrollView.forceActiveFocus()
     }
 
+    function scrollToSection(key) {
+        sectionHost.expandSection(key)
+        var target = sectionHost.y + sectionHost.yForSection(key) - 8
+        var maxY = Math.max(0, scrollView.contentHeight - scrollView.height)
+        var clamped = Math.max(0, Math.min(maxY, target))
+        if (MotionTokens.reducedMotion) {
+            scrollView.contentY = clamped
+            return
+        }
+        scrollAnim.stop()
+        scrollAnim.to = clamped
+        scrollAnim.restart()
+    }
+
+    NumberAnimation {
+        id: scrollAnim
+        target: scrollView
+        property: "contentY"
+        duration: MotionTokens.settingsScroll
+        easing.type: Easing.OutQuint
+    }
+
     onActivePageChanged: {
         if (!activePage) {
             root.closeAddEvent()
@@ -178,21 +203,25 @@ Item {
         id: scrollView
         anchors.fill: parent
         contentWidth: width
-        contentHeight: mainCol.implicitHeight + 24
+        contentHeight: sectionHost.implicitHeight + 24
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         interactive: root.interactive && contentHeight > height
 
-        Column {
-            id: mainCol
+        SidebarSectionHost {
+            id: sectionHost
             x: 12
             y: 12
             width: scrollView.width - 24
             spacing: 10
+            sectionOrder: root.sectionOrder
+            onOrderChanged: function (nextOrder) { root.sectionOrderEdited(nextOrder) }
 
             // Collapsible Section 1: Interactive Month Calendar & Selected Day Info.
             SidebarCollapsibleSection {
-                width: parent.width
+                sectionKey: "calendar"
+                draggable: true
+                width: sectionHost.width
                 interactive: root.interactive
                 title: Services.Tr.q("sidebar.calendar.tabCalendar")
                 summaryText: root.isZh
@@ -454,7 +483,9 @@ Item {
 
             // Collapsible Section 2: Selected Day Agenda.
             SidebarCollapsibleSection {
-                width: parent.width
+                sectionKey: "agenda"
+                draggable: true
+                width: sectionHost.width
                 interactive: root.interactive
                 title: Services.Tr.q("sidebar.calendar.agenda")
                 summaryText: root.selectedEvents.length > 0
@@ -560,7 +591,7 @@ Item {
                     delegate: Item {
                         id: evWrap
                         required property var modelData
-                        width: mainCol.width
+                        width: sectionHost.width
                         height: 40
 
                         LazerSelectableRow {
@@ -607,7 +638,9 @@ Item {
 
             // Collapsible Section 3: Multi-Timezone World Clocks.
             SidebarCollapsibleSection {
-                width: parent.width
+                sectionKey: "clocks"
+                draggable: true
+                width: sectionHost.width
                 interactive: root.interactive
                 title: Services.Tr.q("sidebar.calendar.tabClocks")
                 summaryText: root.localUtcLabel()
@@ -675,7 +708,7 @@ Item {
                         readonly property var info: root.calendarService
                             ? root.calendarService.worldClockEntry(tzCard.modelData, root.now, root.isZh)
                             : ({ label: tzCard.modelData, timeText: "--:--", dayDelta: 0, diffLabel: "", utcLabel: "" })
-                        width: mainCol.width
+                        width: sectionHost.width
                         height: 52
                         radius: 6
                         color: tzHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
