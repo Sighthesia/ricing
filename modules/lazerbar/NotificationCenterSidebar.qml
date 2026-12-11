@@ -114,57 +114,31 @@ Item {
             group.forceActiveFocus()
     }
 
-    // Paint an unbroken rail above the moving content background.
-    Rectangle {
+    // Shared rail chrome: surface, selection wake on the stable pitch
+    // (live group y overshoots on downward switches while the sub-menu
+    // above is still collapsing), item column and top/bottom slots.
+    LazerRailSidebar {
+        id: rail
         anchors.fill: parent
-        color: LazerTheme.settingsRail
-        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-    }
+        expanded: root.expanded
+        expansionProgress: root.expansionProgress
+        selectedIndex: root.selectedIndex
+        selectionOpacity: root.sessionActive ? 1 : 0
+        contentTop: 62
 
-    // Carry the settings selection wake between page rows. The target uses
-    // the stable header pitch, never live group y: on a downward switch the
-    // collapsing sub-menu above still inflates y for ~240ms, which overshot
-    // the target and then snapped back when the drift finally committed.
-    TrailIndicator {
-        id: selection
-        z: 2
-        // Left of the selected icon's highlight rectangle (which starts at
-        // root x=19 contracted / 29 expanded): keep a clear gap in both.
-        crossAxis: 8 + 5 * root.expansionProgress
-        markLength: 24
-        markThickness: 4
-        markRadius: 2
-        markColor: LazerTheme.settingsAccent
-        flashSurface: LazerTheme.settingsRail
-        targetCenter: 62 + root.selectedIndex * (46 + 4) + 23
-        targetKey: String(root.selectedIndex)
-        opacity: root.sessionActive ? 1 : 0
-        Behavior on opacity {
-            enabled: !MotionTokens.reducedMotion
-            NumberAnimation { duration: MotionTokens.settingsSidebarFade; easing.type: Easing.OutQuint }
+        // Keep close in the top action slot.
+        topActions: RailActionButton {
+            y: 10
+            width: root.width
+            height: 40
+            interactive: root.interactive
+            accessibleName: Services.Tr.q("common.close")
+            iconSource: "icons/close.svg"
+            flashSurface: LazerTheme.settingsRail
+            onActivated: root.closeRequested()
         }
-    }
 
-    // Keep close in the settings rail's top action slot.
-    RailActionButton {
-        y: 10
-        width: root.width
-        height: 40
-        interactive: root.interactive
-        accessibleName: Services.Tr.q("common.close")
-        iconSource: "icons/close.svg"
-        flashSurface: LazerTheme.settingsRail
-        onActivated: root.closeRequested()
-    }
-
-    // Stagger the page entries and unfold each active page's section sub-menu underneath.
-    Column {
-        id: pageColumn
-        x: 10
-        y: 62
-        width: Math.max(0, root.width - 20)
-        spacing: 4
-
+        // Stagger the page entries and unfold each active page's section sub-menu underneath.
         Repeater {
             id: navRepeater
             model: Logic.pages
@@ -177,7 +151,7 @@ Item {
                 readonly property bool canReorderSubs: Logic.pageHasDraggableSections(navGroup.modelData)
                 readonly property bool subOpen: root.selectedIndex === navGroup.index
                     && subKeys.length > 0
-                width: pageColumn.width
+                width: parent.width
                 height: nav.height + subDrawer.height
 
                 LazerSettingsNavItem {
@@ -190,7 +164,7 @@ Item {
                     expansionProgress: root.expansionProgress
                     appearOpacity: 0
                     selected: root.selectedIndex === navGroup.index
-                    sharedSelectionIndicator: selection
+                    sharedSelectionIndicator: rail.selectionIndicator
                     flashSurface: LazerTheme.settingsRail
                     interactive: root.interactive && appearOpacity > 0
                     onActivated: root.pageSelected(navGroup.index)
@@ -423,15 +397,9 @@ Item {
                 }
             }
         }
-    }
 
     // Keep page-specific actions above the same bottom collapse slot as settings.
-    Column {
-        width: root.width
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: 12
-        spacing: 0
-
+    bottomActions: [
         Item {
             id: dndSlot
             readonly property bool activeSlot: root.selectedIndex === 0
@@ -544,5 +512,6 @@ Item {
             flashSurface: LazerTheme.settingsRail
             onActivated: root.collapseToggleRequested()
         }
+        ]
     }
 }

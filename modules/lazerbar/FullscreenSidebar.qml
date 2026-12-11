@@ -1,10 +1,11 @@
 import QtQuick
 import "../../services" as Services
 
-// Own the launcher navigation rail using the settings-sidebar contract:
-// collapsible width, icon nav items with staggered appear, one shared accent
-// indicator moved between entries, and a bottom collapse toggle.
-Rectangle {
+// Own the launcher navigation rail using the shared rail chrome:
+// collapsible width, icon nav items, one shared accent indicator moved
+// between entries, and a bottom collapse toggle. This host only
+// supplies its entry list and selection identity.
+Item {
     id: root
 
     property var entries: []
@@ -19,11 +20,9 @@ Rectangle {
     signal collapseToggled()
 
     // Rail geometry mirrors the settings sidebar: padded column of 46px items.
-    readonly property int itemSpacing: 4
     readonly property int railTop: 12
-    readonly property int itemHeight: 46
     readonly property bool showLabels: expanded && width >= 130
-    property alias selectionIndicatorItem: selectionIndicator
+    property alias selectionIndicatorItem: rail.selectionIndicator
 
     // ONE column of peer entries. The three mode filters and the control-center
     // view are the same KIND of thing to the user - each one changes what this
@@ -39,43 +38,17 @@ Rectangle {
         return -1
     }
 
-    color: LazerTheme.settingsRail
-
-    // Move one shared accent strip between category entries exactly like the
-    // settings sidebar does, wake included — NavItems render transparently
-    // under it.
-    TrailIndicator {
-        id: selectionIndicator
-        z: 2
-        // No Behavior across the rail: `expansionProgress` is already the
-        // animated value, and easing it a second time parked the pill while the
-        // column moved and then slid it home after everything else had landed.
-        crossAxis: 10 + 4 + 5 * root.expansionProgress
-        markLength: 24
-        markThickness: 4
-        markRadius: 2
-        markColor: LazerTheme.settingsAccent
-        flashSurface: LazerTheme.settingsRail
-        // One strip, two bands: whichever owns the selection places it, and the
-        // anchor is a real y rather than a row number so a footer selection
-        // does not inherit the primary column's top-down arithmetic. A CENTRE,
-        // not a top edge — the mark owns its own length, because that length is
-        // the wake and a host that subtracted it would subtract the wake too.
-        targetCenter: root.selectedIndex() >= 0
-            ? root.railTop + root.selectedIndex() * (root.itemHeight + root.itemSpacing)
-                + root.itemHeight / 2
-            : root.railTop + root.itemHeight / 2
-        targetKey: String(root.selected)
-        targetValid: root.selectedIndex() >= 0
-        visible: root.selectedIndex() >= 0
-    }
-
-    Column {
+    // Shared rail surface, wake, item column and bottom toggle.
+    LazerRailSidebar {
         id: rail
-        x: 10
-        y: root.railTop
-        width: Math.max(0, root.width - 20)
-        spacing: root.itemSpacing
+        anchors.fill: parent
+        expanded: root.expanded
+        expansionProgress: root.expansionProgress
+        selectedIndex: root.selectedIndex()
+        selectionKey: root.selected
+        selectionValid: root.selectedIndex() >= 0
+        selectionVisible: root.selectedIndex() >= 0
+        contentTop: root.railTop
 
         Repeater {
             model: root.entries
@@ -83,7 +56,7 @@ Rectangle {
             delegate: LazerSettingsNavItem {
                 required property var modelData
                 required property int index
-                width: rail.width
+                width: parent.width
                 label: modelData.label
                 iconSource: modelData.icon || ""
                 expanded: root.expanded
@@ -93,21 +66,15 @@ Rectangle {
                 onActivated: root.selectedChangedByUser(modelData.id)
             }
         }
-    }
 
-    // Bottom collapse toggle: the settings rail's own action control, at the
-    // same 40px height, full-width slot, 12px surface radius and 20px icon. It
-    // used to be a hand copy sized like a category chip (26px, inset 10px,
-    // radius 4, 16px icon), which read as a different control on the same
-    // desktop. Sharing the component is what keeps them equal.
-    RailActionButton {
-        id: collapseButton
-        x: 0
-        y: root.height - height - 12
-        width: root.width
-        height: 40
-        accessibleName: root.expanded ? Services.Tr.q("settings.collapseSidebar") : Services.Tr.q("settings.expandSidebar")
-        iconSource: root.expanded ? "icons/chevron-left.svg" : "icons/chevron-right.svg"
-        onActivated: root.collapseToggled()
+        // Bottom collapse toggle: the shared rail control, at the same
+        // 40px height, full-width slot, 12px surface radius and 20px icon.
+        bottomActions: RailActionButton {
+            width: root.width
+            height: 40
+            accessibleName: root.expanded ? Services.Tr.q("settings.collapseSidebar") : Services.Tr.q("settings.expandSidebar")
+            iconSource: root.expanded ? "icons/chevron-left.svg" : "icons/chevron-right.svg"
+            onActivated: root.collapseToggled()
+        }
     }
 }

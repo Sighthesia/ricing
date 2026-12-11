@@ -33,7 +33,7 @@ Item {
     property alias appearanceNav: appearanceNav
     property alias barNav: barNav
     property alias notificationNav: notificationNav
-    property alias selectionIndicator: selectionIndicator
+    property alias selectionIndicator: rail.selectionIndicator
 
     signal categorySelected(int index)
     signal moveRequested(int direction)
@@ -67,68 +67,21 @@ Item {
 
     property int _staggerToken: 0
 
-    // Paint the darker sidebar surface behind every nav element.
-    Rectangle {
-        anchors.fill: parent
-        color: LazerTheme.settingsRail
-    }
-
-    // Move one shared accent strip between category entries, carrying the
-    // workspace widget's dual-speed wake: the head runs `medium`/OutQuad to the
-    // new category, the tail runs `slow * 2`/OutSine to the SAME target, and
-    // the strip is drawn between them — so it stretches along the direction of
-    // travel and contracts as the tail lands.
-    TrailIndicator {
-        id: selectionIndicator
-        z: 2
-        // Padding across the rail comes straight off `expansionProgress`, like
-        // every other rail offset (nav icons, the selection pill). A Behavior
-        // here would be a SECOND easing on top of the 300ms collapse already
-        // animating that progress: the pill then sat still through the whole
-        // collapse and only closed its inset after everything else had landed.
-        crossAxis: 10 + 4 + 5 * root.expansionProgress
-        markLength: 24
-        markThickness: 4
-        markRadius: 2
-        markColor: LazerTheme.settingsAccent
-        flashSurface: LazerTheme.settingsRail
-        targetCenter: root.indicatorY
-        targetKey: String(root.selectedIndex)
-        targetValid: root.selectedAvailable
-        opacity: root.sessionActive && root.selectedAvailable ? 1 : 0
-
-        Behavior on opacity {
-            enabled: !MotionTokens.reducedMotion
-            NumberAnimation { duration: MotionTokens.settingsSidebarFade; easing.type: Easing.OutQuint }
-        }
-    }
-
-    // Provide the manual collapse toggle in the bottom action slot. The whole
-    // button - geometry, surface, flash, keyboard - is the shared rail control,
-    // so the settings and launcher rails cannot drift apart again.
-    RailActionButton {
-        id: collapseButton
-        x: 0
-        y: root.height - height - 12
-        width: root.width
-        height: 40
-        interactive: root.interactive
-        accessibleName: root.expanded ? Services.Tr.q("settings.collapseSidebar") : Services.Tr.q("settings.expandSidebar")
-        iconSource: root.expanded ? "icons/chevron-left.svg" : "icons/chevron-right.svg"
-        onActivated: root.collapseToggleRequested()
-    }
-
-    // List the three persistent category entries with osu's 40ms stagger.
-    Column {
+    // Shared rail chrome: surface, selection wake, item column and the
+    // top/bottom action slots. This host only supplies its three entries.
+    LazerRailSidebar {
         id: rail
-        x: 10
-        y: 62
-        width: Math.max(0, root.width - 20)
-        spacing: 4
+        anchors.fill: parent
+        expanded: root.expanded
+        expansionProgress: root.expansionProgress
+        selectedIndex: root.selectedIndex
+        selectionValid: root.selectedAvailable
+        selectionOpacity: (root.sessionActive && root.selectedAvailable) ? 1 : 0
+        contentTop: 62
 
         LazerSettingsNavItem {
             id: appearanceNav
-            width: rail.width
+            width: parent.width
             label: root.labels[0]
             iconSource: root.icons[0]
             expanded: root.expanded
@@ -142,7 +95,7 @@ Item {
         }
         LazerSettingsNavItem {
             id: barNav
-            width: rail.width
+            width: parent.width
             label: root.labels[1]
             iconSource: root.icons[1]
             expanded: root.expanded
@@ -156,7 +109,7 @@ Item {
         }
         LazerSettingsNavItem {
             id: notificationNav
-            width: rail.width
+            width: parent.width
             label: root.labels[2]
             iconSource: root.icons[2]
             expanded: root.expanded
@@ -168,10 +121,13 @@ Item {
             onActivated: root.categorySelected(2)
             onMoveRequested: direction => root.moveRequested(direction)
         }
+
     }
 
-    // Provide the back affordance in the top action slot - the same shared
-    // rail control as the collapse toggle, so both ends of the rail agree.
+    // Back affordance in the top slot and collapse toggle in the bottom
+    // slot: the same shared rail control at both ends of the rail. These
+    // stay direct host children (not slot-assigned) so the host aliases
+    // above can address them by id.
     RailActionButton {
         id: backButton
         x: 0
@@ -182,6 +138,18 @@ Item {
         accessibleName: Services.Tr.q("settings.back")
         iconSource: "icons/close.svg"
         onActivated: root.closeRequested()
+    }
+
+    RailActionButton {
+        id: collapseButton
+        x: 0
+        y: root.height - height - 12
+        width: root.width
+        height: 40
+        interactive: root.interactive
+        accessibleName: root.expanded ? Services.Tr.q("settings.collapseSidebar") : Services.Tr.q("settings.expandSidebar")
+        iconSource: root.expanded ? "icons/chevron-left.svg" : "icons/chevron-right.svg"
+        onActivated: root.collapseToggleRequested()
     }
 
     // Reveal each nav entry with osu's per-item 40ms delay and 500ms fade.

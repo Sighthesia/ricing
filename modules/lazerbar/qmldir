@@ -51,6 +51,7 @@ LazerSettingsSections 1.0 LazerSettingsSections.qml
 LazerSettingsNavItem 1.0 LazerSettingsNavItem.qml
 LazerSettingsSidebar 1.0 LazerSettingsSidebar.qml
 RailActionButton 1.0 RailActionButton.qml
+LazerRailSidebar 1.0 LazerRailSidebar.qml
 LazerSettingsContent 1.0 LazerSettingsContent.qml
 LazerSettingsPanel 1.0 LazerSettingsPanel.qml
 LazerSettingsOverlay 1.0 LazerSettingsOverlay.qml
