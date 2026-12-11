@@ -180,6 +180,16 @@ QtObject {
     // when there is one. `final` says the stream is over, which drops the tally
     // so the next set starts clean.
     function publishCategorySummary(final) {
+        // Only ever publish counts counted over this mode's own pool. The
+        // query-edit call site fires mid-switch, when the pool still
+        // belongs to the previous mode: publishing it under the new
+        // mode's stamp recounts the wrong set, stamps summaryMode early,
+        // and rebuilds the whole tab bar for the first batch to replace
+        // moments later - a wasted recount plus a wasted tab churn in
+        // the switch turn. Batch commits set _pooledMode before they
+        // publish, so their path is unaffected.
+        if (root._pooledMode !== root.mode)
+            return
         root.summaryMode = String(root.mode || "")
         if (root._categoryTally) {
             root.categorySummary = LauncherLogic.categoryTallyToSummary(root._categoryTally)

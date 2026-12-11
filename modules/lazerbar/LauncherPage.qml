@@ -342,8 +342,17 @@ Item {
             }
         }
         function onSelectedIndexChanged() {
-            resultsView.positionToSelection()
-            resultsView.syncSelectionFrame()
+            // Geometry reads (positionToSelection/syncSelectionFrame) force
+            // a full results-column polish; done synchronously here they
+            // land inside whatever turn changed the selection - on a pool
+            // swap that is the batch commit itself, doubling that turn's
+            // layout work (once here, once in the deferred commit). Mark
+            // the sync pending and let _commitRows read the geometry one
+            // turn later, once, coalesced with the hold choreography.
+            // Arrow-key moves pay at most that one turn, and their scroll
+            // is the eased programmatic one anyway.
+            root._selectionSyncPending = true
+            root._scheduleRowsCommit()
             // The selected row is the preview pane's subject, so a move has to
             // re-rank BOTH decode queues: the row queue because the selection is
             // one of its priorities, and the pane queue because the entry the
@@ -732,6 +741,9 @@ Item {
     // Coalesce the commit choreography across the display-pool and results
     // writes landing in one refresh so hold/wave/cascade plays exactly once.
     property bool _rowsCommitScheduled: false
+    // Set by the selection handler; consumed by _commitRows so the
+    // geometry reads happen there, once per commit, not per assignment.
+    property bool _selectionSyncPending: false
     // The commit is deferred on a child Timer, not with Qt.callLater. The wave
     // host swaps route pages by swapping its Loader's sourceComponent, which
     // destroys the outgoing page SYNCHRONOUSLY; a queued closure or a queued
@@ -762,6 +774,10 @@ Item {
     function _commitRows() {
         root._rowsCommitScheduled = false
         root._holdAndScheduleReleases()
+        if (root._selectionSyncPending) {
+            root._selectionSyncPending = false
+            resultsView.positionToSelection()
+        }
         resultsView.syncSelectionFrame()
         resultsView.normalizeViewport()
     }
