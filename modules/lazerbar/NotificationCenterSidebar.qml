@@ -25,6 +25,7 @@ Item {
     property bool bluetoothScanning: false
     property var sectionLayout: ({})
     property var activeSubKeys: []
+    property var expandedSubKeys: []
 
     signal pageSelected(int index)
     signal sectionSelected(string page, string sectionKey)
@@ -295,6 +296,10 @@ Item {
                                 required property string modelData
                                 readonly property bool isActive: navGroup.subOpen
                                     && root.activeSubKeys.indexOf(subRow.modelData) >= 0
+                                // Expanded anywhere, viewport or not: drives
+                                // only the left mark's length.
+                                readonly property bool isExpanded: navGroup.subOpen
+                                    && root.expandedSubKeys.indexOf(subRow.modelData) >= 0
                                 readonly property string iconSrc: Logic.sectionIconFor(navGroup.modelData, subRow.modelData)
                                 property bool dragging: false
                                 width: subCol.width
@@ -322,15 +327,18 @@ Item {
 
                                 // Sub mark on the main indicator's line:
                                 // rail x=4..8, thickness 4 like the TrailIndicator.
+                                // Length encodes expanded state; accent colour
+                                // and full opacity remain viewport-membership.
                                 Rectangle {
                                     x: -6
                                     anchors.verticalCenter: parent.verticalCenter
                                     width: 4
-                                    height: subRow.isActive ? 10 : 4
+                                    height: subRow.isExpanded ? 10 : 4
                                     radius: 2
                                     color: subRow.isActive || subRow.dragging
                                         ? LazerTheme.accentColor : LazerTheme.textMuted
-                                    opacity: subRow.isActive || subMouse.containsMouse || subRow.dragging ? 1 : 0.45
+                                    opacity: subRow.isActive || subMouse.containsMouse || subRow.dragging
+                                        ? 1 : (subRow.isExpanded ? 0.7 : 0.45)
                                     Behavior on height {
                                         enabled: !MotionTokens.reducedMotion
                                         NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }

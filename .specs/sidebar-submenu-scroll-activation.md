@@ -13,6 +13,11 @@ removes it from the active set.
   intersect the Flickable viewport. No single-active, no topmost rule, no
   sticky clicked state: membership is purely derived on every recompute
   (contentY / height / expanded / visible changes).
+- Rail encoding is two-dimensional: the left sub mark's LENGTH shows
+  expanded state (long = expanded anywhere, 4px short dot = collapsed),
+  while highlight (accent mark/icon, bold primary text) shows only
+  in-viewport membership. The host also derives `expandedSectionKeys`
+  (visible + expanded, regardless of viewport) for the mark length.
 - `SidebarSectionHost` owns derivation: auto-detects its Flickable ancestor,
   exposes `activeSectionKeys` (var array of strings) and signal
   `activeSectionsChanged(var keys)`, plus `collapseSection(key)`,
@@ -40,7 +45,8 @@ removes it from the active set.
 ## Acceptance criteria
 - AC-01 With several expanded sections in the viewport, ALL of them are
   active in the rail sub-menu simultaneously; collapsed or off-screen
-  sections are not.
+  sections are not highlighted. Off-screen expanded sections still show
+  the long (non-accent) left mark; collapsed sections show the short dot.
 - AC-02 Scrolling moves sections in/out of the active set as they enter/
   leave the viewport or expand/collapse.
 - AC-03 Clicking a collapsed sub jumps to it, expands it, flashes its

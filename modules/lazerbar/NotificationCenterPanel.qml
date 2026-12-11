@@ -31,6 +31,7 @@ Item {
     property real incomingWaveProgress: 1
     property var sectionLayout: ({})
     property var activeSubKeys: []
+    property var expandedSubKeys: []
 
     readonly property bool sidebarExpanded: !root.uiSettings || root.uiSettings.notificationCenterSidebarExpanded !== false
     property real collapseProgress: root.sidebarExpanded ? 1 : 0
@@ -226,12 +227,13 @@ Item {
         root.activePageSelected(normalized)
         if (root.activePage !== normalized)
             root.activePage = normalized
-        // System pages report activation from their viewport; notifications
-        // keep their rail binding on the filter instead.
+        // System pages report activation and expansion from their content;
+        // notifications keep their rail binding on the filter instead.
         if (normalized !== "notifications") {
             const pageItem = root.pageItemFor(normalized)
-            root.activeSubKeys = pageItem && pageItem.sectionHost
-                ? (pageItem.sectionHost.activeSectionKeys || []).slice(0) : []
+            const host = pageItem ? pageItem.sectionHost : null
+            root.activeSubKeys = host ? (host.activeSectionKeys || []).slice(0) : []
+            root.expandedSubKeys = host ? (host.expandedSectionKeys || []).slice(0) : []
         }
         root.focusList()
     }
@@ -340,6 +342,7 @@ Item {
             bluetoothScanning: root.bluetoothService ? root.bluetoothService.scanningActive === true : false
             sectionLayout: root.sectionLayout
             activeSubKeys: root._currentPage === "notifications" ? [notificationsPage.filter] : root.activeSubKeys
+            expandedSubKeys: root._currentPage === "notifications" ? [notificationsPage.filter] : root.expandedSubKeys
             onPageSelected: index => root.selectPage(Logic.pages[index])
             onSectionSelected: (page, key) => root.jumpToSection(page, key)
             onSectionOrderChanged: (page, nextOrder) => root.updateSectionOrder(page, nextOrder)
@@ -582,6 +585,10 @@ Item {
                     if (root._currentPage === "audio")
                         root.activeSubKeys = keys ? keys.slice(0) : []
                 }
+                function onExpandedSectionsChanged(keys) {
+                    if (root._currentPage === "audio")
+                        root.expandedSubKeys = keys ? keys.slice(0) : []
+                }
             }
 
             Connections {
@@ -589,6 +596,10 @@ Item {
                 function onActiveSectionsChanged(keys) {
                     if (root._currentPage === "network")
                         root.activeSubKeys = keys ? keys.slice(0) : []
+                }
+                function onExpandedSectionsChanged(keys) {
+                    if (root._currentPage === "network")
+                        root.expandedSubKeys = keys ? keys.slice(0) : []
                 }
             }
 
@@ -598,6 +609,10 @@ Item {
                     if (root._currentPage === "bluetooth")
                         root.activeSubKeys = keys ? keys.slice(0) : []
                 }
+                function onExpandedSectionsChanged(keys) {
+                    if (root._currentPage === "bluetooth")
+                        root.expandedSubKeys = keys ? keys.slice(0) : []
+                }
             }
 
             Connections {
@@ -606,6 +621,10 @@ Item {
                     if (root._currentPage === "battery")
                         root.activeSubKeys = keys ? keys.slice(0) : []
                 }
+                function onExpandedSectionsChanged(keys) {
+                    if (root._currentPage === "battery")
+                        root.expandedSubKeys = keys ? keys.slice(0) : []
+                }
             }
 
             Connections {
@@ -613,6 +632,10 @@ Item {
                 function onActiveSectionsChanged(keys) {
                     if (root._currentPage === "calendar")
                         root.activeSubKeys = keys ? keys.slice(0) : []
+                }
+                function onExpandedSectionsChanged(keys) {
+                    if (root._currentPage === "calendar")
+                        root.expandedSubKeys = keys ? keys.slice(0) : []
                 }
             }
         }

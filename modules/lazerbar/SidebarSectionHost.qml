@@ -19,6 +19,9 @@ Item {
     // Flickable viewport is active. Membership is purely derived from the
     // viewport and expanded state.
     property var activeSectionKeys: []
+    // Expanded state independent of the viewport: drives the rail's left
+    // sub mark length (long = expanded anywhere, short = collapsed).
+    property var expandedSectionKeys: []
     property var _flickable: null
     // Last rail-clicked section that was jumped to. The panel contrasts it
     // with expanded state to decide jump vs collapse on the next click.
@@ -27,6 +30,7 @@ Item {
     property bool _jumpedSeen: false
 
     signal activeSectionsChanged(var keys)
+    signal expandedSectionsChanged(var keys)
 
     // Page highlight is the shared click-flash wash after a rail click
     // jump, fully decoupled from derived activation.
@@ -185,12 +189,14 @@ Item {
             }
         }
         var keys = []
+        var expandedKeys = []
         var order = root._effectiveOrder()
         for (var i = 0; i < order.length; i++) {
             var k = order[i]
             var item = root._sectionMap[k]
             if (!item || !item.visible || !item.expanded)
                 continue
+            expandedKeys.push(k)
             if (item.y + item.height > top && item.y < bottom)
                 keys.push(k)
         }
@@ -199,6 +205,12 @@ Item {
         if (keys.join(",") !== prev.join(",")) {
             root.activeSectionKeys = keys.slice(0)
             root.activeSectionsChanged(keys)
+        }
+        var prevExpanded = Array.isArray(root.expandedSectionKeys)
+            ? root.expandedSectionKeys : []
+        if (expandedKeys.join(",") !== prevExpanded.join(",")) {
+            root.expandedSectionKeys = expandedKeys.slice(0)
+            root.expandedSectionsChanged(expandedKeys)
         }
     }
 
