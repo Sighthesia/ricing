@@ -41,21 +41,8 @@ Item {
         }
     }
 
-    // Page highlight is a temporary flash after a rail click jump, fully
-    // decoupled from derived activation.
-    property string _flashKey: ""
-
-    Timer {
-        id: _flashTimer
-        interval: 1000
-        repeat: false
-        onTriggered: {
-            var item = root._sectionMap[root._flashKey]
-            if (item && item.highlighted !== undefined)
-                item.highlighted = false
-            root._flashKey = ""
-        }
-    }
+    // Page highlight is the shared click-flash wash after a rail click
+    // jump, fully decoupled from derived activation.
 
     Timer {
         id: reorderAnimTimer
@@ -163,19 +150,11 @@ Item {
         }
     }
 
-    // Temporarily highlight one section block after a rail click jump.
+    // Flash one section block after a rail click jump (shared ClickFlash).
     function flashSection(key) {
-        var k = String(key || "")
-        if (root._flashKey !== "" && root._flashKey !== k) {
-            var prev = root._sectionMap[root._flashKey]
-            if (prev && prev.highlighted !== undefined)
-                prev.highlighted = false
-        }
-        var item = root._sectionMap[k]
-        if (item && item.highlighted !== undefined)
-            item.highlighted = true
-        root._flashKey = k
-        _flashTimer.restart()
+        var item = root._sectionMap[String(key || "")]
+        if (item && item.flashSection !== undefined)
+            item.flashSection()
     }
 
     // Sticky activation for a clicked sub: its section cannot always reach
@@ -185,7 +164,13 @@ Item {
         root._stickyKey = String(key || "")
         root._stickySeen = false
         _stickyTimer.restart()
-        root._applyActive(root._stickyKey)
+        // Evaluate now, not on the next scroll/layout tick: when the page
+        // fits the viewport nothing scrolls, and without this the sticky
+        // target never registers as seen and the timer abandons it.
+        if (root._flickable)
+            root._recomputeActive()
+        else
+            root._applyActive(root._stickyKey)
     }
 
     function _recomputeActive() {
@@ -314,13 +299,6 @@ Item {
             root._stickyKey = ""
             root._stickySeen = false
             _stickyTimer.stop()
-        }
-        if (k !== "" && k === root._flashKey) {
-            var flashItem = root._sectionMap[k]
-            if (flashItem && flashItem.highlighted !== undefined)
-                flashItem.highlighted = false
-            root._flashKey = ""
-            _flashTimer.stop()
         }
         var item = root._sectionMap[k]
         if (item && item.expanded === true)

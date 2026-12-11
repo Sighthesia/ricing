@@ -19,7 +19,6 @@ Item {
     property bool draggable: false
     property bool dragging: false
     property bool animatePosition: false
-    property bool highlighted: false
     property real bodySpacing: 6
     default property alias content: bodyColumn.data
 
@@ -44,15 +43,11 @@ Item {
     }
 
     // Unified square-edged category surface matching LazerSettingsSection.
-    // 激活区块以整块填充高亮（向强调色混合），不使用边框；相邻区块由
-    // 宿主间距隔开，与设置面板的区块排布一致。
     Rectangle {
         id: sectionSurface
         anchors.fill: parent
         radius: 0
-        color: root.highlighted
-            ? LazerTheme.mix(LazerTheme.settingsSection, LazerTheme.settingsAccent, 0.22)
-            : LazerTheme.settingsSection
+        color: LazerTheme.settingsSection
         border.width: root.dragging ? 1 : 0
         border.color: LazerTheme.accentColor
         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
@@ -319,5 +314,19 @@ Item {
             width: Math.max(0, bodyDrawer.width - 20)
             spacing: root.bodySpacing
         }
+    }
+
+    // Whole-block click flash after a rail jump lands here: the shared
+    // ClickFlash wash over the section surface, non-interactive.
+    ClickFlash {
+        id: sectionFlash
+        z: 4
+        anchors.fill: parent
+        radius: 0
+        surfaceColor: LazerTheme.settingsSection
+    }
+
+    function flashSection() {
+        sectionFlash.restart()
     }
 }
