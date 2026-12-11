@@ -363,8 +363,10 @@ Singleton {
     function invokeSyntheticAction(notifId, identifier) {
         const actions = root._syntheticActions[String(notifId)]
         const handler = actions ? actions[String(identifier)] : null
-        if (typeof handler !== "function")
+        if (typeof handler !== "function") {
+            console.warn("[notifications] no synthetic action handler for", String(notifId), String(identifier))
             return false
+        }
         handler()
         return true
     }

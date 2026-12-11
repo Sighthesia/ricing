@@ -795,6 +795,7 @@ Singleton {
     function _handleCalendarComplete(evId, dateKey) {
         root._clearSnooze(evId)
         var ev = root._findEvent(evId, dateKey)
+        console.log("[Calendar] complete action", evId, dateKey, "found=", ev !== null, "done=", ev ? ev.done : "?")
         if (ev && !ev.done) {
             var isLocal = false
             var locals = root.localEvents || []
