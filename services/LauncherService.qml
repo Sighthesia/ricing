@@ -215,6 +215,9 @@ Singleton {
     // Mode the pooled rows belong to; the page gates list paint on it so a
     // retained previous-mode pool never flashes under a new mode.
     readonly property alias poolMode: session.poolMode
+    // Whether the published counts are settled (see the session); the
+    // page holds a loading ring in the count slot while they are not.
+    readonly property alias summaryFinal: session.summaryFinal
     property alias results: session.results
     // Stable per-mode pool the surface renders; text filtering is local.
     property alias displayPool: session.displayPool

@@ -190,6 +190,9 @@ Item {
 
                     readonly property bool selected: root.selectedKey === String(modelData.key)
                     readonly property int count: modelData.count ? Number(modelData.count) : 0
+                    // Host-side provisional counts: the number slot holds a
+                    // loading ring until the host publishes settled counts.
+                    readonly property bool countLoading: modelData.countLoading === true
                     readonly property bool interactive: !root.dimEmptyTabs || count > 0 || selected
                     readonly property string iconUrl: modelData.icon ? String(modelData.icon) : ""
 
@@ -251,7 +254,9 @@ Item {
                     }
 
                     Accessible.role: Accessible.Button
-                    Accessible.name: tab.count > 0 ? String(modelData.label) + " " + tab.count : String(modelData.label)
+                    Accessible.name: (tab.count > 0 && !tab.countLoading)
+                                     ? String(modelData.label) + " " + tab.count
+                                     : String(modelData.label)
 
                     function activate() {
                         if (!tab.interactive)
@@ -323,7 +328,7 @@ Item {
 
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
-                            visible: tab.count > 0
+                            visible: tab.count > 0 && !tab.countLoading
                             text: String(tab.count)
                             color: tab.selected ? LazerTheme.accentColor : LazerTheme.textMuted
                             font.family: Services.SettingsService.monoFontFamily
@@ -331,6 +336,28 @@ Item {
                             font.bold: tab.selected
 
                             Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                        }
+
+                        // Provisional-count placeholder (see countLoading):
+                        // the shared loading ring rides in the count slot
+                        // until the host's counts settle. Fixed 14px so
+                        // the row height never moves; the label-centre
+                        // glide absorbs the width change at completion.
+                        Item {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: tab.countLoading ? 14 : 0
+                            height: 14
+                            visible: tab.countLoading
+
+                            LazerLoadingRing {
+                                anchors.centerIn: parent
+                                width: 14
+                                height: 14
+                                active: tab.countLoading
+                                running: tab.countLoading
+                                ringColor: tab.selected ? LazerTheme.accentColor : LazerTheme.textMuted
+                                fieldColor: LazerTheme.textMuted
+                            }
                         }
                     }
 

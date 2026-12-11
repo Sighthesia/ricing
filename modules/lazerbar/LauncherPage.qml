@@ -1153,6 +1153,10 @@ Item {
             // collapsing to a lone "All" or popping in at first publish.
             visible: root.categoryChips.length > 1 || root.shortcutsLoading
             tabsLoading: root.shortcutsLoading
+            // Provisional counts hold a loading ring in the count slot;
+            // sessions without the flag (stubs) count as settled.
+            countsFinal: !root.session || root.session.summaryFinal == null
+                         || root.session.summaryFinal === true
             chips: root.shortcutsLoading ? root._frozenChips : root.categoryChips
             // Rail chrome: the content column already starts at the sidebar's
             // right edge, so the first chip sits flush with it instead of
