@@ -460,7 +460,7 @@ BarPill {
     // One direction's arrow and rate. The arrow is a filled white triangle (see
     // arrowSourceFor): a character arrow inherits the digit font's stroke, which
     // reads as a glyph rather than as the bar's own geometry. The reading keeps
-    // the subtitle's 10px outlined monospace and is right-aligned, so a short
+    // the subtitle's 11px outlined monospace and is right-aligned, so a short
     // value leaves its blank between the two instead of at the pill's edge.
     component RateRow: Item {
         id: rateRow
@@ -514,7 +514,7 @@ BarPill {
     // above and this metrics block have to move together.
     readonly property string monoFamily: Services.SettingsService.monoFontFamily
     readonly property real monoScale: Services.SettingsService.monoFontScale
-    readonly property int subtitlePixelSize: Math.round(10 * root.monoScale)
+    readonly property int subtitlePixelSize: Math.round(11 * root.monoScale)
     readonly property real rateArrowSize: 8
     readonly property real lineGap: 1
     // Box-band top of the second line in a centred two-line pair — the same
