@@ -303,19 +303,4 @@ BarPill {
             }
         }
     }
-
-    // Connected devices read as a sharp accent square, never a rounded badge.
-    Rectangle {
-        anchors.top: parent.top
-        anchors.topMargin: 5
-        anchors.right: parent.right
-        anchors.rightMargin: 4
-        width: 5
-        height: 5
-        radius: 0
-        color: LazerTheme.accentColor
-        visible: root.adapterEnabled && root.connectedCount > 0
-
-        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-    }
 }
