@@ -2137,6 +2137,9 @@ Item {
                 ? LazerTheme.barPowerAccent
                 : (root.batteryAttention ? LazerTheme.errorColor : LazerTheme.accentColor)
             readonly property bool showRateRow: !(root.batteryFull && root.batteryChargeRate <= 0)
+            // A full pack has no time-to-full left to estimate.
+            readonly property bool showTimeRow: !root.batteryFull
+            readonly property bool showTelemetryRows: showRateRow || showTimeRow
             readonly property string monoFamily: Services.SettingsService.monoFontFamily
             readonly property real monoScale: Services.SettingsService.monoFontScale
 
@@ -2184,6 +2187,7 @@ Item {
 
                             Rectangle {
                                 anchors.verticalCenter: parent.verticalCenter
+                                visible: !root.batteryFull
                                 width: 3
                                 height: 11
                                 radius: 1.5
@@ -2240,7 +2244,8 @@ Item {
                     // Subtle divider between the level overview and live telemetry rows.
                     Rectangle {
                         width: parent.width
-                        height: 1
+                        height: batteryContent.showTelemetryRows ? 1 : 0
+                        visible: batteryContent.showTelemetryRows
                         color: LazerTheme.divider
                         opacity: 0.7
                     }
@@ -2248,6 +2253,7 @@ Item {
                     // Compact monospace telemetry rows.
                     Column {
                         width: parent.width
+                        visible: batteryContent.showTelemetryRows
                         spacing: 4
 
                         Item {
@@ -2281,7 +2287,8 @@ Item {
                             id: batteryTimeRow
                             objectName: "batteryTimeRow"
                             width: parent.width
-                            height: 16
+                            height: batteryContent.showTimeRow ? 16 : 0
+                            visible: batteryContent.showTimeRow
 
                             Text {
                                 objectName: "batteryTimeLabelText"
