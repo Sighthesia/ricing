@@ -670,14 +670,29 @@ Item {
                                     anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 8
                                     spacing: 6
 
+                                    Text {
+                                        width: parent.width
+                                        text: Services.Tr.q("sidebar.network.hiddenSsid")
+                                        color: LazerTheme.settingsNavInactive
+                                        font.pixelSize: 11
+                                        elide: Text.ElideRight
+                                    }
+
                                     LazerSettingsTextField {
                                         id: hiddenSsidField
                                         width: parent.width; requestedWidth: parent.width
                                         ringExtendsLeft: false
                                         text: root.hiddenSsid
-                                        placeholderText: Services.Tr.q("sidebar.network.hiddenSsid")
                                         onTextCommitted: function(v) { root.hiddenSsid = v }
                                         Connections { target: hiddenSsidField.editorItem; function onTextChanged() { root.hiddenSsid = hiddenSsidField.editorItem.text } }
+                                    }
+
+                                    Text {
+                                        width: parent.width
+                                        text: Services.Tr.q("sidebar.network.hiddenPasswordOptional")
+                                        color: LazerTheme.settingsNavInactive
+                                        font.pixelSize: 11
+                                        elide: Text.ElideRight
                                     }
 
                                     Rectangle {
@@ -697,11 +712,6 @@ Item {
                                             Keys.onEnterPressed: root.submitHiddenNetwork()
                                         }
 
-                                        Text {
-                                            anchors.left: hiddenPwdInput.left; anchors.verticalCenter: hiddenPwdInput.verticalCenter
-                                            visible: root.hiddenPassword === "" && !hiddenPwdInput.activeFocus
-                                            text: Services.Tr.q("sidebar.network.hiddenPasswordOptional"); color: LazerTheme.textMuted; font.pixelSize: 11
-                                        }
                                     }
 
                                     Row {
