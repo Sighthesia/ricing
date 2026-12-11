@@ -46,7 +46,16 @@ QtObject {
         root.refresh()
     }
 
-    onModeChanged: root.resetCategory()
+    onModeChanged: {
+        root.resetCategory()
+        // The summary belongs to the previous mode's pool. Left in place it
+        // renders through the new mode's taxonomy - for shortcuts (empty
+        // taxonomy) as the previous mode's categories under pretty-printed
+        // English labels with stale counts, until the new pool publishes.
+        // Clearing it leaves just "All" (plus the static taxonomy where
+        // the mode has one) until the first publish for this mode.
+        root.categorySummary = ({ total: 0, categories: [] })
+    }
 
     // True while navigation and execution are accepted; loading and error
     // sessions surface their state instead of accepting input actions.
