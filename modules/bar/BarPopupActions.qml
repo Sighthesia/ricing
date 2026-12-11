@@ -2589,14 +2589,6 @@ Item {
                                 anchors.verticalCenter: parent.verticalCenter
                                 spacing: 6
 
-                                Rectangle {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: 3
-                                    height: 10
-                                    radius: 1.5
-                                    color: LazerTheme.osuGreen
-                                }
-
                                 Text {
                                     id: linkDetailsCaption
                                     objectName: "linkDetailsCaption"
@@ -2612,13 +2604,27 @@ Item {
                                 }
                             }
 
-                            Text {
+                            // Connected reads as the check icon, not a word.
+                            Item {
                                 anchors.right: parent.right
                                 anchors.verticalCenter: parent.verticalCenter
-                                text: Services.Tr.q("common.connected")
-                                color: LazerTheme.osuGreen
-                                font.pixelSize: 10
-                                font.weight: Font.DemiBold
+                                width: 14
+                                height: 14
+
+                                Image {
+                                    id: linkConnectedSource
+                                    anchors.fill: parent
+                                    source: Qt.resolvedUrl("../lazerbar/icons/check.svg")
+                                    fillMode: Image.PreserveAspectFit
+                                    visible: false
+                                }
+
+                                MultiEffect {
+                                    anchors.fill: linkConnectedSource
+                                    source: linkConnectedSource
+                                    colorization: 1
+                                    colorizationColor: LazerTheme.osuGreen
+                                }
                             }
                         }
 
@@ -3189,7 +3195,8 @@ Item {
                                         anchors.left: parent.left
                                         anchors.leftMargin: 10
                                         anchors.verticalCenter: parent.verticalCenter
-                                        width: parent.width - 20 - 96
+                                        width: parent.width - 20
+                                            - (root.wiredPortState(wiredGroupCard.modelData).tone === "active" ? 24 : 96)
                                         text: String(wiredGroupCard.modelData.device || "") !== ""
                                             ? String(wiredGroupCard.modelData.device)
                                             : Services.Tr.q("popup.network.otherProfiles")
@@ -3207,10 +3214,36 @@ Item {
                                         anchors.right: parent.right
                                         anchors.rightMargin: 10
                                         anchors.verticalCenter: parent.verticalCenter
+                                        visible: root.wiredPortState(wiredGroupCard.modelData).tone !== "active"
                                         text: root.wiredPortState(wiredGroupCard.modelData).text
                                         color: root.wiredPortStateColor(
                                             root.wiredPortState(wiredGroupCard.modelData).tone)
                                         font.pixelSize: 10
+                                    }
+
+                                    // Connected reads as the check icon, not a word.
+                                    Item {
+                                        anchors.right: parent.right
+                                        anchors.rightMargin: 10
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 14
+                                        height: 14
+                                        visible: root.wiredPortState(wiredGroupCard.modelData).tone === "active"
+
+                                        Image {
+                                            id: wiredPortConnectedSource
+                                            anchors.fill: parent
+                                            source: Qt.resolvedUrl("../lazerbar/icons/check.svg")
+                                            fillMode: Image.PreserveAspectFit
+                                            visible: false
+                                        }
+
+                                        MultiEffect {
+                                            anchors.fill: wiredPortConnectedSource
+                                            source: wiredPortConnectedSource
+                                            colorization: 1
+                                            colorizationColor: LazerTheme.osuGreen
+                                        }
                                     }
                                 }
 
@@ -3223,45 +3256,29 @@ Item {
 
                                         required property var modelData
                                         required property int index
+                                        readonly property bool active: wiredProfileRow.modelData.active === true
+                                        readonly property bool busy: root.wiredActivating
+                                                === String(wiredProfileRow.modelData.uuid || "")
+                                            || root.wiredDeactivating
+                                                === String(wiredProfileRow.modelData.uuid || "")
 
                                         objectName: "wiredProfileRow" + wiredGroupCard.index
                                             + "_" + wiredProfileRow.index
                                         width: wiredGroupColumn.width
                                         height: 36
                                         radius: 6
-                                        color: wiredProfileHover.hovered
-                                            ? LazerTheme.settingsCardHover : LazerTheme.shade(LazerTheme.settingsCardHover, 0)
+                                        color: wiredProfileRow.active
+                                            ? LazerTheme.settingsSelected
+                                            : (wiredProfileHover.hovered
+                                                ? LazerTheme.settingsCardHover : LazerTheme.shade(LazerTheme.settingsCardHover, 0))
 
                                         Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-
-                                        Rectangle {
-                                            id: wiredActiveSlash
-                                            x: 5
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            width: 2.5
-                                            height: 18
-                                            radius: 1.25
-                                            antialiasing: true
-                                            color: wiredProfileRow.modelData.active
-                                                ? LazerTheme.settingsAccent : LazerTheme.shade(LazerTheme.settingsAccent, 0)
-                                            transform: Matrix4x4 {
-                                                matrix: Qt.matrix4x4(
-                                                    1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * wiredActiveSlash.height / 2,
-                                                    0, 1, 0, 0,
-                                                    0, 0, 1, 0,
-                                                    0, 0, 0, 1)
-                                            }
-
-                                            Behavior on color {
-                                                ColorAnimation { duration: MotionTokens.fast }
-                                            }
-                                        }
 
                                         Item {
                                             id: wiredProfileTextBlock
                                             anchors.left: parent.left
                                             anchors.leftMargin: 14
-                                            anchors.right: wiredProfileStateText.left
+                                            anchors.right: wiredProfileRightCluster.left
                                             anchors.rightMargin: 6
                                             anchors.verticalCenter: parent.verticalCenter
                                             height: 26
@@ -3299,31 +3316,72 @@ Item {
                                             }
                                         }
 
-                                        Text {
-                                            id: wiredProfileStateText
-                                            objectName: "wiredProfileStateText"
-                                                + wiredGroupCard.index + "_" + wiredProfileRow.index
+                                        // Trailing cluster: busy word, disconnect
+                                        // icon, selection check. No connect word:
+                                        // connecting is the tap action, not a state.
+                                        Row {
+                                            id: wiredProfileRightCluster
                                             anchors.right: parent.right
                                             anchors.rightMargin: 10
                                             anchors.verticalCenter: parent.verticalCenter
-                                            readonly property bool busy: root.wiredActivating
-                                                    === String(wiredProfileRow.modelData.uuid || "")
-                                                || root.wiredDeactivating
-                                                    === String(wiredProfileRow.modelData.uuid || "")
-                                            text: {
-                                                var uuid = String(wiredProfileRow.modelData.uuid || "")
-                                                if (root.wiredActivating === uuid)
-                                                    return Services.Tr.q("common.connecting")
-                                                if (root.wiredDeactivating === uuid)
-                                                    return Services.Tr.q("popup.network.disconnecting")
-                                                return wiredProfileRow.modelData.active
-                                                    ? Services.Tr.q("common.disconnect") : Services.Tr.q("common.connect")
+                                            spacing: 6
+
+                                            Text {
+                                                id: wiredProfileStateText
+                                                objectName: "wiredProfileStateText"
+                                                    + wiredGroupCard.index + "_" + wiredProfileRow.index
+                                                width: wiredProfileRow.busy ? implicitWidth : 0
+                                                text: {
+                                                    var uuid = String(wiredProfileRow.modelData.uuid || "")
+                                                    if (root.wiredActivating === uuid)
+                                                        return Services.Tr.q("common.connecting")
+                                                    if (root.wiredDeactivating === uuid)
+                                                        return Services.Tr.q("popup.network.disconnecting")
+                                                    return ""
+                                                }
+                                                color: LazerTheme.settingsAccent
+                                                font.pixelSize: 10
                                             }
-                                            color: wiredProfileStateText.busy
-                                                ? LazerTheme.settingsAccent
-                                                : (wiredProfileRow.modelData.active
-                                                    ? LazerTheme.osuGreen : LazerTheme.textMuted)
-                                            font.pixelSize: 10
+
+                                            Item {
+                                                width: (wiredProfileRow.active && !wiredProfileRow.busy) ? 14 : 0
+                                                height: 14
+
+                                                Image {
+                                                    id: wiredDisconnectSource
+                                                    anchors.fill: parent
+                                                    source: Qt.resolvedUrl("../lazerbar/icons/power.svg")
+                                                    fillMode: Image.PreserveAspectFit
+                                                    visible: false
+                                                }
+
+                                                MultiEffect {
+                                                    anchors.fill: wiredDisconnectSource
+                                                    source: wiredDisconnectSource
+                                                    colorization: 1
+                                                    colorizationColor: LazerTheme.osuGreen
+                                                }
+                                            }
+
+                                            Item {
+                                                width: wiredProfileRow.active ? 14 : 0
+                                                height: 14
+
+                                                Image {
+                                                    id: wiredCheckSource
+                                                    anchors.fill: parent
+                                                    source: Qt.resolvedUrl("../lazerbar/icons/check.svg")
+                                                    fillMode: Image.PreserveAspectFit
+                                                    visible: false
+                                                }
+
+                                                MultiEffect {
+                                                    anchors.fill: wiredCheckSource
+                                                    source: wiredCheckSource
+                                                    colorization: 1
+                                                    colorizationColor: LazerTheme.settingsAccent
+                                                }
+                                            }
                                         }
 
                                         ClickFlash {
@@ -3338,7 +3396,7 @@ Item {
                                             objectName: "wiredProfileTap"
                                                 + wiredGroupCard.index + "_" + wiredProfileRow.index
                                             gesturePolicy: TapHandler.ReleaseWithinBounds
-                                            enabled: !wiredProfileStateText.busy
+                                            enabled: !wiredProfileRow.busy
                                             onTapped: {
                                                 wiredProfileFlash.restart()
                                                 root.handleWiredProfileTap(wiredProfileRow.modelData)

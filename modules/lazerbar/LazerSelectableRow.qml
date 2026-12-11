@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Effects
 
 // One selectable list row: the settings card surface, an optional leading
-// glyph, the name on the left and the state word on the right. Selection
+// glyph, the name on the left and the state word/icon on the right. Selection
 // reads as card highlight plus a trailing check, never a leading bar, so
 // a selected row cannot be mistaken for a section header. Hosts bind
 // label, state and selection from their model; the row owns hover, the
@@ -13,6 +13,10 @@ Item {
     property string labelText: ""
     property string stateText: ""
     property color stateColor: LazerTheme.textMuted
+    // Optional trailing state icon (mute, disconnect) between the state
+    // word and the selection check; hosts resolve the source themselves.
+    property string stateIconSource: ""
+    property color stateIconColor: LazerTheme.textMuted
     property string stateFontFamily: ""
     property bool selected: false
     property string iconSource: ""
@@ -85,7 +89,9 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             width: Math.max(0, (root.stateText !== ""
                         ? stateTextItem.x
-                        : (root.selected ? checkSlot.x : root.width)) - x - 8)
+                        : (root.stateIconSource !== ""
+                            ? stateIconSlot.x
+                            : (root.selected ? checkSlot.x : root.width))) - x - 8)
             text: root.labelText
             color: LazerTheme.textPrimary
             font.pixelSize: 11
@@ -98,7 +104,7 @@ Item {
         Text {
             id: stateTextItem
             objectName: root.stateObjectName
-            anchors.right: checkSlot.left
+            anchors.right: stateIconSlot.left
             anchors.rightMargin: 6
             anchors.verticalCenter: parent.verticalCenter
             text: root.stateText
@@ -106,6 +112,37 @@ Item {
             font.family: root.stateFontFamily !== "" ? root.stateFontFamily : nameText.font.family
             font.pixelSize: 10
             maximumLineCount: 1
+        }
+
+        // Optional trailing state icon between the state word and the check.
+        // Collapses to zero width without a source, like the check slot.
+        Item {
+            id: stateIconSlot
+            anchors.right: checkSlot.left
+            anchors.verticalCenter: parent.verticalCenter
+            width: root.stateIconSource !== "" ? 16 : 0
+            height: 16
+
+            Behavior on width {
+                enabled: !MotionTokens.reducedMotion
+                NumberAnimation { duration: MotionTokens.fast; easing.type: Easing.OutQuint }
+            }
+
+            Image {
+                id: stateIconSourceImg
+                anchors.fill: parent
+                source: root.stateIconSource
+                fillMode: Image.PreserveAspectFit
+                visible: false
+            }
+
+            MultiEffect {
+                anchors.fill: stateIconSourceImg
+                source: stateIconSourceImg
+                visible: root.stateIconSource !== ""
+                colorization: 1
+                colorizationColor: root.stateIconColor
+            }
         }
 
         // Trailing check marking the selected row, beside the state word.

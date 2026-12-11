@@ -444,14 +444,6 @@ Item {
                                     anchors.verticalCenter: parent.verticalCenter
                                     spacing: 6
 
-                                    Rectangle {
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        width: 3
-                                        height: 10
-                                        radius: 1.5
-                                        color: LazerTheme.osuGreen
-                                    }
-
                                     Text {
                                         anchors.verticalCenter: parent.verticalCenter
                                         text: String((root.linkDetails || {}).device || "")
@@ -462,13 +454,27 @@ Item {
                                     }
                                 }
 
-                                Text {
+                                // Connected reads as the check icon, not a word.
+                                Item {
                                     anchors.right: parent.right
                                     anchors.verticalCenter: parent.verticalCenter
-                                    text: Services.Tr.q("common.connected")
-                                    color: LazerTheme.osuGreen
-                                    font.pixelSize: 10
-                                    font.weight: Font.DemiBold
+                                    width: 14
+                                    height: 14
+
+                                    Image {
+                                        id: linkConnectedSource
+                                        anchors.fill: parent
+                                        source: Qt.resolvedUrl("icons/check.svg")
+                                        fillMode: Image.PreserveAspectFit
+                                        visible: false
+                                    }
+
+                                    MultiEffect {
+                                        anchors.fill: linkConnectedSource
+                                        source: linkConnectedSource
+                                        colorization: 1
+                                        colorizationColor: LazerTheme.osuGreen
+                                    }
                                 }
                             }
 
@@ -874,9 +880,31 @@ Item {
                                         }
                                         Text {
                                             anchors.right: parent.right; anchors.rightMargin: 4; anchors.verticalCenter: parent.verticalCenter
+                                            visible: root.wiredPortState(wiredCard.modelData).tone !== "active"
                                             text: root.wiredPortState(wiredCard.modelData).text
                                             color: root.wiredPortStateColor(root.wiredPortState(wiredCard.modelData).tone)
                                             font.pixelSize: 10
+                                        }
+                                        // Connected reads as the check icon, not a word.
+                                        Item {
+                                            anchors.right: parent.right; anchors.rightMargin: 4; anchors.verticalCenter: parent.verticalCenter
+                                            width: 14; height: 14
+                                            visible: root.wiredPortState(wiredCard.modelData).tone === "active"
+
+                                            Image {
+                                                id: wiredConnectedSource
+                                                anchors.fill: parent
+                                                source: Qt.resolvedUrl("icons/check.svg")
+                                                fillMode: Image.PreserveAspectFit
+                                                visible: false
+                                            }
+
+                                            MultiEffect {
+                                                anchors.fill: wiredConnectedSource
+                                                source: wiredConnectedSource
+                                                colorization: 1
+                                                colorizationColor: LazerTheme.osuGreen
+                                            }
                                         }
                                     }
 
@@ -894,10 +922,12 @@ Item {
                                             stateText: {
                                                 if (root.wiredActivating === uuid) return Services.Tr.q("common.connecting")
                                                 if (root.wiredDeactivating === uuid) return Services.Tr.q("popup.network.disconnecting")
-                                                return wiredProfileRow.selected ? Services.Tr.q("common.disconnect") : Services.Tr.q("common.connect")
+                                                return ""
                                             }
-                                            stateColor: wiredProfileRow.busy ? LazerTheme.settingsAccent
-                                                : (wiredProfileRow.selected ? LazerTheme.osuGreen : LazerTheme.textMuted)
+                                            stateIconSource: (wiredProfileRow.selected && !wiredProfileRow.busy)
+                                                ? Qt.resolvedUrl("icons/power.svg") : ""
+                                            stateIconColor: LazerTheme.osuGreen
+                                            stateColor: wiredProfileRow.busy ? LazerTheme.settingsAccent : LazerTheme.textMuted
                                             onActivated: {
                                                 if (root.networkService && wiredProfileRow.uuid !== "")
                                                     root.networkService.toggleWiredProfile(wiredProfileRow.uuid)
@@ -946,11 +976,11 @@ Item {
                                 enabled: !busy
                                 selected: vpnRow.modelData.active === true
                                 labelText: String(vpnRow.modelData.name || "")
-                                stateText: busy
-                                    ? Services.Tr.q("common.connecting")
-                                    : (vpnRow.modelData.active ? Services.Tr.q("common.disconnect") : Services.Tr.q("common.connect"))
-                                stateColor: busy ? LazerTheme.settingsAccent
-                                    : (vpnRow.modelData.active ? LazerTheme.osuGreen : LazerTheme.textMuted)
+                                stateText: busy ? Services.Tr.q("common.connecting") : ""
+                                stateIconSource: (vpnRow.modelData.active && !busy)
+                                    ? Qt.resolvedUrl("icons/power.svg") : ""
+                                stateIconColor: LazerTheme.osuGreen
+                                stateColor: busy ? LazerTheme.settingsAccent : LazerTheme.textMuted
                                 onActivated: {
                                     if (root.networkService)
                                         root.networkService.toggleVpnProfile(vpnRow.modelData.uuid)

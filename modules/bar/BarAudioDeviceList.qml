@@ -240,8 +240,12 @@ Item {
                 : ""
             nameObjectName: "audioDeviceName"
             // Level readout doubles as the mute state: a muted device shows
-            // the word rather than a number that would still claim a level.
-            stateText: deviceRow.valid ? root.deviceLevelLabel(deviceRow.modelData) : ""
+            // the mute icon rather than a number that would still claim a level.
+            stateText: (deviceRow.valid && deviceRow.modelData.audio && deviceRow.modelData.audio.muted === true)
+                ? "" : (deviceRow.valid ? root.deviceLevelLabel(deviceRow.modelData) : "")
+            stateIconSource: (deviceRow.valid && deviceRow.modelData.audio && deviceRow.modelData.audio.muted === true)
+                ? Qt.resolvedUrl("icons/volume-muted.svg") : ""
+            stateIconColor: deviceRow.selected ? LazerTheme.settingsAccent : LazerTheme.textMuted
             stateObjectName: "audioDeviceLevel"
             stateColor: deviceRow.selected ? LazerTheme.settingsAccent : LazerTheme.textMuted
             stateFontFamily: Services.SettingsService.monoFontFamily

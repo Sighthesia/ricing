@@ -371,7 +371,11 @@ Item {
                             height: 40
                             selected: root.isDefaultSink(sinkRow.modelData)
                             labelText: root.deviceLabel(sinkRow.modelData)
-                            stateText: root.deviceLevelLabel(sinkRow.modelData)
+                            stateText: (sinkRow.modelData && sinkRow.modelData.audio && sinkRow.modelData.audio.muted === true)
+                                ? "" : root.deviceLevelLabel(sinkRow.modelData)
+                            stateIconSource: (sinkRow.modelData && sinkRow.modelData.audio && sinkRow.modelData.audio.muted === true)
+                                ? Qt.resolvedUrl("../bar/icons/volume-muted.svg") : ""
+                            stateIconColor: sinkRow.selected ? LazerTheme.settingsAccent : LazerTheme.textMuted
                             stateFontFamily: root.monoFamily
                             stateColor: sinkRow.selected ? LazerTheme.settingsAccent : LazerTheme.textMuted
                             onActivated: if (root.volumeService) root.volumeService.setAudioSink(sinkRow.modelData)
@@ -493,7 +497,11 @@ Item {
                             height: 40
                             selected: root.isDefaultSource(sourceRow.modelData)
                             labelText: root.deviceLabel(sourceRow.modelData)
-                            stateText: root.deviceLevelLabel(sourceRow.modelData)
+                            stateText: (sourceRow.modelData && sourceRow.modelData.audio && sourceRow.modelData.audio.muted === true)
+                                ? "" : root.deviceLevelLabel(sourceRow.modelData)
+                            stateIconSource: (sourceRow.modelData && sourceRow.modelData.audio && sourceRow.modelData.audio.muted === true)
+                                ? Qt.resolvedUrl("../bar/icons/volume-muted.svg") : ""
+                            stateIconColor: sourceRow.selected ? LazerTheme.settingsAccent : LazerTheme.textMuted
                             stateFontFamily: root.monoFamily
                             stateColor: sourceRow.selected ? LazerTheme.settingsAccent : LazerTheme.textMuted
                             onActivated: if (root.volumeService) root.volumeService.setAudioSource(sourceRow.modelData)
