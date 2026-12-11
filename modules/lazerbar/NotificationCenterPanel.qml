@@ -41,10 +41,6 @@ Item {
     readonly property real contentStartX: panelWidth * 2 - contentWidth
     readonly property real slideProgress: MotionTokens.reducedMotion ? 1 : root.progress
 
-    readonly property string monoFamily: Services.SettingsService.monoFontFamily
-    readonly property real monoScale: Services.SettingsService.monoFontScale
-    readonly property bool audioMuted: root.volumeService ? root.volumeService.sinkMuted === true : false
-    readonly property real audioVolume: root.volumeService ? Number(root.volumeService.sinkVolume) || 0 : 0
     readonly property int btConnectedCount: root.bluetoothService && root.bluetoothService.connectedDevices
         ? root.bluetoothService.connectedDevices.length : 0
 
@@ -116,56 +112,6 @@ Item {
         if (page === "calendar")
             return Services.Tr.q("widget.calendar")
         return Services.Tr.q("widget.notifications")
-    }
-
-    function statusTextForPage(page): string {
-        if (page === "calendar") {
-            const now = root.calendarService ? root.calendarService.now : new Date()
-            return Qt.formatTime(now, "HH:mm:ss")
-        }
-        if (page === "battery") {
-            if (!root.batteryService || root.batteryService.available !== true)
-                return Services.Tr.q("widget.battery.none")
-            if (root.batteryService.ready !== true)
-                return Services.Tr.q("common.unknown")
-            return Math.round(Number(root.batteryService.percentage) || 0) + "%"
-        }
-        if (page === "audio") {
-            return root.audioMuted
-                ? Services.Tr.q("popup.audio.muted")
-                : Math.round(Math.max(0, Math.min(1.5, root.audioVolume)) * 100) + "%"
-        }
-        if (page === "network") {
-            return root.networkService && typeof root.networkService.getStatusText === "function"
-                ? root.networkService.getStatusText() : ""
-        }
-        if (page === "bluetooth") {
-            if (!root.bluetoothService || root.bluetoothService.bluetoothAvailable !== true)
-                return Services.Tr.q("cc.bluetooth.noAdapter")
-            if (root.bluetoothService.enabled !== true)
-                return Services.Tr.q("common.off")
-            return root.btConnectedCount > 0
-                ? Services.Tr.n("cc.bluetooth.connectedCount", root.btConnectedCount)
-                : Services.Tr.q("common.on")
-        }
-        const unread = root.notificationService ? root.notificationService.unreadCount : 0
-        return unread > 0 ? Services.Tr.n("cc.notifications.unread", unread)
-                          : Services.Tr.q("cc.notifications.noUnread")
-    }
-
-    function statusColorForPage(page): color {
-        if (page === "audio")
-            return root.audioMuted ? LazerTheme.settingsAccent : LazerTheme.textMuted
-        if (page === "bluetooth")
-            return root.btConnectedCount > 0 ? LazerTheme.accentColor : LazerTheme.textMuted
-        if (page === "battery") {
-            if (root.batteryService && (root.batteryService.charging || root.batteryService.pluggedIn))
-                return LazerTheme.barPowerAccent
-            if (root.batteryService && (root.batteryService.low || root.batteryService.critical))
-                return LazerTheme.errorColor
-            return LazerTheme.textMuted
-        }
-        return LazerTheme.textMuted
     }
 
     function _snapToPage(page): void {
@@ -429,7 +375,9 @@ Item {
                 Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
             }
 
-            // Pinned 52px title band with in-place title transition and status readout.
+            // Pinned 52px title band with in-place title transition. No right
+            // readout: every page's status already lives in its rail badge or
+            // in the page body directly below this band.
             Rectangle {
                 id: titleBand
                 z: 4
@@ -446,7 +394,7 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     anchors.verticalCenterOffset: MotionTokens.reducedMotion
                         ? 0 : -root.pageSlideSign * 18 * root.titleSwapProgress
-                    width: Math.max(0, statusReadout.x - 26)
+                    width: Math.max(0, parent.width - 32)
                     text: root._outgoingTitle
                     color: LazerTheme.textPrimary
                     opacity: Math.max(0, 1 - root.titleSwapProgress * 1.6)
@@ -461,7 +409,7 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     anchors.verticalCenterOffset: MotionTokens.reducedMotion
                         ? 0 : root.pageSlideSign * 18 * (1 - root.titleSwapProgress)
-                    width: Math.max(0, statusReadout.x - 26)
+                    width: Math.max(0, parent.width - 32)
                     text: root.titleForPage(root._currentPage)
                     color: LazerTheme.textPrimary
                     opacity: root.titleSwapProgress
@@ -471,24 +419,6 @@ Item {
                     Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
                 }
 
-                Text {
-                    id: statusReadout
-                    anchors.right: parent.right
-                    anchors.rightMargin: 16
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.verticalCenterOffset: MotionTokens.reducedMotion
-                        ? 0 : root.pageSlideSign * 10 * (1 - root.titleSwapProgress)
-                    width: Math.min(implicitWidth, 180)
-                    horizontalAlignment: Text.AlignRight
-                    text: root.statusTextForPage(root._currentPage)
-                    color: root.statusColorForPage(root._currentPage)
-                    opacity: root.titleSwapProgress
-                    font.family: (root._currentPage === "audio" || root._currentPage === "battery" || root._currentPage === "calendar") ? root.monoFamily : ""
-                    font.pixelSize: (root._currentPage === "audio" || root._currentPage === "battery" || root._currentPage === "calendar")
-                        ? Math.round(12 * root.monoScale) : 12
-                    elide: Text.ElideRight
-                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-                }
             }
 
             // Chromeless page views sitting directly below the pinned title band.

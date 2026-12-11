@@ -126,6 +126,8 @@ Item {
             try { centerX = root.mapToItem(null, root.width / 2, 0).x } catch (e2) { centerX = 0 }
         }
         if (!isFinite(centerX)) centerX = 0
+        // No second line: the body's hero card prints the same date line, and
+        // the pill already shows it under the time.
         return {
             widgetId: root.widgetId,
             instanceKey: root.instanceKey,
@@ -133,7 +135,7 @@ Item {
             title: Services.Tr.q("widget.calendar"),
             iconSource: Qt.resolvedUrl("../../lazerbar/icons/clock.svg"),
             tintIcon: true,
-            summary: root.dateText,
+            summary: "",
             actionKind: "clock",
             anchorX: centerX,
             payload: null

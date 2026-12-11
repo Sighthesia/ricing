@@ -488,6 +488,11 @@ Item {
         var iconSrc = normalizeTrayIconSource((delegateItem && delegateItem.iconSource)
                 ? delegateItem.iconSource : (modelData.icon || ""))
         var summaryText = modelData.tooltipTitle || modelData.tooltipSubTitle || ""
+        // The title already fell back to the tooltip when the item has no
+        // title of its own; printing it again as the summary stacked the
+        // same line twice.
+        if (summaryText !== "" && summaryText === titleText)
+            summaryText = ""
         return {
             widgetId: root.widgetId,
             instanceKey: root.instanceKey,

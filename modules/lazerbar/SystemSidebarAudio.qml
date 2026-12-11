@@ -309,11 +309,8 @@ Item {
                     width: sectionHost.width
                     interactive: mainScroll.enabled
                     title: Services.Tr.q("popup.audio.output")
-                    summaryText: root.sinkMuted
-                        ? Services.Tr.q("popup.audio.muted")
-                        : Math.round(Math.max(0, Math.min(root.boostCap, root.sinkVolume)) * 100) + "%"
-                    summaryColor: root.sinkMuted ? LazerTheme.settingsAccent : LazerTheme.textMuted
-                    summaryFontFamily: root.monoFamily
+                    // No right readout: the pinned title band and the volume
+                    // slider row below already carry this level / mute state.
                     opacity: Logic.staggerEase(root.waveProgress, 0)
                     transform: Translate {
                         x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 0, 20)
@@ -435,11 +432,8 @@ Item {
                     width: sectionHost.width
                     interactive: mainScroll.enabled
                     title: Services.Tr.q("popup.audio.input")
-                    summaryText: root.sourceMuted
-                        ? Services.Tr.q("popup.audio.muted")
-                        : Math.round(Math.max(0, Math.min(root.boostCap, root.sourceVolume)) * 100) + "%"
-                    summaryColor: root.sourceMuted ? LazerTheme.settingsAccent : LazerTheme.textMuted
-                    summaryFontFamily: root.monoFamily
+                    // No right readout: the input slider row below is the
+                    // same level / mute state.
                     opacity: Logic.staggerEase(root.waveProgress, 1)
                     transform: Translate {
                         x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 1, 20)

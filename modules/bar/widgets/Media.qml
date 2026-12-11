@@ -192,11 +192,10 @@ BarPill {
         var titleText = Services.MediaControlService.title || Services.MediaService.title || Services.Tr.q("widget.media")
         if (titleText === "") titleText = Services.Tr.q("widget.media")
         var artistText = Services.MediaControlService.artist || Services.MediaService.artist || Services.MediaService.playerName || ""
-        // Header follows the other widgets: fixed widget name plus live
-        // playback state; the track identity lives in the card body.
-        var playbackRaw = String(Services.MediaControlService.playbackState || "")
-        var stateText = playbackRaw === "playing" ? Services.Tr.q("media.playing")
-            : (playbackRaw === "paused" ? Services.Tr.q("media.paused") : Services.Tr.q("media.stopped"))
+        // No second line: the card body already carries the state - the
+        // transport glyph, and the source row's own state word when the
+        // player has no track title to show instead.
+        var stateText = ""
         return {
             widgetId: root.widgetId,
             instanceKey: root.instanceKey,

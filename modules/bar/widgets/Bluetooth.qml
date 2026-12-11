@@ -93,15 +93,10 @@ BarPill {
             try { centerX = root.mapToItem(null, root.width / 2, 0).x } catch (e2) { centerX = 0 }
         }
         if (!isFinite(centerX)) centerX = 0
-        var summaryText = Services.Tr.q("widget.bluetooth.noAdapter")
-        if (root.available) {
-            if (!root.adapterEnabled) summaryText = Services.Tr.q("common.off")
-            else if (root.connectedCount > 0) {
-                summaryText = root.deviceLabel
-                if (root.deviceBatteryAvailable) summaryText += " · " + root.deviceBatteryPercent + "%"
-                if (root.connectedCount > 1) summaryText += " +" + (root.connectedCount - 1)
-            } else summaryText = Services.Tr.q("widget.bluetooth.noDevices")
-        }
+        // No second line: the body repeats every state this used to name - the
+        // power row carries on/off, the no-adapter and empty lines are printed
+        // verbatim, and the primary device row carries its name and battery %.
+        var summaryText = ""
         return {
             widgetId: root.widgetId,
             instanceKey: root.instanceKey,

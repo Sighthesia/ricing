@@ -225,10 +225,8 @@ Item {
                 width: sectionHost.width
                 interactive: root.interactive
                 title: Services.Tr.q("sidebar.calendar.tabCalendar")
-                summaryText: root.isZh
-                    ? (root.viewYear + "年" + root.viewMonth + "月")
-                    : (root.viewYear + "-" + CalLogic.pad2(root.viewMonth))
-                summaryFontFamily: root.monoFamily
+                // No right readout: the grid's own centred header prints the
+                // same year-month a few lines into the body.
                 opacity: Logic.staggerEase(root.waveProgress, 0)
                 transform: Translate {
                     x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 0, 20)
@@ -651,8 +649,7 @@ Item {
                 width: sectionHost.width
                 interactive: root.interactive
                 title: Services.Tr.q("sidebar.calendar.tabClocks")
-                summaryText: root.localUtcLabel()
-                summaryFontFamily: root.monoFamily
+                // No right readout: the hero card prints the same UTC offset.
                 opacity: Logic.staggerEase(root.waveProgress, 2)
                 transform: Translate {
                     x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 2, 20)

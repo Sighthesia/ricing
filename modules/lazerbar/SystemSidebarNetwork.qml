@@ -526,7 +526,9 @@ Item {
                         width: sectionHost.width
                         interactive: mainScroll.enabled
                         title: Services.Tr.q("popup.network.title")
-                        summaryText: root.wifiEnabled ? String(root.wifiList.length) : Services.Tr.q("common.off")
+                        // Count only while on; the body's own Wi-Fi toggle
+                        // already carries the off state.
+                        summaryText: root.wifiEnabled ? String(root.wifiList.length) : ""
                         summaryFontFamily: root.monoFamily
                         bodySpacing: 0
                         opacity: Logic.staggerEase(root.waveProgress, 1)

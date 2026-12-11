@@ -282,9 +282,8 @@ Item {
                     visible: root.available
                     interactive: root.interactive
                     title: Services.Tr.q("sidebar.battery.health")
-                    summaryText: root.healthPct > 0 ? root.healthPct.toFixed(1) + "%" : "—"
-                    summaryColor: root.healthPct > 0 ? root.healthColor : LazerTheme.textMuted
-                    summaryFontFamily: root.monoFamily
+                    // No right readout: the health percentage is a value row
+                    // inside the card now, labelling its own bar.
                     opacity: Logic.staggerEase(root.waveProgress, 1)
                     transform: Translate {
                         x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 1, 20)
@@ -323,6 +322,26 @@ Item {
                                     NumberAnimation { duration: MotionTokens.medium; easing.type: Easing.OutQuint }
                                 }
                                 Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                            }
+                        }
+
+                        Item {
+                            width: parent.width
+                            height: 16
+                            Text {
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: Services.Tr.q("sidebar.battery.health")
+                                color: LazerTheme.textMuted
+                                font.pixelSize: 11
+                            }
+                            Text {
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: root.healthPct > 0 ? root.healthPct.toFixed(1) + "%" : "—"
+                                color: root.healthColor
+                                font.family: root.monoFamily
+                                font.pixelSize: Math.round(11 * root.monoScale)
                             }
                         }
 
@@ -450,8 +469,8 @@ Item {
                 visible: root.available
                 interactive: root.interactive
                 title: Services.Tr.q("sidebar.battery.chargeHistory")
-                summaryText: root.spanLabelFor(root.historySpan)
-                summaryFontFamily: root.monoFamily
+                // No right readout: the span selector below already marks
+                // the current span.
                 opacity: Logic.staggerEase(root.waveProgress, 2)
                 transform: Translate {
                     x: MotionTokens.reducedMotion ? 0 : Logic.staggerOffset(root.waveProgress, 2, 20)

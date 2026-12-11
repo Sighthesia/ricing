@@ -210,16 +210,19 @@ BarPill {
             try { centerX = root.mapToItem(null, root.width / 2, 0).x } catch (e2) { centerX = 0 }
         }
         if (!isFinite(centerX)) centerX = 0
-        var summaryText = Services.Tr.q("common.off")
+        // No second line for the states the body already names: the connected
+        // SSID is the list's first row, and off / not-connected / scanning read
+        // off the Wi-Fi toggle, the empty rows and the Rescan busy state. Only
+        // the wired profile name (the link card shows the interface, and the
+        // body opens on the Wi-Fi tab) and an in-flight connection (no row
+        // carries that word) are said here.
+        var summaryText = ""
         if (root.ethernetConnected) {
             summaryText = root.ethernetName !== "" ? root.ethernetName : Services.Tr.q("common.wired")
-        } else if (root.wifiEnabled) {
-            if (root.connecting) summaryText = root.connectingTo !== ""
+        } else if (root.wifiEnabled && root.connecting) {
+            summaryText = root.connectingTo !== ""
                 ? Services.Tr.q("widget.network.connecting", { ssid: root.connectingTo })
                 : Services.Tr.q("widget.network.connectingGeneric")
-            else if (root.statusText !== "") summaryText = root.statusText
-            else if (root.scanning) summaryText = Services.Tr.q("common.scanning")
-            else summaryText = Services.Tr.q("common.notConnected")
         }
         return {
             widgetId: root.widgetId,
