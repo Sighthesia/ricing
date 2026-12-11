@@ -424,7 +424,7 @@ Item {
                 flashSurface: LazerTheme.settingsRail
                 onActivated: root.dndToggleRequested()
             }
-        }
+        },
 
         Item {
             id: clearSlot
@@ -449,7 +449,7 @@ Item {
                 flashSurface: LazerTheme.settingsRail
                 onActivated: root.clearAllRequested()
             }
-        }
+        },
 
         Item {
             id: netScanSlot
@@ -475,7 +475,7 @@ Item {
                 flashSurface: LazerTheme.settingsRail
                 onActivated: root.networkScanRequested()
             }
-        }
+        },
 
         Item {
             id: btScanSlot
@@ -501,7 +501,7 @@ Item {
                 flashSurface: LazerTheme.settingsRail
                 onActivated: root.bluetoothScanRequested()
             }
-        }
+        },
 
         RailActionButton {
             width: root.width
