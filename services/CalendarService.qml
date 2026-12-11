@@ -40,6 +40,12 @@ Singleton {
     property var _ticktickSettled: []
     property string _ticktickFirstError: ""
 
+    // --- Reminder bookkeeping (persisted, one day deep) ---
+    readonly property string remindersPath: Quickshell.cacheDir + "/calendar-reminders.json"
+    property var _reminderHandled: []
+    property var _reminderPinned: []
+    property bool _remindersReady: false
+
     readonly property var allEvents: (root.localEvents || []).concat(root.icsEvents || []).concat(root.ticktickEvents || [])
 
     Timer {
@@ -64,6 +70,10 @@ Singleton {
         if (ticktickCacheFile.loaded)
             root._adoptTicktickCache(ticktickCacheFile.text())
     }
+
+    // Any event-table change (local edit, ICS load, TickTick import) asks for
+    // a reminder scan one event-loop turn later, once bindings have settled.
+    onEventsRevisionChanged: _reminderDebounceTimer.restart()
 
     // --- Event CRUD ---
 
@@ -397,6 +407,120 @@ Singleton {
         }))
     }
 
+    // --- Reminders ---
+
+    function _reminderKey(ev) {
+        return "t:" + String(ev.id || "") + "@" + String(ev.dateKey || "")
+    }
+
+    function _allDayNotifId(ev) {
+        return "calendar-allday:" + String(ev.id || "") + "@" + String(ev.dateKey || "")
+    }
+
+    // Announce + pin scan over today's events. Timed events whose time has
+    // arrived fire a one-shot bar notice; all-day events become sticky
+    // notifications the user dismisses by hand. Each effect is recorded in
+    // the persisted handled/pinned state, so a shell reload replays nothing
+    // and yesterday's pins retire themselves.
+    function refreshReminders() {
+        if (!root._remindersReady)
+            return false
+        var todayKey = Logic.dateKeyFor(root.now.getFullYear(), root.now.getMonth() + 1, root.now.getDate())
+        var nowMinutes = root.now.getHours() * 60 + root.now.getMinutes()
+        var changed = false
+
+        var keptHandled = Logic.pruneReminderKeys(root._reminderHandled, todayKey)
+        if (keptHandled.length !== root._reminderHandled.length) {
+            root._reminderHandled = keptHandled
+            changed = true
+        }
+
+        var timed = Logic.dueTimedEvents(root.allEvents, todayKey, nowMinutes)
+        for (var i = 0; i < timed.length; i++) {
+            var ev = timed[i]
+            var key = root._reminderKey(ev)
+            if (root._reminderHandled.indexOf(key) !== -1)
+                continue
+            Services.TransientMessageService.announce(
+                String(ev.title || ""),
+                Services.Tr.q("calendar.reminderTimedBody", { time: String(ev.time || "") }),
+                key)
+            root._reminderHandled = root._reminderHandled.concat([key])
+            changed = true
+        }
+
+        var desired = ({})
+        var allday = Logic.allDayEvents(root.allEvents, todayKey)
+        for (var j = 0; j < allday.length; j++)
+            desired[root._allDayNotifId(allday[j])] = allday[j]
+
+        var keptPinned = []
+        for (var p = 0; p < (root._reminderPinned || []).length; p++) {
+            var entry = root._reminderPinned[p]
+            if (desired[entry.notifId]) {
+                keptPinned.push(entry)
+            } else {
+                Services.NotificationService.removeHistory(entry.notifId)
+                changed = true
+            }
+        }
+        for (var nid in desired) {
+            var held = false
+            for (var q = 0; q < keptPinned.length; q++) {
+                if (keptPinned[q].notifId === nid) {
+                    held = true
+                    break
+                }
+            }
+            if (held)
+                continue
+            var wanted = desired[nid]
+            Services.NotificationService.recordNotification({
+                id: nid,
+                appName: Services.Tr.q("calendar.appName"),
+                summary: String(wanted.title || ""),
+                body: Services.Tr.q("calendar.reminderAllDayBody", { date: todayKey }),
+                appIcon: ""
+            })
+            Services.NotificationService.setSticky(nid, true)
+            keptPinned.push({ notifId: nid, dateKey: todayKey })
+            changed = true
+        }
+        root._reminderPinned = keptPinned
+
+        if (changed)
+            root._persistReminders()
+        return true
+    }
+
+    function _persistReminders() {
+        remindersFile.setText(JSON.stringify({
+            handled: root._reminderHandled || [],
+            pinned: root._reminderPinned || []
+        }))
+    }
+
+    // Adopt the persisted reminder state; scans stay gated until this has run
+    // (loaded or failed-empty) so a late adopt cannot re-fire what it records.
+    function _adoptReminders(text) {
+        var parsed = null
+        try {
+            parsed = text ? JSON.parse(String(text)) : null
+        } catch (e) {
+            console.warn("[Calendar] unreadable calendar-reminders.json:", e)
+        }
+        if (parsed) {
+            if (Array.isArray(parsed.handled))
+                root._reminderHandled = parsed.handled.filter(function(k) { return typeof k === "string" })
+            if (Array.isArray(parsed.pinned))
+                root._reminderPinned = parsed.pinned.filter(function(p) {
+                    return p && typeof p.notifId === "string" && typeof p.dateKey === "string"
+                })
+        }
+        root._remindersReady = true
+        _reminderFirstTimer.restart()
+    }
+
     function refreshTimezoneOffsets() {
         if (tzOffsetProcess.running)
             return
@@ -506,6 +630,21 @@ Singleton {
         }
     }
 
+    // The persisted reminder bookkeeping, adopted before the first scan so a
+    // reload never replays notices the user already saw or pinned.
+    FileView {
+        id: remindersFile
+        path: root.remindersPath
+        blockLoading: true
+        watchChanges: false
+        onLoaded: root._adoptReminders(remindersFile.text())
+        onLoadFailed: function (error) {
+            if (error !== FileViewError.FileNotFound)
+                console.warn("[Calendar] reminders load failed:", error)
+            root._adoptReminders("")
+        }
+    }
+
     Process {
         id: tzOffsetProcess
         running: false
@@ -588,5 +727,30 @@ Singleton {
         command: ["true"]
         stdout: StdioCollector {}
         stderr: StdioCollector {}
+    }
+
+    // Reminder cadence: a first scan shortly after the persisted state lands,
+    // a refresh one event-loop turn after any event-table change (so the scan
+    // never reads a mid-cascade table), and a periodic sweep for due times
+    // that arrive while the shell idles.
+    Timer {
+        interval: 30000
+        repeat: true
+        running: true
+        onTriggered: root.refreshReminders()
+    }
+
+    Timer {
+        id: _reminderFirstTimer
+        interval: 1500
+        repeat: false
+        onTriggered: root.refreshReminders()
+    }
+
+    Timer {
+        id: _reminderDebounceTimer
+        interval: 0
+        repeat: false
+        onTriggered: root.refreshReminders()
     }
 }

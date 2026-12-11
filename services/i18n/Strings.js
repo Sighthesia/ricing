@@ -234,6 +234,9 @@ var strings = {
     "calendar.ticktick.requestFailed": { zh: "滴答清单订阅请求失败，稍后自动重试", en: "TickTick subscription request failed; retrying automatically" },
     "calendar.ticktick.timeout": { zh: "滴答清单订阅请求超时，稍后自动重试", en: "TickTick subscription request timed out; retrying automatically" },
     "calendar.ticktick.httpFailed": { zh: "滴答清单订阅请求失败（网络 {status}），稍后自动重试", en: "TickTick subscription request failed (HTTP {status}); retrying automatically" },
+    "calendar.appName": { zh: "Afloat 日历", en: "Afloat Calendar" },
+    "calendar.reminderTimedBody": { zh: "今天 {time}", en: "Today {time}" },
+    "calendar.reminderAllDayBody": { zh: "全天 · {date}", en: "All-day · {date}" },
 
     // ── Launcher ─────────────────────────────────────────────────────────
     "launcher.title": { zh: "启动器", en: "Launcher" },

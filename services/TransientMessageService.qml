@@ -104,10 +104,11 @@ Singleton {
 
     // Local one-shot notice (cf. noctalia ToastService.showNotice): renders in
     // the bar message band without touching notification history or DND.
-    // Repeats coalesce under one key so rapid retries refresh in place.
-    function announce(title, body) {
+    // Repeats coalesce under one key so rapid retries refresh in place; a
+    // caller passing distinct keys gets one queued slot per notice instead.
+    function announce(title, body, key) {
         root._push({
-            kind: "notification", key: "announce",
+            kind: "notification", key: key || "announce",
             icon: "", glyph: "◎",
             appName: "", title: String(title == null ? "" : title),
             body: String(body == null ? "" : body), progress: -1

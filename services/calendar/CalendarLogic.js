@@ -350,6 +350,55 @@ function normalizeImportedEvents(list, prefix) {
     return out
 }
 
+// "HH:mm" -> minutes since midnight, or -1 when the value carries no time
+// (all-day events store an empty time, so this doubles as the all-day test).
+function clockMinutes(timeStr) {
+    var m = /^(\d{1,2}):(\d{2})$/.exec(String(timeStr || "").trim())
+    return m ? (parseInt(m[1], 10) * 60 + parseInt(m[2], 10)) : -1
+}
+
+// Today's timed, unfinished events whose time has arrived (nowMinutes is
+// minutes since midnight). All-day events are excluded: they pin instead.
+function dueTimedEvents(events, todayKey, nowMinutes) {
+    var out = []
+    var list = events || []
+    for (var i = 0; i < list.length; i++) {
+        var ev = list[i]
+        if (!ev || ev.dateKey !== todayKey || ev.done)
+            continue
+        var at = clockMinutes(ev.time)
+        if (at >= 0 && at <= nowMinutes)
+            out.push(ev)
+    }
+    return out
+}
+
+// Today's all-day (time-less), unfinished events.
+function allDayEvents(events, todayKey) {
+    var out = []
+    var list = events || []
+    for (var i = 0; i < list.length; i++) {
+        var ev = list[i]
+        if (ev && ev.dateKey === todayKey && !ev.done && clockMinutes(ev.time) < 0)
+            out.push(ev)
+    }
+    return out
+}
+
+// Reminder bookkeeping keys embed their event date after the last "@";
+// drop the ones from before today so the persisted state stays one day deep.
+function pruneReminderKeys(keys, todayKey) {
+    var out = []
+    var list = keys || []
+    for (var i = 0; i < list.length; i++) {
+        var key = String(list[i] || "")
+        var at = key.lastIndexOf("@")
+        if (key !== "" && (at < 0 || key.substring(at + 1) >= todayKey))
+            out.push(key)
+    }
+    return out
+}
+
 function presetForTimezone(tz) {
     for (var i = 0; i < WORLD_CLOCK_PRESETS.length; i++) {
         if (WORLD_CLOCK_PRESETS[i].tz === tz)
