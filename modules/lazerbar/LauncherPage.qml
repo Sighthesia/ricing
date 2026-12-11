@@ -281,6 +281,7 @@ Item {
     LauncherSession { id: embeddedSession }
 
     Component.onCompleted: {
+        root._seedCommittedRows()
         root.adoptSessionFocus()
         root._scheduleResultSlotSync()
         if (root.session && root.session.perfTrace)
@@ -288,6 +289,7 @@ Item {
     }
 
     onSessionChanged: {
+        root._seedCommittedRows()
         root.adoptSessionFocus()
         root._scheduleResultSlotSync()
     }
@@ -852,6 +854,23 @@ Item {
         for (var i = 0; i < pool.length; i++)
             ids.push(String(pool[i] ? pool[i].id : ""))
         return ids
+    }
+    // Seed the committed id/mode pair when the page mounts onto a pool
+    // that already exists: primeApps lands before the Loader creates
+    // this page at first open, so no pool-change commit ever runs to
+    // advance the pair and the swap gate would hold the list blank
+    // forever. Bookkeeping only, no choreography - delegates build
+    // fresh and settle like a retained-pool reopen. No-op once any
+    // commit has advanced the pair, or while the pool is still empty
+    // (the first real commit seeds it the normal way).
+    function _seedCommittedRows() {
+        if (root._lastRowIds.length > 0)
+            return
+        if (!root.windowedResults || root.windowedResults.length === 0)
+            return
+        root._lastRowIds = root._windowRowIds()
+        root._lastRowMode = root.session && root.session.poolMode != null
+                ? String(root.session.poolMode) : root.activeMode
     }
     function _isPrefixAppend(ids, prev) {
         if (ids.length <= prev.length)
