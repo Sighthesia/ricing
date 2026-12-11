@@ -163,7 +163,8 @@ Item {
                 // its whole submenu: same width and radius as the main
                 // nav surface, bottom following the drawer height, so the
                 // group reads as a single block. It takes over from the
-                // nav surface while the drawer is open (see paintSurface).
+                // nav surface while the drawer is open (see paintSurface)
+                // and sits one level lighter than the main highlight.
                 Rectangle {
                     id: groupSurface
                     x: 2
@@ -172,7 +173,8 @@ Item {
                     height: (nav.height - 4) + Math.max(0, subDrawer.height - 2)
                     radius: 10
                     visible: subDrawer.height > 0.5
-                    color: LazerTheme.settingsSelected
+                    color: LazerTheme.shade(LazerTheme.settingsSelected,
+                                            LazerTheme.settingsSelected.a * 0.6)
                 }
 
                 LazerSettingsNavItem {
@@ -291,13 +293,13 @@ Item {
                                 height: subDrawer.rowHeight
                                 z: dragging ? 5 : 1
 
-                                // Sub-row surface stays just left of the aligned
-                                // icon instead of cutting through its glyph.
+                                // Sub-row surface is centred inside the group
+                                // surface with symmetric 6px side insets.
                                 Rectangle {
                                     id: subBg
-                                    x: Math.round(6 + 13 * root.expansionProgress)
+                                    x: 8
                                     y: 1
-                                    width: Math.max(0, parent.width - x - 2)
+                                    width: Math.max(0, parent.width - 16)
                                     height: parent.height - 2
                                     radius: 4
                                     color: subRow.dragging
