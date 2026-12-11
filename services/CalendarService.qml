@@ -185,21 +185,24 @@ Singleton {
             root._setOverride(target, { done: !ev.done })
     }
 
-    // Set one event's clock time ("" clears it to all-day). Local events edit
-    // in place; imported events record a time override. False when the value
-    // is not an HH:mm time or the event is unknown.
-    function setEventTime(eventId, timeStr) {
+    // Move one event to a new date/time (time "" means all-day). Local events
+    // edit in place; imported events record dateKey/time overrides. False on
+    // a malformed date/time or an unknown event.
+    function setEventSchedule(eventId, dateKey, timeStr) {
         var target = String(eventId || "")
-        var clean = String(timeStr == null ? "" : timeStr).trim()
-        if (clean !== "" && Logic.clockMinutes(clean) < 0)
+        var cleanDate = String(dateKey == null ? "" : dateKey).trim()
+        var cleanTime = String(timeStr == null ? "" : timeStr).trim()
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate))
+            return false
+        if (cleanTime !== "" && Logic.clockSeconds(cleanTime) < 0)
             return false
         var next = (root.localEvents || []).slice(0)
         for (var i = 0; i < next.length; i++) {
             if (next[i] && next[i].id === target) {
                 next[i] = {
                     id: next[i].id,
-                    dateKey: next[i].dateKey,
-                    time: clean,
+                    dateKey: cleanDate,
+                    time: cleanTime,
                     title: next[i].title,
                     done: next[i].done === true,
                     readOnly: false
@@ -212,11 +215,17 @@ Singleton {
             }
         }
         if (root._eventById(target)) {
-            root._setOverride(target, { time: clean })
+            root._setOverride(target, { dateKey: cleanDate, time: cleanTime })
             root._clearSnooze(target)
             return true
         }
         return false
+    }
+
+    // Time-only convenience over setEventSchedule, keeping the event's date.
+    function setEventTime(eventId, timeStr) {
+        var ev = root._eventById(String(eventId || ""))
+        return ev ? root.setEventSchedule(eventId, ev.dateKey, timeStr) : false
     }
 
     // The effective (override-applied) event with this id, or null.
@@ -245,7 +254,7 @@ Singleton {
             }
             out.push({
                 id: ev.id,
-                dateKey: ev.dateKey,
+                dateKey: o.dateKey !== undefined ? o.dateKey : ev.dateKey,
                 time: o.time !== undefined ? o.time : (ev.time || ""),
                 title: ev.title || "",
                 done: o.done !== undefined ? o.done : ev.done === true,
@@ -294,7 +303,9 @@ Singleton {
                 entry.done = o.done
             if (typeof o.time === "string")
                 entry.time = o.time
-            if (entry.done !== undefined || entry.time !== undefined)
+            if (typeof o.dateKey === "string" && /^\d{4}-\d{2}-\d{2}$/.test(o.dateKey))
+                entry.dateKey = o.dateKey
+            if (entry.done !== undefined || entry.time !== undefined || entry.dateKey !== undefined)
                 clean[String(id)] = entry
         }
         root._eventOverrides = clean
@@ -568,7 +579,7 @@ Singleton {
         if (!root._remindersReady)
             return false
         var todayKey = Logic.dateKeyFor(root.now.getFullYear(), root.now.getMonth() + 1, root.now.getDate())
-        var nowMinutes = root.now.getHours() * 60 + root.now.getMinutes()
+        var nowSeconds = root.now.getHours() * 3600 + root.now.getMinutes() * 60 + root.now.getSeconds()
         var changed = false
 
         var keptHandled = Logic.pruneReminderKeys(root._reminderHandled, todayKey)
@@ -577,7 +588,7 @@ Singleton {
             changed = true
         }
 
-        var timed = Logic.dueTimedEvents(root.allEvents, todayKey, nowMinutes)
+        var timed = Logic.dueTimedEvents(root.allEvents, todayKey, nowSeconds)
         for (var i = 0; i < timed.length; i++) {
             var ev = timed[i]
             var key = root._reminderKey(ev)

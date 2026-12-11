@@ -241,22 +241,26 @@ function _icsUnescape(text) {
 // time) is taken as written — the feed's zone is the user's zone in practice,
 // and converting zones without a tz database would only invent precision.
 function _icsDateParts(value) {
-    var m = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(?:\d{2})?)?/.exec(String(value || ""))
+    var m = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})?)?/.exec(String(value || ""))
     if (!m)
         return null
     var hasTime = !!(m[4] && m[5])
+    var sec = m[6] ? parseInt(m[6], 10) : 0
+    function fmt(h, mi, s) {
+        return s > 0 ? (pad2(h) + ":" + pad2(mi) + ":" + pad2(s)) : (pad2(h) + ":" + pad2(mi))
+    }
     if (/Z$/i.test(String(value || "").trim())) {
         var utc = new Date(Date.UTC(parseInt(m[1], 10), parseInt(m[2], 10) - 1,
             parseInt(m[3], 10), hasTime ? parseInt(m[4], 10) : 0,
-            hasTime ? parseInt(m[5], 10) : 0))
+            hasTime ? parseInt(m[5], 10) : 0, sec))
         return {
             key: dateKeyFor(utc.getFullYear(), utc.getMonth() + 1, utc.getDate()),
-            time: hasTime ? (pad2(utc.getHours()) + ":" + pad2(utc.getMinutes())) : ""
+            time: hasTime ? fmt(utc.getHours(), utc.getMinutes(), utc.getSeconds()) : ""
         }
     }
     return {
         key: m[1] + "-" + m[2] + "-" + m[3],
-        time: hasTime ? (m[4] + ":" + m[5]) : ""
+        time: hasTime ? fmt(parseInt(m[4], 10), parseInt(m[5], 10), sec) : ""
     }
 }
 
@@ -357,17 +361,29 @@ function clockMinutes(timeStr) {
     return m ? (parseInt(m[1], 10) * 60 + parseInt(m[2], 10)) : -1
 }
 
-// Today's timed, unfinished events whose time has arrived (nowMinutes is
-// minutes since midnight). All-day events are excluded: they pin instead.
-function dueTimedEvents(events, todayKey, nowMinutes) {
+// "HH:mm" or "HH:mm:ss" -> seconds since midnight (a missing seconds segment
+// reads as :00), or -1 when the value carries no valid time.
+function clockSeconds(timeStr) {
+    var m = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(String(timeStr || "").trim())
+    if (!m)
+        return -1
+    var h = parseInt(m[1], 10), mi = parseInt(m[2], 10), s = m[3] ? parseInt(m[3], 10) : 0
+    if (h > 23 || mi > 59 || s > 59)
+        return -1
+    return h * 3600 + mi * 60 + s
+}
+
+// Today's timed, unfinished events whose time has arrived (nowSeconds is
+// seconds since midnight). All-day events are excluded: they pin instead.
+function dueTimedEvents(events, todayKey, nowSeconds) {
     var out = []
     var list = events || []
     for (var i = 0; i < list.length; i++) {
         var ev = list[i]
         if (!ev || ev.dateKey !== todayKey || ev.done)
             continue
-        var at = clockMinutes(ev.time)
-        if (at >= 0 && at <= nowMinutes)
+        var at = clockSeconds(ev.time)
+        if (at >= 0 && at <= nowSeconds)
             out.push(ev)
     }
     return out

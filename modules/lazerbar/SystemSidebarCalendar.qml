@@ -35,7 +35,10 @@ Item {
     property bool addZoneOpen: false
     property string ticktickNewUrl: ""
     property string editingEventId: ""
-    property string editTimeText: ""
+    property string editDateKey: ""
+    property string editHourText: "09"
+    property string editMinuteText: "00"
+    property string editSecondText: "00"
     property bool snoozeEditPending: false
 
     readonly property string todayKey: CalLogic.dateKeyFor(
@@ -162,12 +165,25 @@ Item {
 
     function openTimeEdit(eventId) {
         root.editingEventId = String(eventId || "")
-        root.editTimeText = ""
+        root.editDateKey = ""
+        // All-day events open at 09:00:00 — a sane first reminder time,
+        // never a past-due midnight.
+        var h = 9, mi = 0, s = 0
         var events = root.selectedEvents
         for (var i = 0; i < events.length; i++) {
-            if (events[i] && String(events[i].id || "") === root.editingEventId)
-                root.editTimeText = String(events[i].time || "")
+            if (events[i] && String(events[i].id || "") === root.editingEventId) {
+                root.editDateKey = String(events[i].dateKey || "")
+                var parts = String(events[i].time || "").split(":")
+                if (parts.length >= 2) {
+                    h = parseInt(parts[0], 10) || 0
+                    mi = parseInt(parts[1], 10) || 0
+                    s = parts.length > 2 ? (parseInt(parts[2], 10) || 0) : 0
+                }
+            }
         }
+        root.editHourText = CalLogic.pad2(h)
+        root.editMinuteText = CalLogic.pad2(mi)
+        root.editSecondText = CalLogic.pad2(s)
         Qt.callLater(function () { root.focusEditFieldFor(root.editingEventId) })
     }
 
@@ -179,19 +195,47 @@ Item {
             Qt.inputMethod.reset()
         }
         root.editingEventId = ""
-        root.editTimeText = ""
+        root.editDateKey = ""
+        root.editHourText = "09"
+        root.editMinuteText = "00"
+        root.editSecondText = "00"
         root.snoozeEditPending = false
     }
 
+    function editTimeValid() {
+        var h = parseInt(root.editHourText, 10), mi = parseInt(root.editMinuteText, 10), s = parseInt(root.editSecondText, 10)
+        return !isNaN(h) && !isNaN(mi) && !isNaN(s) && h >= 0 && h <= 23 && mi >= 0 && mi <= 59 && s >= 0 && s <= 59
+            && /^\d{4}-\d{2}-\d{2}$/.test(root.editDateKey)
+    }
+
     function saveTimeEdit() {
-        if (!root.calendarService || root.editingEventId === "")
+        if (!root.calendarService || root.editingEventId === "" || !root.editTimeValid())
             return
-        if (root.calendarService.setEventTime(root.editingEventId, root.editTimeText)) {
+        var h = parseInt(root.editHourText, 10), mi = parseInt(root.editMinuteText, 10), s = parseInt(root.editSecondText, 10)
+        var timeStr = CalLogic.pad2(h) + ":" + CalLogic.pad2(mi) + (s > 0 ? ":" + CalLogic.pad2(s) : "")
+        if (root.calendarService.setEventSchedule(root.editingEventId, root.editDateKey, timeStr)) {
             root.snoozeEditPending = false
             root.editingEventId = ""
-            root.editTimeText = ""
             Qt.inputMethod.reset()
         }
+    }
+
+    // One click, one unit, wrapping at the segment edge (23->0, 59->0).
+    function stepEditTime(unit, delta) {
+        if (unit === "hour")
+            root.editHourText = CalLogic.pad2(((parseInt(root.editHourText, 10) || 0) + delta + 24) % 24)
+        else if (unit === "minute")
+            root.editMinuteText = CalLogic.pad2(((parseInt(root.editMinuteText, 10) || 0) + delta + 60) % 60)
+        else
+            root.editSecondText = CalLogic.pad2(((parseInt(root.editSecondText, 10) || 0) + delta + 60) % 60)
+    }
+
+    function stepEditDate(delta) {
+        var parts = String(root.editDateKey || "").split("-")
+        if (parts.length !== 3)
+            return
+        var d = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10) + delta)
+        root.editDateKey = CalLogic.dateKeyFor(d.getFullYear(), d.getMonth() + 1, d.getDate())
     }
 
     function focusEditFieldFor(eventId) {
@@ -716,6 +760,7 @@ Item {
                         }
 
                         LazerSettingsActionButton {
+                            visible: !evWrap.editing
                             anchors.top: parent.top
                             anchors.topMargin: 6
                             anchors.right: evWrap.modelData.readOnly ? parent.right : deleteEventBtn.left
@@ -730,7 +775,7 @@ Item {
 
                         LazerSettingsActionButton {
                             id: deleteEventBtn
-                            visible: !evWrap.modelData.readOnly
+                            visible: !evWrap.modelData.readOnly && !evWrap.editing
                             anchors.top: parent.top
                             anchors.topMargin: 6
                             anchors.right: parent.right
@@ -776,42 +821,205 @@ Item {
                                     anchors.margins: 8
                                     spacing: 6
 
+                                    // Date adjuster: one day per click either way.
                                     Row {
                                         width: parent.width
                                         spacing: 6
 
-                                        LazerSettingsTextField {
-                                            id: editTimeField
-                                            width: (parent.width - 6) * 0.65
-                                            requestedWidth: (parent.width - 6) * 0.65
-                                            text: root.editTimeText
-                                            placeholderText: Services.Tr.q("sidebar.calendar.eventTimeEditPlaceholder")
-                                            onTextCommitted: function(v) { root.editTimeText = v }
-                                            Connections {
-                                                target: editTimeField.editorItem
-                                                function onTextChanged() { root.editTimeText = editTimeField.editorItem.text }
+                                        LazerSettingsActionButton {
+                                            width: 36
+                                            height: 28
+                                            iconSource: Qt.resolvedUrl("icons/chevron-left.svg")
+                                            iconSize: 13
+                                            accessibleName: Services.Tr.q("sidebar.calendar.prevDay")
+                                            onActivated: root.stepEditDate(-1)
+                                        }
+
+                                        Rectangle {
+                                            width: parent.width - 84
+                                            height: 28
+                                            radius: LazerTheme.settingsControlRadius
+                                            color: LazerTheme.settingsControlSurface
+                                            border.width: 1
+                                            border.color: LazerTheme.divider
+
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: root.editDateKey
+                                                color: LazerTheme.textPrimary
+                                                font.family: root.monoFamily
+                                                font.pixelSize: Math.round(12 * root.monoScale)
+                                                font.bold: true
                                             }
                                         }
 
                                         LazerSettingsActionButton {
-                                            width: (parent.width - 6) * 0.35
-                                            enabled: root.editTimeText.trim() === "" || CalLogic.clockMinutes(root.editTimeText.trim()) >= 0
-                                            iconSource: Qt.resolvedUrl("icons/check.svg")
-                                            labelText: Services.Tr.q("sidebar.calendar.saveTime")
-                                            onActivated: root.saveTimeEdit()
+                                            width: 36
+                                            height: 28
+                                            iconSource: Qt.resolvedUrl("icons/chevron-right.svg")
+                                            iconSize: 13
+                                            accessibleName: Services.Tr.q("sidebar.calendar.nextDay")
+                                            onActivated: root.stepEditDate(1)
                                         }
                                     }
 
-                                    LazerSettingsActionButton {
+                                    // Hour/minute/second stepped segments beside Save/Cancel.
+                                    Row {
                                         width: parent.width
-                                        labelText: Services.Tr.q("common.cancel")
-                                        onActivated: root.closeTimeEdit()
+                                        spacing: 6
+
+                                        Column {
+                                            id: hourSeg
+                                            width: 54
+                                            spacing: 0
+
+                                            LazerSettingsActionButton {
+                                                width: 54
+                                                height: 18
+                                                iconSource: Qt.resolvedUrl("icons/chevron-up.svg")
+                                                iconSize: 10
+                                                onActivated: root.stepEditTime("hour", 1)
+                                            }
+
+                                            LazerSettingsTextField {
+                                                id: hourField
+                                                width: 54
+                                                requestedWidth: 54
+                                                text: root.editHourText
+                                                onTextCommitted: function(v) { root.editHourText = v }
+                                                Connections {
+                                                    target: hourField.editorItem
+                                                    function onTextChanged() { root.editHourText = hourField.editorItem.text }
+                                                }
+                                            }
+
+                                            LazerSettingsActionButton {
+                                                width: 54
+                                                height: 18
+                                                iconSource: Qt.resolvedUrl("icons/chevron-down.svg")
+                                                iconSize: 10
+                                                onActivated: root.stepEditTime("hour", -1)
+                                            }
+                                        }
+
+                                        Item {
+                                            width: 10
+                                            height: hourSeg.implicitHeight
+
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: ":"
+                                                color: LazerTheme.textMuted
+                                                font.pixelSize: 16
+                                                font.bold: true
+                                            }
+                                        }
+
+                                        Column {
+                                            width: 54
+                                            spacing: 0
+
+                                            LazerSettingsActionButton {
+                                                width: 54
+                                                height: 18
+                                                iconSource: Qt.resolvedUrl("icons/chevron-up.svg")
+                                                iconSize: 10
+                                                onActivated: root.stepEditTime("minute", 1)
+                                            }
+
+                                            LazerSettingsTextField {
+                                                id: minuteField
+                                                width: 54
+                                                requestedWidth: 54
+                                                text: root.editMinuteText
+                                                onTextCommitted: function(v) { root.editMinuteText = v }
+                                                Connections {
+                                                    target: minuteField.editorItem
+                                                    function onTextChanged() { root.editMinuteText = minuteField.editorItem.text }
+                                                }
+                                            }
+
+                                            LazerSettingsActionButton {
+                                                width: 54
+                                                height: 18
+                                                iconSource: Qt.resolvedUrl("icons/chevron-down.svg")
+                                                iconSize: 10
+                                                onActivated: root.stepEditTime("minute", -1)
+                                            }
+                                        }
+
+                                        Item {
+                                            width: 10
+                                            height: hourSeg.implicitHeight
+
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: ":"
+                                                color: LazerTheme.textMuted
+                                                font.pixelSize: 16
+                                                font.bold: true
+                                            }
+                                        }
+
+                                        Column {
+                                            width: 54
+                                            spacing: 0
+
+                                            LazerSettingsActionButton {
+                                                width: 54
+                                                height: 18
+                                                iconSource: Qt.resolvedUrl("icons/chevron-up.svg")
+                                                iconSize: 10
+                                                onActivated: root.stepEditTime("second", 1)
+                                            }
+
+                                            LazerSettingsTextField {
+                                                id: secondField
+                                                width: 54
+                                                requestedWidth: 54
+                                                text: root.editSecondText
+                                                onTextCommitted: function(v) { root.editSecondText = v }
+                                                Connections {
+                                                    target: secondField.editorItem
+                                                    function onTextChanged() { root.editSecondText = secondField.editorItem.text }
+                                                }
+                                            }
+
+                                            LazerSettingsActionButton {
+                                                width: 54
+                                                height: 18
+                                                iconSource: Qt.resolvedUrl("icons/chevron-down.svg")
+                                                iconSize: 10
+                                                onActivated: root.stepEditTime("second", -1)
+                                            }
+                                        }
+
+                                        Column {
+                                            width: parent.parent.width - 228
+                                            spacing: 6
+
+                                            LazerSettingsActionButton {
+                                                width: parent.width
+                                                height: 34
+                                                enabled: root.editTimeValid()
+                                                iconSource: Qt.resolvedUrl("icons/check.svg")
+                                                labelText: Services.Tr.q("sidebar.calendar.saveTime")
+                                                onActivated: root.saveTimeEdit()
+                                            }
+
+                                            LazerSettingsActionButton {
+                                                width: parent.width
+                                                height: 34
+                                                labelText: Services.Tr.q("common.cancel")
+                                                onActivated: root.closeTimeEdit()
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
 
-                        property alias editField: editTimeField
+                        property alias editField: hourField
                     }
                 }
 

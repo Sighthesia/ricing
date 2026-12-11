@@ -242,6 +242,8 @@ var strings = {
     "sidebar.calendar.editEventTime": { zh: "修改时间", en: "Edit time" },
     "sidebar.calendar.eventTimeEditPlaceholder": { zh: "时间（HH:mm，留空为全天）", en: "Time (HH:mm, empty for all-day)" },
     "sidebar.calendar.saveTime": { zh: "保存时间", en: "Save time" },
+    "sidebar.calendar.prevDay": { zh: "前一天", en: "Previous day" },
+    "sidebar.calendar.nextDay": { zh: "后一天", en: "Next day" },
 
     // ── Launcher ─────────────────────────────────────────────────────────
     "launcher.title": { zh: "启动器", en: "Launcher" },
