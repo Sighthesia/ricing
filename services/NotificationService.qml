@@ -436,6 +436,13 @@ Singleton {
         historyRevision += 1
     }
 
+    // Whether a history row exists at all. History is in-memory only, so a
+    // caller persisting notification ids across restarts uses this to tell
+    // "still there" from "the process restarted and the row is gone".
+    function hasNotification(notifId) {
+        return root._findHistoryIndex(notifId) >= 0
+    }
+
     function latestNotificationForSource(sourceName) {
         const normalized = root._normalizedSourceName(sourceName)
 

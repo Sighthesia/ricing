@@ -513,8 +513,14 @@ Singleton {
             if (Array.isArray(parsed.handled))
                 root._reminderHandled = parsed.handled.filter(function(k) { return typeof k === "string" })
             if (Array.isArray(parsed.pinned))
+                // Notification history does not survive a process restart, so
+                // a persisted pin whose row is gone must re-inject on the
+                // first scan instead of being treated as already showing. A
+                // pin the user closed mid-session is dropped from history too,
+                // but adopt only runs at construction, before any close.
                 root._reminderPinned = parsed.pinned.filter(function(p) {
                     return p && typeof p.notifId === "string" && typeof p.dateKey === "string"
+                        && Services.NotificationService.hasNotification(p.notifId)
                 })
         }
         root._remindersReady = true
