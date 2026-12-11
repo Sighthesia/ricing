@@ -2063,6 +2063,7 @@ Item {
                 LazerSettingsActionButton {
                     objectName: "notificationClearButton"
                     width: parent.width
+                    iconSource: Qt.resolvedUrl("../lazerbar/icons/check.svg")
                     labelText: Services.Tr.q("common.clear")
                     onActivated: root.handleClearNotifications()
                 }
@@ -2421,6 +2422,7 @@ Item {
                         objectName: "btRescanButton"
                         width: parent.width
                         visible: root.btAvailable && root.btEnabled
+                        iconSource: Qt.resolvedUrl("../lazerbar/icons/search.svg")
                         labelText: root.btScanning ? Services.Tr.q("common.scanning") : Services.Tr.q("popup.rescan")
                         busy: root.btScanning
                         onActivated: root.handleBluetoothRescan()
@@ -3134,6 +3136,7 @@ Item {
                                 objectName: "wifiRescanButton"
                                 width: parent.width
                                 visible: root.wifiEnabled
+                                iconSource: Qt.resolvedUrl("../lazerbar/icons/search.svg")
                                 labelText: {
                                     if (root.wifiConnecting) return Services.Tr.q("common.connecting")
                                     if (root.wifiScanning) return Services.Tr.q("common.scanning")
