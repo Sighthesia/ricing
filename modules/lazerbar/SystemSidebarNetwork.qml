@@ -673,6 +673,7 @@ Item {
                                     LazerSettingsTextField {
                                         id: hiddenSsidField
                                         width: parent.width; requestedWidth: parent.width
+                                        ringExtendsLeft: false
                                         text: root.hiddenSsid
                                         placeholderText: Services.Tr.q("sidebar.network.hiddenSsid")
                                         onTextCommitted: function(v) { root.hiddenSsid = v }

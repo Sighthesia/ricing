@@ -14,6 +14,10 @@ FocusScope {
     property real requestedWidth: implicitWidth
     property string accessibleName: ""
     property bool fillWidth: true
+    // Settings-row hosts extend the surface 6px past the field's left edge
+    // (text stays flush with the row content edge); direct hosts that sit
+    // flush in a column turn this off so the surface aligns with siblings.
+    property bool ringExtendsLeft: true
     // Stack below a slider-style small label: full-width editor, left aligned.
     readonly property bool smallRowLabel: true
     readonly property bool effectiveEnabled: enabled && rowEnabled
@@ -124,8 +128,8 @@ FocusScope {
     // still sits 6px inside the card edge instead of merging into it.
     Rectangle {
         id: fieldSurface
-        x: -6
-        width: parent.width + 6
+        x: root.ringExtendsLeft ? -6 : 0
+        width: parent.width + (root.ringExtendsLeft ? 6 : 0)
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         radius: LazerTheme.settingsControlRadius
@@ -144,7 +148,7 @@ FocusScope {
     OsuTextField {
         id: editor
         anchors.left: parent.left
-        anchors.leftMargin: 0
+        anchors.leftMargin: root.ringExtendsLeft ? 0 : 6
         anchors.right: parent.right
         anchors.rightMargin: 0
         anchors.verticalCenter: parent.verticalCenter

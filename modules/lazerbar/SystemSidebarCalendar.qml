@@ -533,6 +533,7 @@ Item {
                                 id: eventTitleField
                                 width: parent.width
                                 requestedWidth: parent.width
+                                ringExtendsLeft: false
                                 text: root.newEventTitle
                                 placeholderText: Services.Tr.q("sidebar.calendar.eventTitlePlaceholder")
                                 onTextCommitted: function(v) { root.newEventTitle = v }
@@ -546,6 +547,7 @@ Item {
                                 id: eventTimeField
                                 width: parent.width
                                 requestedWidth: parent.width
+                                ringExtendsLeft: false
                                 text: root.newEventTime
                                 placeholderText: Services.Tr.q("sidebar.calendar.eventTimePlaceholder")
                                 onTextCommitted: function(v) { root.newEventTime = v }
