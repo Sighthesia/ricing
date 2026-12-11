@@ -87,29 +87,6 @@ Rectangle {
         haloHost: root.haloHost
     }
 
-    // Leading accent rule: the popup's one piece of bar language.
-    Rectangle {
-        id: identitySlash
-
-        x: 7
-        anchors.verticalCenter: parent.verticalCenter
-        width: 3.5
-        height: 22
-        radius: 1.75
-        antialiasing: true
-        opacity: root.foregroundOpacity
-        color: LazerTheme.accentColor
-        transform: Matrix4x4 {
-            matrix: Qt.matrix4x4(
-                1, LazerTheme.barSlantShear, 0, -LazerTheme.barSlantShear * identitySlash.height / 2,
-                0, 1, 0, 0,
-                0, 0, 1, 0,
-                0, 0, 0, 1)
-        }
-
-        Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
-    }
-
     // Left-aligned row: optional 16px icon plus title/summary column.
     Row {
         id: layoutRow
@@ -117,7 +94,7 @@ Rectangle {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
-        anchors.leftMargin: 18
+        anchors.leftMargin: 12
         anchors.rightMargin: (root.showClose || root.showPin || root.showSidebar) ? 52 : 12
         spacing: 8
 
