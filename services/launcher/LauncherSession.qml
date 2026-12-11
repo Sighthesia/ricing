@@ -55,6 +55,7 @@ QtObject {
         // Clearing it leaves just "All" (plus the static taxonomy where
         // the mode has one) until the first publish for this mode.
         root.categorySummary = ({ total: 0, categories: [] })
+        root.summaryMode = ""
     }
 
     // True while navigation and execution are accepted; loading and error
@@ -162,6 +163,10 @@ QtObject {
     // the tail streams in. So it is published when it means something - when
     // the data is whole, and when a query or lens change makes it wrong.
     property var categorySummary: ({ total: 0, categories: [] })
+    // Mode the current summary was published for; "" when none has been
+    // (initially, and after a mode switch clears it). Consumers that key
+    // off "no summary for this mode yet" read this, not the stream flags.
+    property string summaryMode: ""
     // Running tally for the set currently streaming in. Counting a batch as it
     // arrives costs one pass over that batch; recounting the pool per batch cost
     // a pass over all of it, six times over, on the frames the list is filling.
@@ -171,6 +176,7 @@ QtObject {
     // when there is one. `final` says the stream is over, which drops the tally
     // so the next set starts clean.
     function publishCategorySummary(final) {
+        root.summaryMode = String(root.mode || "")
         if (root._categoryTally) {
             root.categorySummary = LauncherLogic.categoryTallyToSummary(root._categoryTally)
         } else {

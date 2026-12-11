@@ -180,8 +180,13 @@ Item {
     // fills, the tab bar keeps its height and hides its indicator mark so
     // the stale->final model swap lands as one settle, not a wake flight
     // across the old tab set followed by a reflow.
+    // "Loading" here is the summary's own state, not the stream flags:
+    // between the mode switch (which clears the summary) and the first
+    // publish for shortcuts, the flags can read idle while the bar would
+    // otherwise render the lone reset "All" tab and excursion its width
+    // to full before the real tab set lands.
     readonly property bool shortcutsLoading: root.activeMode === "shortcuts" && root.session
-        && (root.session.loadingMore === true || root.session.loading === true)
+        && root.session.summaryMode !== "shortcuts"
     // While the shortcuts pool streams, the bar keeps showing the previous
     // mode's settled tabs (labels, counts and selection frozen) instead of
     // collapsing to a lone "All" tab: the model and selection swap to the
