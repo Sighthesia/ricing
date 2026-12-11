@@ -359,6 +359,52 @@ Singleton {
         }
     }
 
+    function setDeviceTrusted(device, trusted) {
+        if (!device) return
+        try {
+            device.trusted = !!trusted
+            console.info("[Bluetooth] setDeviceTrusted", device.address || device.name, !!trusted)
+        } catch (e) {
+            console.warn("[Bluetooth] setDeviceTrusted failed", e)
+        }
+    }
+
+    function setDeviceBlocked(device, blocked) {
+        if (!device) return
+        try {
+            if (blocked && device.connected)
+                device.disconnect()
+            device.blocked = !!blocked
+            console.info("[Bluetooth] setDeviceBlocked", device.address || device.name, !!blocked)
+        } catch (e) {
+            console.warn("[Bluetooth] setDeviceBlocked failed", e)
+        }
+    }
+
+    property var _aliasJob: null
+
+    function setDeviceAlias(device, aliasText) {
+        if (!device || !device.dbusPath) return
+        var clean = String(aliasText == null ? "" : aliasText).trim()
+        if (clean === "") return
+        root._aliasJob = { path: String(device.dbusPath), alias: clean }
+        Qt.callLater(root._startAliasWrite)
+    }
+
+    function _startAliasWrite() {
+        if (aliasSetProcess.running || !root._aliasJob) return
+        var job = root._aliasJob
+        root._aliasJob = null
+        aliasSetProcess.command = [
+            "busctl", "--system", "set-property", "org.bluez",
+            job.path, "org.bluez.Device1", "Alias", "s", job.alias
+        ]
+        Qt.callLater(function () {
+            if (!aliasSetProcess.running)
+                aliasSetProcess.running = true
+        })
+    }
+
     // Reconnect to already-paired devices on adapter power-on.
     function attemptAutoConnect() {
         if (!adapter || !adapter.enabled) return
@@ -395,6 +441,18 @@ Singleton {
         stderr: StdioCollector {}
 
         onExited: rssiPoll.inFlight = false
+    }
+
+    Process {
+        id: aliasSetProcess
+        running: false
+        command: ["true"]
+        onExited: function (code) {
+            if (code !== 0)
+                console.warn("[Bluetooth] setDeviceAlias failed", code)
+            if (root._aliasJob)
+                Qt.callLater(root._startAliasWrite)
+        }
     }
 
     Timer {

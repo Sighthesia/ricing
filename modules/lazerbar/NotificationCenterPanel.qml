@@ -472,6 +472,7 @@ Item {
                 height: pageStack.height - titleBand.height
                 z: root._currentPage === "bluetooth" ? 2 : 1
                 bluetoothService: root.bluetoothService
+                volumeService: root.volumeService
                 interactive: root.interactive && root._currentPage === "bluetooth"
                 contentReady: root.contentReady
                 activePage: root._currentPage === "bluetooth"
