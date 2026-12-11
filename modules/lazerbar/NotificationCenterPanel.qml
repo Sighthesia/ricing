@@ -51,7 +51,10 @@ Item {
     readonly property alias sidebarItem: sidebar
     readonly property alias contentItem: notificationsPage
 
-    enabled: root.interactive
+    // No `enabled: root.interactive` cascade: descendants dim on inherited
+    // enabled (settingsDisabledAlpha), so the close click greyed every
+    // button for the whole exit slide. Input during exit is blocked by the
+    // catcher at the end of this file instead; focus drops via `focus`.
     focus: root.interactive
     activeFocusOnTab: root.interactive
 
@@ -611,5 +614,13 @@ Item {
                 }
             }
         }
+    }
+
+    // Swallow pointer input while the panel exits, without disabling the
+    // subtree (which would dim every control via inherited enabled).
+    MouseArea {
+        anchors.fill: parent
+        z: 999
+        enabled: !root.interactive
     }
 }
