@@ -39,14 +39,15 @@ Item {
     }
 
     // One shared accent strip between entries, carrying the dual-speed
-    // wake. Cross-axis follows expansion like every other rail offset,
-    // parked left of the selected row's icon in both rail widths. The
-    // target is the stable pitch centre: live item y moves while
+    // wake. Cross-axis is constant across rail widths: the selected row
+    // surface starts at root x=12 (column 10 + 2px inset), so the mark
+    // keeps a constant 4px padding from it, contracted or expanded.
+    // The target is the stable pitch centre: live item y moves while
     // sub-menus collapse above it and must never become the target.
     TrailIndicator {
         id: indicator
         z: 2
-        crossAxis: 8 + 5 * root.expansionProgress
+        crossAxis: 4
         markLength: 24
         markThickness: 4
         markRadius: 2
