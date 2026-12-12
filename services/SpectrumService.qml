@@ -199,7 +199,7 @@ Singleton {
     property bool _beatPathLogged: false
 
     function _startBeatBridge() {
-        if (!root._shouldRun || root._useCppBeatTracker || beatProcess.running)
+        if (!root._shouldRun || beatLoader.status !== Loader.Error || beatProcess.running)
             return
 
         if (!root._beatPathLogged) {
@@ -367,7 +367,9 @@ Singleton {
         id: beatLoader
 
         source: "spectrum/BeatTrackerCpp.qml"
-        asynchronous: false
+        // Compile the tracker away from the bar's startup batch. Loading is
+        // not a failure: only a terminal error should start the fallback.
+        asynchronous: true
 
         onLoaded: {
             item.beat.connect(bpm => root._acceptBeat(0, bpm))
