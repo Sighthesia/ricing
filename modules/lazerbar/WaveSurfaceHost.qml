@@ -148,6 +148,8 @@ Item {
     // invisible and disabled while closed, so cold QML and delegate work is
     // paid before the first visible opening instead of during it.
     function prewarmRoute() {
+        if (!root.routeRetained)
+            routeLoader.asynchronous = true
         root.routeRetained = true
         if (routeLoader.item && routeLoader.item.prewarmSlots !== undefined)
             routeLoader.item.prewarmSlots = true
@@ -173,6 +175,8 @@ Item {
             bodyProgress = 0
             waveProgress = 0
         }
+        // Finish an in-flight warmup before the page takes keyboard focus.
+        routeLoader.asynchronous = false
         route = normalized
         // The loaded component follows the route, and stays put across a close:
         // only a route change swaps it.
@@ -418,10 +422,8 @@ Item {
                 Loader {
                     id: routeLoader
                     anchors.fill: parent
-                    // A route page is cold interactive content, so nothing is
-                    // built until the first open asks for it - the shell must
-                    // not pay for a launcher nobody has opened. From then on it
-                    // is retained: a launcher open costs a whole screen of row
+                    // Retain the page after prewarm or first open. A launcher
+                    // open costs a whole screen of row
                     // delegates, and tearing them down on close meant every
                     // open rebuilt the chrome, the rows, their shaped text and
                     // their icons from nothing. Held live behind a closed wave,

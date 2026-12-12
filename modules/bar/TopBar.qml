@@ -23,9 +23,8 @@ Variants {
     // so a geometry change invalidates the old record and reporting stays
     // idempotent: duplicate reports collapse and never rebuild a bar.
     property bool startupStaging: false
-    // Launcher page prewarm is deliberately held until the shell reaches its
-    // quiet-ready phase; otherwise its first delegate/icon/font construction
-    // competes with the startup reveal and bar staging.
+    // Full background prewarm waits for quiet-ready. Only the launcher's
+    // first viewport can start earlier, after this screen's unlocked bar.
     property bool startupPrewarmAllowed: false
     // Whether each bar's arrival may play. Held false while the desktop is owned
     // by a lock: a session-start lock has not left yet, or a request is standing
@@ -1374,6 +1373,7 @@ Variants {
                 session: Services.LauncherService
                 sessionService: Services.SessionService
                 startupPrewarmAllowed: root.startupPrewarmAllowed
+                earlyPrewarmAllowed: screenScope.startupStaged && root.arrivalAllowed
                 backgroundPanelLoading: settingsOverlay.panelLoading
                 // The window grew by the bar's strip for the cover; the wave host
                 // keeps its own geometry so the panel behind the curtain does not

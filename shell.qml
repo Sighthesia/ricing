@@ -65,7 +65,7 @@ ShellRoot {
     property bool startupChromeReady: false
     property bool startupQuietReady: false
     property bool startupWorkFinished: false
-    // Route/delegate prewarm is allowed only after the actual wallpaper has
+    // Full prewarm (settings and offscreen rows) waits until the wallpaper has
     // settled and the startup lock entry has finished (or was conclusively
     // skipped). `startupWorkFinished` alone is the wave-scheduled signal and
     // is intentionally insufficient for this cold path.

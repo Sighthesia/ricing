@@ -304,16 +304,16 @@ Item {
         id: prewarmArmTimer
         interval: 0
         repeat: false
-        // The launcher page is a cold-path prewarm, not startup chrome. Hold
-        // it until the shell's quiet-ready window so its delegate construction
-        // cannot compete with wallpaper reveal or first bar staging.
-        running: !!root.session && root.startupPrewarmAllowed === true
+        // The unlocked bar can prepare the first viewport independently
+        // of the quiet-ready gate for the remaining background work.
+        running: !!root.session && (root.earlyPrewarmAllowed || root.startupPrewarmAllowed)
         onTriggered: waveHost.prewarmRoute()
     }
 
     // Production owners set this after quiet-ready; standalone tests keep the
     // historical default so the component remains self-contained.
     property bool startupPrewarmAllowed: true
+    property bool earlyPrewarmAllowed: false
     property bool backgroundPanelLoading: false
 
     WaveSurfaceHost {
@@ -398,7 +398,7 @@ Item {
             prewarmSlots: root.startupPrewarmAllowed === true
             thumbnailsActive: waveHost.phase === "open"
             deferExtraSlots: waveHost.phase === "opening" || waveHost.phase === "closing"
-                    || (waveHost.phase === "closed" && root.backgroundPanelLoading)
+                    || (waveHost.phase === "closed" && (!root.startupPrewarmAllowed || root.backgroundPanelLoading))
             // The page's own query surface answers the chrome layout, so the two
             // are a genuine A/B rather than two navigation shapes over one
             // surface: the rail layout restores the full-bleed strip this page
