@@ -153,19 +153,14 @@ Item {
                         anchors.fill: parent
 
                         Repeater {
-                            model: [
-                                card.palette ? card.palette.primary : "",
-                                card.palette ? card.palette.tertiary : "",
-                                card.palette ? card.palette.primary_container : "",
-                                card.palette ? card.palette.surface_container_high : "",
-                                card.palette ? card.palette.outline : "",
-                            ]
-
+                            // Keep the delegates alive when the palette changes.
+                            model: ["primary", "tertiary", "primary_container", "surface_container_high", "outline"]
                             Rectangle {
                                 required property string modelData
                                 width: swatchStrip.width / 5
                                 height: parent.height
-                                color: modelData !== "" ? modelData : LazerTheme.settingsToggleOff
+                                color: (card.palette && card.palette[modelData])
+                                       || LazerTheme.settingsToggleOff
                                 Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
                             }
                         }

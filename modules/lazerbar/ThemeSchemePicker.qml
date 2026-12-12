@@ -198,17 +198,14 @@ Item {
                     Row {
                         anchors.fill: parent
                         Repeater {
-                            model: [
-                                schemePalette ? schemePalette.primary : "",
-                                schemePalette ? schemePalette.tertiary : "",
-                                schemePalette ? schemePalette.surface_container_high : "",
-                                schemePalette ? schemePalette.outline : "",
-                            ]
+                            // Keep the delegates alive when the palette changes.
+                            model: ["primary", "tertiary", "surface_container_high", "outline"]
                             Rectangle {
                                 required property string modelData
                                 width: swatchStrip.width / 4
                                 height: parent.height
-                                color: modelData !== "" ? modelData : LazerTheme.settingsToggleOff
+                                color: (card.schemePalette && card.schemePalette[modelData])
+                                       || LazerTheme.settingsToggleOff
                                 Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
                             }
                         }

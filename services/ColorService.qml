@@ -202,14 +202,10 @@ QtObject {
     // arrives after the gate and before the wallpaper window starts its reveal.
     Component.onCompleted: extractColors(Services.SettingsService.appearance.wallpaperPath, 900)
 
-    // Regenerate palettes whenever the requested scheme or template changes.
-    // A template/mode switch is served from the preview cache when fresh, so
-    // switching feels instant; the script only runs on a cache miss.
+    // Each palette holds both modes. Color selects the active half directly,
+    // so only a template change needs to replace the palette on disk.
     property Connections _schemeConnection: Connections {
         target: Services.SettingsService.appearance
-        function onColorSchemeChanged() {
-            root.applyScheme(Services.SettingsService.appearance.wallpaperPath)
-        }
         function onThemeSchemeChanged() {
             root.applyScheme(Services.SettingsService.appearance.wallpaperPath)
         }
