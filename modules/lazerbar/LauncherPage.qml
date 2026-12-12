@@ -73,6 +73,16 @@ Item {
         var startedAt = Date.now()
         var target = Math.max(0, Number(root._desiredSlotCount()) || 0)
         var current = resultSlotModel.count
+        // A primed pool may never trigger a visible commit. Give the first
+        // row its own turn, then fill the same floor as a fresh commit.
+        if (current === 1 && !root._rowWindowMaterialized && root.session && root.session.visible
+                && root.session.mode === "apps" && !root.sessionLoading
+                && !root.activeSearchText && !root.activeCategory && resultsView.height > 0
+                && root.windowedResults.length >= root.firstViewportSlots) {
+            root._ensureSlotFloor()
+            root._scheduleResultSlotSync()
+            return
+        }
         if (current > 0)
             root._rowWindowMaterialized = true
         // Yield while the loading ring or the entrance cascade owns the
