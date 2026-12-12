@@ -1,30 +1,11 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import Qt5Compat.GraphicalEffects
 import "WallpaperReveal.js" as RevealLogic
 
-// Reveal a wallpaper through a circle that grows from the point the user
-// triggered the switch, so the new wallpaper appears to spread out of the click.
-//
-// Structure follows the DymicShell background window: the next wallpaper is a
-// hidden image, a full-screen mask container holds the circle, and an
-// OpacityMask item paints the result. Three details are load-bearing:
-//   * `asynchronous: false` on the private image — the reveal must never start
-//     before the pixels exist. A full-screen wallpaper is far larger than
-//     QPixmapCache's 10 MB limit, so an async reload always re-decodes from disk
-//     and flashes.
-//   * the mask container fills the surface with `layer.smooth`, so the mask is
-//     sampled at screen resolution instead of being stretched into an ellipse.
-//   * `sourceItem` — the host may lend an image it already owns and already
-//     decoded (WallpaperBackground lends its incoming slot). The mask then
-//     samples that item and the private image stays empty, so a wallpaper is
-//     decoded exactly once per switch and the reveal ends by promoting the very
-//     pixels it was showing instead of assigning the same source again.
-//
-// QtQuick.Shapes cannot be used for the circle (its antialiased edges pick up a
-// 1px white ring), ShaderEffect cannot be used either (Qt 6.11 only accepts
-// precompiled .qsb shaders), and MultiEffect's mask pass drops the source.
+// The incoming image is decoded once, sampled in the host's fill mode and
+// promoted in place. The fragment shader clips that texture to the disc,
+// without redrawing a full-screen mask or a second white layer each frame.
 Item {
     id: root
 
@@ -73,30 +54,27 @@ Item {
         visible: false
     }
 
-    // Mask container: full-screen so the mask is sampled 1:1, with the circle
-    // inside it. The circle is exactly covered by the opaque part of the mask
-    // result below, so the white fill never shows.
-    Item {
-        id: discMask
-        anchors.fill: parent
-        layer.enabled: true
-        layer.smooth: true
-
-        Rectangle {
-            width: Math.max(0, root.radius) * 2
-            height: width
-            radius: width / 2
-            x: root.origin.x - width / 2
-            y: root.origin.y - height / 2
-            color: "white"
-        }
+    // Capture the incoming slot in its real fill mode. It stays static
+    // while the reveal grows; the mask needs no full-screen render target.
+    ShaderEffectSource {
+        id: wallpaperTexture
+        visible: false
+        sourceItem: root.radius > 0 ? root.effectiveSourceItem : null
     }
 
-    // Masked incoming wallpaper, drawn above the settled layer.
-    OpacityMask {
-        anchors.fill: parent
+    // Only shade the part of the screen touched by the disc.
+    ShaderEffect {
         visible: root.radius > 0
-        source: root.effectiveSourceItem
-        maskSource: discMask
+        property var source: wallpaperTexture
+        property real radius: root.radius
+        property point origin: root.origin
+        property size extent: Qt.size(width, height)
+        property point offset: Qt.point(x, y)
+        property size viewport: Qt.size(root.width, root.height)
+        x: Math.max(0, Math.floor(origin.x - radius - 1))
+        y: Math.max(0, Math.floor(origin.y - radius - 1))
+        width: Math.max(0, Math.min(root.width, Math.ceil(origin.x + radius + 1)) - x)
+        height: Math.max(0, Math.min(root.height, Math.ceil(origin.y + radius + 1)) - y)
+        fragmentShader: Qt.resolvedUrl("wallpaper.frag.qsb")
     }
 }
