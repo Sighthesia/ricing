@@ -95,6 +95,7 @@ Singleton {
     function _receiveLidState(line) {
         const value = String(line).trim()
         if (value === "NO_LID") {
+            root._noLid = true
             root._available = false
             return
         }
@@ -184,20 +185,52 @@ Singleton {
 
     property bool _staleCleared: false
 
+    // The inhibitor is supposed to run forever, but a bound `running` never
+    // re-fires once the process has exited: one transient death (reload churn,
+    // a stray kill)
+    // left logind unblocked until the switch was toggled by hand. An
+    // unexpected exit is therefore logged and restarted after a beat; an
+    // intentional stop fails the gate check and stays down.
+    property int _inhibitorEpoch: 0
+
     property Process inhibitor: Process {
         running: root.enabled && root.available && root._staleCleared
+            && root._inhibitorEpoch >= 0
         command: ["systemd-inhibit", "--what=handle-lid-switch", "--mode=block",
                   "--why=Afloat: lid closes the screen instead of suspending",
                   "sleep", "infinity"]
         stderr: SplitParser {
             onRead: line => console.warn("LidService: lid inhibitor:", String(line).trim())
         }
+        onExited: (exitCode) => {
+            if (!root.enabled || !root.available || !root._staleCleared)
+                return
+            console.warn("LidService: lid inhibitor exited, exitCode =", exitCode,
+                         "- restarting")
+            root._inhibitorRestart.start()
+        }
+    }
+
+    property Timer _inhibitorRestart: Timer {
+        interval: 2000
+        onTriggered: root._inhibitorEpoch++
+    }
+
+    // The reader gets the same treatment: its death is quieter (the screen
+    // simply stays on), but just as permanent without a restart. A machine
+    // with no lid reports NO_LID and exits on purpose, which must not loop.
+    property bool _noLid: false
+    property int _readerEpoch: 0
+
+    property Timer _readerRestart: Timer {
+        interval: 2000
+        onTriggered: root._readerEpoch++
     }
 
     // One reader, one read per second. `read` and `printf` are shell builtins,
     // so the loop forks nothing while it polls.
     property Process lidReader: Process {
-        running: true
+        running: !root._noLid && root._readerEpoch >= 0
         command: ["sh", "-c",
             "f=$(ls /proc/acpi/button/lid/*/state 2>/dev/null | head -n 1); "
             + "if [ -z \"$f\" ]; then printf 'NO_LID\\n'; exit 0; fi; "
@@ -205,6 +238,13 @@ Singleton {
             + "printf '%s\\n' \"${state:-unknown}\"; sleep 1; done"]
         stdout: SplitParser {
             onRead: line => root._receiveLidState(line)
+        }
+        onExited: (exitCode) => {
+            if (root._noLid)
+                return
+            console.warn("LidService: lid reader exited, exitCode =", exitCode,
+                         "- restarting")
+            root._readerRestart.start()
         }
     }
 
