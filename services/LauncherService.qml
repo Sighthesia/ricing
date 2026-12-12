@@ -161,7 +161,9 @@ Singleton {
             entryScanLeadingTimer.restart()
         entryScanRefreshTimer.restart()
         if (!session.visible && session.displayPool.length === 0)
-            session.primeApps()
+            // DesktopEntries emits once per entry. Prime after the burst,
+            // not from a snapshot containing only the first application.
+            Qt.callLater(session.primeApps)
     }
 
     // Launch-count changes - a just-recorded launch or the persisted maps

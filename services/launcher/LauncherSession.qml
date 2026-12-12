@@ -565,7 +565,12 @@ QtObject {
             root.publishCategorySummary(true)
             root.results = LauncherLogic.filterResults(sorted, "", root.category)
             root.selectedIndex = LauncherLogic.clampSelection(0, root.results.length)
-        }, { cancelled: function() { return primeCancelled } })
+        }, {
+            cancelled: function() { return primeCancelled },
+            // Keep idle mapping chunked without waiting for animation ticks
+            // between chunks. The visible refresh keeps its frame pacing.
+            schedule: function(step) { Qt.callLater(step) }
+        })
     }
 
     function openClipboard() {

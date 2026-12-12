@@ -493,7 +493,7 @@ function createAppsAdapter(config) {
                     return raw.isCommand ? commandMatches(raw.command, needle)
                                          : appMatches(raw, needle)
                 },
-                schedule: schedule,
+                schedule: options && typeof options.schedule === "function" ? options.schedule : schedule,
                 firstChunkSize: firstChunkSize,
                 chunkSize: appChunkSize,
                 cancelled: options && typeof options.cancelled === "function"
