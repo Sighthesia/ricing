@@ -71,6 +71,7 @@ Item {
     // Set when an open path ran before the panel existed; Loader.onLoaded
     // finishes it so the first-ever open still gets the whole choreography.
     property bool _openPending: false
+    readonly property bool openPending: _openPending
     property bool debugHoverEnabled: false
     property int debugHoverToken: 0
     property string debugScreenName: "unknown"
@@ -99,7 +100,9 @@ Item {
 
     function openFrom(source, resetOpener) {
         opener = resetOpener === true ? (source || null) : (source || opener)
-        armPanel()
+        // Keep an in-flight incubation asynchronous. The coordinator owns the
+        // request until onLoaded starts the slide or close() cancels it.
+        _panelArmed = true
         beginOpen()
     }
 
@@ -135,6 +138,13 @@ Item {
     function closeWithoutFocusRestore() { close(false) }
     function requestClose() { if (interactive) { closeRequested(); closeAndRestoreFocus() } }
     function close(restoreFocus) {
+        if (_openPending) {
+            _openPending = false
+            if (restoreFocus && opener) opener.forceActiveFocus()
+            opener = null
+            closed()
+            return
+        }
         if (phase === "closed" || phase === "closing") return
         previewTimer.stop()
         _contentToken += 1
@@ -145,6 +155,7 @@ Item {
         panelMotion.easing.type = Easing.InQuad; panelMotion.to = 0; panelMotion.restart()
     }
     function resetImmediately() {
+        _openPending = false
         previewTimer.stop()
         _contentToken += 1
         panelMotion.stop(); phase = "closed"; progress = 0; opener = null; _restoreFocus = false
@@ -256,6 +267,8 @@ Item {
             Keys.onEscapePressed: event => { root.requestClose(); event.accepted = true }
             // A first-ever open may have arrived before the panel existed.
             onLoaded: if (root._openPending) root.beginOpen()
+            onStatusChanged: if (status === Loader.Error && root._openPending)
+                root.closeWithoutFocusRestore()
 
             sourceComponent: Component {
                 LazerSettingsPanel {

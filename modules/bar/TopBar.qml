@@ -499,7 +499,7 @@ Variants {
         function standDownSettings() {
             if (!Services.DesktopStandby.standby)
                 return
-            if (settingsOverlay.phase === "closed") {
+            if (settingsOverlay.phase === "closed" && !settingsOverlay.openPending) {
                 Services.DesktopStandby.report(screenScope.settingsStandDownKey)
                 return
             }
@@ -1046,7 +1046,7 @@ Variants {
                 if (settingsOpen) {
                     popupHost.dismissImmediately()
                     overlayCoordinator.request("settings", null, true, true)
-                } else if (settingsOverlay.interactive
+                } else if ((settingsOverlay.interactive || settingsOverlay.openPending)
                            && overlayCoordinator.activeTarget === "settings") {
                     settingsOverlay.closeWithoutFocusRestore()
                 }
