@@ -79,8 +79,14 @@ Singleton {
         })
     }
 
+    // A removed PipeWire node can disappear before both list bindings settle.
+    // Keep live nodes tracked even when a sibling list still has a stale entry.
+    function _trackedNodes(first, second) {
+        return (first || []).concat(second || []).filter(node => Qt.isQtObject(node))
+    }
+
     property PwObjectTracker _deviceTracker: PwObjectTracker {
-        objects: (root.sinks || []).concat(root.sources || [])
+        objects: root._trackedNodes(root.sinks, root.sources)
     }
 
     // --- Application mixers (playback sink-inputs & capture source-outputs) ---
@@ -101,7 +107,7 @@ Singleton {
     }
 
     property PwObjectTracker _streamTracker: PwObjectTracker {
-        objects: (root.streams || []).concat(root.captureStreams || [])
+        objects: root._trackedNodes(root.streams, root.captureStreams)
     }
 
     function streamAppName(stream) { return VolumeLogic.streamAppName(stream) }
