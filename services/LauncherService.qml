@@ -26,12 +26,13 @@ Singleton {
         console.log("[afloat:perf] " + label + " t=" + Date.now() + suffix)
     }
 
-    // Gap between result batches. Short enough that the tail of a 750-row
-    // history lands within a few frames of the head, long enough that the
-    // list actually paints between batches instead of growing behind a
-    // stalled frame. Not a motion token: this paces a data pipeline, not an
-    // animation.
-    readonly property int batchInterval: 8
+    // Gap between result batches. Batches no longer paint as they arrive
+    // (refreshes collect until complete), so this now only paces mapping
+    // turns against the loading ring's frames: short enough that a ring
+    // quarter-turn never waits long between steps, long enough that a
+    // step's mapping does not saturate the loop back to back. Not a
+    // motion token: this paces a data pipeline, not an animation.
+    readonly property int batchInterval: 4
     // One step per tick, queued rather than replaced: a visible list and a
     // background read (the clipboard metadata merge) can stream at the same
     // time, and a shared slot would starve whichever arrived second.

@@ -532,7 +532,17 @@ QtObject {
         root._appsPrimeInFlight = true
         var collected = []
         var answered = false
+        var primeCancelled = false
         adapter.refresh("", "apps", function(outcome, complete) {
+            if (root.visible) {
+                // The open superseded the prime: stop the stream here
+                // instead of mapping chunks nobody will commit - every
+                // remaining scheduler step would freeze the loading
+                // ring the user is watching.
+                primeCancelled = true
+                root._appsPrimeInFlight = false
+                return
+            }
             if (outcome && Array.isArray(outcome)) {
                 collected = collected.concat(outcome)
                 answered = true
@@ -540,7 +550,7 @@ QtObject {
             if (complete === false)
                 return
             root._appsPrimeInFlight = false
-            if (root.visible || !answered)
+            if (!answered)
                 return
             var sorted = LauncherLogic.preferStableIcons(
                 root.displayPool, LauncherLogic.sortResults(collected))
@@ -549,7 +559,7 @@ QtObject {
             root.publishCategorySummary(true)
             root.results = LauncherLogic.filterResults(sorted, "", root.category)
             root.selectedIndex = LauncherLogic.clampSelection(0, root.results.length)
-        })
+        }, { cancelled: function() { return primeCancelled } })
     }
 
     function openClipboard() {

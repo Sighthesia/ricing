@@ -1576,8 +1576,13 @@ Item {
     // for the next open.
     LauncherThumbScheduler {
         id: thumbQueue
+        // Held off while the loading ring is up: a pump tick re-derives
+        // candidates from live row geometry (a full-column polish), and
+        // decodes issued into a still-hidden list only compete with the
+        // stream that is about to replace it. Resumes at settle.
         active: root.thumbnailsActive && !!root.session
                 && root.session.visible === true && root.enabled
+                && !root.sessionLoading
         candidates: root._thumbCandidates
         decode: root._issueThumbDecode
         decoded: root._thumbDecoded
@@ -1601,6 +1606,7 @@ Item {
         id: paneThumbQueue
         active: root.thumbnailsActive && !!root.session
                 && root.session.visible === true && root.enabled
+                && !root.sessionLoading
         candidates: root._paneThumbCandidates
         decode: root._issuePaneThumbDecode
         decoded: root._paneThumbDecoded

@@ -60,21 +60,20 @@ function pad2(value) {
 // list is still streaming). Every state a stream touches - cursor, needle -
 // therefore belongs to its own closure rather than to the adapter.
 
-// Chunk sizes chosen so one batch stays a couple of milliseconds of mapping
-// even for the widest sets (clipboard history runs to ~750 rows).
-var appChunkSize = 48
-var clipboardChunkSize = 64
-var shortcutChunkSize = 96
-// The first batch is what the user sees on the frame the launcher opens, and
-// it also builds that many row delegates. Keeping it small makes the opening
-// frame cheap.
+// Chunk sizes bound one mapping turn. Refreshes collect until complete
+// before anything paints, so intermediate batches no longer show as a
+// filling list - the only thing on screen during a stream is the loading
+// ring, and a 256-row mapping step (10-20ms cold) visibly freezes it.
+// Small chunks trade a few scheduler ticks of latency for turns the ring
+// can frame between; first-open smoothness beats time-to-last-row here.
+var appChunkSize = 32
+var clipboardChunkSize = 32
+var shortcutChunkSize = 48
+// The first batch is delivered synchronously inside refresh; keeping it
+// small bounds the opening turn itself.
 var firstChunkSize = 24
-// What a commit costs is a pool pass and a stretch of the row list, not the
-// batch's own mapping, so the number of batches is what the eye feels: a
-// dozen tiny ones read as the list twitching as it fills. Each batch after the
-// first therefore doubles, up to this ceiling, and the tail converges in a
-// handful of commits instead of a dozen.
-var maxChunkFactor = 4
+// Each batch after the first grows toward chunkSize * maxChunkFactor.
+var maxChunkFactor = 2
 
 // Streams a mapped result set to `done` in chunks. `make` maps one source
 // entry to a result (or null to skip it). `matches` filters by the refresh
@@ -91,8 +90,12 @@ function createChunkStream(options) {
     var index = 0
     var limit = firstChunkSize
 
-    // Returns true once the source is exhausted.
+    // Returns true once the source is exhausted (or the optional
+    // cancelled() predicate - checked per turn, used by the idle prime
+    // to stop mapping chunks nobody will commit once the session opens).
     function step() {
+        if (typeof options.cancelled === "function" && options.cancelled())
+            return true
         if (typeof done !== "function")
             return true
         var batch = []
@@ -470,7 +473,7 @@ function createAppsAdapter(config) {
     }
 
     return {
-        refresh: function(queryText, modeName, done) {
+        refresh: function(queryText, modeName, done, options) {
             if (typeof done !== "function")
                 return
             var values = entryValues()
@@ -493,6 +496,8 @@ function createAppsAdapter(config) {
                 schedule: schedule,
                 firstChunkSize: firstChunkSize,
                 chunkSize: appChunkSize,
+                cancelled: options && typeof options.cancelled === "function"
+                        ? options.cancelled : null,
                 done: done
             })
         },
