@@ -11,6 +11,12 @@ Use this when the user-visible symptom is:
 
 This pattern is different from steady-state per-frame jank. Do not jump to list-architecture rewrites or animation tuning if the evidence says the problem is mostly cold initialization.
 
+## Panel readiness
+
+An active nested asynchronous Loader can hold the outer Loader’s Ready signal until both finish. Let the settings frame complete first, then activate its controls with Qt.callLater. Forcing synchronous completion on a click can block the GUI thread. Preserve navigation and search while waiting, and clear pending opens on cancellation or handoff.
+
+Measure request return, first motion and usable content separately. Check that the frame becomes ready before its sections, an early localized query survives, and a cancelled request stays closed after loading. For the launcher, inspect the retained page itself. The default page can exist before the first open assigns a route name.
+
 ## Trigger Signs
 
 - First hit of a broad query such as `a`, `s`, or `>clip` stalls once, but backspacing and re-entering does not.
