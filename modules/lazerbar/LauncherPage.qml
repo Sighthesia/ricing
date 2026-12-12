@@ -30,6 +30,11 @@ Item {
     // existing delegates instead of constructing the whole 96-row tree in the
     // opening frame.
     property bool prewarmSlots: false
+    readonly property int firstViewportSlots: 24
+    readonly property bool firstViewportReady: rowSlotCount >= firstViewportSlots
+    property bool deferExtraSlots: false
+    readonly property bool _pauseExtraSlots: deferExtraSlots && !activeSearchText && !activeCategory
+    on_PauseExtraSlotsChanged: if (!_pauseExtraSlots) root._scheduleResultSlotSync()
     // Startup prewarm uses a ListModel so appending slots preserves existing
     // delegate identities. QQuickRepeater clears a numeric model when its value
     // changes, so the fixed row/deep-search contract must not grow a number model.
@@ -79,8 +84,12 @@ Item {
         // starve materialization for hundreds of ms per cycle, and a
         // fresh delegate's snap flag flickers that gate for one turn
         // only, which the 16ms slice cadence rides over.
+        // Leave the remaining background rows for after the surface motion.
+        // An active search still needs deeper matches during entry.
+        if (root._pauseExtraSlots && root.firstViewportReady)
+            return
         var paused = current < target
-                && (root.sessionLoading || (root.rowsAnimatingIn && current >= 24))
+                && (root.sessionLoading || (root.rowsAnimatingIn && root.firstViewportReady))
         if (paused) {
             resultSlotSyncTimer.restart()
         } else if (current < target) {
@@ -847,7 +856,7 @@ Item {
     // afterwards. Bounded: at most 24 creations, and only until the
     // floor is first reached for the life of the page.
     function _ensureSlotFloor() {
-        var needed = Math.min(24, root._desiredSlotCount())
+        var needed = Math.min(root.firstViewportSlots, root._desiredSlotCount())
         while (resultSlotModel.count < needed)
             resultSlotModel.append({})
         if (resultSlotModel.count > 0)
@@ -857,7 +866,9 @@ Item {
     // The deferred half of _scheduleRowsCommit.
     function _commitRows() {
         root._rowsCommitScheduled = false
-        root._ensureSlotFloor()
+        // A hidden pool update must not build the first 24 rows in one turn.
+        if (root.session && root.session.visible)
+            root._ensureSlotFloor()
         root._holdAndScheduleReleases()
         if (root._selectionSyncPending) {
             root._selectionSyncPending = false

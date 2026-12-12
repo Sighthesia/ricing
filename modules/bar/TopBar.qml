@@ -392,18 +392,6 @@ Variants {
             // alone would leave the desktop layer with no position to paint the
             // seam at.
             Services.BarSeamState.publish(screenScope.screenName, screenScope.seamEdgeY)
-            // Build the settings panel while the session is quiet, so the first
-            // open does not pay its synchronous construction on the click.
-            if (root.startupPrewarmAllowed)
-                settingsOverlay.armPanel()
-        }
-
-        Connections {
-            target: root
-            function onStartupPrewarmAllowedChanged() {
-                if (root.startupPrewarmAllowed)
-                    settingsOverlay.armPanel()
-            }
         }
 
         // Answer the current request with every surface this screen owns. Called
@@ -1386,6 +1374,7 @@ Variants {
                 session: Services.LauncherService
                 sessionService: Services.SessionService
                 startupPrewarmAllowed: root.startupPrewarmAllowed
+                backgroundPanelLoading: settingsOverlay.panelLoading
                 // The window grew by the bar's strip for the cover; the wave host
                 // keeps its own geometry so the panel behind the curtain does not
                 // shift up as the cover arrives.
@@ -1416,6 +1405,11 @@ Variants {
 
             LazerSettingsOverlay {
                 id: settingsOverlay; anchors.fill: parent
+                // Give the first viewport priority over background incubation.
+                prewarmAllowed: root.startupPrewarmAllowed
+                        && launcherSurface.firstViewportReady
+                        && launcherSurface.host.phase === "closed"
+                        && notificationCenterOverlay.phase === "closed"
                 // Configured on the overlay, not through `panel.*`: the panel is
                 // built on first open, so during construction the handle is null
                 // and writing to it fails the config to load. The overlay holds

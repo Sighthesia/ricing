@@ -57,17 +57,17 @@ Item {
     readonly property var sidebarLayer: panelLoader.item ? panelLoader.item.sidebar : null
     readonly property var contentLayer: panelLoader.item ? panelLoader.item.content : null
     readonly property bool panelLoaded: panelLoader.item !== null
+    readonly property bool panelLoading: panelLoader.status === Loader.Loading
     signal closed()
     signal closeRequested()
     property bool _restoreFocus: true
     property int _contentToken: 0
     property int readyToken: 0
-    // One-way latch for the panel loader. Constructing LazerSettingsPanel costs
-    // 181 ms cold and still 154 ms warm per screen (35 rows, each carrying an
-    // Image and a MultiEffect), and `visible: false` does not gate construction
-    // in QML — only `active` does. So the panel is not built until settings is
-    // first opened, and is then kept for the rest of the session.
+    // One-way latch: a later change of foreground must not discard the panel.
+    property bool prewarmAllowed: false
     property bool _panelArmed: false
+    onPrewarmAllowedChanged: if (prewarmAllowed) _panelArmed = true
+    Component.onCompleted: if (prewarmAllowed) _panelArmed = true
     // Set when an open path ran before the panel existed; Loader.onLoaded
     // finishes it so the first-ever open still gets the whole choreography.
     property bool _openPending: false
@@ -92,8 +92,8 @@ Item {
     // Build the panel on demand. Loading is synchronous (see the Loader), so
     // callers may use `panel` in the same call stack that armed it.
     function armPanel() {
-        if (_panelArmed)
-            return
+        // Switching off incubation completes an in-flight load before returning.
+        panelLoader.asynchronous = false
         _panelArmed = true
     }
 
@@ -244,19 +244,12 @@ Item {
         width: root.requiredWidth
         height: root.height
 
-        // The construction gate for the panel subtree. `visible: false` on the
-        // overlay does not stop QML from building it, so the 181 ms/154 ms
-        // panel was paid on every shell start per screen; this is armed by the
-        // first open and latched afterwards.
+        // Incubate the hidden panel over multiple frames until explicitly opened.
         Loader {
             id: panelLoader
             anchors.fill: parent
             active: root._panelArmed
-            // Stay synchronous: the debug hosts read and write `panel` in the
-            // same call stack as armPanel(), and the open continues in the same
-            // turn. An asynchronous load would show an empty panel for a frame
-            // and would push beginSession() onto a later one.
-            asynchronous: false
+            asynchronous: true
             // A Loader is a focus scope, so key events from inside the panel
             // stop here instead of reaching the overlay root. Accept the event
             // so escape-to-close fires exactly once, from either end.

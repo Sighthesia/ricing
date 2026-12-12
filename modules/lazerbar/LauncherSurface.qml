@@ -79,6 +79,10 @@ Item {
     // This is the route-safe accessor: `page()` answers only for the launcher.
     function activePage() { return waveHost.routePage }
 
+    // Before the first open, the default page exists but loadedRoute is empty.
+    readonly property bool firstViewportReady: waveHost.routePage !== null
+            && waveHost.routePage.firstViewportReady === true
+
     // The launcher page, and only while the launcher route owns the surface.
     // `page()` and this are the same object today, and they stay separate on
     // purpose: `page()` is the named contract callers use, while this one states
@@ -310,6 +314,7 @@ Item {
     // Production owners set this after quiet-ready; standalone tests keep the
     // historical default so the component remains self-contained.
     property bool startupPrewarmAllowed: true
+    property bool backgroundPanelLoading: false
 
     WaveSurfaceHost {
         id: waveHost
@@ -392,6 +397,8 @@ Item {
             session: root.session
             prewarmSlots: root.startupPrewarmAllowed === true
             thumbnailsActive: waveHost.phase === "open"
+            deferExtraSlots: waveHost.phase === "opening" || waveHost.phase === "closing"
+                    || (waveHost.phase === "closed" && root.backgroundPanelLoading)
             // The page's own query surface answers the chrome layout, so the two
             // are a genuine A/B rather than two navigation shapes over one
             // surface: the rail layout restores the full-bleed strip this page
