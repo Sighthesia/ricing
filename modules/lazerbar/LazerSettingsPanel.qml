@@ -45,11 +45,9 @@ Item {
 
     readonly property int selectedIndex: categoryIndex(selectedCategory)
     // Categories emptied by search lose their sidebar highlight.
-    readonly property var categoryAvailable: [
-        appearanceSection.hasVisibleContent,
-        barSection.hasVisibleContent,
-        notificationSection.hasVisibleContent
-    ]
+    readonly property var categoryAvailable: sectionsItem ? [
+        appearancePage.hasVisibleContent, barPage.hasVisibleContent, notificationPage.hasVisibleContent
+    ] : [true, true, true]
     readonly property real panelWidth: sidePanel ? Logic.sidePanelWidth(availableWidth) : Logic.panelWidth(availableWidth)
     readonly property real panelHeight: sidePanel ? Math.max(0, availableHeight) : Logic.panelHeight(availableHeight)
     readonly property real navigationWidth: sidePanel ? sidebarWidth : Logic.navigationWidth(width)
@@ -73,9 +71,9 @@ Item {
     signal escapeRequested
     signal closeRequested
     signal categoryChanged(string category)
-    property alias appearancePage: appearanceSection
-    property alias barPage: barSection
-    property alias notificationPage: notificationSection
+    readonly property Item appearancePage: sectionsItem ? sectionsItem.appearancePage : null
+    readonly property Item barPage: sectionsItem ? sectionsItem.barPage : null
+    readonly property Item notificationPage: sectionsItem ? sectionsItem.notificationPage : null
     property alias layerPopup: layerPopup
     property alias appearanceNav: sidebarLayer.appearanceNav
     property alias barNav: sidebarLayer.barNav
@@ -83,7 +81,9 @@ Item {
     property alias searchField: contentLayer.searchEditor
     property alias sidebar: sidebarLayer
     property alias content: contentLayer
-    property alias sections: sectionsItem
+    property alias sections: sectionsLoader.item
+    readonly property Item sectionsItem: sectionsLoader.item
+    property bool _sessionActive: false
 
     implicitWidth: panelWidth
     implicitHeight: panelHeight
@@ -128,14 +128,23 @@ Item {
         root.adoptSidebarState()
         searchQuery = ""
         sidebarLayer.beginSession()
+        _sessionActive = true
+        if (sectionsItem) startSections()
+    }
+
+    function startSections() {
+        const requested = selectedIndex
         sectionsItem.resetScrollState()
+        sectionsItem.syncSections()
         sectionsItem.playEntranceWave()
+        if (requested > 0) sectionsItem.scrollTo(requested)
     }
 
     // Cancel session animations without touching persisted settings.
     function endSession() {
+        _sessionActive = false
         sidebarLayer.endSession()
-        sectionsItem.cancelEntranceWave()
+        if (sectionsItem) sectionsItem.cancelEntranceWave()
     }
 
     // Adopt the stored rail state. Runs on construction and whenever the
@@ -166,6 +175,13 @@ Item {
     function selectCategory(category) {
         if (!root.interactive || categoryIndex(category) < 0)
             return
+        if (!sectionsItem) {
+            if (category !== selectedCategory) {
+                selectedCategory = category
+                categoryChanged(category)
+            }
+            return
+        }
         if (category === root.selectedCategory) {
             sectionsItem.scrollTo(root.selectedIndex)
             return
@@ -223,6 +239,7 @@ Item {
             root.selectedCategory = "appearance"
             return
         }
+        if (!sectionsItem) return
         if (selectedCategory === "notifications")
             sectionsItem.bottomBoundarySuppressed = false
         sectionsItem.scrollTo(index)
@@ -290,53 +307,65 @@ Item {
             contentReady: root.contentReady
             expanded: root.sidebarExpanded
             currentSectionIndex: root.selectedIndex
-            sections: sectionsItem
+            sections: root.sectionsItem
             opacity: root.layerOpacity
             onSearchQueryEdited: query => root.searchQuery = query
 
-            // Stack every category as one flat, scrollable section block.
-            LazerSettingsSections {
-                id: sectionsItem
-                width: parent.width
-                height: parent.height
-                interactionEnabled: root.interactive
-                searchQuery: root.searchQuery
-                dropdownOpen: contentLayer.dropdownOpen
+            // Keep search and navigation live while the flat scroll stack incubates.
+            Loader {
+                id: sectionsLoader
+                anchors.fill: parent
+                // Nested incubation otherwise holds the outer panel's Ready signal.
+                active: !root.sidePanel
+                asynchronous: root.sidePanel
+                Component.onCompleted: if (root.sidePanel) Qt.callLater(activateSections)
+                function activateSections() { active = true }
+                focus: root.interactive
+                onLoaded: if (root._sessionActive) root.startSections()
 
-                LazerSettingsAppearance {
-                    id: appearanceSection
-                    settingsObject: root.appearanceSettings
-                    saveCallback: root.saveCallback
-                    wallpaperService: root.wallpaperService
-                    locationService: root.locationService
-                    effectiveSunrise: root.effectiveSunrise
-                    effectiveSunset: root.effectiveSunset
-                    coordsValid: root.coordsValid
-                    locationError: root.locationError
-                    locationDisplayName: root.locationDisplayName
-                    clockPlacementAvailable: root.clockPlacementAvailable
-                    clockPlacementHint: root.clockPlacementHint
-                    defaults: root.appearanceDefaults
-                    resetCallback: function(key, value) { if (root.settingsReset) root.settingsReset("appearance", key, value) }
-                    onActivated: root.selectCategory("appearance")
-                }
+                sourceComponent: LazerSettingsSections {
+                    readonly property alias appearancePage: appearanceSection
+                    readonly property alias barPage: barSection
+                    readonly property alias notificationPage: notificationSection
+                    interactionEnabled: root.interactive
+                    searchQuery: root.searchQuery
+                    dropdownOpen: contentLayer.dropdownOpen
 
-                LazerSettingsBar {
-                    id: barSection
-                    settingsObject: root.barSettings
-                    saveCallback: root.saveCallback
-                    defaults: root.barDefaults
-                    resetCallback: function(key, value) { if (root.settingsReset) root.settingsReset("bar", key, value) }
-                    onActivated: root.selectCategory("bar")
-                }
+                    LazerSettingsAppearance {
+                        id: appearanceSection
+                        settingsObject: root.appearanceSettings
+                        saveCallback: root.saveCallback
+                        wallpaperService: root.wallpaperService
+                        locationService: root.locationService
+                        effectiveSunrise: root.effectiveSunrise
+                        effectiveSunset: root.effectiveSunset
+                        coordsValid: root.coordsValid
+                        locationError: root.locationError
+                        locationDisplayName: root.locationDisplayName
+                        clockPlacementAvailable: root.clockPlacementAvailable
+                        clockPlacementHint: root.clockPlacementHint
+                        defaults: root.appearanceDefaults
+                        resetCallback: function(key, value) { if (root.settingsReset) root.settingsReset("appearance", key, value) }
+                        onActivated: root.selectCategory("appearance")
+                    }
 
-                LazerSettingsNotifications {
-                    id: notificationSection
-                    settingsObject: root.notificationSettings
-                    saveCallback: root.saveCallback
-                    defaults: root.notificationDefaults
-                    resetCallback: function(key, value) { if (root.settingsReset) root.settingsReset("notifications", key, value) }
-                    onActivated: root.selectCategory("notifications")
+                    LazerSettingsBar {
+                        id: barSection
+                        settingsObject: root.barSettings
+                        saveCallback: root.saveCallback
+                        defaults: root.barDefaults
+                        resetCallback: function(key, value) { if (root.settingsReset) root.settingsReset("bar", key, value) }
+                        onActivated: root.selectCategory("bar")
+                    }
+
+                    LazerSettingsNotifications {
+                        id: notificationSection
+                        settingsObject: root.notificationSettings
+                        saveCallback: root.saveCallback
+                        defaults: root.notificationDefaults
+                        resetCallback: function(key, value) { if (root.settingsReset) root.settingsReset("notifications", key, value) }
+                        onActivated: root.selectCategory("notifications")
+                    }
                 }
             }
         }

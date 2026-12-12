@@ -17,7 +17,7 @@ Item {
     readonly property Item openChoice: findOpenChoice(sections)
     readonly property bool dropdownOpen: openChoice !== null
     readonly property bool emptyStateVisible:
-        Logic.normalizeSearchQuery(searchQuery).length > 0 && totalResultCount === 0
+        sections !== null && Logic.normalizeSearchQuery(searchQuery).length > 0 && totalResultCount === 0
     readonly property int totalResultCount: sections ? sections.totalVisibleResultCount : 0
     readonly property bool canScrollDown: sections && sections.contentHeight - sections.contentY - viewport.height > 8
 

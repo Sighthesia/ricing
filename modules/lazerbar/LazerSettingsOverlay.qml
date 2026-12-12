@@ -58,6 +58,7 @@ Item {
     readonly property var contentLayer: panelLoader.item ? panelLoader.item.content : null
     readonly property bool panelLoaded: panelLoader.item !== null
     readonly property bool panelLoading: panelLoader.status === Loader.Loading
+            || (panelLoaded && !panel.sections)
     signal closed()
     signal closeRequested()
     property bool _restoreFocus: true
@@ -118,9 +119,6 @@ Item {
         panel.beginSession()
         panelMotion.stop()
         phase = "opening"
-        // Let the slide land before the palette preview jobs take the CPU; they
-        // are for the theme cards, not for the opening frames.
-        previewTimer.restart()
         panelMotion.duration = MotionTokens.reducedMotion ? MotionTokens.fast : panelEnterDuration
         panelMotion.easing.type = Easing.OutQuint
         panelMotion.to = 1
@@ -146,7 +144,6 @@ Item {
             return
         }
         if (phase === "closed" || phase === "closing") return
-        previewTimer.stop()
         _contentToken += 1
         var panelItem = panelOrNull()
         if (panelItem) panelItem.contentReady = false
@@ -156,7 +153,6 @@ Item {
     }
     function resetImmediately() {
         _openPending = false
-        previewTimer.stop()
         _contentToken += 1
         panelMotion.stop(); phase = "closed"; progress = 0; opener = null; _restoreFocus = false
         var panelItem = panelOrNull()
@@ -306,13 +302,10 @@ Item {
         }
     }
 
-    // Start the theme-preview extraction once the panel slide has landed.
-    Timer {
-        id: previewTimer
-        interval: MotionTokens.settingsSlide
-        repeat: false
-        onTriggered: Services.ColorService.previewSchemes()
-    }
+    // The first slide can finish before its controls have been built. Keep
+    // palette workers off both the slide and the cold section load.
+    readonly property bool previewReady: phase === "open" && panelLoaded && !!panel.sections
+    onPreviewReadyChanged: if (previewReady) Services.ColorService.previewSchemes()
 
     Timer {
         id: readyTimer
