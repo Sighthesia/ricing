@@ -4,7 +4,9 @@ import "../../services" as Services
 
 // Mirror the settings composition while keeping the rail against the right edge,
 // hosting Notifications, Audio, Network, and Bluetooth pages under pinned chrome
-// with a single-clock stagger wave on page switches.
+// with a single-clock stagger wave on page switches. Pages are built by the
+// first visit and kept afterwards, so opening the panel only pays for the page
+// it actually shows.
 Item {
     id: root
 
@@ -33,6 +35,15 @@ Item {
     property var activeSubKeys: []
     property var expandedSubKeys: []
 
+    // Latched per page by its first visit and never cleared: an unvisited page
+    // costs nothing when the panel opens, and a visited one keeps its
+    // delegates, scroll offset and section state across switches and reopens.
+    property var _visitedPages: ({})
+    // True between beginSession() and endSession(). A page built while the
+    // panel is already open missed the beginSession sweep, so its own
+    // beginSession runs from Loader.onLoaded instead.
+    property bool _sessionActive: false
+
     readonly property bool sidebarExpanded: !root.uiSettings || root.uiSettings.notificationCenterSidebarExpanded !== false
     property real collapseProgress: root.sidebarExpanded ? 1 : 0
     readonly property real panelWidth: width
@@ -49,7 +60,7 @@ Item {
     signal activePageSelected(string page)
 
     readonly property alias sidebarItem: sidebar
-    readonly property alias contentItem: notificationsPage
+    readonly property alias contentItem: notificationsPage.item
 
     // No `enabled: root.interactive` cascade: descendants dim on inherited
     // enabled (settingsDisabledAlpha), so the close click greyed every
@@ -83,29 +94,61 @@ Item {
     }
 
     function pageItemFor(page): var {
+        var item = null
         if (page === "audio")
-            return audioPage
-        if (page === "network")
-            return networkPage
-        if (page === "bluetooth")
-            return bluetoothPage
-        if (page === "battery")
-            return batteryPage
-        if (page === "calendar")
-            return calendarPage
-        if (page === "notifications")
-            return notificationsPage
-        return null
+            item = audioPage
+        else if (page === "network")
+            item = networkPage
+        else if (page === "bluetooth")
+            item = bluetoothPage
+        else if (page === "battery")
+            item = batteryPage
+        else if (page === "calendar")
+            item = calendarPage
+        else if (page === "notifications")
+            item = notificationsPage
+        return item ? item.item : null
+    }
+
+    // Mark a page as visited: its Loader turns active in this call stack and
+    // stays loaded from then on.
+    function _retainPage(page): void {
+        if (root._visitedPages[page] === true)
+            return
+        var next = {}
+        for (var key in root._visitedPages)
+            next[key] = root._visitedPages[key]
+        next[page] = true
+        root._visitedPages = next
+    }
+
+    // A page built after the session started never saw the beginSession()
+    // sweep; initialize it here so its first frame is the state a resident
+    // page would already be in.
+    function _pageLoaded(page): void {
+        const item = root.pageItemFor(page)
+        if (item && root._sessionActive && typeof item.beginSession === "function")
+            item.beginSession()
+    }
+
+    // The notifications rail filter, read through its Loader: the page is
+    // built on first visit, and the rail can be composed before it exists.
+    // Falls back to the page's own default filter.
+    function notificationsFilter(): string {
+        return notificationsPage.item ? notificationsPage.item.filter : "all"
     }
 
     function jumpToSection(page, key): void {
         const sectionKey = String(key || "")
         if (page === "notifications") {
+            const pageItem = notificationsPage.item
+            if (!pageItem)
+                return
             // Re-clicking the active filter folds the rail instead of reloading it.
-            if (notificationsPage.filter === key)
+            if (pageItem.filter === key)
                 root.toggleRail()
             else
-                notificationsPage.filter = key
+                pageItem.filter = key
             return
         }
         const pageItem = root.pageItemFor(page)
@@ -148,6 +191,10 @@ Item {
 
     function _snapToPage(page): void {
         const normalized = Logic.pages[Logic.pageIndex(page)]
+        // Retain before the page is published as current: the page is built
+        // seeing itself as the outgoing one, then its own activePage/visible
+        // bindings flip in the same call stack.
+        root._retainPage(normalized)
         titleSwapMotion.stop()
         waveMotion.stop()
         root._currentPage = normalized
@@ -158,6 +205,9 @@ Item {
 
     function _syncPageTransition(nextPage, animate): void {
         const normalized = Logic.pages[Logic.pageIndex(nextPage)]
+        // The target is visited even when the switch is a no-op, so a page
+        // reported current always has its item.
+        root._retainPage(normalized)
         if (normalized === root._currentPage)
             return
         if (!animate || MotionTokens.reducedMotion) {
@@ -202,22 +252,26 @@ Item {
         if (root.activePage !== target)
             root.activePageSelected(target)
         sidebar.sessionActive = true
-        notificationsPage.beginSession()
-        audioPage.beginSession()
-        networkPage.beginSession()
-        bluetoothPage.beginSession()
-        batteryPage.beginSession()
-        calendarPage.beginSession()
+        // Only the pages built so far take the sweep; one built later runs its
+        // own beginSession from Loader.onLoaded. The flag flips after the snap
+        // above for that reason: a page built by the snap is initialized by
+        // this loop, not twice.
+        root._sessionActive = true
+        for (const page of Logic.pages) {
+            const item = root.pageItemFor(page)
+            if (item && typeof item.beginSession === "function")
+                item.beginSession()
+        }
     }
 
     function endSession(): void {
         root._snapToPage(root._currentPage)
-        notificationsPage.endSession()
-        audioPage.endSession()
-        networkPage.endSession()
-        bluetoothPage.endSession()
-        batteryPage.endSession()
-        calendarPage.endSession()
+        for (const page of Logic.pages) {
+            const item = root.pageItemFor(page)
+            if (item && typeof item.endSession === "function")
+                item.endSession()
+        }
+        root._sessionActive = false
         sidebar.sessionActive = false
     }
 
@@ -242,23 +296,21 @@ Item {
     // the calendar page, so beginSession has already run its closes.
     function focusCalendarEvent(eventId, dateKey) {
         root.selectPage("calendar")
-        if (calendarPage && typeof calendarPage.focusEventTimeEdit === "function")
-            calendarPage.focusEventTimeEdit(eventId, dateKey)
+        // Switching retains the page, so this item exists by now.
+        const pageItem = calendarPage.item
+        if (pageItem && typeof pageItem.focusEventTimeEdit === "function")
+            pageItem.focusEventTimeEdit(eventId, dateKey)
     }
 
     function focusList(): void {
-        if (root.activePage === "audio")
-            audioPage.focusPrimary()
-        else if (root.activePage === "network")
-            networkPage.focusPrimary()
-        else if (root.activePage === "bluetooth")
-            bluetoothPage.focusPrimary()
-        else if (root.activePage === "battery")
-            batteryPage.focusPrimary()
-        else if (root.activePage === "calendar")
-            calendarPage.focusPrimary()
-        else
-            notificationsPage.focusList()
+        const pageItem = root.pageItemFor(root.activePage)
+        if (!pageItem)
+            return
+        // System pages expose focusPrimary(), notifications expose focusList().
+        if (typeof pageItem.focusPrimary === "function")
+            pageItem.focusPrimary()
+        else if (typeof pageItem.focusList === "function")
+            pageItem.focusList()
     }
 
     function toggleRail(): void {
@@ -349,8 +401,8 @@ Item {
             networkScanning: root.networkService ? root.networkService.scanningActive === true : false
             bluetoothScanning: root.bluetoothService ? root.bluetoothService.scanningActive === true : false
             sectionLayout: root.sectionLayout
-            activeSubKeys: root._currentPage === "notifications" ? [notificationsPage.filter] : root.activeSubKeys
-            expandedSubKeys: root._currentPage === "notifications" ? [notificationsPage.filter] : root.expandedSubKeys
+            activeSubKeys: root._currentPage === "notifications" ? [root.notificationsFilter()] : root.activeSubKeys
+            expandedSubKeys: root._currentPage === "notifications" ? [root.notificationsFilter()] : root.expandedSubKeys
             onPageSelected: index => root.selectPage(Logic.pages[index])
             onSectionSelected: (page, key) => root.jumpToSection(page, key)
             onSectionOrderChanged: (page, nextOrder) => root.updateSectionOrder(page, nextOrder)
@@ -360,8 +412,8 @@ Item {
                     root.notificationService.dndEnabled = !root.notificationService.dndEnabled
             }
             onClearAllRequested: {
-                if (notificationsPage)
-                    notificationsPage.clearAllAnimated()
+                if (notificationsPage.item)
+                    notificationsPage.item.clearAllAnimated()
                 else if (root.notificationService)
                     root.notificationService.clearHistory()
             }
@@ -447,124 +499,184 @@ Item {
 
             }
 
-            // Chromeless page views sitting directly below the pinned title band.
-            NotificationCenterContent {
+            // Chromeless page views sitting directly below the pinned title
+            // band. Each page is built by the first visit (`_visitedPages` is
+            // the latch) and then kept, so a switch never rebuilds a page and
+            // an open never builds one it does not show. Loading stays
+            // synchronous: the page exists in the same call stack that
+            // switched to it, so focus, section jumps and the wave all reach
+            // a real item.
+            Loader {
                 id: notificationsPage
+                active: root._visitedPages["notifications"] === true
+                asynchronous: false
                 x: 0
                 y: root.pageY("notifications")
                 width: pageStack.width
                 height: pageStack.height - titleBand.height
                 z: root._currentPage === "notifications" ? 2 : 1
-                notificationService: root.notificationService
-                interactive: root.interactive && root._currentPage === "notifications"
-                contentReady: root.contentReady
-                waveProgress: root.waveForPage("notifications")
-                waveDirection: root.pageSlideSign
                 opacity: root.pageOpacity("notifications")
                 visible: root.pageVisible("notifications")
+                onLoaded: root._pageLoaded("notifications")
+
+                sourceComponent: Component {
+                    NotificationCenterContent {
+                        anchors.fill: parent
+                        notificationService: root.notificationService
+                        interactive: root.interactive && root._currentPage === "notifications"
+                        contentReady: root.contentReady
+                        waveProgress: root.waveForPage("notifications")
+                        waveDirection: root.pageSlideSign
+                    }
+                }
             }
 
-            SystemSidebarAudio {
+            Loader {
                 id: audioPage
+                active: root._visitedPages["audio"] === true
+                asynchronous: false
                 x: 0
                 y: root.pageY("audio")
                 width: pageStack.width
                 height: pageStack.height - titleBand.height
                 z: root._currentPage === "audio" ? 2 : 1
-                volumeService: root.volumeService
-                interactive: root.interactive && root._currentPage === "audio"
-                contentReady: root.contentReady
-                activePage: root._currentPage === "audio"
-                waveProgress: root.waveForPage("audio")
-                waveDirection: root.pageSlideSign
-                sectionOrder: root.sectionsOrderFor("audio")
-                onSectionOrderEdited: nextOrder => root.updateSectionOrder("audio", nextOrder)
                 opacity: root.pageOpacity("audio")
                 visible: root.pageVisible("audio")
+                onLoaded: root._pageLoaded("audio")
+
+                sourceComponent: Component {
+                    SystemSidebarAudio {
+                        anchors.fill: parent
+                        volumeService: root.volumeService
+                        interactive: root.interactive && root._currentPage === "audio"
+                        contentReady: root.contentReady
+                        activePage: root._currentPage === "audio"
+                        waveProgress: root.waveForPage("audio")
+                        waveDirection: root.pageSlideSign
+                        sectionOrder: root.sectionsOrderFor("audio")
+                        onSectionOrderEdited: nextOrder => root.updateSectionOrder("audio", nextOrder)
+                    }
+                }
             }
 
-            SystemSidebarNetwork {
+            Loader {
                 id: networkPage
+                active: root._visitedPages["network"] === true
+                asynchronous: false
                 x: 0
                 y: root.pageY("network")
                 width: pageStack.width
                 height: pageStack.height - titleBand.height
                 z: root._currentPage === "network" ? 2 : 1
-                networkService: root.networkService
-                interactive: root.interactive && root._currentPage === "network"
-                contentReady: root.contentReady
-                activePage: root._currentPage === "network"
-                waveProgress: root.waveForPage("network")
-                waveDirection: root.pageSlideSign
-                sectionOrder: root.sectionsOrderFor("network")
-                onSectionOrderEdited: nextOrder => root.updateSectionOrder("network", nextOrder)
                 opacity: root.pageOpacity("network")
                 visible: root.pageVisible("network")
+                onLoaded: root._pageLoaded("network")
+
+                sourceComponent: Component {
+                    SystemSidebarNetwork {
+                        anchors.fill: parent
+                        networkService: root.networkService
+                        interactive: root.interactive && root._currentPage === "network"
+                        contentReady: root.contentReady
+                        activePage: root._currentPage === "network"
+                        waveProgress: root.waveForPage("network")
+                        waveDirection: root.pageSlideSign
+                        sectionOrder: root.sectionsOrderFor("network")
+                        onSectionOrderEdited: nextOrder => root.updateSectionOrder("network", nextOrder)
+                    }
+                }
             }
 
-            SystemSidebarBluetooth {
+            Loader {
                 id: bluetoothPage
+                active: root._visitedPages["bluetooth"] === true
+                asynchronous: false
                 x: 0
                 y: root.pageY("bluetooth")
                 width: pageStack.width
                 height: pageStack.height - titleBand.height
                 z: root._currentPage === "bluetooth" ? 2 : 1
-                bluetoothService: root.bluetoothService
-                volumeService: root.volumeService
-                interactive: root.interactive && root._currentPage === "bluetooth"
-                contentReady: root.contentReady
-                activePage: root._currentPage === "bluetooth"
-                waveProgress: root.waveForPage("bluetooth")
-                waveDirection: root.pageSlideSign
-                sectionOrder: root.sectionsOrderFor("bluetooth")
-                onSectionOrderEdited: nextOrder => root.updateSectionOrder("bluetooth", nextOrder)
                 opacity: root.pageOpacity("bluetooth")
                 visible: root.pageVisible("bluetooth")
+                onLoaded: root._pageLoaded("bluetooth")
+
+                sourceComponent: Component {
+                    SystemSidebarBluetooth {
+                        anchors.fill: parent
+                        bluetoothService: root.bluetoothService
+                        volumeService: root.volumeService
+                        interactive: root.interactive && root._currentPage === "bluetooth"
+                        contentReady: root.contentReady
+                        activePage: root._currentPage === "bluetooth"
+                        waveProgress: root.waveForPage("bluetooth")
+                        waveDirection: root.pageSlideSign
+                        sectionOrder: root.sectionsOrderFor("bluetooth")
+                        onSectionOrderEdited: nextOrder => root.updateSectionOrder("bluetooth", nextOrder)
+                    }
+                }
             }
 
-            SystemSidebarBattery {
+            Loader {
                 id: batteryPage
+                active: root._visitedPages["battery"] === true
+                asynchronous: false
                 x: 0
                 y: root.pageY("battery")
                 width: pageStack.width
                 height: pageStack.height - titleBand.height
                 z: root._currentPage === "battery" ? 2 : 1
-                batteryService: root.batteryService
-                interactive: root.interactive && root._currentPage === "battery"
-                contentReady: root.contentReady
-                activePage: root._currentPage === "battery"
-                waveProgress: root.waveForPage("battery")
-                waveDirection: root.pageSlideSign
-                sectionOrder: root.sectionsOrderFor("battery")
-                onSectionOrderEdited: nextOrder => root.updateSectionOrder("battery", nextOrder)
                 opacity: root.pageOpacity("battery")
                 visible: root.pageVisible("battery")
+                onLoaded: root._pageLoaded("battery")
+
+                sourceComponent: Component {
+                    SystemSidebarBattery {
+                        anchors.fill: parent
+                        batteryService: root.batteryService
+                        interactive: root.interactive && root._currentPage === "battery"
+                        contentReady: root.contentReady
+                        activePage: root._currentPage === "battery"
+                        waveProgress: root.waveForPage("battery")
+                        waveDirection: root.pageSlideSign
+                        sectionOrder: root.sectionsOrderFor("battery")
+                        onSectionOrderEdited: nextOrder => root.updateSectionOrder("battery", nextOrder)
+                    }
+                }
             }
 
-            SystemSidebarCalendar {
+            Loader {
                 id: calendarPage
+                active: root._visitedPages["calendar"] === true
+                asynchronous: false
                 x: 0
                 y: root.pageY("calendar")
                 width: pageStack.width
                 height: pageStack.height - titleBand.height
                 z: root._currentPage === "calendar" ? 2 : 1
-                calendarService: root.calendarService
-                interactive: root.interactive && root._currentPage === "calendar"
-                contentReady: root.contentReady
-                activePage: root._currentPage === "calendar"
-                waveProgress: root.waveForPage("calendar")
-                waveDirection: root.pageSlideSign
-                sectionOrder: root.sectionsOrderFor("calendar")
-                onSectionOrderEdited: nextOrder => root.updateSectionOrder("calendar", nextOrder)
                 opacity: root.pageOpacity("calendar")
                 visible: root.pageVisible("calendar")
+                onLoaded: root._pageLoaded("calendar")
+
+                sourceComponent: Component {
+                    SystemSidebarCalendar {
+                        anchors.fill: parent
+                        calendarService: root.calendarService
+                        interactive: root.interactive && root._currentPage === "calendar"
+                        contentReady: root.contentReady
+                        activePage: root._currentPage === "calendar"
+                        waveProgress: root.waveForPage("calendar")
+                        waveDirection: root.pageSlideSign
+                        sectionOrder: root.sectionsOrderFor("calendar")
+                        onSectionOrderEdited: nextOrder => root.updateSectionOrder("calendar", nextOrder)
+                    }
+                }
             }
 
             // Viewport-driven activation: each system page's section host
             // reports every expanded, visible section, accepted only while
             // that page is current so a background page cannot steal it.
             Connections {
-                target: audioPage.sectionHost
+                target: audioPage.item ? audioPage.item.sectionHost : null
                 function onActiveSectionsChanged(keys) {
                     if (root._currentPage === "audio")
                         root.activeSubKeys = keys ? keys.slice(0) : []
@@ -576,7 +688,7 @@ Item {
             }
 
             Connections {
-                target: networkPage.sectionHost
+                target: networkPage.item ? networkPage.item.sectionHost : null
                 function onActiveSectionsChanged(keys) {
                     if (root._currentPage === "network")
                         root.activeSubKeys = keys ? keys.slice(0) : []
@@ -588,7 +700,7 @@ Item {
             }
 
             Connections {
-                target: bluetoothPage.sectionHost
+                target: bluetoothPage.item ? bluetoothPage.item.sectionHost : null
                 function onActiveSectionsChanged(keys) {
                     if (root._currentPage === "bluetooth")
                         root.activeSubKeys = keys ? keys.slice(0) : []
@@ -600,7 +712,7 @@ Item {
             }
 
             Connections {
-                target: batteryPage.sectionHost
+                target: batteryPage.item ? batteryPage.item.sectionHost : null
                 function onActiveSectionsChanged(keys) {
                     if (root._currentPage === "battery")
                         root.activeSubKeys = keys ? keys.slice(0) : []
@@ -612,7 +724,7 @@ Item {
             }
 
             Connections {
-                target: calendarPage.sectionHost
+                target: calendarPage.item ? calendarPage.item.sectionHost : null
                 function onActiveSectionsChanged(keys) {
                     if (root._currentPage === "calendar")
                         root.activeSubKeys = keys ? keys.slice(0) : []
