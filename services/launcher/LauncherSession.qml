@@ -283,6 +283,12 @@ QtObject {
     // Monotonic guard: only the newest dispatched refresh, or the session
     // alive when execution started, may commit state.
     property int _refreshToken: 0
+    // Scanner and launch-count signals can overlap the first open. Coalesce
+    // visible apps pulls so only one stream maps entries at a time.
+    property int _appsRefreshToken: -1
+    property bool _appsRefreshPending: false
+    // A close or mode switch cancels the stream, not the source change.
+    property bool _appsPoolDirty: false
     property bool _executionInFlight: false
     property bool _appsPrimeInFlight: false
     property bool _metadataRefreshPending: false
@@ -601,7 +607,9 @@ QtObject {
 
         // Text-only edits inside a pooled mode never re-hit the data source;
         // the pool already holds the full sorted set for this open session.
-        if (!forcePull && parsed.mode === _pooledMode && displayPool.length > 0) {
+        if (!forcePull && parsed.mode === _pooledMode && displayPool.length > 0
+                && !(parsed.mode === "apps" && root._appsPoolDirty
+                     && root._appsRefreshToken !== root._refreshToken)) {
             var previous = root.results
             var filtered = LauncherLogic.filterResults(displayPool, parsed.text, root.category)
             // Clearing the query always lands back on the first row; only a
@@ -620,7 +628,19 @@ QtObject {
         }
 
         var adapter = _adapterFor(parsed.mode)
+        var appsRefresh = parsed.mode === "apps"
+        if (appsRefresh && root._appsRefreshToken === root._refreshToken) {
+            // The adapter collects the unfiltered pool. Typing is handled by
+            // the live query at commit; only a source change needs a rerun.
+            if (forcePull)
+                root._appsRefreshPending = true
+            return
+        }
         var token = ++_refreshToken
+        if (appsRefresh) {
+            root._appsRefreshToken = token
+            root._appsRefreshPending = false
+        }
         // Two collect-until-complete shapes, one commit each:
         // - same-mode pooled rows on screen (hasStaleRows): keep them
         //   visible (no loading state) while the fresh stream collects
@@ -645,7 +665,18 @@ QtObject {
         }
         adapter.refresh("", parsed.mode, function(outcome, complete) {
             root._applyBatch(token, outcome, complete !== false, parsed.mode, parsed.text)
-        })
+            if (!appsRefresh || token !== root._refreshToken || complete === false)
+                return
+            root._appsRefreshToken = -1
+            root._appsPoolDirty = root._appsRefreshPending || root.error !== ""
+            if (root._appsRefreshPending) {
+                root._appsRefreshPending = false
+                Qt.callLater(function() {
+                    if (token === root._refreshToken && root.visible && root.mode === "apps")
+                        root.refresh(true)
+                })
+            }
+        }, { cancelled: function() { return token !== root._refreshToken } })
     }
 
     // Commits one batch of a refresh while it is still the newest request.
@@ -833,6 +864,7 @@ QtObject {
     // Neither idle path streams: nothing is on screen to paint progressively,
     // and a background swap wants one atomic compare-and-set.
     function revalidatePool() {
+        root._appsPoolDirty = true
         if (root.visible) {
             if (root.mode === "apps")
                 root.refresh(true)
@@ -868,11 +900,12 @@ QtObject {
             // a batch of blank icons.
             var sorted = LauncherLogic.preferStableIcons(
                 root.displayPool, LauncherLogic.sortResults(collected))
+            root._appsPoolDirty = false
             if (!LauncherLogic.poolMatches(sorted, root.displayPool)) {
                 root.displayPool = sorted
                 root.publishCategorySummary(true)
             }
-        })
+        }, { cancelled: function() { return token !== root._refreshToken } })
     }
 
     function selectNext() {

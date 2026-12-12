@@ -856,7 +856,16 @@ Item {
     // afterwards. Bounded: at most 24 creations, and only until the
     // floor is first reached for the life of the page.
     function _ensureSlotFloor() {
-        var needed = Math.min(root.firstViewportSlots, root._desiredSlotCount())
+        var needed = Math.min(root.firstViewportSlots, root.windowedResults.length)
+        // Only the unfiltered list has a uniform pitch. Fill the viewport
+        // plus a spare row here and let the normal slices build the buffer.
+        if (needed > 0 && !root.activeSearchText && !root.activeCategory && resultsView.height > 0) {
+            if (!resultSlotModel.count)
+                resultSlotModel.append({})
+            const row = resultsRepeater.itemAt(0)
+            if (row && row.rowHeight > 0)
+                needed = Math.min(needed, Math.ceil(resultsView.height / (row.rowHeight + row.listGap)) + 1)
+        }
         while (resultSlotModel.count < needed)
             resultSlotModel.append({})
         if (resultSlotModel.count > 0)

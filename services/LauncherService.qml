@@ -132,21 +132,29 @@ Singleton {
     // binding keeps the scan materialized so launcher queries see entries.
     readonly property int _desktopEntryCount: DesktopEntries.applications.values.length
 
-    // The scan reports every entry individually, so it is coalesced into
-    // pulls instead of one per entry. The leading-edge pass matters most: it
-    // puts the first apps on screen within a frame or two of the scan
-    // starting, and the trailing pass settles the remainder behind it.
+    // Each pull sees both the current desktop entries and the launch counts.
+    // Consume all outstanding notifications before the pull. Later changes
+    // rearm the timers, including changes that arrive during mapping.
+    function _refreshAppsSnapshot() {
+        entryScanLeadingTimer.stop()
+        entryScanRefreshTimer.stop()
+        rankingRevalidateTimer.stop()
+        session.revalidatePool()
+    }
+
+    // A burst gets one leading pull. Keep a trailing pass for changes that
+    // arrive after that pull, without repeating it for an unchanged snapshot.
     Timer {
         id: entryScanLeadingTimer
         interval: 120
         repeat: false
-        onTriggered: session.revalidatePool()
+        onTriggered: root._refreshAppsSnapshot()
     }
     Timer {
         id: entryScanRefreshTimer
         interval: 400
         repeat: false
-        onTriggered: session.revalidatePool()
+        onTriggered: root._refreshAppsSnapshot()
     }
     on_DesktopEntryCountChanged: {
         if (!entryScanLeadingTimer.running)
@@ -165,7 +173,7 @@ Singleton {
         id: rankingRevalidateTimer
         interval: 300
         repeat: false
-        onTriggered: session.revalidatePool()
+        onTriggered: root._refreshAppsSnapshot()
     }
     Connections {
         target: Services.LaunchCountService
