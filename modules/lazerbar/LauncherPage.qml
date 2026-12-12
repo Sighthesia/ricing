@@ -58,6 +58,12 @@ Item {
         return root._rowWindowMaterialized ? Math.max(current, root.resultWindowBase) : 0
     }
 
+    function _seedFirstSlot() {
+        if (!resultSlotModel.count && root.session && root.session.visible
+                && !root.sessionLoading && root.windowedResults.length)
+            resultSlotModel.append({})
+    }
+
     function _scheduleResultSlotSync() {
         if (!resultSlotSyncTimer.running)
             resultSlotSyncTimer.restart()
@@ -313,6 +319,10 @@ Item {
         if (root.sessionLoading)
             root._armLoadingPlate()
         root.adoptSessionFocus()
+        // A cold open can already have results. Seed one delegate before
+        // the next animation tick, leaving prewarm and later rows sliced.
+        if (root.session && root.session.visible && root.windowedResults.length)
+            Qt.callLater(root._seedFirstSlot)
         root._scheduleResultSlotSync()
         if (root.session && root.session.perfTrace)
             root.session.perfTrace("page.ctor", { ms: Date.now() - root._perfBornAt })
