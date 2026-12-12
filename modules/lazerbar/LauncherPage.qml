@@ -301,6 +301,8 @@ Item {
 
     Component.onCompleted: {
         root._seedCommittedRows()
+        if (root.sessionLoading)
+            root._armLoadingPlate()
         root.adoptSessionFocus()
         root._scheduleResultSlotSync()
         if (root.session && root.session.perfTrace)
@@ -309,6 +311,8 @@ Item {
 
     onSessionChanged: {
         root._seedCommittedRows()
+        if (root.sessionLoading)
+            root._armLoadingPlate()
         root.adoptSessionFocus()
         root._scheduleResultSlotSync()
     }
@@ -616,6 +620,52 @@ Item {
                                          && !root._listSwapPending
                                          && (!root.session.results || root.session.results.length === 0)
     readonly property bool stateVisible: sessionLoading || sessionError || sessionEmpty
+
+    // Anti-flash gate for the loading plate. Most loads here finish
+    // inside ~200ms; showing the ring for those only to cut it the
+    // frame the data lands reads as a glitch. The plate therefore
+    // appears only after a delay, and when it goes away it plays the
+    // ring's own exit (fade/shrink) under _loadingPlateExiting instead
+    // of the surface vanishing mid-animation. The list stays gated on
+    // sessionLoading as before - during the delay the area is simply
+    // blank, which a sub-delay load replaces before it reads as one.
+    property bool _loadingPlateShown: false
+    property bool _loadingPlateExiting: false
+    Timer {
+        id: loadingShowDelay
+        interval: 200
+        repeat: false
+        onTriggered: {
+            if (root.sessionLoading)
+                root._loadingPlateShown = true
+        }
+    }
+    Timer {
+        id: loadingHideTimer
+        interval: MotionTokens.settingsEnter
+        repeat: false
+        onTriggered: {
+            root._loadingPlateShown = false
+            root._loadingPlateExiting = false
+        }
+    }
+    function _armLoadingPlate() {
+        loadingHideTimer.stop()
+        root._loadingPlateExiting = false
+        if (!root._loadingPlateShown)
+            loadingShowDelay.restart()
+    }
+    onSessionLoadingChanged: {
+        if (root.sessionLoading) {
+            root._armLoadingPlate()
+        } else {
+            loadingShowDelay.stop()
+            if (root._loadingPlateShown) {
+                root._loadingPlateExiting = true
+                loadingHideTimer.restart()
+            }
+        }
+    }
 
     // Entrance wave, mirroring LazerSettingsSections.playEntranceWave:
     // hold every row instantly, release top-to-bottom on 18ms slots from a
@@ -2374,7 +2424,9 @@ Item {
         id: loadingSurface
         objectName: "launcherLoadingSurface"
         anchors.fill: resultsView
-        visible: root.sessionLoading
+        // The anti-flash gate's call, not sessionLoading's (see
+        // _loadingPlateShown above): delayed appearance, faded exit.
+        visible: root._loadingPlateShown
         radius: 0
         color: "transparent"
 
@@ -2399,8 +2451,8 @@ Item {
             // card the default black plate would be invisible, which is
             // exactly the case lazer answers with `inverted`.
             inverted: !LazerTheme.lightScheme
-            active: root.sessionLoading
-            running: root.sessionLoading
+            active: root._loadingPlateShown && !root._loadingPlateExiting
+            running: root._loadingPlateShown
         }
     }
 
