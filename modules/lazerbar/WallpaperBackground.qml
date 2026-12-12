@@ -589,6 +589,13 @@ Variants {
                 }
                 wallpaperWindow.settledOpacity = 1
                 if (path === String(wallpaperWindow.settledImage.source)) {
+                    // A → B → A can stop B mid-disc. Drop that partial layer
+                    // and reuse A's pixels, including after a cancelled fade.
+                    if (wallpaperWindow.pendingWallpaper !== "") {
+                        wallpaperWindow.discardIncoming()
+                        Services.ColorService.revealCompleted()
+                    }
+                    wallpaperWindow.settledOpacity = 1
                     wallpaperWindow.reportBootIfActive()
                     return
                 }
