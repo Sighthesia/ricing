@@ -31,7 +31,13 @@ Item {
     // opening frame.
     property bool prewarmSlots: false
     readonly property int firstViewportSlots: 24
+    // The unfiltered app list needs only the visible rows and one spare.
+    // Searches, category folds and clipboard mode keep the full buffer.
     readonly property bool firstViewportReady: rowSlotCount >= firstViewportSlots
+            || (!!session && session.mode === "apps" && !activeSearchText && !activeCategory
+                && (!session.visible || (session.selectedIndex <= 0 && resultsView.contentY <= 0))
+                && rowSlotCount >= root._viewportSlotLimit())
+    onFirstViewportReadyChanged: if (!firstViewportReady) root._scheduleResultSlotSync()
     property bool deferExtraSlots: false
     readonly property bool _pauseExtraSlots: deferExtraSlots && !activeSearchText && !activeCategory
     on_PauseExtraSlotsChanged: if (!_pauseExtraSlots) root._scheduleResultSlotSync()
@@ -868,6 +874,16 @@ Item {
         rowsCommitTimer.restart()
     }
 
+    // Only unfiltered rows have a uniform pitch. Keep one spare below the
+    // viewport and fall back to the full buffer until geometry is known.
+    function _viewportSlotLimit() {
+        const row = resultSlotModel.count > 0 ? resultsRepeater.itemAt(0) : null
+        if (!row || row.rowHeight <= 0 || resultsView.height <= 0)
+            return root.firstViewportSlots
+        return Math.min(root.firstViewportSlots,
+                        Math.ceil(resultsView.height / (row.rowHeight + row.listGap)) + 1)
+    }
+
     // Materialize the first screenful synchronously inside the commit
     // turn. Loading pauses slicing outright (see _syncResultSlotModel),
     // so a page that mounted at open can reach its first commit with
@@ -877,14 +893,10 @@ Item {
     // floor is first reached for the life of the page.
     function _ensureSlotFloor() {
         var needed = Math.min(root.firstViewportSlots, root.windowedResults.length)
-        // Only the unfiltered list has a uniform pitch. Fill the viewport
-        // plus a spare row here and let the normal slices build the buffer.
         if (needed > 0 && !root.activeSearchText && !root.activeCategory && resultsView.height > 0) {
             if (!resultSlotModel.count)
                 resultSlotModel.append({})
-            const row = resultsRepeater.itemAt(0)
-            if (row && row.rowHeight > 0)
-                needed = Math.min(needed, Math.ceil(resultsView.height / (row.rowHeight + row.listGap)) + 1)
+            needed = Math.min(needed, root._viewportSlotLimit())
         }
         while (resultSlotModel.count < needed)
             resultSlotModel.append({})
