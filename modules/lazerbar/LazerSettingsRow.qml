@@ -330,27 +330,37 @@ Item {
             bottomLeftRadius: 0
         }
 
-        Image {
-            id: revertIcon
+        // Only changed settings expose the reset icon. Keep its effect alive
+        // once needed so the exit animation and the next edit reuse it.
+        Loader {
+            id: resetArtwork
+            anchors.fill: parent
             z: 2
-            anchors.centerIn: parent
-            anchors.horizontalCenterOffset: root.cardRadius / 2
-            width: 14
-            height: 14
-            source: "icons/undo.svg"
-            fillMode: Image.PreserveAspectFit
+            active: root.revertVisible
+            onLoaded: active = true
+            sourceComponent: Item {
+                Image {
+                    id: revertIcon
+                    z: 2
+                    anchors.centerIn: parent
+                    anchors.horizontalCenterOffset: root.cardRadius / 2
+                    width: 14
+                    height: 14
+                    source: "icons/undo.svg"
+                    fillMode: Image.PreserveAspectFit
+                }
+                MultiEffect {
+                    z: 2
+                    anchors.fill: revertIcon
+                    source: revertIcon
+                    visible: revertIcon.visible
+                    colorization: 1
+                    colorizationColor: revertHover.hovered || revertPress.pressed || revertButton.activeFocus
+                                           ? LazerTheme.settingsAccent : LazerTheme.textMuted
+                    Behavior on colorizationColor { ColorAnimation { duration: MotionTokens.fast } }
+                }
+            }
         }
-        MultiEffect {
-            z: 2
-            anchors.fill: revertIcon
-            source: revertIcon
-            visible: revertIcon.visible
-            colorization: 1
-                colorizationColor: revertHover.hovered || revertPress.pressed || revertButton.activeFocus
-                                   ? LazerTheme.settingsAccent : LazerTheme.textMuted
-            Behavior on colorizationColor { ColorAnimation { duration: MotionTokens.fast } }
-        }
-
 
         HoverHandler {
             id: revertHover

@@ -284,7 +284,8 @@ Item {
             anchors.fill: parent
             anchors.margins: 9
             clip: true
-            model: root.model
+            // Keep the selected label independent of the popup delegates.
+            model: root.menuOpen ? root.model : null
             interactive: root.model.length > 6
             boundsBehavior: Flickable.StopAtBounds
 

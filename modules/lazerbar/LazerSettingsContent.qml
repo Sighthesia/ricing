@@ -118,8 +118,14 @@ Item {
     function findOpenChoice(item) {
         if (!item)
             return null
-        if (item.menuOpen !== undefined && item.closeMenu !== undefined && item.menuOpen)
-            return item
+        // Each settings row exposes its control. Avoid binding openChoice to
+        // the entire visual tree, including icons, effects and option delegates.
+        if (item.controlItem !== undefined) {
+            const control = item.controlItem
+            return control && control.menuOpen === true && control.closeMenu ? control : null
+        }
+        if (item.menuOpen !== undefined && item.closeMenu !== undefined)
+            return item.menuOpen ? item : null
         var children = item.children || []
         for (var i = 0; i < children.length; i++) {
             var choice = findOpenChoice(children[i])
