@@ -198,11 +198,13 @@ Item {
             radius: parent.radius
         }
 
-        // Keep the field label and selected value inside the title surface.
+        // Keep the field label and selected value inside the title surface,
+        // on the row content padding so choice text aligns with the inline
+        // and split rows' label column instead of sitting 3px left of it.
         Column {
             id: fieldColumn
             anchors.left: parent.left
-            anchors.leftMargin: 9
+            anchors.leftMargin: LazerTheme.settingsRowContentPadding
             anchors.right: chevron.left
             anchors.verticalCenter: parent.verticalCenter
             spacing: 4
@@ -229,7 +231,7 @@ Item {
         Image {
             id: chevron
             anchors.right: parent.right
-            anchors.rightMargin: 9
+            anchors.rightMargin: LazerTheme.settingsRowContentPadding
             anchors.verticalCenter: parent.verticalCenter
             width: 16
             height: 16

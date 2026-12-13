@@ -88,6 +88,8 @@ LazerSettingsSection {
         defaultValue: root.defaultOf("timeoutCritical")
         currentValue: root.settingsObject ? root.settingsObject.timeoutCritical : null
         resetCallback: function() { root.resetKey("timeoutCritical") }
+        footerText: Services.Tr.q("settings.timeoutCritical.footer")
+        footerBadgeVisible: false
         LazerSettingsSlider { id: timeoutCriticalSliderControl; from: 0; to: 15; stepSize: 1; suffix: Services.Tr.q("common.seconds"); defaultValue: root.defaultOf("timeoutCritical") === undefined ? undefined : root.defaultOf("timeoutCritical") / 1000; value: root.settingsObject ? root.settingsObject.timeoutCritical / 1000 : 0; onValueModified: function(value) { if (root.settingsObject) { root.settingsObject.timeoutCritical = Math.round(Math.max(0, Math.min(15, value))) * 1000; root.save() } } }
     }
     LazerSettingsRow {

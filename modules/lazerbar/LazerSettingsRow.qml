@@ -14,6 +14,9 @@ Item {
     // Inline footer hint rendered below the control (warning "!" + text);
     // the card grows slightly to host it. Empty hides the line again.
     property string footerText: ""
+    // Warning badge in front of a footer hint. Neutral always-on notes (not
+    // blocked reasons) turn it off so the hint text keeps the label column.
+    property bool footerBadgeVisible: true
     property bool enabled: true
     property string searchQuery: ""
     property var defaultValue: undefined
@@ -487,6 +490,7 @@ Item {
 
             Text {
                 anchors.verticalCenter: parent.verticalCenter
+                visible: root.footerBadgeVisible
                 text: "!"
                 color: LazerTheme.settingsWarning
                 font.pixelSize: 12
