@@ -224,7 +224,37 @@ Item {
 
     Connections {
         target: waveHost
+        // Wall-clock gaps between animation updates, not presentation times.
+        // Keep this independent of startup tracing for intermittent idle stalls.
+        property double lastTick: 0
+        property double closedAt: 0
+        property double idleMs: -1
+        property real previousProgress: 0
+        function onBodyProgressChanged() {
+            if (waveHost.phase !== "opening")
+                return
+            const now = Date.now()
+            const gap = now - lastTick
+            const progress = waveHost.bodyProgress
+            if (lastTick && gap >= 100) {
+                const page = waveHost.routePage
+                console.log("[launcher][opening-gap]", "ms=" + gap, "idleMs=" + idleMs,
+                            "from=" + previousProgress.toFixed(3), "to=" + progress.toFixed(3),
+                            "mode=" + page?.activeMode, "slots=" + page?.rowSlotCount,
+                            "results=" + page?.resultCount, "loading=" + page?.sessionLoading)
+            }
+            lastTick = now
+            previousProgress = progress
+        }
         function onPhaseChanged() {
+            if (waveHost.phase === "closed")
+                closedAt = Date.now()
+            if (waveHost.phase === "opening") {
+                lastTick = Date.now()
+                idleMs = closedAt ? lastTick - closedAt : -1
+                closedAt = 0
+                previousProgress = waveHost.bodyProgress
+            }
             if (root.session && typeof root.session.perfTrace === "function")
                 root.session.perfTrace("host.phase", {
                     phase: String(waveHost.phase),
