@@ -42,6 +42,53 @@ Singleton {
     readonly property bool notificationLeft: notificationPosition.indexOf("-left") >= 0
     readonly property bool notificationRight: !notificationLeft
 
+    // NotificationUrgency values (Quickshell.Services.Notifications): Low=0,
+    // Normal=1, Critical=2. Anything else — synthetic notices carry no
+    // urgency — is Normal.
+    readonly property int urgencyLow: 0
+    readonly property int urgencyNormal: 1
+    readonly property int urgencyCritical: 2
+
+    function _urgencyOf(n) {
+        const value = Number(n ? n.urgency : undefined)
+        return value === root.urgencyLow || value === root.urgencyCritical
+            ? value : root.urgencyNormal
+    }
+
+    // Live popup dwell for one urgency level, in ms; 0 means never
+    // auto-dismiss (the critical default). Read live so a settings change
+    // applies to cards already on screen, matching the old single timeout.
+    function popupTimeoutMs(urgency) {
+        const level = urgency === root.urgencyLow || urgency === root.urgencyCritical
+            ? urgency : root.urgencyNormal
+        const settings = SettingsService.notifications
+        const raw = level === root.urgencyLow ? settings.timeoutLow
+            : level === root.urgencyCritical ? settings.timeoutCritical
+            : settings.timeout
+        const ms = Number(raw)
+        if (isFinite(ms))
+            return Math.max(0, ms)
+        return level === root.urgencyLow ? 3000
+            : level === root.urgencyCritical ? 0 : 5000
+    }
+
+    // Make room under the max-visible cap before a new popup appends. A
+    // never-expire card (critical at timeout 0) is preserved: evict the
+    // oldest expirable card first, and only fall back to the oldest overall
+    // when every showing card is pinned forever.
+    function makeRoomForPopup() {
+        if (root.popupList.count < SettingsService.notifications.maxVisible)
+            return
+        for (let i = 0; i < root.popupList.count; ++i) {
+            const entry = root.popupList.get(i)
+            if (root.popupTimeoutMs(entry.urgency) > 0) {
+                root.removeNotification(entry.notifId)
+                return
+            }
+        }
+        root.removeNotification(root.popupList.get(0).notifId)
+    }
+
     // Fired once per expiring popup so hosts can play the exit animation;
     // the entry is removed only when the host reports back via dismissPopup.
     signal popupCloseRequested(string notifId)
@@ -67,13 +114,15 @@ Singleton {
         repeat: true
         onTriggered: {
             const now = Date.now()
-            const timeout = Math.max(0, Number(SettingsService.notifications.timeout) || 0)
             for (let i = root.popupList.count - 1; i >= 0; --i) {
                 const entry = root.popupList.get(i)
                 const id = String(entry.notifId)
                 if (root._animatingOut[id] !== undefined)
                     continue
-                if (timeout <= 0 || now - Number(entry.timestamp || 0) >= timeout) {
+                // Per-urgency dwell; 0 never expires (entries without an
+                // urgency role, e.g. calendar popups, count as Normal).
+                const timeout = root.popupTimeoutMs(entry.urgency)
+                if (timeout > 0 && now - Number(entry.timestamp || 0) >= timeout) {
                     root._animatingOut[id] = now
                     root.popupCloseRequested(id)
                 }
@@ -168,6 +217,7 @@ Singleton {
                     body: entry.body || "",
                     icon: entry.icon || "",
                     timestamp: entry.timestamp || 0,
+                    urgency: root._urgencyOf(entry),
                     read: !!entry.read,
                     sticky: !!entry.sticky,
                     defaultSticky: !!entry.defaultSticky
@@ -226,6 +276,7 @@ Singleton {
         historyList.setProperty(index, "body", entry.body)
         historyList.setProperty(index, "icon", entry.icon)
         historyList.setProperty(index, "timestamp", entry.timestamp)
+        historyList.setProperty(index, "urgency", entry.urgency)
         historyList.setProperty(index, "read", entry.read)
         historyList.setProperty(index, "sticky", entry.sticky)
         historyList.setProperty(index, "sourceName", entry.sourceName)
@@ -247,6 +298,7 @@ Singleton {
             body: n.body || "",
             icon: n.appIcon || n.image || "",
             timestamp: Date.now(),
+            urgency: root._urgencyOf(n),
             read: false,
             sticky: root._defaultStickyForSource(sourceName),
             defaultSticky: root._defaultStickyForSource(sourceName),
@@ -500,9 +552,8 @@ Singleton {
             if (root.dndEnabled)
                 return
 
-            // Cap at configured max visible popups
-            if (root.popupList.count >= SettingsService.notifications.maxVisible)
-                root.removeNotification(root.popupList.get(0).notifId)
+            // Cap at configured max visible popups, sparing never-expire cards
+            root.makeRoomForPopup()
 
             // Keep the Notification object alive so action buttons can invoke
             // it later; collect the human-readable actions for the card.
@@ -525,6 +576,7 @@ Singleton {
                 body: n.body || "",
                 icon: n.appIcon || n.image || "",
                 timestamp: Date.now(),
+                urgency: root._urgencyOf(n),
                 // ListModel list roles read back unreliably; ship as JSON.
                 actionsJson: JSON.stringify(popupActions)
             })

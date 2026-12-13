@@ -12,11 +12,15 @@ LazerSettingsSection {
 
     property alias dndToggle: dndToggleControl
     property alias maxVisibleSlider: maxVisibleSliderControl
+    property alias timeoutLowSlider: timeoutLowSliderControl
     property alias timeoutSlider: timeoutSliderControl
+    property alias timeoutCriticalSlider: timeoutCriticalSliderControl
     property alias positionChoice: positionChoiceControl
     property alias dndRow: dndRow
     property alias maxVisibleRow: maxVisibleRow
+    property alias timeoutLowRow: timeoutLowRow
     property alias timeoutRow: timeoutRow
+    property alias timeoutCriticalRow: timeoutCriticalRow
     property alias positionRow: positionRow
 
     function save() { if (root.saveCallback) root.saveCallback() }
@@ -57,6 +61,16 @@ LazerSettingsSection {
         LazerSettingsSlider { id: maxVisibleSliderControl; from: 1; to: 8; stepSize: 1; defaultValue: root.defaultOf("maxVisible"); value: root.settingsObject ? root.settingsObject.maxVisible : 3; onValueModified: function(value) { if (root.settingsObject) { root.settingsObject.maxVisible = Math.round(Math.max(1, Math.min(8, value))); root.save() } } }
     }
     LazerSettingsRow {
+        id: timeoutLowRow
+        width: parent.width - 16; x: 8
+        searchQuery: root.searchQuery
+        labelText: Services.Tr.q("settings.timeoutLow"); descriptionText: Services.Tr.q("settings.timeoutLow.description")
+        defaultValue: root.defaultOf("timeoutLow")
+        currentValue: root.settingsObject ? root.settingsObject.timeoutLow : null
+        resetCallback: function() { root.resetKey("timeoutLow") }
+        LazerSettingsSlider { id: timeoutLowSliderControl; from: 2; to: 15; stepSize: 1; suffix: Services.Tr.q("common.seconds"); defaultValue: root.defaultOf("timeoutLow") === undefined ? undefined : root.defaultOf("timeoutLow") / 1000; value: root.settingsObject ? root.settingsObject.timeoutLow / 1000 : 3; onValueModified: function(value) { if (root.settingsObject) { root.settingsObject.timeoutLow = Math.round(Math.max(2, Math.min(15, value))) * 1000; root.save() } } }
+    }
+    LazerSettingsRow {
         id: timeoutRow
         width: parent.width - 16; x: 8
         searchQuery: root.searchQuery
@@ -65,6 +79,16 @@ LazerSettingsSection {
         currentValue: root.settingsObject ? root.settingsObject.timeout : null
         resetCallback: function() { root.resetKey("timeout") }
         LazerSettingsSlider { id: timeoutSliderControl; from: 2; to: 15; stepSize: 1; suffix: Services.Tr.q("common.seconds"); defaultValue: root.defaultOf("timeout") === undefined ? undefined : root.defaultOf("timeout") / 1000; value: root.settingsObject ? root.settingsObject.timeout / 1000 : 5; onValueModified: function(value) { if (root.settingsObject) { root.settingsObject.timeout = Math.round(Math.max(2, Math.min(15, value))) * 1000; root.save() } } }
+    }
+    LazerSettingsRow {
+        id: timeoutCriticalRow
+        width: parent.width - 16; x: 8
+        searchQuery: root.searchQuery
+        labelText: Services.Tr.q("settings.timeoutCritical"); descriptionText: Services.Tr.q("settings.timeoutCritical.description")
+        defaultValue: root.defaultOf("timeoutCritical")
+        currentValue: root.settingsObject ? root.settingsObject.timeoutCritical : null
+        resetCallback: function() { root.resetKey("timeoutCritical") }
+        LazerSettingsSlider { id: timeoutCriticalSliderControl; from: 0; to: 15; stepSize: 1; suffix: Services.Tr.q("common.seconds"); defaultValue: root.defaultOf("timeoutCritical") === undefined ? undefined : root.defaultOf("timeoutCritical") / 1000; value: root.settingsObject ? root.settingsObject.timeoutCritical / 1000 : 0; onValueModified: function(value) { if (root.settingsObject) { root.settingsObject.timeoutCritical = Math.round(Math.max(0, Math.min(15, value))) * 1000; root.save() } } }
     }
     LazerSettingsRow {
         id: positionRow

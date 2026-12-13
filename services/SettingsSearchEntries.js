@@ -50,7 +50,9 @@ var settingsEntries = [
 
     // ── Notifications ──
     { label: "Max Visible", category: "Notifications", description: "Maximum visible notifications", targetCategory: "notifications" },
-    { label: "Notification Timeout", category: "Notifications", description: "Auto-dismiss delay", targetCategory: "notifications" },
+    { label: "Low-Priority Notification Timeout", category: "Notifications", description: "Auto-dismiss delay for low urgency", targetCategory: "notifications" },
+    { label: "Normal Notification Timeout", category: "Notifications", description: "Auto-dismiss delay", targetCategory: "notifications" },
+    { label: "Critical Notification Timeout", category: "Notifications", description: "Auto-dismiss delay for critical urgency; 0 never expires", targetCategory: "notifications" },
     { label: "Notification Position", category: "Notifications", description: "Screen corner placement", targetCategory: "notifications" },
     { label: "Do Not Disturb", category: "Notifications", description: "Silence all notifications", targetCategory: "notifications" },
 ]

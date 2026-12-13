@@ -88,7 +88,9 @@ QtObject {
     })
     readonly property var notificationDefaults: ({
         maxVisible: 3,
+        timeoutLow: 3000,
         timeout: 5000,
+        timeoutCritical: 0,
         position: "top-right",
         dnd: false,
     })
@@ -682,7 +684,10 @@ QtObject {
 
             property JsonObject notifications: JsonObject {
                 property int maxVisible: 3
+                // Per-urgency popup dwell; timeoutCritical 0 = never auto-dismiss.
+                property int timeoutLow: 3000
                 property int timeout: 5000
+                property int timeoutCritical: 0
                 property string position: "top-right"
                 property bool dnd: false
             }

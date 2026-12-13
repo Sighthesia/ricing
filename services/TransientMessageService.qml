@@ -79,10 +79,13 @@ Singleton {
         hideTimer.restart()
     }
 
-    // Per-message dwell: notifications linger, OSD feedback is brief.
+    // Per-message dwell: notifications linger (per-urgency dwellMs carried on
+    // the message; announce() notices fall back to the normal timeout), OSD
+    // feedback is brief.
     property Timer hideTimer: Timer {
         interval: root.current && root.current.kind === "notification"
-            ? Math.max(0, Number(Services.SettingsService.notifications.timeout) || 0)
+            ? Math.max(0, Number(root.current.dwellMs)
+                || Number(Services.SettingsService.notifications.timeout) || 0)
             : 1800
         onTriggered: {
             if (root._queue.length === 0) {
@@ -120,8 +123,14 @@ Singleton {
         function onRowsInserted(parent, first, last) {
             for (var i = first; i <= last; ++i) {
                 var n = Services.NotificationService.popupList.get(i)
+                // The band is single-slot transient: a never-expire critical
+                // still clears here after the normal dwell so queued OSD is
+                // not blocked, while its card itself stays until dismissed.
+                var dwell = Services.NotificationService.popupTimeoutMs(n.urgency)
+                if (dwell <= 0)
+                    dwell = Services.NotificationService.popupTimeoutMs(Services.NotificationService.urgencyNormal)
                 root._push({
-                    kind: "notification", key: "",
+                    kind: "notification", key: "", dwellMs: dwell,
                     icon: n.icon || "", glyph: "",
                     appName: n.appName || "",
                     title: n.summary || n.appName || "",

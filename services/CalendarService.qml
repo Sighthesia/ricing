@@ -732,8 +732,7 @@ Singleton {
         var ns = Services.NotificationService
         if (ns.popupSuppressed || ns.dndEnabled)
             return
-        if (ns.popupList.count >= Services.SettingsService.notifications.maxVisible)
-            ns.removeNotification(ns.popupList.get(0).notifId)
+        ns.makeRoomForPopup()
         ns.popupList.append({
             notifId: notifId,
             appName: Services.Tr.q("calendar.appName"),
