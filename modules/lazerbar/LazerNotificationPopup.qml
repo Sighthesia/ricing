@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import Quickshell
 import "../../services" as Services
 
@@ -105,44 +106,6 @@ Item {
     Accessible.role: root.historyMode ? Accessible.ListItem : Accessible.StaticText
     Accessible.name: [root.appName, root.summary, root.body].filter(Boolean).join(" · ")
     Accessible.onPressAction: if (root.historyMode) root.markRead()
-
-    // Speech-bubble placeholder: rounded body plus an angled tail, tinted by
-    // bubbleColor so the top-band clip can reuse it with the darker green.
-    Component {
-        id: bubbleIcon
-
-        Item {
-            property color bubbleColor: "#B3D944"
-            width: 22
-            height: 20
-
-            Rectangle {
-                id: bubbleBody
-                width: parent.width
-                height: 15
-                radius: 4
-                color: bubbleColor
-            }
-
-            Canvas {
-                anchors.top: bubbleBody.bottom
-                x: 4
-                width: 8
-                height: 5
-                onPaint: {
-                    const ctx = getContext("2d")
-                    ctx.clearRect(0, 0, width, height)
-                    ctx.fillStyle = String(bubbleColor)
-                    ctx.beginPath()
-                    ctx.moveTo(0, 0)
-                    ctx.lineTo(width, 0)
-                    ctx.lineTo(1.5, height)
-                    ctx.closePath()
-                    ctx.fill()
-                }
-            }
-        }
-    }
 
     // osu Notification.CORNER_RADIUS.
     readonly property int cardRadius: 6
@@ -321,9 +284,8 @@ Item {
                 easing.type: Easing.OutQuint
             }
 
-            // Icon rail: app icon when available, otherwise the completion
-            // check with ProgressCompletionNotification's GreenDark→GreenLight
-            // vertical gradient (approximated in two clipped bands).
+            // Icon rail: app icon when available, otherwise the bar
+            // notification widget's bell in muted tint.
             Rectangle {
                 id: iconStrip
                 anchors.left: parent.left
@@ -336,34 +298,26 @@ Item {
                 // collapses into it on the generated dark palettes.
                 color: LazerTheme.notificationRail
 
-                Item {
-                    id: placeholderItem
+                // No app icon: the notification widget's bell, recolored
+                // muted on the rail so icon-less notices read as shell
+                // notices rather than a specific app.
+                Image {
+                    id: placeholderIcon
                     anchors.centerIn: parent
                     visible: root.resolvedIcon === ""
-                    // Matches bubbleIcon so centering and the top-band clip
-                    // have real geometry to work with.
-                    width: 22
-                    height: 20
+                    width: 24
+                    height: 24
+                    source: Qt.resolvedUrl("icons/bell.svg")
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
+                }
 
-                    // Message-bubble placeholder drawn from primitives so it
-                    // renders regardless of the installed icon theme.
-                    Loader {
-                        anchors.fill: parent
-                        sourceComponent: bubbleIcon
-                    }
-
-                    // Top band carries the gradient's darker green.
-                    Item {
-                        width: parent.width
-                        height: Math.ceil(parent.height / 2)
-                        clip: true
-
-                        Loader {
-                            anchors.fill: parent
-                            sourceComponent: bubbleIcon
-                            onLoaded: item.bubbleColor = "#668800"
-                        }
-                    }
+                MultiEffect {
+                    anchors.fill: placeholderIcon
+                    source: placeholderIcon
+                    visible: placeholderIcon.visible
+                    colorization: 1
+                    colorizationColor: LazerTheme.textMuted
                 }
 
                 Image {
