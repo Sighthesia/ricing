@@ -25,6 +25,9 @@ Item {
     // the opening frame; the queue remains viewport-prioritized once this gate
     // opens. Standalone page tests keep the gate open by default.
     property bool thumbnailsActive: true
+    property bool deferResults: false
+    readonly property bool waitingForResults: sessionLoading || (!!session && session.visible
+        && !sessionError && !sessionEmpty && (deferResults || (resultCount > 0 && !rowSlotCount)))
     // The real page is retained before the first open. Reserve its fixed row
     // window during that idle prewarm too, so the first clipboard batch fills
     // existing delegates instead of constructing the whole 96-row tree in the
@@ -671,7 +674,7 @@ Item {
         interval: 200
         repeat: false
         onTriggered: {
-            if (root.sessionLoading)
+            if (root.waitingForResults)
                 root._loadingPlateShown = true
         }
     }
@@ -690,8 +693,8 @@ Item {
         if (!root._loadingPlateShown)
             loadingShowDelay.restart()
     }
-    onSessionLoadingChanged: {
-        if (root.sessionLoading) {
+    onWaitingForResultsChanged: {
+        if (root.waitingForResults) {
             root._armLoadingPlate()
         } else {
             loadingShowDelay.stop()
@@ -2098,6 +2101,8 @@ Item {
                 ? (root.insetQuery ? 14 : 12)
                 : (root.insetQuery ? 14 : 8)
         clip: true
+        // Keep the Flickable's layout and focus intact while staging paint.
+        opacity: root.deferResults ? 0 : 1
         visible: !root.sessionLoading && !root.sessionError
                  && !root._poolModeMismatch && !root._listSwapPending
         contentWidth: width

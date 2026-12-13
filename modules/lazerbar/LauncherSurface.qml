@@ -382,6 +382,24 @@ Item {
     property bool startupPrewarmAllowed: true
     property bool earlyPrewarmAllowed: false
     property bool backgroundPanelLoading: false
+    // Give the frame and search editor a render pass before touching the list.
+    // Reversing a close must never hide results that are already on screen.
+    property bool waitingForFrame: true
+    Connections {
+        target: root.waitingForFrame && waveHost.phase === "opening" ? root.Window.window : null
+        function onFrameSwapped() {
+            // The first swaps can contain only the backdrop waves.
+            if (waveHost.surface.y < waveHost.height)
+                root.waitingForFrame = false
+        }
+    }
+    Connections {
+        target: waveHost
+        function onPhaseChanged() {
+            if (waveHost.phase === "closed") root.waitingForFrame = true
+            if (waveHost.phase === "open") root.waitingForFrame = false
+        }
+    }
 
     WaveSurfaceHost {
         id: waveHost
@@ -464,6 +482,7 @@ Item {
             session: root.session
             prewarmSlots: root.startupPrewarmAllowed === true
             thumbnailsActive: waveHost.phase === "open"
+            deferResults: root.waitingForFrame && waveHost.phase === "opening" && !MotionTokens.reducedMotion
             deferExtraSlots: waveHost.phase === "opening" || waveHost.phase === "closing"
                     || (waveHost.phase === "closed" && (!root.startupPrewarmAllowed || root.backgroundPanelLoading))
             // The page's own query surface answers the chrome layout, so the two
