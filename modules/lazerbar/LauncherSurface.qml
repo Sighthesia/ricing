@@ -223,7 +223,16 @@ Item {
     }
 
     Connections {
+        id: entryTrace
         target: waveHost
+        property double started: 0
+        property double lastSwap: 0
+        property int swaps: 0
+        property int partialSwaps: 0
+        property int maxSwapGap: 0
+        property int maxTickGap: 0
+        property int ticks: 0
+        property real maxStep: 0
         // Wall-clock gaps between animation updates, not presentation times.
         // Keep this independent of startup tracing for intermittent idle stalls.
         property double lastTick: 0
@@ -236,6 +245,9 @@ Item {
             const now = Date.now()
             const gap = now - lastTick
             const progress = waveHost.bodyProgress
+            ticks++
+            maxTickGap = Math.max(maxTickGap, gap)
+            maxStep = Math.max(maxStep, progress - previousProgress)
             if (lastTick && gap >= 100) {
                 const page = waveHost.routePage
                 console.log("[launcher][opening-gap]", "ms=" + gap, "idleMs=" + idleMs,
@@ -250,16 +262,41 @@ Item {
             if (waveHost.phase === "closed")
                 closedAt = Date.now()
             if (waveHost.phase === "opening") {
-                lastTick = Date.now()
+                started = lastTick = lastSwap = Date.now()
+                ticks = swaps = partialSwaps = maxTickGap = maxSwapGap = maxStep = 0
                 idleMs = closedAt ? lastTick - closedAt : -1
                 closedAt = 0
                 previousProgress = waveHost.bodyProgress
+            } else if (started) {
+                const now = Date.now()
+                console.log("[launcher][entry]", "end=" + waveHost.phase, "idleMs=" + idleMs,
+                            "ms=" + (now - started), "ticks=" + ticks, "maxTickMs=" + maxTickGap,
+                            "maxStep=" + maxStep.toFixed(3), "swaps=" + swaps,
+                            "partial=" + partialSwaps, "maxSwapMs=" + Math.max(maxSwapGap, now - lastSwap))
+                started = 0
             }
             if (root.session && typeof root.session.perfTrace === "function")
                 root.session.perfTrace("host.phase", {
                     phase: String(waveHost.phase),
                     ms: Date.now() - root._hostBornAt
                 })
+        }
+    }
+
+    // GUI delivery of swap notifications is only a proxy for presentation.
+    // Sample the body position at delivery, including only the main travel.
+    Connections {
+        target: waveHost.phase === "opening" ? root.Window.window : null
+        function onFrameSwapped() {
+            if (!entryTrace.started)
+                return
+            const now = Date.now()
+            entryTrace.maxSwapGap = Math.max(entryTrace.maxSwapGap, now - entryTrace.lastSwap)
+            entryTrace.lastSwap = now
+            entryTrace.swaps++
+            const body = waveHost.surface
+            if (body.y > body.height * 0.1 && body.y < body.height * 0.9)
+                entryTrace.partialSwaps++
         }
     }
 
