@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import configparser
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -470,6 +471,66 @@ def reload_herdr() -> bool:
         return False
 
 
+# Muse loads ~/.codex/themes/<name>.tmTheme once at startup, selected by
+# [tui] theme in ~/.codex/config.toml: no reload signal, and no single file
+# can hold a per-mode variant (contrast opencode), so light/dark sync is
+# two files plus switching that one line - the herdr shape above. The line
+# is owned outright while app-theme sync is on: a theme hand-picked in
+# Codex's /theme picker is overwritten on the next apply (that is what
+# "sync" means here). Only the `theme` line inside `[tui]` is touched;
+# sibling keys, Codex's own `[tui.*]` subtables and comments stay put.
+_CODEX_TUI_HEADER = re.compile(r"^\[\s*tui\s*\]\s*(#.*)?$")
+_CODEX_THEME_LINE = re.compile(r"^\s*theme\s*=")
+
+
+def sync_codex_theme(home: Path, mode: str) -> bool:
+    """Point Codex's [tui] theme at afloat-{mode}; True when config changed.
+
+    Skips when ~/.codex/config.toml does not exist: inventing a Codex
+    config to hold one line would hand a Codex-less home a config only
+    this sync wants. Never raises, like the other syncs.
+    """
+    target = home / ".codex" / "config.toml"
+    if not target.exists():
+        return False
+    want = f'theme = "afloat-{mode}"'
+    try:
+        original = target.read_text()
+        lines = original.splitlines()
+        in_tui = False
+        tui_header = None
+        replaced = False
+        for index, raw in enumerate(lines):
+            stripped = raw.strip()
+            if stripped.startswith("["):
+                in_tui = bool(_CODEX_TUI_HEADER.match(stripped))
+                if in_tui:
+                    tui_header = index
+                continue
+            if in_tui and _CODEX_THEME_LINE.match(raw):
+                if raw == want:
+                    return False
+                lines[index] = want
+                replaced = True
+                break
+        if not replaced:
+            if tui_header is not None:
+                lines.insert(tui_header + 1, want)
+            else:
+                if lines and lines[-1].strip():
+                    lines.append("")
+                lines.extend(["[tui]", want])
+        rendered = "\n".join(lines) + "\n"
+        if rendered == original:
+            return False
+        target.write_text(rendered)
+        print(f"Codex: [tui] theme -> afloat-{mode}")
+        return True
+    except OSError as e:
+        print(f"Warning: Codex theme sync failed: {e}", file=sys.stderr)
+        return False
+
+
 def _theme_exists(name: str) -> bool:
     """Check a GTK theme exists in the standard lookup locations."""
     import os
@@ -719,6 +780,7 @@ def main() -> int:
     sync_qtct_theme(home)
     sync_niri_config(home)
     herdr_changed = sync_herdr_theme(home, args.mode)
+    codex_changed = sync_codex_theme(home, args.mode)
 
     if args.home_prefix is None:
         notify_kde_theme()
@@ -735,6 +797,12 @@ def main() -> int:
                 # only its own reload keybinding re-resolves it.
                 print("Herdr: a running TUI applies the new palette on "
                       "prefix+shift+r (keys.reload_config)")
+        if codex_changed:
+            # Codex reads its theme once at startup and has no reload
+            # signal; the /theme picker re-reads the file on selection, so
+            # re-picking afloat-<mode> there applies it without a restart.
+            print(f"Codex: theme=afloat-{args.mode} written - restart "
+                  "Codex or re-pick it via /theme to apply")
 
     print(f"App themes applied: palette={args.palette} mode={args.mode}")
     return 0

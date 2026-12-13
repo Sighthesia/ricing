@@ -130,3 +130,20 @@ output_path = "~/.config/afloat/app-themes/herdr-light.toml"
 input_path = "./pi-theme.json"
 output_path = "~/.pi/agent/themes/afloat.json"
 write_mode = "in-place"
+
+# Muse: Codex loads ~/.codex/themes/<name>.tmTheme at startup according
+# to [tui] theme in ~/.codex/config.toml; there is no reload signal and no
+# single-file light/dark variant, so (like herdr above) both modes are
+# rendered every apply and sync_codex_theme() points [tui] theme at
+# afloat-dark / afloat-light for the effective mode. A running Codex picks
+# the new palette up on restart, or immediately by re-picking the theme in
+# its /theme picker (which re-reads the file). Generation also creates the
+# files when Codex was never run; the config line is only written when
+# ~/.codex/config.toml already exists.
+[templates.codex-dark]
+input_path = "./codex-theme-dark.tmTheme"
+output_path = "~/.codex/themes/afloat-dark.tmTheme"
+
+[templates.codex-light]
+input_path = "./codex-theme-light.tmTheme"
+output_path = "~/.codex/themes/afloat-light.tmTheme"

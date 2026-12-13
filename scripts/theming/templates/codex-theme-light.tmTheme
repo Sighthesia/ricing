@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Afloat-generated Muse theme - LIGHT appearance.
+     Rendered by apply_app_themes.py to ~/.codex/themes/afloat-light.tmTheme;
+     the dark twin is codex-theme-dark.tmTheme -> afloat-dark.tmTheme.
+     apply_app_themes.py also points [tui] theme in ~/.codex/config.toml at
+     afloat-dark / afloat-light on every apply, so Codex follows Afloat's
+     light/dark flips (takes effect on Codex restart, or by re-picking the
+     theme in Codex's /theme picker - Codex does not hot-reload theme files).
+
+     Scope set mirrors Codex's bundled model themes (ada/davinci): global
+     foreground only, NO background - prose and code stay on the terminal's
+     own (translucent) background. Accent hues are pressed with the same
+     set_lightness steps the opencode template uses on light, so they stay
+     readable on a light surface; text/container tokens are raw M3 light
+     values, which are built for light backgrounds. Muted text
+     (on_surface_variant) is pressed 6 points darker: raw is 4.4:1 on
+     Catppuccin light, under the 4.5 floor for secondary text. -->
+<plist version="1.0">
+<dict>
+  <key>name</key><string>Afloat Light</string>
+  <key>settings</key>
+  <array>
+    <dict><key>settings</key><dict><key>foreground</key><string>{{colors.on_surface.light.hex}}</string></dict></dict>
+    <dict>
+      <key>scope</key><string>codex.accent</string>
+      <key>settings</key><dict><key>foreground</key><string>{{colors.primary.light.hex | set_lightness 24}}</string></dict>
+    </dict>
+    <dict>
+      <key>scope</key><string>codex.secondary</string>
+      <key>settings</key><dict><key>foreground</key><string>{{colors.secondary.light.hex | set_lightness 20}}</string></dict>
+    </dict>
+    <dict>
+      <key>scope</key><string>codex.info</string>
+      <key>settings</key><dict><key>foreground</key><string>{{colors.primary.light.hex | set_lightness 24}}</string></dict>
+    </dict>
+    <dict>
+      <key>scope</key><string>codex.success</string>
+      <key>settings</key><dict><key>foreground</key><string>{{colors.tertiary.light.hex | set_lightness 18}}</string></dict>
+    </dict>
+    <dict>
+      <key>scope</key><string>codex.warning</string>
+      <key>settings</key><dict><key>foreground</key><string>{{colors.secondary.light.hex | set_lightness 20}}</string></dict>
+    </dict>
+    <dict>
+      <key>scope</key><string>codex.danger</string>
+      <key>settings</key><dict><key>foreground</key><string>{{colors.error.light.hex | set_lightness 24}}</string></dict>
+    </dict>
+    <dict>
+      <key>scope</key><string>comment, punctuation.definition.comment</string>
+      <key>settings</key><dict><key>foreground</key><string>{{colors.on_surface_variant.light.hex | darken: 6.0}}</string></dict>
+    </dict>
+    <dict>
+      <key>scope</key><string>string, punctuation.definition.string</string>
+      <key>settings</key><dict><key>foreground</key><string>{{colors.tertiary.light.hex | set_lightness 18}}</string></dict>
+    </dict>
+    <dict>
+      <key>scope</key><string>keyword, storage, markup.heading</string>
+      <key>settings</key><dict><key>foreground</key><string>{{colors.secondary.light.hex | set_lightness 20}}</string></dict>
+    </dict>
+    <dict>
+      <key>scope</key><string>support.type, support.class, support.variable, entity.name.type</string>
+      <key>settings</key><dict><key>foreground</key><string>{{colors.primary.light.hex | set_lightness 24}}</string></dict>
+    </dict>
+    <dict>
+      <key>scope</key><string>constant, constant.numeric</string>
+      <key>settings</key><dict><key>foreground</key><string>{{colors.error.light.hex | set_lightness 24}}</string></dict>
+    </dict>
+    <dict>
+      <key>scope</key><string>punctuation, keyword.operator</string>
+      <key>settings</key><dict><key>foreground</key><string>{{colors.on_surface_variant.light.hex | darken: 6.0}}</string></dict>
+    </dict>
+    <dict>
+      <key>scope</key><string>markup.inserted</string>
+      <key>settings</key><dict>
+        <key>foreground</key><string>{{colors.on_tertiary_container.light.hex}}</string>
+        <key>background</key><string>{{colors.tertiary_container.light.hex}}</string>
+      </dict>
+    </dict>
+    <dict>
+      <key>scope</key><string>markup.deleted</string>
+      <key>settings</key><dict>
+        <key>foreground</key><string>{{colors.on_error_container.light.hex}}</string>
+        <key>background</key><string>{{colors.error_container.light.hex}}</string>
+      </dict>
+    </dict>
+  </array>
+</dict>
+</plist>
