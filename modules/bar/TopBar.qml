@@ -650,10 +650,31 @@ Variants {
             }
         }
 
+        // Super starts both a window hint and shortcuts such as Super+Space.
+        // Give the chord a chance to arrive before mounting the popup tree.
+        // A continuing hold waits for the wave, then reads the latest snapshot.
+        property bool hintPresented: false
+        Timer {
+            id: hintHold
+            interval: MotionTokens.windowHintEnter
+            onTriggered: screenScope.openWindowHint()
+        }
+        Connections {
+            target: launcherSurface.host
+            function onPhaseChanged() {
+                if (launcherSurface.host.phase === "open" || launcherSurface.host.phase === "closed")
+                    screenScope.openWindowHint()
+            }
+        }
+
         function openWindowHint() {
+            if (!Services.WindowHintService.hintHeld || hintHold.running || hintPresented
+                    || launcherSurface.host.phase === "opening" || launcherSurface.host.phase === "closing")
+                return
             const intent = buildWindowHintIntent()
             if (!intent)
                 return
+            hintPresented = true
             // Nothing hovers this popup, so the host's own hover owner has to
             // be latched or the close timer would retire it on the first tick.
             popupHost.widgetHovered = true
@@ -661,7 +682,7 @@ Variants {
         }
 
         function refreshWindowHint() {
-            if (!Services.WindowHintService.hintHeld)
+            if (!hintPresented || !Services.WindowHintService.hintHeld)
                 return
             const intent = buildWindowHintIntent()
             if (intent)
@@ -983,10 +1004,15 @@ Variants {
         Connections {
             target: Services.WindowHintService
             function onHintHeldChanged() {
-                if (Services.WindowHintService.hintHeld)
-                    screenScope.openWindowHint()
-                else
+                if (Services.WindowHintService.hintHeld) {
+                    hintHold.restart()
+                    return
+                }
+                hintHold.stop()
+                if (screenScope.hintPresented) {
+                    screenScope.hintPresented = false
                     screenScope.closeWindowHint()
+                }
             }
             function onActiveHintChanged() {
                 screenScope.refreshWindowHint()
@@ -1175,12 +1201,10 @@ Variants {
                     screenY: screenScope.barWindowY
                     startupStaging: root.startupStaging
 
-                    // While mod is held the hint owns the popup, so a widget's own hover traffic
-                    // stays recorded in BarContent for closeWindowHint() to replay.
-                    // Read the service directly so the replay sees the released key
-                    // even when it runs inside the service's change notification.
+                    // Hover owns the popup until the hint actually takes over.
+                    // Release ownership before replaying the hovered widget.
                     onPopupRequested: intent => {
-                        if (!intent || Services.WindowHintService.hintHeld) return
+                        if (!intent || screenScope.hintPresented) return
                         var enriched = Object.assign({}, intent)
                         enriched.screenWidth = screenScope.modelData ? Number(screenScope.modelData.width) : 1920
                         enriched.screenHeight = screenScope.modelData ? Number(screenScope.modelData.height) : 1080
@@ -1191,7 +1215,7 @@ Variants {
                         popupHost.updateIntent(enriched)
                     }
                     onPopupCloseRequested: {
-                        if (Services.WindowHintService.hintHeld) return
+                        if (screenScope.hintPresented) return
                         // A tray icon losing hover must not retire a context
                         // menu, which is dismissed explicitly and not by the
                         // pointer wandering off a widget.
@@ -1202,7 +1226,7 @@ Variants {
                         popupHost.requestClose()
                     }
                     onPopupAnchorUpdate: intent => {
-                        if (!intent || !popupHost.open || Services.WindowHintService.hintHeld) return
+                        if (!intent || !popupHost.open || screenScope.hintPresented) return
                         var enriched = Object.assign({}, intent)
                         enriched.screenWidth = screenScope.modelData ? Number(screenScope.modelData.width) : 1920
                         enriched.screenHeight = screenScope.modelData ? Number(screenScope.modelData.height) : 1080
