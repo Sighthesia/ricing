@@ -93,7 +93,17 @@ Item {
         }
     }
 
+    // Retain the latest navigation request only while its page owns the panel.
+    property var _pendingJump: null
+    onInteractiveChanged: if (!interactive) root._pendingJump = null
+    on_CurrentPageChanged: root._pendingJump = null
+
     function pageItemFor(page): var {
+        const loader = root.pageLoaderFor(page)
+        return loader ? loader.item : null
+    }
+
+    function pageLoaderFor(page): var {
         var item = null
         if (page === "audio")
             item = audioPage
@@ -107,11 +117,14 @@ Item {
             item = calendarPage
         else if (page === "notifications")
             item = notificationsPage
-        return item ? item.item : null
+        return item
     }
 
-    // Mark a page as visited: its Loader turns active in this call stack and
-    // stays loaded from then on.
+    // Leaving an unfinished page cancels its Loader. Keep completed pages.
+    function needsPage(page): bool {
+        return root._visitedPages[page] === true || (root.interactive && root._currentPage === page)
+    }
+
     function _retainPage(page): void {
         if (root._visitedPages[page] === true)
             return
@@ -126,9 +139,24 @@ Item {
     // sweep; initialize it here so its first frame is the state a resident
     // page would already be in.
     function _pageLoaded(page): void {
+        root._retainPage(page)
         const item = root.pageItemFor(page)
-        if (item && root._sessionActive && typeof item.beginSession === "function")
+        if (!item || !root._sessionActive)
+            return
+        if (typeof item.beginSession === "function")
             item.beginSession()
+        if (!root.interactive || root._currentPage !== page)
+            return
+        const jump = root._pendingJump
+        root._pendingJump = null
+        if (root.contentReady)
+            root.focusList()
+        if (jump && jump.page === page) {
+            if (jump.eventId !== undefined)
+                item.focusEventTimeEdit(jump.eventId, jump.dateKey)
+            else
+                root.jumpToSection(page, jump.key)
+        }
     }
 
     // The notifications rail filter, read through its Loader: the page is
@@ -139,6 +167,10 @@ Item {
     }
 
     function jumpToSection(page, key): void {
+        if (root.interactive && page === root._currentPage && !root.pageItemFor(page)) {
+            root._pendingJump = { page: page, key: key }
+            return
+        }
         const sectionKey = String(key || "")
         if (page === "notifications") {
             const pageItem = notificationsPage.item
@@ -191,10 +223,6 @@ Item {
 
     function _snapToPage(page): void {
         const normalized = Logic.pages[Logic.pageIndex(page)]
-        // Retain before the page is published as current: the page is built
-        // seeing itself as the outgoing one, then its own activePage/visible
-        // bindings flip in the same call stack.
-        root._retainPage(normalized)
         titleSwapMotion.stop()
         waveMotion.stop()
         root._currentPage = normalized
@@ -205,9 +233,6 @@ Item {
 
     function _syncPageTransition(nextPage, animate): void {
         const normalized = Logic.pages[Logic.pageIndex(nextPage)]
-        // The target is visited even when the switch is a no-op, so a page
-        // reported current always has its item.
-        root._retainPage(normalized)
         if (normalized === root._currentPage)
             return
         if (!animate || MotionTokens.reducedMotion) {
@@ -296,8 +321,11 @@ Item {
     // the calendar page, so beginSession has already run its closes.
     function focusCalendarEvent(eventId, dateKey) {
         root.selectPage("calendar")
-        // Switching retains the page, so this item exists by now.
         const pageItem = calendarPage.item
+        if (!pageItem && root.interactive) {
+            root._pendingJump = { page: "calendar", eventId: eventId, dateKey: dateKey }
+            return
+        }
         if (pageItem && typeof pageItem.focusEventTimeEdit === "function")
             pageItem.focusEventTimeEdit(eventId, dateKey)
     }
@@ -502,14 +530,22 @@ Item {
             // Chromeless page views sitting directly below the pinned title
             // band. Each page is built by the first visit (`_visitedPages` is
             // the latch) and then kept, so a switch never rebuilds a page and
-            // an open never builds one it does not show. Loading stays
-            // synchronous: the page exists in the same call stack that
-            // switched to it, so focus, section jumps and the wave all reach
-            // a real item.
+            // an open never builds one it does not show. Keep navigation
+            // interactive while the selected page incubates.
+            LazerLoadingRing {
+                anchors.centerIn: pinnedSectionBacking
+                width: 44
+                height: width
+                withBox: true
+                inverted: !LazerTheme.lightScheme
+                active: root.interactive && root.pageLoaderFor(root._currentPage)?.status === Loader.Loading
+                running: active && visible
+            }
+
             Loader {
                 id: notificationsPage
-                active: root._visitedPages["notifications"] === true
-                asynchronous: false
+                active: root.needsPage("notifications")
+                asynchronous: true
                 x: 0
                 y: root.pageY("notifications")
                 width: pageStack.width
@@ -533,8 +569,8 @@ Item {
 
             Loader {
                 id: audioPage
-                active: root._visitedPages["audio"] === true
-                asynchronous: false
+                active: root.needsPage("audio")
+                asynchronous: true
                 x: 0
                 y: root.pageY("audio")
                 width: pageStack.width
@@ -561,8 +597,8 @@ Item {
 
             Loader {
                 id: networkPage
-                active: root._visitedPages["network"] === true
-                asynchronous: false
+                active: root.needsPage("network")
+                asynchronous: true
                 x: 0
                 y: root.pageY("network")
                 width: pageStack.width
@@ -589,8 +625,8 @@ Item {
 
             Loader {
                 id: bluetoothPage
-                active: root._visitedPages["bluetooth"] === true
-                asynchronous: false
+                active: root.needsPage("bluetooth")
+                asynchronous: true
                 x: 0
                 y: root.pageY("bluetooth")
                 width: pageStack.width
@@ -618,8 +654,8 @@ Item {
 
             Loader {
                 id: batteryPage
-                active: root._visitedPages["battery"] === true
-                asynchronous: false
+                active: root.needsPage("battery")
+                asynchronous: true
                 x: 0
                 y: root.pageY("battery")
                 width: pageStack.width
@@ -646,8 +682,8 @@ Item {
 
             Loader {
                 id: calendarPage
-                active: root._visitedPages["calendar"] === true
-                asynchronous: false
+                active: root.needsPage("calendar")
+                asynchronous: true
                 x: 0
                 y: root.pageY("calendar")
                 width: pageStack.width

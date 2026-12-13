@@ -311,6 +311,17 @@ Item {
             opacity: root.layerOpacity
             onSearchQueryEdited: query => root.searchQuery = query
 
+            // Only the scrolling content waits for incubation.
+            LazerLoadingRing {
+                anchors.centerIn: parent
+                width: 44
+                height: width
+                withBox: true
+                inverted: !LazerTheme.lightScheme
+                active: root.interactive && sectionsLoader.status === Loader.Loading
+                running: active && visible
+            }
+
             // Keep search and navigation live while the flat scroll stack incubates.
             Loader {
                 id: sectionsLoader
