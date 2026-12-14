@@ -268,6 +268,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         if (managed && !reported && (!bar || bar->presented)) {
             reported = true;
             puts("mounted");
+            puts("cover:1");
             puts("catalog:1");
             fflush(stdout);
         }
@@ -383,6 +384,11 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                         return false;
                     if (panel && panel->open)
                         panel->indexChanged();
+                } else if (cmd.starts_with("cover:")) {
+                    return index.setCover(cmd.substr(6));
+                } else if (cmd.starts_with("armed:") || cmd.starts_with("completed:") || cmd.starts_with("refused:")) {
+                    if (panel)
+                        panel->coverReply(cmd);
                 } else if (cmd.starts_with("commands:")) {
                     if (!index.setCommands(cmd.substr(9)))
                         return false;

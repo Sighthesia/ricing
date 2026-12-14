@@ -45,6 +45,9 @@ class Panel final : public Surface {
         insetBottom = bottom;
     }
     void setOpen(bool open);
+    void coverReply(const std::string &line);
+    void fullBleed(bool enabled);
+    bool focused = false;
     void keyboard(const KeyboardEvent &);
     void pointer(const PointerEvent &);
     void focus(bool entered);

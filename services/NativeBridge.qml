@@ -79,6 +79,7 @@ Singleton {
         if (!child.running && !stopping) {
             missed = 0
             generation++
+            coverCapable = false
             commandCatalogRequested = false
             receipts = false
             sent = 0
@@ -136,6 +137,58 @@ Singleton {
             send("commands:" + commandCatalog)
     }
 
+    // Arm just this opening. Consume the reply before entering the service.
+    property bool coverCapable: false
+    property string question: ""
+    property string armedQuestion: ""
+    property string runningQuestion: ""
+    property Timer armDelay: Timer {
+        interval: 250
+        onTriggered: {
+            if (!root.active || !root.question)
+                return
+            root.armedQuestion = root.question
+            root.send("armed:" + root.question)
+        }
+    }
+    function withdraw() {
+        armDelay.stop()
+        question = ""
+        armedQuestion = ""
+        runningQuestion = ""
+    }
+    onActiveChanged: { if (!active) withdraw() }
+    function ask(token) {
+        withdraw()
+        if (!coverCapable || !commandCatalogRequested || !/^cmd-[a-z]+:[0-9]+$/.test(token)
+                || !Services.LauncherService.nativeConfirmationAction(token.split(":")[0]))
+            return
+        question = token
+        armDelay.restart()
+    }
+    function answer(token) {
+        if (!token || token !== armedQuestion || token !== question)
+            return
+        armedQuestion = ""
+        const action = Services.LauncherService.nativeConfirmationAction(token.split(":")[0])
+        runningQuestion = token
+        if (!action || !Services.SessionService.execute(action))
+            finishQuestion(false)
+    }
+    function finishQuestion(ok) {
+        send((ok ? "completed:" : "refused:") + runningQuestion)
+        withdraw()
+    }
+    // Ignore completions after dismissal and unrelated session requests.
+    property Connections sessionReply: Connections {
+        target: Services.SessionService
+        function onActionFinished(actionId, success, message) {
+            if (root.runningQuestion && root.runningQuestion === root.question
+                    && Services.LauncherService.nativeConfirmationAction(root.question.split(":")[0]) === actionId)
+                root.finishQuestion(success)
+        }
+    }
+
     // A complete line is a lifecycle event or a named host action, never
     // user text. The child waits for our acknowledgement before mapping.
     property Process child: Process {
@@ -174,6 +227,14 @@ Singleton {
                     console.warn("[native] oversized snapshot discarded")
                 } else if (line === "pong") {
                     root.missed = 0
+                } else if (root.mounted && line === "cover:1") {
+                    root.coverCapable = true
+                } else if (root.active && line.startsWith("question:")) {
+                    root.ask(line.slice(9))
+                } else if (root.active && line === "withdraw") {
+                    root.withdraw()
+                } else if (root.active && line.startsWith("confirmed:")) {
+                    root.answer(line.slice(10))
                 } else if (root.mounted && line === "catalog:1") {
                     root.commandCatalogRequested = true
                 } else if (root.active && root.commandCatalogRequested && line.startsWith("builtin:")) {
@@ -183,6 +244,8 @@ Singleton {
                 } else if (root.active && line.startsWith("launched:")) {
                     Services.LaunchCountService.recordLaunch(decodeURIComponent(line.slice(9)))
                 } else if (root.active && ["settings", "notifications", "dnd", "opening", "classic"].indexOf(line) >= 0) {
+                    if (line === "opening")
+                        root.withdraw()
                     root.hostRequest(line)
                 }
             }

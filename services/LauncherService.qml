@@ -248,6 +248,12 @@ Singleton {
                     Services.Tr.q(item.displayName), Services.Tr.q(item.description), item.searchText]
         }))
     }
+    function nativeConfirmationAction(id) {
+        const raw = LauncherAdapters.builtinCommands().find(entry => entry.id === id)
+        return raw && raw.requiresConfirmation === true
+            && ["logout", "reboot", "shutdown"].includes(raw.sessionAction)
+            ? raw.sessionAction : ""
+    }
     signal nativeSessionAction(string actionId, bool requiresConfirmation)
     function activateNativeCommand(id) {
         const raw = LauncherAdapters.builtinCommands().find(entry => entry.id === id)

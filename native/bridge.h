@@ -59,7 +59,8 @@ class HostBridge {
                 if (generation && body.find(':') != body.npos)
                     body.remove_prefix(body.find(':') + 1);
                 const size_t limit = body.starts_with("ranks:") ? 4 * 1024 * 1024 :
-                                     body.starts_with("commands:") ? 32 * 1024 : 256;
+                                     body.starts_with("commands:") ? 32 * 1024 :
+                                     body.starts_with("cover:") ? 4096 : 256;
                 if (pending.size() > limit) {
                     dropping = true;
                     pending.clear();

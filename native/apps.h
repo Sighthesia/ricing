@@ -1,5 +1,6 @@
 #pragma once
 #include <gio/gdesktopappinfo.h>
+#include <array>
 #include <memory>
 #include <string>
 #include <thread>
@@ -33,6 +34,12 @@ class AppIndex {
     void recordLaunch(App &app);
     bool setRanks(const std::string &snapshot);
     bool setCommands(const std::string &snapshot);
+    struct CoverStyle {
+        std::array<std::string, 9> labels;
+        std::array<std::array<float, 4>, 4> colors{};
+        bool enabled = false;
+    } cover;
+    bool setCover(const std::string &snapshot);
     std::vector<App> commands;
     std::vector<App> apps;
     std::string iconPath(const std::string &name) const;

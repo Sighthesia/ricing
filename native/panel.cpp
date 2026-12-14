@@ -1,4 +1,5 @@
 #include "style.h"
+#include "confirmation.h"
 #include "launcher_motion.h"
 #include "editor_feedback.h"
 #include "clip_preview.h"
@@ -38,7 +39,6 @@ namespace {
 // WaveSurfaceLogic.js, MotionTokens.qml and the fixed LazerTheme palette.
 constexpr float pi = numbers::pi_v<float>;
 constexpr float pitch = 72, rowHeight = 64, resultsY = 134, headerHeight = 56;
-constexpr float angles[] = {13, -7, 4, -2}, rest[] = {-930, -560, -390, -220};
 constexpr const char *chips[] = {"全部", "游戏", "开发", "图形", "媒体", "网络", "办公", "系统", "工具", "其他"};
 constexpr const char *navIcons[] = {"apps.svg", "clipboard.svg", "keyboard.svg", "launcher.svg"};
 constexpr const char *navTitles[] = {"应用", "剪贴板", "快捷键", "完整启动器"};
@@ -131,10 +131,10 @@ struct Row : Node {
         static const auto fallback = iconRoot() + "/apps.svg";
         if (pending) {
             pending = false;
-            icon->setSourceFile(r, source.empty() ? fallback : source);
+            icon->setSourceFile(r, source.empty() ? fallback : source, {.targetSize = 28});
         }
         if (icon->loadState() == ImageLoadState::Failed && icon->sourcePath() != fallback)
-            icon->setSourceFile(r, fallback);
+            icon->setSourceFile(r, fallback, {.targetSize = 28});
     }
 };
 // The adapter owns the slot; its visual can finish folding elsewhere.
@@ -228,6 +228,8 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
     bool loaded() const { return apps() ? index.loaded : !sources.loading; }
     bool failed() const { return apps() ? index.failed : !sources.error.empty(); }
     Node root;
+    Confirmation cover;
+    float insetHeight = 0, topOffset = 0;
     InputDispatcher dispatch;
     Node *viewport = child<Node>(root);
     Box *bands[4]{};
@@ -694,6 +696,13 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             // A command only carries a catalog id. The host owns activation,
             // confirmation and the surface that takes focus after unmap.
             if (index.managed && app.id.starts_with("cmd-")) {
+                if (cover.open(root, *this, index.cover, app)) {
+                    pressed = -1;
+                    dispatch.setFocus(nullptr);
+                    dispatch.pointerLeave();
+                    panel.fullBleed(true);
+                    return;
+                }
                 launchCard(n, app);
                 activated = true;
                 panel.hostRequest = "builtin:" + app.id;
@@ -753,6 +762,16 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
     }
 
     void keyboard(const KeyboardEvent &e) {
+        if (cover.active) {
+            if (e.pressed && !e.repeat) {
+                if (e.sym == XKB_KEY_Escape)
+                    cover.close();
+                else if (e.sym == XKB_KEY_Return || e.sym == XKB_KEY_KP_Enter)
+                    cover.confirm(reduce);
+                panel.requestUpdate();
+            }
+            return;
+        }
         if (sources.shortcutStatus == Sources::ShortcutStatus::Running) {
             if (e.pressed && !e.repeat && e.sym == XKB_KEY_Escape)
                 panel.setOpen(false);
@@ -873,6 +892,11 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         return -1;
     }
     void pointer(const PointerEvent &e) {
+        if (cover.active) {
+            cover.pointer(e, reduce);
+            panel.requestUpdate();
+            return;
+        }
         using P = PointerEvent::Type;
         pointerX = e.sx;
         pointerY = e.sy;
@@ -1068,7 +1092,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
                 }
                 c.icon->setVisible(!file.empty());
                 if (!file.empty() && c.icon->sourcePath() != iconRoot() + "/" + file)
-                    c.icon->setSourceFile(r, iconRoot() + "/" + file);
+                    c.icon->setSourceFile(r, iconRoot() + "/" + file, {.targetSize = 14});
                 c.layout(r, counts[k], active, *this);
             }
         }
@@ -1108,25 +1132,24 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         auto &r = panel.renderTarget().renderer();
         float age = elapsed(started);
         float width = panel.width() * .85f;
-        if (width != w || h != panel.height())
+        const bool expanded = insetHeight && panel.height() > insetHeight;
+        const float viewportHeight = expanded ? insetHeight : panel.height();
+        if (!cover.active && !expanded)
+            insetHeight = 0;
+        if (width != w || h != viewportHeight)
             chromeDirty = true;
         w = width;
-        h = panel.height();
-        root.setSize(panel.width(), h);
-        place(*viewport, (panel.width() - w) / 2, 0, w, h);
+        h = viewportHeight;
+        root.setSize(panel.width(), panel.height());
+        place(*viewport, (panel.width() - w) / 2, expanded ? topOffset : 0, w, h);
         bool opening = panel.open;
         float t = unit(age / (reduce ? fast : opening ? enter : leave));
         float s = unit(age / (reduce ? fast : opening ? backdropEnter : leave));
         progress = opening ? lerp(baseBody, 1.f, ease(t)) : baseBody * (1 - t * t);
         wave = opening ? lerp(baseWave, 1.f, s * (2 - s)) : baseWave * cosf(s * pi / 2);
         moving = t < 1;
-        for (int k = 0; k < 4; ++k) {
-            Box &b = *bands[k];
-            bool right = k % 2;
-            place(b, right ? -w / 2 : 0, reduce ? rest[k] : lerp(h, rest[k], wave), w * 1.5, h * 1.5);
-            b.setTransformOrigin(right ? w * 1.5f : 0, 0);
-            b.setOpacity(reduce ? wave : 1);
-        }
+        for (int k = 0; k < 4; ++k)
+            placeBand(*bands[k], k, w, h, wave, reduce);
         place(*body, 0, reduce ? 0 : 2 * h * (1 - progress), w, h);
         body->setOpacity(reduce ? progress : 1);
         // Keep the editor live; no body pixels can reach the viewport yet.
@@ -1313,6 +1336,11 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         }
         bool flying = drawFling(r);
         moving |= flying;
+        if (cover.active) {
+            moving |= cover.draw(r, *this, panel.width(), panel.height());
+            if (!cover.active)
+                panel.fullBleed(false);
+        }
         if (!opening && t >= 1 && !flying)
             panel.finished = true;
         panel.requestRedraw();
@@ -1417,7 +1445,27 @@ Panel::~Panel() {
     if (role)
         zwlr_layer_surface_v1_destroy(role);
 }
+void Panel::coverReply(const string &line) {
+    scene->cover.reply(line);
+    requestUpdate();
+}
+void Panel::fullBleed(bool enabled) {
+    m_connection.stopKeyRepeat();
+    if (enabled) {
+        scene->insetHeight = height();
+        scene->topOffset = insetTop;
+    } else if (focused && open) {
+        scene->dispatch.setFocus(scene->editor->inputArea());
+    }
+    zwlr_layer_surface_v1_set_margin(role, enabled ? 0 : insetTop, 0, enabled ? 0 : insetBottom, 0);
+    wl_surface_commit(m_surface);
+    requestUpdate();
+}
 void Panel::setOpen(bool show) {
+    if (scene->cover.active) {
+        scene->cover.close(true);
+        fullBleed(false);
+    }
     if (open == show)
         return;
     open = show;
@@ -1495,8 +1543,10 @@ void Panel::onFrameCallbackDone() {
         requestUpdate();
 }
 void Panel::focus(bool entered) {
-    scene->dispatch.setFocus(entered && open ? scene->editor->inputArea() : nullptr);
-    trace("focus", "entered=%d editable=%d", entered, entered && open);
+    focused = entered;
+    bool editable = entered && open && !scene->cover.active;
+    scene->dispatch.setFocus(editable ? scene->editor->inputArea() : nullptr);
+    trace("focus", "entered=%d editable=%d", entered, editable);
 }
 void Panel::pointer(const PointerEvent &e) { scene->pointer(e); }
 void Panel::keyboard(const KeyboardEvent &e) { scene->keyboard(e); }

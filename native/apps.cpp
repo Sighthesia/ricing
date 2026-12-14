@@ -301,6 +301,29 @@ void AppIndex::recordLaunch(App &app) {
 
 // Display-only snapshot from the host. Never accept a program, an action
 // payload or an arbitrary asset path from the catalog.
+bool AppIndex::setCover(const string &snapshot) {
+    auto data = nlohmann::json::parse(snapshot, nullptr, false);
+    CoverStyle next;
+    if (!managed || !data.is_array() || data.size() != next.labels.size() + next.colors.size())
+        return false;
+    size_t i = 0;
+    for (auto &label : next.labels) {
+        if (!data[i].is_string())
+            return false;
+        label = data[i++].get<string>();
+    }
+    for (auto &color : next.colors) {
+        auto &channels = data[i++];
+        if (!channels.is_array() || channels.size() != color.size() ||
+            !ranges::all_of(channels, [](const auto &c) { return c.is_number() && c >= 0 && c <= 1; }))
+            return false;
+        color = channels.get<array<float, 4>>();
+    }
+    next.enabled = true;
+    cover = move(next);
+    return true;
+}
+
 bool AppIndex::setCommands(const string &snapshot) {
     auto rows = nlohmann::json::parse(snapshot, nullptr, false);
     if (!managed || !rows.is_array() || rows.size() > 32)

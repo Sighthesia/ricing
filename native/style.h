@@ -51,7 +51,7 @@ inline Image *svg(Node &parent, Renderer &r, std::string name, float size, Color
     auto image = child<Image>(parent);
     image->setSize(size, size);
     image->setForegroundTint(fixedColorSpec(tint));
-    image->setSourceFile(r, iconRoot() + "/" + name);
+    image->setSourceFile(r, iconRoot() + "/" + name, {.targetSize = int(std::ceil(size))});
     return image;
 }
 

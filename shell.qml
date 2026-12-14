@@ -121,6 +121,26 @@ ShellRoot {
             Services.NativeBridge.send("look:" + nativeLauncherLook)
     }
 
+    // Optional extension: old children and old hosts retain the Quick cover.
+    readonly property string nativeCoverStyle: {
+        if (!Services.NativeBridge.active || !Services.NativeBridge.coverCapable)
+            return ""
+        const theme = LazerBar.LazerTheme
+        const colors = [theme.settingsSection, theme.divider, theme.settingsControlSurface, theme.errorColor]
+        const data = [Services.Tr.q("common.confirm"), Services.Tr.q("common.cancel"), Services.Tr.q("lock.actionFailed")]
+        for (const id of ["logout", "reboot", "shutdown"]) {
+            const name = Services.Tr.q("lock.action." + id)
+            data.push(name, Services.Tr.q("lock.action.requested", { action: name }))
+        }
+        for (const c of colors)
+            data.push([c.r, c.g, c.b, c.a])
+        return JSON.stringify(data)
+    }
+    onNativeCoverStyleChanged: {
+        if (nativeCoverStyle)
+            Services.NativeBridge.send("cover:" + nativeCoverStyle)
+    }
+
     // Reflect only badge bits into the native bar. Content stays in the host.
     Binding {
         target: Services.NativeBridge
