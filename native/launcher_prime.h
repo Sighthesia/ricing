@@ -3,8 +3,9 @@
 
 namespace launcher {
 // Noctalia keeps Pango layouts in the RenderContext, not the window.
-// Shape a single font run between dispatches; never share Pango or EGL
-// objects across threads. Mono category counts have a separate font map key.
+// The startup worker hands off its font map once. Replay one run per idle
+// slice to cover synchronous fallback or a different final output scale.
+// Mono category counts have a separate font map key.
 struct FontRun {
     const char *text;
     float size;

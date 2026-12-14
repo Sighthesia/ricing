@@ -1191,7 +1191,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         if (opening && !body->visible() && (!feedback || !primer.complete())) {
             // Use otherwise empty curtain frames, never delay feedback or
             // hold back a visible body to finish priming. Hits are cheap.
-            if (feedback) {
+            if (feedback && !panel.renderContext()->textPending()) {
                 const auto until = micros() + 3500;
                 do {
                     primer.step(r);

@@ -16,6 +16,7 @@
 #include <GLES2/gl2.h>
 #include <clocale>
 #include <csignal>
+#include <future>
 #include <stdexcept>
 #include <sys/un.h>
 #include <sys/socket.h>
@@ -101,6 +102,24 @@ class Endpoint {
     }
 };
 
+// Prepare the same private Pango context that will paint the launcher.
+// No display, texture manager, or mutable scene state enters this task.
+RenderContext::PreparedText prepareFonts(string family, float scale) {
+    try {
+        return async(launch::async, [family = std::move(family), scale] {
+            auto fonts = make_unique<CairoTextRenderer>();
+            fonts->initialize(nullptr, nullptr);
+            fonts->setFontFamily(family);
+            for (const auto &run : launcher::TextPrimer::runs)
+                fonts->measure(scale, run.text, run.size, {.weight = run.weight, .family = run.family}, 0, 1);
+            return fonts;
+        });
+    } catch (const system_error &error) {
+        trace("prime_fallback", "reason=%s", error.what());
+        return {};
+    }
+}
+
 int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     setlocale(LC_ALL, "");
     sigset_t stop{};
@@ -140,12 +159,20 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     if (!wayland.connect() || !wayland.extension<LayerShell>().shell)
         throw runtime_error("Wayland layer shell unavailable");
     wayland.setTextInputService(&ime);
+    const auto *warmSetting = getenv("AFLOAT_PREWARM");
+    bool prewarm = !warmSetting || g_strcmp0(warmSetting, "1") == 0;
+    const string family = getenv("AFLOAT_FONT") ? getenv("AFLOAT_FONT") : "sans-serif";
+    RenderContext::PreparedText fonts;
+    if (ipc && prewarm) {
+        const auto &outputs = wayland.outputs();
+        fonts = prepareFonts(family, outputs.size() == 1 ? outputs.front().configuredScale() : 1.f);
+    }
     auto display = wayland.display();
     GlSharedContext gl;
     gl.initialize(display);
     RenderContext renderer;
-    renderer.initialize(gl);
-    renderer.setTextFontFamily(getenv("AFLOAT_FONT") ? getenv("AFLOAT_FONT") : "sans-serif");
+    renderer.initialize(gl, std::move(fonts));
+    renderer.setTextFontFamily(family);
     if (!ipc) {
         warmRenderer(wayland, renderer);
         close(signals);
@@ -190,8 +217,6 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             return -1;
         return max(0LL, (barDeadline - micros() + 999) / 1000);
     };
-    const auto *warmSetting = getenv("AFLOAT_PREWARM");
-    bool prewarm = !warmSetting || g_strcmp0(warmSetting, "1") == 0;
     launcher::TextPrimer primer;
     const bool profile = getenv("AFLOAT_PERF_TRACE") != nullptr;
     int tracePolls = 0;
@@ -321,7 +346,12 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         int repeat = wayland.repeatPollTimeoutMs();
         if (repeat >= 0 && (timeout < 0 || repeat < timeout))
             timeout = repeat;
-        const bool idlePrime = prewarm && (!bar || bar->presented);
+        // Never wait on the font future in an idle slice. This timeout
+        // disappears as soon as a request arrives or the handoff is ready.
+        const bool pending = prewarm && renderer.textPending();
+        if (pending && (timeout < 0 || timeout > 16))
+            timeout = 16;
+        const bool idlePrime = prewarm && !pending && (!bar || bar->presented);
         if (idlePrime || Surface::hasPendingFrameWork() || Surface::hasPendingRenders())
             timeout = 0;
         // Separate time asleep in poll from rendering, dispatch and the

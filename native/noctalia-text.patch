@@ -1,0 +1,217 @@
+--- a/lib/render/render_context.h
++++ b/lib/render/render_context.h
+@@ -6,6 +6,7 @@
+
+ #include <cstdint>
+ #include <functional>
++#include <future>
+ #include <memory>
+ #include <string>
+ #include <utility>
+@@ -25,7 +26,10 @@
+   RenderContext(const RenderContext&) = delete;
+   RenderContext& operator=(const RenderContext&) = delete;
+
+-  void initialize(GlSharedContext& shared);
++  // Optional CPU-only font state prepared concurrently with graphics startup.
++  using PreparedText = std::future<std::unique_ptr<CairoTextRenderer>>;
++  void initialize(GlSharedContext& shared, PreparedText prepared = {});
++  bool textPending() const;
+   void cleanup();
+   void prepareForGraphicsReset();
+   void restoreAfterGraphicsReset(GlSharedContext& shared);
+@@ -99,7 +103,9 @@
+   );
+
+   std::unique_ptr<RenderBackend> m_backend;
+-  CairoTextRenderer m_textRenderer;
++  CairoTextRenderer& textRenderer();
++  PreparedText m_prepared;
++  std::unique_ptr<CairoTextRenderer> m_textRenderer = std::make_unique<CairoTextRenderer>();
+   CairoGlyphRenderer m_glyphRenderer;
+   std::string m_textFontFamily = "sans-serif";
+   float m_textScale = 1.0F;
+--- a/lib/render/render_context.cpp
++++ b/lib/render/render_context.cpp
+@@ -74,7 +74,23 @@
+
+ RenderContext::~RenderContext() { cleanup(); }
+
+-void RenderContext::initialize(GlSharedContext& shared) {
++bool RenderContext::textPending() const {
++  return m_prepared.valid() && m_prepared.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
++}
++
++CairoTextRenderer& RenderContext::textRenderer() {
++  if (m_prepared.valid()) {
++    // The worker has never owned graphics resources. Publish its font map
++    // and metrics once, then bind the GPU handles on the render thread.
++    m_textRenderer = m_prepared.get();
++    m_textRenderer->initialize(m_backend.get(), &m_backend->textureManager());
++    m_textRenderer->setFontFamily(m_textFontFamily);
++    m_textRenderer->setBaseDirection(m_textBaseDirRtl);
++  }
++  return *m_textRenderer;
++}
++
++void RenderContext::initialize(GlSharedContext& shared, PreparedText prepared) {
+   cleanup();
+   m_shared = &shared;
+   m_backend = createDefaultRenderBackend();
+@@ -82,12 +98,16 @@
+
+   // Pango handles font fallback via Fontconfig automatically; no explicit chain.
+   m_backend->textureManager().probeExtensions();
+-  m_textRenderer.initialize(m_backend.get(), &m_backend->textureManager());
++  m_prepared = std::move(prepared);
++  if (!m_prepared.valid())
++    m_textRenderer->initialize(m_backend.get(), &m_backend->textureManager());
+   m_glyphRenderer.initialize(
+       paths::libraryAssetPath("fonts/noctalia-tabler.ttf").string(), m_backend.get(), &m_backend->textureManager()
+   );
+-  m_textRenderer.setFontFamily(m_textFontFamily);
+-  m_textRenderer.setBaseDirection(m_textBaseDirRtl);
++  if (!m_prepared.valid()) {
++    m_textRenderer->setFontFamily(m_textFontFamily);
++    m_textRenderer->setBaseDirection(m_textBaseDirRtl);
++  }
+   ++m_textMetricsGeneration;
+   m_graphicsResetPending = false;
+ }
+@@ -107,7 +127,7 @@
+     return;
+   }
+
+-  m_textRenderer.abandonGlyphTextures();
++  textRenderer().abandonGlyphTextures();
+   m_glyphRenderer.abandonGlyphTextures();
+   m_backend->abandonAfterGraphicsReset();
+ }
+@@ -132,7 +152,8 @@
+   }
+   makeCurrentNoSurface();
+   m_textFontFamily = std::move(family);
+-  m_textRenderer.setFontFamily(m_textFontFamily);
++  if (!m_prepared.valid())
++    m_textRenderer->setFontFamily(m_textFontFamily);
+   ++m_textMetricsGeneration;
+ }
+
+@@ -155,12 +176,12 @@
+   }
+   makeCurrentNoSurface();
+   m_textBaseDirRtl = rtl;
+-  m_textRenderer.setBaseDirection(rtl);
++  textRenderer().setBaseDirection(rtl);
+   ++m_textMetricsGeneration;
+ }
+
+ void RenderContext::notifyFontConfigChanged() {
+-  m_textRenderer.notifyFontConfigChanged();
++  textRenderer().notifyFontConfigChanged();
+   ++m_textMetricsGeneration;
+ }
+
+@@ -182,7 +203,7 @@
+   }
+
+   if (m_glyphTexturesDirty) {
+-    m_textRenderer.invalidateGlyphTextures();
++    textRenderer().invalidateGlyphTextures();
+     m_glyphRenderer.invalidateGlyphTextures();
+     m_glyphTexturesDirty = false;
+   }
+@@ -221,7 +242,7 @@
+     float scale, std::string_view text, float fontSize, const TextFont& font, float maxWidth, int maxLines,
+     TextAlign align, TextEllipsize ellipsize, bool useMarkup
+ ) {
+-  auto m = m_textRenderer.measure(scale, text, fontSize, font, maxWidth, maxLines, align, ellipsize, useMarkup);
++  auto m = textRenderer().measure(scale, text, fontSize, font, maxWidth, maxLines, align, ellipsize, useMarkup);
+   return TextMetrics{
+       .width = m.width,
+       .left = m.left,
+@@ -238,7 +259,7 @@
+ }
+
+ TextMetrics RenderContext::measureFontScaled(float scale, float fontSize, const TextFont& font) {
+-  auto m = m_textRenderer.measureFont(scale, fontSize, font);
++  auto m = textRenderer().measureFont(scale, fontSize, font);
+   return TextMetrics{
+       .width = m.width,
+       .left = m.left,
+@@ -257,21 +278,21 @@
+     float scale, std::string_view text, float fontSize, const std::vector<std::size_t>& byteOffsets,
+     std::vector<float>& outStops, const TextFont& font
+ ) {
+-  m_textRenderer.measureCursorStops(scale, text, fontSize, byteOffsets, outStops, font);
++  textRenderer().measureCursorStops(scale, text, fontSize, byteOffsets, outStops, font);
+ }
+
+ void RenderContext::measureTextCursorStopsWrappedScaled(
+     float scale, std::string_view text, float fontSize, const std::vector<std::size_t>& byteOffsets, float maxWidth,
+     std::vector<TextCursorStop>& outStops, const TextFont& font
+ ) {
+-  m_textRenderer.measureCursorStopsWrapped(scale, text, fontSize, byteOffsets, maxWidth, outStops, font);
++  textRenderer().measureCursorStopsWrapped(scale, text, fontSize, byteOffsets, maxWidth, outStops, font);
+ }
+
+ std::unique_ptr<TextSelectionLayout> RenderContext::makeTextSelectionLayoutScaled(
+     float scale, std::string_view text, float fontSize, const TextFont& font, float maxWidth, int maxLines,
+     TextAlign align, TextEllipsize ellipsize, bool markup
+ ) {
+-  return m_textRenderer.makeTextSelectionLayout(
++  return textRenderer().makeTextSelectionLayout(
+       scale, text, fontSize, font, maxWidth, maxLines, align, ellipsize, markup
+   );
+ }
+@@ -280,7 +301,7 @@
+     float scale, std::string_view text, float fontSize, const std::vector<std::size_t>& byteOffsets,
+     std::vector<TextCharSpan>& outSpans, const TextFont& font
+ ) {
+-  m_textRenderer.measureCharSpans(scale, text, fontSize, byteOffsets, outSpans, font);
++  textRenderer().measureCharSpans(scale, text, fontSize, byteOffsets, outSpans, font);
+ }
+
+ TextMetrics RenderContext::measureGlyphScaled(float scale, char32_t codepoint, float fontSize) {
+@@ -372,7 +393,7 @@
+         auto shadowColor = text->shadowColor();
+         shadowColor.a *= effectiveOpacity;
+         const Mat3 shadowTransform = worldTransform * Mat3::translation(text->shadowOffsetX(), text->shadowOffsetY());
+-        m_textRenderer.draw(
++        textRenderer().draw(
+             renderScale, sw, sh, 0.0F, 0.0F, text->text(), text->fontSize() * m_frameTextScale, shadowColor,
+             shadowTransform, font, text->maxWidth(), text->maxLines(), text->textAlign(), text->ellipsize(),
+             text->useMarkup(), {renderScale, renderScale}
+@@ -380,7 +401,7 @@
+       }
+       auto color = text->color();
+       color.a *= effectiveOpacity;
+-      m_textRenderer.draw(
++      textRenderer().draw(
+           renderScale, sw, sh, 0.0F, 0.0F, text->text(), text->fontSize() * m_frameTextScale, color, worldTransform,
+           font, text->maxWidth(), text->maxLines(), text->textAlign(), text->ellipsize(), text->useMarkup(),
+           {renderScale, renderScale}
+@@ -552,7 +573,10 @@
+   }
+
+   // Text renderers first: they destroy GL textures and need a current context.
+-  m_textRenderer.cleanup();
++  // A cancelled startup may not have used text at all. Join without
++  // attaching a backend during destruction.
++  m_prepared = {};
++  m_textRenderer->cleanup();
+   m_glyphRenderer.cleanup();
+
+   if (m_backend != nullptr) {
+--- a/lib/render/text/cairo_text_renderer.cpp
++++ b/lib/render/text/cairo_text_renderer.cpp
+@@ -332,6 +332,9 @@
+ void CairoTextRenderer::initialize(RenderBackend* backend, TextureManager* textures) {
+   m_backend = backend;
+   m_textureManager = textures;
++  // An already prepared CPU-only instance needs only the backend binding.
++  if (m_pangoContext != nullptr)
++    return;
+
+   if (FcInit()) {
+     m_fontConfigInitialized = true;

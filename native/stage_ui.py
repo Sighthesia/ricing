@@ -6,7 +6,6 @@ from tempfile import TemporaryDirectory
 
 
 upstream = Path(sys.argv[1])
-patch = Path(__file__).with_name('noctalia-input.patch')
 destination = Path("noctalia")
 with TemporaryDirectory(dir=".") as tmp:
     root = Path(tmp)
@@ -18,7 +17,14 @@ with TemporaryDirectory(dir=".") as tmp:
     subprocess.run(["tar", "-xC", root], input=archive, check=True)
     (root / "src/system").rename(root / "lib/system")
     (root / "src").rmdir()
-    subprocess.run(["patch", "-s", "-F0", "-p1", "-d", root, "-i", patch.resolve()], check=True)
+    # Permit upgrading an existing build only from the pinned, unmodified
+    # text renderer. Never replace a local edit with the new overlay.
+    originals = {p: (root / p).read_bytes() for p in (
+        "lib/render/render_context.h", "lib/render/render_context.cpp",
+        "lib/render/text/cairo_text_renderer.cpp")}
+    for name in ("noctalia-input.patch", "noctalia-text.patch"):
+        patch = Path(__file__).with_name(name)
+        subprocess.run(["patch", "-s", "-F0", "-p1", "-d", root, "-i", patch.resolve()], check=True)
     if not destination.exists():
         root.rename(destination)
     else:
@@ -34,6 +40,7 @@ with TemporaryDirectory(dir=".") as tmp:
             if target.is_symlink() or not target.exists() or path.is_file() != target.is_file():
                 sys.exit(f"Unexpected {target}; use a fresh build stage")
             if path.is_file() and path.read_bytes() != target.read_bytes():
-                if path.relative_to(root).as_posix() not in ("lib/ui/controls/input.cpp", "lib/ui/controls/input.h"):
+                rel = path.relative_to(root).as_posix()
+                if rel not in ("lib/ui/controls/input.cpp", "lib/ui/controls/input.h") and originals.get(rel) != target.read_bytes():
                     sys.exit(f"Modified {target}; use a fresh build stage")
                 path.replace(target)
