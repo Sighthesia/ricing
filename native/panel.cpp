@@ -1,6 +1,7 @@
 #include "style.h"
 #include "confirmation.h"
 #include "launcher_motion.h"
+#include "launcher_prime.h"
 #include "editor_feedback.h"
 #include "clip_preview.h"
 #include "clip_taxonomy.h"
@@ -228,6 +229,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
     bool loaded() const { return apps() ? index.loaded : !sources.loading; }
     bool failed() const { return apps() ? index.failed : !sources.error.empty(); }
     Node root;
+    launcher::TextPrimer primer;
     Confirmation cover;
     float insetHeight = 0, topOffset = 0;
     InputDispatcher dispatch;
@@ -1118,17 +1120,19 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
                                    : "没有结果");
         status->setVisible(loaded() && matches.empty());
         float cx = railW + column / 2, cy = (h + resultsY) / 2;
-        alignText(r, *status, cx, cy - (failed() ? 20 : 0), true);
+        if (status->visible())
+            alignText(r, *status, cx, cy - (failed() ? 20 : 0), true);
         retry->setVisible(failed());
         place(*retry, cx - 48, cy, 96, 32);
-        alignText(r, *retryText, 48, 16, true);
+        if (failed())
+            alignText(r, *retryText, 48, 16, true);
         place(*spinner, cx - 22, cy - 22, 44, 44);
         chromeDirty = false;
     }
 
     void prepare() {
         const bool profile = profiling();
-        const auto start = profile ? micros() : 0;
+        const auto start = profile || !paintList ? micros() : 0;
         UiPhaseScope scope(UiPhase::Layout);
         auto &r = panel.renderTarget().renderer();
         float age = elapsed(started);
@@ -1158,11 +1162,21 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         // Present the curtain before paging in fonts or asking the icon
         // loader for chrome. The editor already has focus and accepts keys.
         // A late configure, a reversal or a fade must paint visible content.
-        if (opening && !feedback && !body->visible()) {
-            panel.requestRedraw();
-            if (profile)
-                cost.prepare += micros() - start;
-            return;
+        if (opening && !body->visible() && (!feedback || !primer.complete())) {
+            // Use otherwise empty curtain frames, never delay feedback or
+            // hold back a visible body to finish priming. Hits are cheap.
+            if (feedback) {
+                const auto until = micros() + 3500;
+                do {
+                    primer.step(r);
+                } while (!primer.complete() && micros() < until);
+            }
+            if (!feedback || !primer.complete() || micros() - start >= 3500) {
+                panel.requestRedraw();
+                if (profile)
+                    cost.prepare += micros() - start;
+                return;
+            }
         }
         moving |= sidebar.advance(scrollMs, reduce);
         if (railW != sidebar.current) {
@@ -1216,7 +1230,11 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             } else
                 tabs[k].flash.cancel();
         }
-        if (!paintList && (feedback || reduce)) {
+        // If the header exhausted this frame, the list can still wait
+        // while its entire clip is offscreen. Never defer visible results.
+        const bool deferList = !paintList && opening && !reduce && body->y() + resultsY >= h &&
+                               micros() - start >= 6000;
+        if (!paintList && !deferList && (feedback || reduce)) {
             paintList = true;
             if (arrivals.empty())
                 syncArrivals();
@@ -1574,7 +1592,8 @@ void Panel::focus(bool entered) {
 void Panel::pointer(const PointerEvent &e) { scene->pointer(e); }
 void Panel::keyboard(const KeyboardEvent &e) { scene->keyboard(e); }
 
-void warmRenderer(WaylandConnection &connection, RenderContext &context, float scale) {
+void warmRenderer(WaylandConnection &connection, RenderContext &context, float scale,
+                  const function<bool()> &requestWaiting) {
     // Use the running renderer, not just Mesa's on-disk cache. This wl_surface
     // never gets a role, frame callback, input context or seat. One swap exercises
     // the normal EGL window path without mapping anything or waiting for a frame.
@@ -1622,16 +1641,18 @@ void warmRenderer(WaylandConnection &connection, RenderContext &context, float s
     // Warm the combinations actually measured by chrome(), not just the title.
     alignText(renderer, *label(*header, navTitles[0], 14, ink), 166, 18);
     alignText(renderer, *label(*header, chips[0], 12, ink, FontWeight::SemiBold), 166, 38);
-    alignText(renderer, *label(*header, "120", 10, accent, FontWeight::Bold), 198, 38);
-    alignText(renderer, *label(*header, "重试", 13, ink), 220, 38);
+    auto count = label(*header, "120", 10, accent, FontWeight::Bold);
+    count->setFontFamily("monospace");
+    alignText(renderer, *count, 198, 38);
     // Compact labels use different mask geometries than long heading strings.
     for (int k = 1; k < 10; ++k)
         alignText(renderer, *label(*header, chips[k], 12, muted), 4 + 30 * (k - 1), 50);
     for (int k = 1; k < 3; ++k)
         alignText(renderer, *label(*header, navTitles[k], 14, inactive), 50 * k, 10);
     alignText(renderer, *label(*header, "x", 14, muted), 202, 14);
-    alignText(renderer, *label(*header, "0", 10, muted), 220, 14);
-    alignText(renderer, *label(*header, "12", 10, muted), 230, 14);
+    auto inactiveCount = label(*header, "0", 10, muted);
+    inactiveCount->setFontFamily("monospace");
+    alignText(renderer, *inactiveCount, 220, 14);
     auto editor = child<Input>(root);
     editor->setFrameVisible(false);
     editor->setFontSize(14);
@@ -1658,6 +1679,10 @@ void warmRenderer(WaylandConnection &connection, RenderContext &context, float s
 
     // Bundled, bounded SVGs prime both decode and upload. Submitting
     // an async Image and destroying it here would cancel the pending request.
+    if (requestWaiting && requestWaiting()) {
+        trace("warm_yield", "after=layout");
+        return;
+    }
     const auto iconStart = micros();
     auto icon = loadImageFile(iconRoot() + "/apps.svg", 28);
     const auto uploadStart = micros();
@@ -1675,6 +1700,10 @@ void warmRenderer(WaylandConnection &connection, RenderContext &context, float s
             image->setForegroundTint(fixedColorSpec(accent));
         image->setSourceRaw(renderer, pixels->rgba.data(), pixels->rgba.size(), pixels->width, pixels->height,
                             pixels->width * 4, PixmapFormat::RGBA);
+    }
+    if (requestWaiting && requestWaiting()) {
+        trace("warm_yield", "after=upload");
+        return;
     }
     const auto drawStart = micros();
     context.renderScene(target, &root);

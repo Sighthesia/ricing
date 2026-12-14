@@ -6,6 +6,7 @@
 #include "wayland/surface.h"
 #include "wayland/text_input_service.h"
 #include <wayland-client.h>
+#include <functional>
 // The wlr XML uses the C++ keyword namespace as a C parameter.
 #define namespace layer_namespace
 #include "layer-shell.h"
@@ -72,4 +73,5 @@ class Panel final : public Surface {
 };
 
 // Optional driver-cache prime. No shell role, seat focus, or IPC endpoint.
-void warmRenderer(WaylandConnection &, RenderContext &, float scale = 1);
+void warmRenderer(WaylandConnection &, RenderContext &, float scale = 1,
+                  const std::function<bool()> &requestWaiting = {});

@@ -4,6 +4,7 @@
 #include "ipc_protocol.h"
 #include "style.h"
 #include "feedback.h"
+#include "launcher_prime.h"
 #include "core/application_identity.h"
 #include "core/deferred_call.h"
 #include "core/files/resource_paths.h"
@@ -185,7 +186,9 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             return -1;
         return max(0LL, (barDeadline - micros() + 999) / 1000);
     };
-    bool prewarm = getenv("AFLOAT_PREWARM") ? g_strcmp0(getenv("AFLOAT_PREWARM"), "1") == 0 : shell || managed;
+    const auto *warmSetting = getenv("AFLOAT_PREWARM");
+    bool prewarm = !warmSetting || g_strcmp0(warmSetting, "1") == 0;
+    launcher::TextPrimer primer;
     const bool profile = getenv("AFLOAT_PERF_TRACE") != nullptr;
     int tracePolls = 0;
     auto launch = [&](string_view cmd) {
@@ -287,17 +290,6 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 fflush(stdout);
             }
         }
-        if (prewarm && (!bar || bar->presented) && !Surface::hasPendingFrameWork() && !Surface::hasPendingRenders()) {
-            pollfd pending{ipc->fd, POLLIN, 0};
-            if (poll(&pending, 1, 0) == 0) {
-                prewarm = false;
-                try {
-                    warmRenderer(wayland, renderer, bar ? bar->effectiveBufferScale() : 1.f);
-                } catch (const exception &e) {
-                    trace("warm_failed", "reason=%s", e.what());
-                }
-            }
-        }
         if (wl_display_prepare_read(display) != 0)
             continue;
         short events = POLLIN;
@@ -325,7 +317,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         int repeat = wayland.repeatPollTimeoutMs();
         if (repeat >= 0 && (timeout < 0 || repeat < timeout))
             timeout = repeat;
-        if (Surface::hasPendingFrameWork() || Surface::hasPendingRenders())
+        const bool idlePrime = prewarm && (!bar || bar->presented);
+        if (idlePrime || Surface::hasPendingFrameWork() || Surface::hasPendingRenders())
             timeout = 0;
         // Separate time asleep in poll from rendering, dispatch and the
         // compositor's callback delay. Never add a wakeup to a measured run.
@@ -454,6 +447,28 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             bar->controls.dispatch(fds);
         }
         textures.dispatch(fds, texIdx);
+        // An opening may arrive on either the launcher socket or the
+        // managed host pipe. Service both before each bounded warm slice.
+        if (idlePrime && !result && !done && !Surface::hasPendingFrameWork() && !Surface::hasPendingRenders()) {
+            const auto &outputs = wayland.outputs();
+            const float scale = bar ? bar->effectiveBufferScale() :
+                                outputs.size() == 1 ? outputs.front().configuredScale() : 1.f;
+            try {
+                if (!primer.complete()) {
+                    ScaledRenderer view(renderer, scale);
+                    primer.step(view);
+                } else {
+                    prewarm = false;
+                    warmRenderer(wayland, renderer, scale, [&] {
+                        pollfd commands[]{{ipc->fd, POLLIN, 0}, {managed ? STDIN_FILENO : -1, POLLIN, 0}};
+                        return poll(commands, size(commands), 0) > 0;
+                    });
+                }
+            } catch (const exception &e) {
+                prewarm = false;
+                trace("warm_failed", "reason=%s", e.what());
+            }
+        }
     }
     panel.reset();
     bar.reset();
