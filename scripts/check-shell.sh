@@ -60,6 +60,16 @@ done
 # worktree, and --git-common-dir keeps it correct inside a linked worktree.
 GIT_COMMON="$(git rev-parse --git-common-dir 2>/dev/null || echo .git)"
 OFFSET_FILE="$GIT_COMMON/afloat-shell-check.offset"
+log_pattern="/run/user/[^ ]*qslog"
+if [[ ${AFLOAT_ISOLATED_NIRI:-} = 1 ]]; then
+    # Never consume the live log or its shared worktree checkpoint in a lab.
+    if [[ ! ${XDG_RUNTIME_DIR:-} =~ ^/tmp/afloat-niri\.[[:alnum:]]+/runtime$ ]]; then
+        echo 'check-shell: invalid isolated runtime' >&2
+        exit 2
+    fi
+    log_pattern="${XDG_RUNTIME_DIR//./\\.}/quickshell/by-id/[^ ]*/log\.qslog"
+    OFFSET_FILE="$XDG_RUNTIME_DIR/afloat-shell-check.offset"
+fi
 
 # ---------------------------------------------------------------- locating
 # The live shell's log is found through its own open file descriptors: the by-id
@@ -87,12 +97,12 @@ find_live_shell() {
     for name in $(registered_config_names); do
         for pid in $(pgrep -f "qs .*(-c|--config) $name( |$)" 2>/dev/null); do
             [ "$pid" = "$$" ] && continue
-            ls -l "/proc/$pid/fd" 2>/dev/null | grep -oE "/run/user/[^ ]*qslog" | head -1
+            ls -l "/proc/$pid/fd" 2>/dev/null | grep -oE "$log_pattern" | head -1
         done
     done
     for pid in $(pgrep -f "qs .*(-p|--path) .*$(basename "$REPO_ROOT")(/| |$)" 2>/dev/null); do
         [ "$pid" = "$$" ] && continue
-        ls -l "/proc/$pid/fd" 2>/dev/null | grep -oE "/run/user/[^ ]*qslog" | head -1
+        ls -l "/proc/$pid/fd" 2>/dev/null | grep -oE "$log_pattern" | head -1
     done | head -1
 }
 
