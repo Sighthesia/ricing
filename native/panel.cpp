@@ -708,14 +708,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             return;
         }
         launchCard(n, app);
-        ++app.launches;
-        app.lastUsed = g_get_real_time() / 1000;
-        if (index.managed) {
-            auto id = app.id.ends_with(".desktop") ? app.id.substr(0, app.id.size() - 8) : app.id;
-            g_autofree auto escaped = g_uri_escape_string(id.c_str(), nullptr, false);
-            printf("launched:%s\n", escaped);
-            fflush(stdout);
-        }
+        index.recordLaunch(app);
         trace("activate", "index=%d id=%s", n, app.id.c_str());
         activated = true;
         panel.setOpen(false);

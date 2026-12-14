@@ -1,4 +1,6 @@
 #include "apps.h"
+#include "launch_history.h"
+#include <climits>
 #include "resources.h"
 #include "system/icon_resolver.h"
 #include <algorithm>
@@ -154,7 +156,24 @@ void AppIndex::refresh(bool includeTrayIcons) {
         g_signal_connect(monitor, "changed", G_CALLBACK(+[](GAppInfoMonitor *, gpointer flag) {
             *static_cast<bool *>(flag) = true;
         }), &changed);
-        while (!stop.stop_requested()) {
+        auto snapshot = managed ? string{} : LaunchHistory::snapshot();
+        {
+            lock_guard lock(publication);
+            workerContext = context;
+            initialRanks = move(snapshot);
+        }
+        for (;;) {
+            // Drain even when shutdown immediately follows a successful launch.
+            const bool stopping = stop.stop_requested();
+            decltype(writes) batch;
+            {
+                lock_guard lock(publication);
+                writes.swap(batch);
+            }
+            for (const auto &[id, ms] : batch)
+                LaunchHistory::record(id, ms);
+            if (stopping)
+                break;
             if (!changed) {
                 g_main_context_iteration(context, true);
                 continue;
@@ -205,6 +224,10 @@ void AppIndex::refresh(bool includeTrayIcons) {
             pendingFailure = false;
             eventfd_write(fd, 1);
         }
+        {
+            lock_guard lock(publication);
+            workerContext = nullptr;
+        }
         g_object_unref(monitor);
         g_main_context_pop_thread_default(context);
     });
@@ -212,18 +235,22 @@ void AppIndex::refresh(bool includeTrayIcons) {
 
 void AppIndex::collect() {
     eventfd_t count;
+    string snapshot;
     {
         lock_guard lock(publication);
         if (eventfd_read(fd, &count) < 0)
             return;
+        snapshot.swap(initialRanks);
         apps.swap(pending);
         iconPaths.swap(pendingIcons);
         failed = pendingFailure;
     }
     ++revision;
     loaded = true;
-    if (!ranks.empty())
-        setRanks(ranks);
+    if (!snapshot.empty())
+        setRanks(snapshot);
+    else
+        applyRanks();
 }
 
 // The host is the only writer of launch-counts.json. An early snapshot
@@ -232,20 +259,44 @@ bool AppIndex::setRanks(const string &snapshot) {
     auto data = nlohmann::json::parse(snapshot, nullptr, false);
     if (!data.is_object())
         return false;
-    ranks = snapshot;
-    for (auto &app : apps) {
-        // A replacement snapshot can also remove entries.
-        app.launches = 0;
-        app.lastUsed = 0;
-        const auto id = app.id.ends_with(".desktop") ? app.id.substr(0, app.id.size() - 8) : app.id;
-        auto it = data.find(id);
-        if (it == data.end() || !it->is_array() || it->size() != 2 || !(*it)[0].is_number_integer() ||
-            !(*it)[1].is_number_integer())
-            continue;
-        app.launches = (*it)[0].get<int>();
-        app.lastUsed = (*it)[1].get<long>();
+    ranks.clear();
+    for (const auto &[id, rank] : data.items()) {
+        if (rank.is_array() && rank.size() == 2 && rank[0].is_number_integer() && rank[1].is_number_integer())
+            ranks.emplace(id, make_pair(rank[0].get<int>(), rank[1].get<long>()));
     }
+    applyRanks();
     return true;
+}
+
+static string rankId(const App &app) {
+    return app.id.ends_with(".desktop") ? app.id.substr(0, app.id.size() - 8) : app.id;
+}
+
+void AppIndex::applyRanks() {
+    for (auto &app : apps) {
+        auto it = ranks.find(rankId(app));
+        app.launches = it == ranks.end() ? 0 : it->second.first;
+        app.lastUsed = it == ranks.end() ? 0 : it->second.second;
+    }
+}
+
+void AppIndex::recordLaunch(App &app) {
+    const auto now = g_get_real_time() / 1000;
+    auto id = rankId(app);
+    if (app.launches < INT_MAX)
+        ++app.launches;
+    app.lastUsed = max(app.lastUsed, static_cast<long>(now));
+    ranks[id] = {app.launches, app.lastUsed};
+    if (managed) {
+        g_autofree auto escaped = g_uri_escape_string(id.c_str(), nullptr, false);
+        printf("launched:%s\n", escaped);
+        fflush(stdout);
+        return;
+    }
+    lock_guard lock(publication);
+    writes.emplace_back(move(id), now);
+    if (workerContext)
+        g_main_context_wakeup(workerContext);
 }
 
 // Display-only snapshot from the host. Never accept a program, an action

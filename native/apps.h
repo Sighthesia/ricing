@@ -30,6 +30,7 @@ class AppIndex {
     int fd;
     uint64_t revision = 0;
     bool loaded = false, failed = false, managed = false, railExpanded = true;
+    void recordLaunch(App &app);
     bool setRanks(const std::string &snapshot);
     bool setCommands(const std::string &snapshot);
     std::vector<App> commands;
@@ -37,7 +38,11 @@ class AppIndex {
     std::string iconPath(const std::string &name) const;
 
   private:
-    std::string ranks;
+    void applyRanks();
+    std::unordered_map<std::string, std::pair<int, long>> ranks;
+    std::string initialRanks;
+    std::vector<std::pair<std::string, long>> writes;
+    GMainContext *workerContext = nullptr; // guarded by publication
     std::jthread worker;
     std::mutex publication;
     std::vector<App> pending;
