@@ -14,6 +14,7 @@ os.chdir(root)
 parser = argparse.ArgumentParser()
 parser.add_argument("--shell", action="store_true", help="measure Native with a live bar alongside the launcher")
 parser.add_argument("--no-prewarm", action="store_true", help="disable idle text shaping and renderer warmup")
+parser.add_argument("--light-ipc", action="store_true", help="use scripts/afloat-ipc with the sibling v1 client")
 parser.add_argument("--idle", action="store_true", help="add 900 s idle to each prewarmed run")
 parser.add_argument("--rounds", type=int, default=2, choices=range(1, 11))
 parser.add_argument("--resume", metavar="YYYYMMDD-HHMMSS", help="reuse finished samples from a previous run")
@@ -34,6 +35,11 @@ if args.shell and (root.parent / "afloat-native-desktop").is_file():
     program = "afloat-native-desktop"
 binary = Path(os.getenv("AFLOAT_NATIVE", root.parent / program)).resolve()
 mode = ("shell" if args.shell else "launcher") + ("-cold" if args.no_prewarm else "")
+os.environ["AFLOAT_LAB_LIGHT_IPC"] = "1" if args.light_ipc else "0"
+if args.light_ipc:
+    if not os.access(binary.with_name("afloat-native-ipc"), os.X_OK):
+        sys.exit("请设置 AFLOAT_NATIVE 为带有 afloat-native-ipc 的发行包程序")
+    mode += "-v1"
 if args.shell:
     print("Native 顶栏 + 启动器 vs Quick 独立启动器，模式：", mode, flush=True)
     os.environ.update(AFLOAT_NATIVE_SHELL="1", AFLOAT_PREWARM="0" if args.no_prewarm else "1")
@@ -64,7 +70,7 @@ for i in range(args.rounds):
             order.reverse()
         for kind in order:
             tag = f"{i+1}-{kind}-wait{delay}"
-            if args.shell or args.no_prewarm:
+            if args.shell or args.no_prewarm or args.light_ipc:
                 tag = f"{mode}-{tag}"
             path = dest / tag
             data = path / "data"

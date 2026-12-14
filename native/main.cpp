@@ -82,7 +82,11 @@ class Endpoint {
             return string(packet);
         if (size <= sizeof(sa_family_t) || size > sizeof(peer))
             return {};
-        const auto reply = ipc::reply(packet, managed, bar, launch);
+        const auto reply = ipc::reply(packet, managed, bar, [&](string_view method) {
+            // Only accepted, named launcher methods reach this callback.
+            trace("ipc", "command=%.*s transport=v1", int(method.size()), method.data());
+            launch(method);
+        });
         if (!reply.empty())
             sendto(fd, reply.data(), reply.size(), 0, reinterpret_cast<sockaddr *>(&peer), size);
         return {};

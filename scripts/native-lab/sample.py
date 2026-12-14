@@ -41,6 +41,10 @@ if matched:
     (out / "catalog").write_text("\n".join(sorted(p.name for p in apps.iterdir())) + "\n")
     os.environ["XDG_DATA_DIRS"] = str(data)
 native = kind == "native"
+light_ipc = native and os.getenv("AFLOAT_LAB_LIGHT_IPC") == "1"
+# A shell setting inherited from the desktop must never reroute the Quick
+# baseline. The managed desktop is not part of this standalone comparison.
+os.environ["AFLOAT_IPC_BACKEND"] = "native" if light_ipc else "quick"
 if native:
     cmd = [os.environ["AFLOAT_NATIVE"]]
 else:
@@ -94,7 +98,7 @@ def toggle(label):
     snapshot(label + "_before")
     offset = log.stat().st_size
     mark(label)
-    sp.run(cmd + ["toggle"] if native else ["scripts/afloat-ipc", "launcher", "toggle"],
+    sp.run(cmd + ["toggle"] if native and not light_ipc else ["scripts/afloat-ipc", "launcher", "toggle"],
            timeout=30, check=True, stdout=stream, stderr=sp.STDOUT)
     mark(label + "_return")
     time.sleep(2)
