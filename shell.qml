@@ -81,6 +81,72 @@ ShellRoot {
     // a manual one included, which is what the arrival after an unlock is for.
     readonly property bool barArrivalAllowed: lockModule.startupLockSettled
             && !lockModule.holdsDesktop
+
+    // Keep bootstrap, multi-output and desktop stand-down on the original path.
+    Binding {
+        target: Services.NativeBridge
+        property: "allowed"
+        value: root.barArrivalAllowed && root.startupChromeReady && !Services.DesktopStandby.standby
+            && (!Services.NativeBridge.desktop || !Services.BarLayoutService.settingsMode)
+    }
+
+    // Send computed theme roles in RGBA order, not wallpaper or settings data.
+    // The next launcher surface uses one coherent snapshot for its lifetime.
+    readonly property string nativeLauncherLook: {
+        if (!Services.NativeBridge.active)
+            return ""
+        const theme = LazerBar.LazerTheme
+        const waves = theme.wavePalette
+        const colors = [theme.overlayContentSurface, theme.overlayHeaderSurface, theme.settingsRail,
+            theme.settingsCard, theme.settingsCardHover, theme.textPrimary, theme.textMuted,
+            theme.iconInactive, theme.settingsAccent, theme.settingsSelected,
+            theme.clickFlashWash, theme.glowFor(theme.clickFlashWash), theme.flashWash,
+            theme.glowFor(theme.flashWash, theme.settingsRail), theme.osuPink, theme.hoverFill,
+            waves.light4, waves.light3, waves.dark4, waves.dark3]
+        let result = (theme.lightScheme ? "1" : "0") + (LazerBar.MotionTokens.reducedMotion ? "1" : "0")
+        for (const c of colors) {
+            if (typeof c === "string") {
+                // glowFor returns the named colour when the master switch
+                // is off; wave palette literals are opaque #RRGGBB.
+                result += c === "transparent" ? "00000000" : c.slice(1).toLowerCase() + "ff"
+                continue
+            }
+            for (const channel of [c.r, c.g, c.b, c.a])
+                result += Math.round(255 * channel).toString(16).padStart(2, "0")
+        }
+        return result
+    }
+    onNativeLauncherLookChanged: {
+        if (nativeLauncherLook)
+            Services.NativeBridge.send("look:" + nativeLauncherLook)
+    }
+
+    // Reflect only badge bits into the native bar. Content stays in the host.
+    Binding {
+        target: Services.NativeBridge
+        property: "bell"
+        value: Services.NativeBridge.barActive
+            ? (Services.NotificationService.dndEnabled ? "dnd" : "normal")
+                + (Services.NotificationService.unreadCount > 0 ? ":unread" : "")
+            : ""
+    }
+
+    // Let the existing coordinator arbitrate settings and history requests.
+    Connections {
+        target: Services.NativeBridge
+        function onHostRequest(action) {
+            if (action === "classic") {
+                Services.LauncherService.classic()
+            } else if (action === "settings") {
+                Services.SettingsService.togglePanel()
+            } else if (action === "notifications") {
+                LazerBar.NotificationCenterBridge.requestOpen("", null, "notifications")
+            } else if (action === "dnd") {
+                Services.SettingsService.notifications.dnd = !Services.SettingsService.notifications.dnd
+                Services.SettingsService.save()
+            }
+        }
+    }
     // True once the bounded fallback below released a gate nothing ever
     // reported, so a degraded boot is visible in the log instead of silent.
     property bool startupFallbackUsed: false
@@ -333,7 +399,10 @@ ShellRoot {
     // so the queue ends on the task list itself instead of on a count that could
     // drift away from it.
     function runStartupTask(index) {
-        if (index === 0) Services.LauncherService.primeApps()
+        if (index === 0) {
+            if (!Services.NativeBridge.preferred)
+                Services.LauncherService.primeApps()
+        }
         else if (index === 1) Services.ClipboardService.warmup()
         // TopBar already resolves `WindowHintService.hintHeld` while the chrome is
         // staging, so the singleton and its NiriService Connections exist well

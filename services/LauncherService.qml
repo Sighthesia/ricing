@@ -239,12 +239,24 @@ Singleton {
     // Completion callback of the most recently started shortcut action.
     property var _shortcutDone: null
 
+    function classic() {
+        Services.NativeBridge.send("hide")
+        session.open()
+    }
     function open() {
+        if (!session.visible && Services.NativeBridge.send("open"))
+            return true
         root._perf("launcher.open.request", { visible: session.visible })
         return session.open()
     }
-    function close() { return session.close() }
+    function close() {
+        if (!session.visible && Services.NativeBridge.send("close"))
+            return true
+        return session.close()
+    }
     function toggle() {
+        if (!session.visible && Services.NativeBridge.send("toggle"))
+            return true
         root._perf("launcher.toggle.request", { visible: session.visible })
         return session.toggle()
     }
@@ -254,10 +266,16 @@ Singleton {
     function executeSelected() { return session.executeSelected() }
     function execute(item) { return session.execute(item) }
     function openClipboard() {
+        if (!session.visible && Services.NativeBridge.send("openClipboard"))
+            return true
         root._perf("launcher.openClipboard.request", { visible: session.visible })
         return session.openClipboard()
     }
-    function openShortcuts() { return session.openShortcuts() }
+    function openShortcuts() {
+        if (!session.visible && Services.NativeBridge.send("openShortcuts"))
+            return true
+        return session.openShortcuts()
+    }
     function primeApps() { return session.primeApps() }
     function perfTrace(label, values) {
         root._perf("launcher." + label, values)
@@ -362,6 +380,7 @@ Singleton {
     // IPC surface for the launcher entry and niri keybind integration.
     IpcHandler {
         target: "launcher"
+        function classic() { root.classic() }
         function toggle() {
             root._perf("launcher.ipc.toggle", {})
             root.toggle()

@@ -909,10 +909,26 @@ Variants {
             }
         }
 
+        // The managed wave is another foreground owner, not a layer to
+        // leave stacked above the settings panel or notification center.
+        Connections {
+            target: Services.NativeBridge
+            function onHostRequest(action) {
+                if (action !== "opening")
+                    return
+                popupHost.requestAnimatedClose()
+                if (settingsOverlay.interactive || settingsOverlay.openPending)
+                    settingsOverlay.closeWithoutFocusRestore()
+                if (notificationCenterOverlay.interactive)
+                    notificationCenterOverlay.closeWithoutFocusRestore()
+            }
+        }
+
         // Bar-side open intents (gear button) join the same serialized path.
         Connections {
             target: SettingsOverlayBridge
             function onOpenRequested() {
+                Services.NativeBridge.send("hide")
                 overlayCoordinator.request("settings", null, true)
             }
         }
@@ -921,6 +937,7 @@ Variants {
         Connections {
             target: NotificationCenterBridge
             function onOpenRequested(requestedScreen, opener, page) {
+                Services.NativeBridge.send("hide")
                 if (Services.DesktopStandby.standby)
                     return
                 if (requestedScreen ? requestedScreen !== screenScope.screenName
@@ -1096,6 +1113,7 @@ Variants {
 
         PanelWindow {
             id: barWindow
+            visible: !Services.NativeBridge.barActive
 
             screen: screenScope.modelData
             color: "transparent"
@@ -1396,8 +1414,10 @@ Variants {
                 coordinator: overlayCoordinator
                 session: Services.LauncherService
                 sessionService: Services.SessionService
-                startupPrewarmAllowed: root.startupPrewarmAllowed
+                // Keep the fallback callable without warming a second app pool.
+                startupPrewarmAllowed: root.startupPrewarmAllowed && !Services.NativeBridge.preferred
                 earlyPrewarmAllowed: screenScope.startupStaged && root.arrivalAllowed
+                    && !Services.NativeBridge.preferred
                 backgroundPanelLoading: settingsOverlay.panelLoading
                 // The window grew by the bar's strip for the cover; the wave host
                 // keeps its own geometry so the panel behind the curtain does not

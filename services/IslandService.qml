@@ -162,12 +162,15 @@ Singleton {
     // (and warned the shadowed one), so all launcher IPC goes through
     // LauncherService while island keeps its own target below.
     // IPC target used by the refactored island launcher flow.
+    readonly property var ipcOwner: Services.NativeBridge.configured ? Services.LauncherService : root
+
+    // Do not put object-valued properties on IpcHandler: it exports them.
     IpcHandler {
         target: "island"
-        function toggle() { root.toggle() }
-        function open() { root.open() }
-        function close() { root.close() }
-        function openClipboard() { root.openClipboard() }
-        function openShortcuts() { root.openShortcuts() }
+        function toggle() { root.ipcOwner.toggle() }
+        function open() { root.ipcOwner.open() }
+        function close() { root.ipcOwner.close() }
+        function openClipboard() { root.ipcOwner.openClipboard() }
+        function openShortcuts() { root.ipcOwner.openShortcuts() }
     }
 }

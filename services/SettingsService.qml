@@ -230,6 +230,7 @@ QtObject {
     property string settingsMaskOverride: "auto"
     property int settingsMaskOverrideToken: 0
     function togglePanel() {
+        Services.NativeBridge.send("hide")
         if (Services.IslandService.expanded && Services.IslandService.panelPage === "settings-center")
             Services.IslandService.close()
         else
