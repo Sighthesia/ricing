@@ -881,7 +881,7 @@ Singleton {
 
     // Path a caller asks for, by tier. Empty when the entry is not a decodable
     // image id, which is the only case a caller has to handle itself.
-    function thumbnailPath(id: string, tier: string) {
+    function thumbnailPath(id: string, tier: string): string {
         var safeId = String(id == null ? "" : id)
         if (!/^[0-9]+$/.test(safeId))
             return ""
@@ -923,7 +923,7 @@ Singleton {
     // `999-row.png` -> `999-row.part.png`. The temp name has to keep the real
     // extension at the END, because ImageMagick picks the encoder from it and
     // silently falls back to the input's format otherwise.
-    function _thumbTempPath(path: string) {
+    function _thumbTempPath(path: string): string {
         var dot = String(path).lastIndexOf(".")
         if (dot <= 0)
             return String(path) + ".part"

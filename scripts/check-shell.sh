@@ -148,7 +148,7 @@ classify() {
         # configuration" line is not a QML error, and counting it as one buried 14
         # phantom problems into every report. (No apostrophes in this comment:
         # the whole awk program lives inside one pair of shell single quotes.)
-        else if (low ~ /typeerror|referenceerror|cannot read property|cannot open|binding loop|unable to assign|is not a type|is not a function|exception occurred/) {
+        else if (low ~ /typeerror|referenceerror|cannot read property|cannot open|binding loop|unable to assign|is not a type|is not a function|exception occurred|should be coerced to void because the function called is insufficiently annotated/) {
             bucket = "qml"; reason = "QML / JS error"
         }
         # No leading anchor: the binary log prefixes fragments onto the text, so
