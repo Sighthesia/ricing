@@ -265,10 +265,11 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         if (managed && !reported && (!bar || bar->presented)) {
             reported = true;
             puts("mounted");
+            puts("catalog:1");
             fflush(stdout);
         }
         if (panel && panel->finished) {
-            const bool classic = panel->classic;
+            auto request = std::move(panel->hostRequest);
             panel.reset();
             if (sources.mode != Sources::Apps)
                 sources.load(Sources::Apps);
@@ -276,8 +277,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 bar->controls.suppressed = false;
             textures.trimUnused(48);
             trace("unmapped");
-            if (managed && classic) {
-                puts("classic");
+            if (managed && !request.empty()) {
+                puts(request.c_str());
                 fflush(stdout);
             }
         }
@@ -376,6 +377,13 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 } else if (cmd.starts_with("ranks:")) {
                     if (!index.setRanks(cmd.substr(6)))
                         return false;
+                    if (panel && panel->open)
+                        panel->indexChanged();
+                } else if (cmd.starts_with("commands:")) {
+                    if (!index.setCommands(cmd.substr(9)))
+                        return false;
+                    if (panel)
+                        panel->indexChanged();
                 } else if (cmd == "hide") {
                     if (bar)
                         bar->controls.dismiss(true);

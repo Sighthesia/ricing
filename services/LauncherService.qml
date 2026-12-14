@@ -239,6 +239,31 @@ Singleton {
     // Completion callback of the most recently started shortcut action.
     property var _shortcutDone: null
 
+    // Pass display data only. The child returns a row id, never an argv or
+    // a confirmation policy. Resolve it again against this host's catalog.
+    function nativeCommandCatalog() {
+        return JSON.stringify(LauncherAdapters.builtinCommands().map((raw, i) => {
+            const item = LauncherAdapters.commandItem(raw, i, null)
+            return [item.id, raw.icon.slice(7), item.displayName, item.category,
+                    Services.Tr.q(item.displayName), Services.Tr.q(item.description), item.searchText]
+        }))
+    }
+    signal nativeSessionAction(string actionId, bool requiresConfirmation)
+    function activateNativeCommand(id) {
+        const raw = LauncherAdapters.builtinCommands().find(entry => entry.id === id)
+        if (!raw || !Services.NativeBridge.active)
+            return
+        const item = LauncherAdapters.commandItem(raw, 0, null)
+        if (item.sessionAction) {
+            nativeSessionAction(item.sessionAction, item.requiresConfirmation)
+        } else {
+            root._adapters.apps.execute(item, result => {
+                if (!result.ok)
+                    console.warn("[launcher] command failed", id, result.error)
+            })
+        }
+    }
+
     function classic() {
         Services.NativeBridge.send("hide")
         session.open()

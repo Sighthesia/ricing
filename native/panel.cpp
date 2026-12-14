@@ -314,7 +314,18 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         editor->setClearButtonEnabled(false);
         editor->setOnChange([this](const string &value) {
             trace("input", "bytes=%zu loading=%d", value.size(), !loaded());
-            filter();
+            if (apps()) {
+                auto first = value.find_first_not_of(" \t\r\n");
+                if (first != string::npos && value[first] == '>') {
+                    const char *prefix = value.c_str() + first;
+                    const bool clip = g_ascii_strncasecmp(prefix, ">clip ", 6) == 0;
+                    if (clip || g_ascii_strncasecmp(prefix, ">key ", 5) == 0) {
+                        switchMode(clip ? Sources::Clipboard : Sources::Shortcuts, value.substr(first + (clip ? 6 : 5)));
+                        return;
+                    }
+                }
+            }
+            filter(true);
         });
         editor->setOnCompositionChange([](bool active) { trace("preedit", "active=%d", active); });
         for (int k = 0; k < 10; ++k) {
@@ -391,14 +402,14 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         panel.requestRedraw();
     }
 
-    void switchMode(Sources::Mode mode) {
+    void switchMode(Sources::Mode mode, string queryText = {}) {
         if (mode == sources.mode && mode == Sources::Apps)
             return;
         sources.load(mode);
         category = 0;
         navY.target(50 * mode);
         editingFx.reset();
-        editor->setValue("");
+        editor->setValue(queryText);
         showRing = false;
         spinEnd = 0;
         trace("mode", "source=%d", int(mode));
@@ -414,7 +425,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             a.title = row.title;
             a.comment = row.subtitle;
             a.id = row.id;
-            a.search = row.search;
+            a.search = normalizedText(row.search);
             if (sources.mode == Sources::Clipboard) {
                 a.category = launcher::clipCategory(row.title);
                 launcher::describeClip(a);
@@ -424,30 +435,44 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         }
         filter();
     }
-    void filter() {
+    void filter(bool editing = false) {
         if (preview.focused())
             dispatch.setFocus(editor->inputArea());
         if (pressed >= 0)
             pressed = -1;
-        auto q = fold(editor->value());
+        auto q = fold(normalizedText(editor->value()));
+        const auto previous = matches.size();
+        // Only user edits retain pointers into the same, unchanged pool.
+        auto anchor = editing && !q.empty() && size_t(selected) < previous ? matches[selected] : nullptr;
         matches.clear();
         fill(begin(counts), end(counts), 0);
         if (loaded() && !failed()) {
-            for (auto &app : apps() ? index.apps : otherRows) {
+            auto consider = [&](App &app) {
                 if (!app.search.contains(q))
-                    continue;
+                    return;
                 ++counts[0];
                 if (app.category)
                     ++counts[app.category];
                 if (!category || category == app.category)
                     matches.push_back(&app);
-            }
-            if (apps())
-                stable_sort(matches.begin(), matches.end(), [](auto a, auto b) {
-                    return tie(a->launches, a->lastUsed) > tie(b->launches, b->lastUsed);
+            };
+            for (auto &app : apps() ? index.apps : otherRows)
+                consider(app);
+            if (apps()) {
+                for (auto &command : index.commands)
+                    consider(command);
+                ranges::sort(matches, [](auto a, auto b) {
+                    const auto left = tie(a->launches, a->lastUsed), right = tie(b->launches, b->lastUsed);
+                    return left != right ? left > right : tie(a->sortKey, a->id) < tie(b->sortKey, b->id);
                 });
+            }
         }
         selected = 0;
+        if (anchor && matches.size() <= previous) {
+            auto it = ranges::find(matches, anchor);
+            if (it != matches.end())
+                selected = int(it - matches.begin());
+        }
         selection.jump(0);
         edgeSince = 0;
         rebounding = false;
@@ -455,6 +480,8 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         scroll.jump(0);
         list->scrollView().setScrollOffset(0);
         list->notifyDataChanged();
+        if (selected)
+            navigate(selected);
         chromeDirty = true;
         if (loaded() && showRing && !spinEnd)
             spinEnd = micros();
@@ -631,6 +658,17 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             panel.setOpen(false);
             return;
         }
+        if (!app.info) {
+            // A command only carries a catalog id. The host owns activation,
+            // confirmation and the surface that takes focus after unmap.
+            if (index.managed && app.id.starts_with("cmd-")) {
+                launchCard(n, app);
+                activated = true;
+                panel.hostRequest = "builtin:" + app.id;
+                panel.setOpen(false);
+            }
+            return;
+        }
         g_autoptr(GError) error = nullptr;
         if (!g_app_info_launch(app.info.get(), nullptr, nullptr, &error)) {
             trace("activation_error", "message=%s", error->message);
@@ -708,7 +746,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         if (e.pressed && !editor->composing()) {
             if (index.managed && (e.modifiers & KeyMod::Ctrl) && e.sym == XKB_KEY_4) {
                 if (!e.repeat && panel.open) {
-                    panel.classic = true;
+                    panel.hostRequest = "classic";
                     panel.setOpen(false);
                 }
                 return;
@@ -905,7 +943,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
                 else if (id <= -5 && id >= -7)
                     switchMode(Sources::Mode(-5 - id));
                 else if (id == -8) {
-                    panel.classic = true;
+                    panel.hostRequest = "classic";
                     panel.setOpen(false);
                 } else if (id <= -10 && (id == -10 || counts[-10 - id])) {
                     category = -10 - id;
@@ -1347,7 +1385,7 @@ void Panel::setOpen(bool show) {
         return;
     open = show;
     if (show)
-        classic = false;
+        hostRequest.clear();
     if (!show)
         m_connection.stopKeyRepeat();
     zwlr_layer_surface_v1_set_keyboard_interactivity(role, show ? ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE

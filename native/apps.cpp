@@ -1,4 +1,5 @@
 #include "apps.h"
+#include "resources.h"
 #include <algorithm>
 #include <filesystem>
 #include <sys/eventfd.h>
@@ -10,8 +11,28 @@ using namespace std;
 namespace fs = std::filesystem;
 
 string fold(const string &text) {
-    g_autofree auto *s = g_utf8_casefold(text.c_str(), -1);
+    g_autofree auto *s = g_utf8_strdown(text.c_str(), -1);
     return s;
+}
+
+// LauncherLogic.normalizeText collapses whitespace on both sides of the
+// match. Keep original strings intact for editing, execution and copying.
+string normalizedText(const string &text) {
+    string out;
+    out.reserve(text.size());
+    bool space = false;
+    for (auto p = text.c_str(); *p; p = g_utf8_next_char(p)) {
+        const auto ch = g_utf8_get_char(p);
+        if (g_unichar_isspace(ch) || ch == 0xfeff) {
+            space = !out.empty();
+            continue;
+        }
+        if (space)
+            out += ' ';
+        space = false;
+        out.append(p, g_utf8_next_char(p) - p);
+    }
+    return out;
 }
 
 namespace {
@@ -131,11 +152,14 @@ void AppIndex::refresh(bool includeTrayIcons) {
                 App app;
                 app.info = {G_APP_INFO(g_object_ref(info)), g_object_unref};
                 app.id = g_app_info_get_id(info);
-                app.title = g_app_info_get_name(info);
+                app.title = normalizedText(g_app_info_get_name(info));
                 if (auto desc = g_app_info_get_description(info))
                     app.comment = desc;
                 app.category = classify(g_desktop_app_info_get_categories(G_DESKTOP_APP_INFO(info)));
-                app.search = fold(app.title + " " + app.comment + " " + app.id + " " + categories[app.category].id);
+                const auto id = app.id.ends_with(".desktop") ? app.id.substr(0, app.id.size() - 8) : app.id;
+                if (app.title.empty())
+                    app.title = id;
+                app.search = fold(normalizedText(app.title + " " + app.comment + " " + id + " " + categories[app.category].id));
                 g_autofree auto *key = g_utf8_collate_key(app.title.c_str(), -1);
                 app.sortKey = key;
                 app.icon = icons.resolve(g_app_info_get_icon(info));
@@ -184,6 +208,36 @@ bool AppIndex::setRanks(const string &snapshot) {
         app.launches = (*it)[0].get<int>();
         app.lastUsed = (*it)[1].get<long>();
     }
+    return true;
+}
+
+// Display-only snapshot from the host. Never accept a program, an action
+// payload or an arbitrary asset path from the catalog.
+bool AppIndex::setCommands(const string &snapshot) {
+    auto rows = nlohmann::json::parse(snapshot, nullptr, false);
+    if (!managed || !rows.is_array() || rows.size() > 32)
+        return false;
+    vector<App> next;
+    for (const auto &row : rows) {
+        if (!row.is_array() || row.size() != 7 || !ranges::all_of(row, [](const auto &v) { return v.is_string(); }))
+            return false;
+        const string id = row[0], glyph = row[1], label = row[2], category = row[3];
+        auto bucket = ranges::find(categories, category, &Category::id);
+        if (!id.starts_with("cmd-") || glyph.empty() || bucket == end(categories) || bucket == begin(categories) ||
+            id.find_first_not_of("abcdefghijklmnopqrstuvwxyz-") != string::npos ||
+            glyph.find_first_not_of("abcdefghijklmnopqrstuvwxyz-") != string::npos)
+            return false;
+        auto &app = next.emplace_back();
+        app.id = id;
+        app.icon = resources::icons() + "/" + glyph + ".svg";
+        app.category = int(bucket - begin(categories));
+        app.title = row[4].get<string>();
+        app.comment = row[5].get<string>();
+        g_autofree auto *key = g_utf8_collate_key(label.c_str(), -1);
+        app.sortKey = key;
+        app.search = row[6].get<string>();
+    }
+    commands = move(next);
     return true;
 }
 

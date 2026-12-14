@@ -16,6 +16,7 @@ struct App {
 };
 
 std::string fold(const std::string &text);
+std::string normalizedText(const std::string &text);
 std::string categoryIcon(int index);
 
 // Only the worker touches pending until the release/acquire handoff. The
@@ -29,6 +30,8 @@ class AppIndex {
     int fd;
     bool loaded = false, failed = false, managed = false, railExpanded = true;
     bool setRanks(const std::string &snapshot);
+    bool setCommands(const std::string &snapshot);
+    std::vector<App> commands;
     std::vector<App> apps;
     std::string iconPath(const std::string &name) const;
 

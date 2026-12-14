@@ -50,7 +50,8 @@ class Panel final : public Surface {
     void focus(bool entered);
     void indexChanged();
     bool settled() const;
-    bool open = false, finished = false, classic = false;
+    bool open = false, finished = false;
+    std::string hostRequest;
 
   private:
     int insetTop = 48, insetBottom = 0;

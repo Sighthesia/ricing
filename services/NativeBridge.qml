@@ -79,6 +79,7 @@ Singleton {
         if (!child.running && !stopping) {
             missed = 0
             generation++
+            commandCatalogRequested = false
             receipts = false
             sent = 0
             acknowledged = 0
@@ -125,6 +126,16 @@ Singleton {
             send("ranks:" + ranks)
     }
 
+    // Old children do not request a catalog. Keep their control protocol
+    // intact, and refresh translations when the user changes language.
+    property bool commandCatalogRequested: false
+    readonly property string commandCatalog: active && commandCatalogRequested
+        ? Services.LauncherService.nativeCommandCatalog() : ""
+    onCommandCatalogChanged: {
+        if (commandCatalog)
+            send("commands:" + commandCatalog)
+    }
+
     // A complete line is a lifecycle event or a named host action, never
     // user text. The child waits for our acknowledgement before mapping.
     property Process child: Process {
@@ -163,6 +174,10 @@ Singleton {
                     console.warn("[native] oversized snapshot discarded")
                 } else if (line === "pong") {
                     root.missed = 0
+                } else if (root.mounted && line === "catalog:1") {
+                    root.commandCatalogRequested = true
+                } else if (root.active && root.commandCatalogRequested && line.startsWith("builtin:")) {
+                    Services.LauncherService.activateNativeCommand(line.slice(8))
                 } else if (root.active && (line === "rail:0" || line === "rail:1")) {
                     Services.LauncherService.railExpanded = line === "rail:1"
                 } else if (root.active && line.startsWith("launched:")) {

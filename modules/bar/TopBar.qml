@@ -924,6 +924,16 @@ Variants {
             }
         }
 
+        // Native sends the command id only after releasing its keyboard and
+        // unmapping. The usual power cover retains all confirmation rules.
+        Connections {
+            target: Services.LauncherService
+            function onNativeSessionAction(actionId, requiresConfirmation) {
+                if (Quickshell.screens[0] === screenScope.modelData && !launcherSurface.confirmActive)
+                    launcherSurface.handleSessionAction(actionId, requiresConfirmation)
+            }
+        }
+
         // Bar-side open intents (gear button) join the same serialized path.
         Connections {
             target: SettingsOverlayBridge

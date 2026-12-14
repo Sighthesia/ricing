@@ -54,11 +54,12 @@ class HostBridge {
             const auto end = bytes.find('\n');
             if (!dropping) {
                 pending.append(bytes.substr(0, end));
-                // Only a rank snapshot may exceed a normal control line.
+                // Only bounded snapshots may exceed a normal control line.
                 std::string_view body(pending);
                 if (generation && body.find(':') != body.npos)
                     body.remove_prefix(body.find(':') + 1);
-                const size_t limit = body.starts_with("ranks:") ? 4 * 1024 * 1024 : 256;
+                const size_t limit = body.starts_with("ranks:") ? 4 * 1024 * 1024 :
+                                     body.starts_with("commands:") ? 32 * 1024 : 256;
                 if (pending.size() > limit) {
                     dropping = true;
                     pending.clear();
