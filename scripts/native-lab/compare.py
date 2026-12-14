@@ -13,13 +13,11 @@ root = Path(__file__).resolve().parents[2]
 os.chdir(root)
 parser = argparse.ArgumentParser()
 parser.add_argument("--shell", action="store_true", help="measure Native with a live bar alongside the launcher")
-parser.add_argument("--no-prewarm", action="store_true", help="disable the integrated renderer warmup")
+parser.add_argument("--no-prewarm", action="store_true", help="disable idle text shaping and renderer warmup")
 parser.add_argument("--idle", action="store_true", help="add 900 s idle to each prewarmed run")
 parser.add_argument("--rounds", type=int, default=2, choices=range(1, 11))
 parser.add_argument("--resume", metavar="YYYYMMDD-HHMMSS", help="reuse finished samples from a previous run")
 args = parser.parse_args()
-if args.no_prewarm and not args.shell:
-    parser.error("--no-prewarm requires --shell")
 if args.resume and not re.fullmatch(r"\d{8}-\d{6}", args.resume):
     parser.error("invalid run identifier")
 dest = Path(os.getenv("AFLOAT_RESULTS", root.parent / "results")).resolve() / (args.resume or time.strftime("%Y%m%d-%H%M%S"))
@@ -35,13 +33,16 @@ if args.shell and (root.parent / "afloat-native-controls").is_file():
 if args.shell and (root.parent / "afloat-native-desktop").is_file():
     program = "afloat-native-desktop"
 binary = Path(os.getenv("AFLOAT_NATIVE", root.parent / program)).resolve()
-mode = ("shell-cold" if args.no_prewarm else "shell") if args.shell else "launcher"
+mode = ("shell" if args.shell else "launcher") + ("-cold" if args.no_prewarm else "")
 if args.shell:
     print("Native 顶栏 + 启动器 vs Quick 独立启动器，模式：", mode, flush=True)
     os.environ.update(AFLOAT_NATIVE_SHELL="1", AFLOAT_PREWARM="0" if args.no_prewarm else "1")
 else:
-    for key in ("AFLOAT_NATIVE_SHELL", "AFLOAT_PREWARM"):
-        os.environ.pop(key, None)
+    os.environ.pop("AFLOAT_NATIVE_SHELL", None)
+    if args.no_prewarm:
+        os.environ["AFLOAT_PREWARM"] = "0"
+    else:
+        os.environ.pop("AFLOAT_PREWARM", None)
 os.environ.pop("AFLOAT_STATE_DIR", None)
 if not os.access(binary, os.X_OK):
     sys.exit(f"找不到启动器：{binary}")
@@ -63,7 +64,7 @@ for i in range(args.rounds):
             order.reverse()
         for kind in order:
             tag = f"{i+1}-{kind}-wait{delay}"
-            if args.shell:
+            if args.shell or args.no_prewarm:
                 tag = f"{mode}-{tag}"
             path = dest / tag
             data = path / "data"
@@ -102,7 +103,9 @@ for i in range(args.rounds):
                 if delay and not args.no_prewarm and "event=warm_end" not in log.split("event=opening")[0]:
                     incomplete.append(f"首次展开前预绘未完成：{tag}")
             result = sp.check_output([sys.executable, "scripts/native-lab/report.py", data], text=True)
-            if any(result.count(key) < (3 if idle == 900 else 2) for key in ("'feedback'", "'focus'", "'first_app'", "'viewport'")):
+            timings = [line for line in result.splitlines() if "send→ipc" in line]
+            if len(timings) != (3 if idle == 900 else 2) or any(
+                    key not in line for line in timings for key in ("'feedback'", "'focus'", "'first_app'", "'viewport'")):
                 incomplete.append(f"焦点、帧或首屏记录不完整：{tag}")
             runs.append(tag + " " + device + "\n" + result)
             (dest / "partial.txt").write_text("\n".join(runs))

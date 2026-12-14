@@ -64,12 +64,18 @@ def report(path):
         events = {}
         swaps = []
         if native:
-            for t, key in re.findall(r"mono_us=(\d+) event=(\w+)", raw):
+            for t, key, detail in re.findall(r"mono_us=(\d+) event=(\w+)([^\n]*)", raw):
                 t = int(t) / 1000
                 if sent <= t <= after[clock]/unit:
                     if key != "ipc" and "ipc" not in events:
                         continue
                     events.setdefault(key, t)
+                    if key == "swap" and (shown := re.search(r"\btitles=(\d+)", detail)):
+                        count = int(shown[1])
+                        if count:
+                            events.setdefault("first_title", t)
+                        if count >= 9:
+                            events.setdefault("nine_titles", t)
                     if key == "swap" and "settled" not in events:
                         swaps.append(t)
         else:
@@ -87,6 +93,9 @@ def report(path):
                 if focus == "true":
                     events.setdefault("focus", t)
                 if shown and int(shown[0]):
+                    events.setdefault("first_title", t)
+                    if int(shown[0]) >= 9:
+                        events.setdefault("nine_titles", t)
                     events.setdefault("first_app", t)
                     if int(shown[0]) >= 9 and ready == "true":
                         events.setdefault("viewport", t)
@@ -98,6 +107,12 @@ def report(path):
               "gap", round(max(b-a for a,b in zip(swaps, swaps[1:])), 2) if len(swaps) > 1 else "-",
               "PSS", round(after["pss"]/1024, 1), "SwapPss", round(after["swap_pss"]/1024, 1),
               "maj", after["major"]-before["major"])
+        # Legacy Native viewport used row centres; Quick counted any title
+        # intersection. Compare like with like and include the client cost.
+        if "first_title" in events:
+            print(label, "from_send_ms",
+                  {k: round(events[k]-sent, 2) for k in ("feedback", "focus", "first_title", "nine_titles")
+                   if k in events})
 
 
 for name in sys.argv[1:]:

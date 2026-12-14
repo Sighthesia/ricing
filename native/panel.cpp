@@ -299,7 +299,8 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         long long chrome = 0, editor = 0, list = 0, icons = 0, prepare = 0;
     } cost;
     unsigned swaps = 0;
-    const unsigned profileFrames = g_getenv("AFLOAT_PERF_TRACE") ? 32 : 8;
+    const bool detailedTrace = g_getenv("AFLOAT_PERF_TRACE") != nullptr;
+    const unsigned profileFrames = detailedTrace ? 32 : 8;
     bool profiling() const { return panel.open && swaps < profileFrames; }
 
     Scene(Panel &p, TextInputService &i, AppIndex &a, Sources &s, const lazer::Look &look)
@@ -1348,10 +1349,32 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             cost.prepare += micros() - start;
     }
 
+    // Same intersection as native-lab/Launcher.qml. Keep the stricter
+    // historic row-centre timings as separate events for older captures.
+    int visibleTitles() const {
+        if (!paintList || !body->visible() || body->opacity() <= 0)
+            return 0;
+        float l, t, r, b;
+        Node::transformedBounds(resultClip, l, t, r, b);
+        int shown = 0;
+        for (auto slot : pool) {
+            const auto *row = slot->painted();
+            if (!row || row->index >= 16 || row->index >= matches.size() || row->alpha <= 0 ||
+                !row->visible() || !row->name->visible())
+                continue;
+            float left, top, right, bottom;
+            Node::transformedBounds(row->name, left, top, right, bottom);
+            if (bottom > max(t, 0.f) && top < min(b, root.height()) &&
+                right > max(l, 0.f) && left < min(r, root.width()))
+                ++shown;
+        }
+        return shown;
+    }
+
     void afterSwap() {
         float y = body->y();
-        trace("swap", "open=%d y=%.2f wave=%.4f rows=%zu icons=%zu scroll=%.1f", panel.open, y, wave, bound, iconsReady,
-              scroll.current);
+        trace("swap", "open=%d y=%.2f wave=%.4f rows=%zu icons=%zu scroll=%.1f titles=%d", panel.open, y, wave,
+              bound, iconsReady, scroll.current, detailedTrace && panel.open ? visibleTitles() : -1);
         if (!panel.open)
             return;
         if (!feedback && wave > 0 && (reduce || bands[0]->y() < h - 1)) {
