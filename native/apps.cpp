@@ -169,8 +169,12 @@ void AppIndex::refresh(bool includeTrayIcons) {
             GList *all = g_app_info_get_all();
             for (auto *item = all; item; item = item->next) {
                 auto *info = G_APP_INFO(item->data);
-                if (!G_IS_DESKTOP_APP_INFO(info) || !g_app_info_should_show(info) || !g_app_info_get_id(info) ||
-                    !g_app_info_get_name(info))
+                // Match DesktopEntries + LauncherAdapters, not the current
+                // desktop's menu. OnlyShowIn is a menu filter; hidden and
+                // NoDisplay entries remain excluded from the launcher.
+                if (!G_IS_DESKTOP_APP_INFO(info) || !g_app_info_get_id(info) || !g_app_info_get_name(info) ||
+                    g_desktop_app_info_get_is_hidden(G_DESKTOP_APP_INFO(info)) ||
+                    g_desktop_app_info_get_nodisplay(G_DESKTOP_APP_INFO(info)))
                     continue;
                 App app;
                 app.info = {G_APP_INFO(g_object_ref(info)), g_object_unref};
