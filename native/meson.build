@@ -1,9 +1,9 @@
 project('afloat-native', 'c', 'cpp', meson_version: '>=1.1',
   default_options: ['cpp_std=c++23', 'buildtype=release', 'optimization=2'])
 
-# Staged read-only links to Noctalia v5.7.0 and the existing Afloat checkout.
+# Private Noctalia v5.7.0 export with the Afloat input presentation hook.
 noctalia_ui_build_codecs = true
-subdir('lib')
+subdir('noctalia/lib')
 
 scanner = find_program('wayland-scanner')
 layer = []

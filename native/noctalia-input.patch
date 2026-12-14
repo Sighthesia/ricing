@@ -1,0 +1,71 @@
+--- a/lib/ui/controls/input.h
++++ b/lib/ui/controls/input.h
+@@ -54,4 +54,10 @@
+   void setMultiline(bool enabled);
+   void setInvalid(bool invalid);
++  // Opt-in presentation only. Cursor stops, scrolling and the IME rect stay native.
++  void useExternalCaret(Color selection);
++  float caretLeft() const;
++  float textLeft() const;
++  std::size_t textStart() const { return m_labelVisibleStartByte; }
++  std::size_t textLength() const { return m_labelVisibleSlice.size(); }
+   void setFrameVisible(bool visible);
+   /// When the frame is hidden, treat the field as sitting on a solid Primary fill (e.g. segmented control center).
+@@ -261,4 +267,5 @@
+   // Sticky caret column for Up/Down runs; negative = unset.
+   float m_goalCaretX = -1.0F;
++  std::optional<Color> m_externalSelection;
+   bool m_cursorBlinkVisible = true;
+   Timer m_cursorBlinkTimer;
+--- a/lib/ui/controls/input.cpp
++++ b/lib/ui/controls/input.cpp
+@@ -1863,7 +1863,7 @@
+
+   auto selectionStyle = m_selectionRect->style();
+-  selectionStyle.fill = resolved(ColorRole::Primary);
++  selectionStyle.fill = m_externalSelection.value_or(resolved(ColorRole::Primary));
+   selectionStyle.fillMode = FillMode::Solid;
+-  selectionStyle.radius = 2.0F;
++  selectionStyle.radius = m_externalSelection ? 0.0F : 2.0F;
+   m_selectionRect->setStyle(selectionStyle);
+   for (auto* rect : m_selectionLineRects) {
+@@ -2195,10 +2195,25 @@
+ }
+
++void Input::useExternalCaret(Color selection) {
++  m_externalSelection = selection;
++  stopCursorBlink();
++  m_cursor->setVisible(false);
++  m_selectionRect->setOpacity(1.0F);
++  for (auto* rect : m_selectionLineRects) {
++    rect->setOpacity(1.0F);
++  }
++  applyVisualState();
++}
++
++float Input::caretLeft() const { return m_textViewport->x() + m_cursor->x(); }
++float Input::textLeft() const { return m_textViewport->x() + m_label->x(); }
++
+ void Input::updateCursorVisibility() {
+   const bool focused = m_inputArea != nullptr && m_inputArea->focused();
+-  m_cursor->setVisible(focused && m_cursorBlinkVisible);
++  m_cursor->setVisible(!m_externalSelection && focused && m_cursorBlinkVisible);
+ }
+
+ void Input::revealCursor() {
++  if (m_externalSelection) return;
+   m_cursorBlinkVisible = true;
+   updateCursorVisibility();
+@@ -2212,4 +2227,5 @@
+
+ void Input::startCursorBlink() {
++  if (m_externalSelection) return;
+   m_cursorBlinkTimer.startRepeating(kCursorBlinkInterval, [this] {
+     if (m_inputArea == nullptr || !m_inputArea->focused()) {
+@@ -2815,5 +2831,5 @@
+     auto rect = std::make_unique<RectNode>();
+     rect->setStyle(m_selectionRect != nullptr ? m_selectionRect->style() : RoundedRectStyle{});
+-    rect->setOpacity(0.3F);
++    rect->setOpacity(m_externalSelection ? 1.0F : 0.3F);
+     rect->setVisible(false);
+     auto* rectPtr = static_cast<RectNode*>(m_textViewport->insertChildAt(0, std::move(rect)));

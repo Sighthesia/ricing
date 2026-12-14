@@ -20,7 +20,7 @@ link_source() {
 link_source "$src/meson.build" meson.build
 link_source "$src" src
 link_source "$src/.." afloat
-link_source "$upstream/lib" lib
+python3 "$src/stage_ui.py" "$upstream"
 link_source "$upstream/protocols/wlr-layer-shell-unstable-v1.xml" wlr-layer-shell-unstable-v1.xml
 meson setup build
 # Match the unpacked release layout for development without embedding paths.

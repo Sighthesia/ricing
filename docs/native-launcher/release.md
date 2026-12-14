@@ -4,12 +4,14 @@
 
 ## 构建两个可独立选择的程序
 
-依赖见[开发构建](README.md#构建)，发行另需 Git 和 readelf。Noctalia 固定在 [e0a4374110154eda3c0d012f70a4e375f0f33a27](https://github.com/noctalia-dev/noctalia/tree/e0a4374110154eda3c0d012f70a4e375f0f33a27)，只编译 lib、解码器及协议，不构建上游桌面。以下从干净检出执行，使用已有的 Noctalia 检出，最后一个参数是尚不存在的发行目录：
+依赖见[开发构建](README.md#构建)，构建需 Git、tar 与 patch，发行另需 readelf。Noctalia 固定在 [e0a4374110154eda3c0d012f70a4e375f0f33a27](https://github.com/noctalia-dev/noctalia/tree/e0a4374110154eda3c0d012f70a4e375f0f33a27)，只编译 lib、解码器及协议，不构建上游桌面。以下从干净检出执行，使用已有的 Noctalia 检出，最后一个参数是尚不存在的发行目录：
 
 ```fish
 env JOBS=2 python3 native/release.py /tmp/noctalia-src /tmp/afloat-stage /tmp/afloat-r1
 cd /tmp/afloat-r1; and sha256sum -c SHA256SUMS
 ```
+
+输入控件使用 [Noctalia Input](https://github.com/noctalia-dev/noctalia/tree/e0a4374110154eda3c0d012f70a4e375f0f33a27/lib/ui/controls) 的原生编辑、排版与输入法定位。[小补丁](../../native/noctalia-input.patch)只给主动启用的编辑器提供外绘光标、选区颜色和可见文字几何，不改变默认行为。构建时从固定提交导出 lib 至独立构建目录并零模糊匹配应用补丁，不修改上游检出。更新上游时核对 Input 的文字内缩、可见切片、光标与双向选区逻辑，再验证拼音预编辑、选择、删除和关闭重开。
 
 - 整目录搬移。每个程序的 NEEDED 文件列出 ELF 直接依赖，不把系统图形栈复制进包。可执行文件从 Linux 实际映像所在目录定位资源，不按 cwd 或正在跳转的版本链接查找。仅开发构建使用阶段内软链接。缺失启动必需文件会明确报错；完整校验使用 SHA256SUMS。
 - 清单包含 Afloat 两套图标、Noctalia Tabler 字体与映射、声明、版本、快捷键辅助脚本。分类表由当前 LauncherCategories.js 静态生成并编入程序，仍属于构建输入；内置文字、着色器随程序/静态库。主字体回退由系统 Fontconfig 提供。GIO 应用目录、图标主题、Python 3、cliphist 等按相应功能使用。不是把 Quick 的翻译、完整插件或系统服务全部移进了发行包。
