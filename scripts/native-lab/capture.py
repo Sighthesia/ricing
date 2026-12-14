@@ -73,10 +73,20 @@ with (out / "log").open("wb") as stream:
         else:
             send(app, "open")
         if ime:
-            time.sleep(2)
-            send("fcitx5-remote", "-s", "pinyin")
-            time.sleep(.3)
-            send("fcitx5-remote", "-n")
+            for _ in range(240):
+                log = (out / "log").read_bytes()
+                if b"event=focus entered=1 editable=1" in log and b"event=settled" in log:
+                    break
+                time.sleep(.05)
+            else:
+                sys.exit("no focused editor in the isolated session")
+            for _ in range(30):
+                sp.run(["fcitx5-remote", "-s", "pinyin"], timeout=3)
+                time.sleep(.15)
+                if sp.check_output(["fcitx5-remote", "-n"], timeout=3).strip() == b"pinyin":
+                    break
+            else:
+                sys.exit("pinyin not active in the isolated session")
             send("xdotool", "type", "--delay", "100", "nihao")
             time.sleep(.5)
             shot("candidates")
