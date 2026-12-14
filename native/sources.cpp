@@ -37,13 +37,14 @@ constexpr std::size_t kMaxPreviewBytes = 16u * 1024u * 1024u;
 constexpr std::size_t kMaxPreviewTextBytes = 1024u * 1024u;
 constexpr std::size_t kMaxPreviewPixels = 16u * 1024u * 1024u;
 
-enum class Operation { Load, Copy, CopyText, Remove };
+enum class Operation { Load, Copy, CopyText, Remove, Shortcut };
 
 struct Request {
     Operation operation;
     Sources::Mode mode;
     uint64_t generation;
     std::string value;
+    std::vector<std::string> arguments{};
 };
 
 struct Result {
@@ -587,6 +588,7 @@ void shortcuts(const Lifetime &lifetime, Result &result) {
         row.subtitle = std::move(subtitle);
         row.sequence = std::move(sequence);
         row.category = std::move(category);
+        row.arguments = std::move(entry.arguments);
 
         // LauncherLogic uses the displayed title, not its search key.
         auto exactKey = collateKey(row.title);
@@ -625,10 +627,11 @@ struct Sources::Worker {
         ready.notify_one();
     }
 
-    void action(Operation operation, Mode mode, std::string value) {
+    void action(Operation operation, Mode mode, std::string value, std::vector<std::string> args = {}) {
         {
             std::scoped_lock lock(mutex);
-            operations.push_back({operation, mode, generation.load(std::memory_order_acquire), std::move(value)});
+            operations.push_back({operation, mode, generation.load(std::memory_order_acquire), std::move(value),
+                                  std::move(args)});
         }
         ready.notify_one();
     }
@@ -707,6 +710,22 @@ struct Sources::Worker {
                 case Operation::CopyText:
                     copyPlainText(lifetime, request.value);
                     continue;
+                case Operation::Shortcut: {
+                    const auto &args = request.arguments;
+                    if (args.empty() || args.front().empty() || args.front().starts_with('-')) {
+                        result.error = "无效的快捷键动作";
+                        break;
+                    }
+                    std::vector<const char *> argv{"niri", "msg", "action", args.front().c_str()};
+                    if (args.front() == "spawn" || args.front() == "spawn-sh")
+                        argv.push_back("--");
+                    for (size_t i = 1; i < args.size(); ++i)
+                        argv.push_back(args[i].c_str());
+                    argv.push_back(nullptr);
+                    if (!command(lifetime, argv.data()))
+                        result.error = "快捷键动作失败";
+                    break;
+                }
                 case Operation::Remove:
                     if (!removeClip(lifetime, request.value))
                         result.error = "无法删除剪贴板记录";
@@ -781,6 +800,7 @@ Sources::~Sources() {
 void Sources::load(Mode next) {
     worker->load(next);
     mode = next;
+    shortcutStatus = ShortcutStatus::Idle;
     loading = next != Apps;
     rows.clear();
     error.clear();
@@ -802,6 +822,10 @@ void Sources::drain() {
         if (result.request.generation != worker->generation.load(std::memory_order_acquire))
             continue;
 
+        if (result.request.mode == Shortcuts && result.request.operation != Operation::Load) {
+            shortcutStatus = result.error.empty() ? ShortcutStatus::Done : ShortcutStatus::Failed;
+            continue;
+        }
         if (result.request.operation == Operation::Load) {
             rows = std::move(result.rows);
             loading = false;
@@ -825,7 +849,7 @@ void Sources::drain() {
     }
 }
 
-void Sources::activate(std::string id) {
+void Sources::activate(std::string id, bool copyOnly) {
     if (mode == Apps)
         return;
     const auto selected = std::ranges::find(rows, id, &Row::id);
@@ -835,8 +859,13 @@ void Sources::activate(std::string id) {
         worker->action(Operation::Copy, mode, std::move(id));
         return;
     }
-    if (!selected->sequence.empty())
+    if (shortcutStatus == ShortcutStatus::Running)
+        return;
+    shortcutStatus = ShortcutStatus::Running;
+    if (copyOnly)
         worker->action(Operation::Copy, mode, selected->sequence);
+    else
+        worker->action(Operation::Shortcut, mode, {}, selected->arguments);
 }
 
 void Sources::remove(std::string id) {

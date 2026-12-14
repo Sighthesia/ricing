@@ -13,13 +13,14 @@ class Sources {
         std::string id, title, subtitle, search, icon;
         std::string sequence{};
         std::string category{};
+        std::vector<std::string> arguments{};
     };
 
     Sources();
     ~Sources();
     void load(Mode next);
     void drain();
-    void activate(std::string id);
+    void activate(std::string id, bool copyOnly = false);
     void remove(std::string id);
     void requestPreview(std::string id);
     void copyText(std::string text);
@@ -29,6 +30,7 @@ class Sources {
     Mode mode = Apps;
     bool loading = false;
     std::string error;
+    enum class ShortcutStatus { Idle, Running, Done, Failed } shortcutStatus = ShortcutStatus::Idle;
     std::vector<Row> rows;
     struct Preview {
         std::string id, text, error;

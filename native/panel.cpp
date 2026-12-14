@@ -458,6 +458,10 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         filter();
     }
     void filter(bool editing = false) {
+        if (editing && sources.shortcutStatus == Sources::ShortcutStatus::Failed) {
+            sources.shortcutStatus = Sources::ShortcutStatus::Idle;
+            chromeDirty = true;
+        }
         if (preview.focused())
             dispatch.setFocus(editor->inputArea());
         if (pressed >= 0)
@@ -660,7 +664,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         return true;
     }
 
-    void activate(int n) {
+    void activate(int n, bool copyOnly = false) {
         if (!apps() && failed()) {
             switchMode(sources.mode);
             return;
@@ -673,6 +677,12 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         if (!panel.open || n < 0 || n >= int(matches.size()) || activated)
             return;
         App &app = *matches[n];
+        if (sources.mode == Sources::Shortcuts) {
+            sources.activate(app.id, copyOnly);
+            chromeDirty = true;
+            panel.requestUpdate();
+            return;
+        }
         if (!apps()) {
             launchCard(n, app);
             sources.activate(app.id);
@@ -750,6 +760,11 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
     }
 
     void keyboard(const KeyboardEvent &e) {
+        if (sources.shortcutStatus == Sources::ShortcutStatus::Running) {
+            if (e.pressed && !e.repeat && e.sym == XKB_KEY_Escape)
+                panel.setOpen(false);
+            return;
+        }
         if (e.pressed && preview.focused()) {
             // Do not return focus on the modifier half of a copy chord.
             if (e.sym == XKB_KEY_Control_L || e.sym == XKB_KEY_Control_R || e.sym == XKB_KEY_Shift_L ||
@@ -822,7 +837,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             case XKB_KEY_Return:
             case XKB_KEY_KP_Enter:
                 if (!e.repeat)
-                    activate(selected);
+                    activate(selected, e.modifiers == KeyMod::Ctrl);
                 return;
             }
         }
@@ -1007,7 +1022,9 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         focusFrame->setBorder(accent, round(1.5f * scale) / scale);
         place(*header, 0, 0, w, headerHeight);
         subtitle->setText(apps() ? "搜索应用" : sources.mode == Sources::Clipboard ? "搜索剪贴板历史" :
-                          "搜索快捷键    ·    Enter 复制组合键");
+                          sources.shortcutStatus == Sources::ShortcutStatus::Failed ? "操作失败    ·    Ctrl+Enter 复制组合键" :
+                          sources.shortcutStatus == Sources::ShortcutStatus::Running ? "正在处理快捷键…" :
+                          "搜索快捷键    ·    Enter 执行    Ctrl+Enter 复制组合键");
         alignText(r, *title, 64, 28);
         alignText(r, *subtitle, 76 + title->width(), 30);
         place(*closeWash, w - 48, 12, 32, 32);
@@ -1441,6 +1458,14 @@ void Panel::indexChanged() {
         scene->filter();
 }
 void Panel::sourcesChanged() {
+    if (scene->sources.mode == Sources::Shortcuts) {
+        scene->chromeDirty = true;
+        if (scene->sources.shortcutStatus == Sources::ShortcutStatus::Done) {
+            scene->sources.shortcutStatus = Sources::ShortcutStatus::Idle;
+            setOpen(false);
+            return;
+        }
+    }
     if (!scene->apps() && scene->listRevision != scene->sources.revision)
         scene->updateSource();
     else if (!scene->apps())

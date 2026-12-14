@@ -28,7 +28,7 @@
 agy ACP 的 Gemini 4 Neon 实现数据层。以启动器实际使用的 NiriShortcutService 为准，无自定义标题时用动作摘要而非窗口提示的翻译。快捷键组合与说明分开，检索范围为标题、组合键、动作详情和分类。分类来自整个池，输入查询后保留零结果的分类位置。
 
 
-`>key ` 的四个结果按显示名排序为 Alpha Studio、Quartz Canvas、focus column left、spawn "alacritty"。首版把标题转小写再排序，导致 focus 排到 Quartz 前；现在只有搜索字段转小写。Apps 类为 2 项，输入 windows 只剩 1 项；Esc 保留前缀并恢复 4 项。`>KEY quartz` 能从应用页直接进入，替换整个查询后回到应用。Native 按 Enter 只复制组合键，私有 Wayland 剪贴板读回 `Mod+X`，没有执行绑定动作。
+`>key ` 的四个结果按显示名排序为 Alpha Studio、Quartz Canvas、focus column left、spawn "alacritty"。首版把标题转小写再排序，导致 focus 排到 Quartz 前；现在只有搜索字段转小写。Apps 类为 2 项，输入 windows 只剩 1 项；Esc 保留前缀并恢复 4 项。`>KEY quartz` 能从应用页直接进入，替换整个查询后回到应用。这里拍摄的旧版按 Enter 只复制组合键。现版与 Quick 一样用 Enter 或点击执行绑定，Ctrl+Enter 单独复制组合键。
 
 上排 Quick、下排 Native；左列内置命令，右列快捷键：
 

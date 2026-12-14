@@ -16,6 +16,7 @@ struct ShortcutEntry {
     std::string overlayTitle;
     std::string detail;
     std::string category;
+    std::vector<std::string> arguments;
 };
 
 inline bool isAsciiSpace(char ch) {
@@ -522,7 +523,7 @@ class KdlBindsParser {
     }
 
     template <typename Cancelled>
-    std::string parseAction(Cancelled &&cancelled) {
+    std::string parseAction(std::vector<std::string> &arguments, Cancelled &&cancelled) {
         std::string detailOut;
 
         while (take(Kind::Divider) && !cancelled()) {}
@@ -554,11 +555,14 @@ class KdlBindsParser {
             }
 
             const auto itemTok = pop();
-            const auto itemDisplay = formatDetailToken(itemTok, decodeToken(itemTok));
+            auto decoded = decodeToken(itemTok);
+            const auto itemDisplay = formatDetailToken(itemTok, decoded);
 
             if (take(Kind::Equals) && headerToken()) {
                 const auto valTok = pop();
-                const auto valDisplay = formatDetailToken(valTok, decodeToken(valTok));
+                const auto value = decodeToken(valTok);
+                const auto valDisplay = formatDetailToken(valTok, value);
+                decoded += "=" + value;
                 if (!detailOut.empty())
                     detailOut.push_back(' ');
                 detailOut += itemDisplay;
@@ -569,6 +573,9 @@ class KdlBindsParser {
                     detailOut.push_back(' ');
                 detailOut += itemDisplay;
             }
+            // Keep the KDL argument boundaries, including empty strings.
+            // The formatted summary is for display and must never be run.
+            arguments.push_back(std::move(decoded));
         }
         return detailOut;
     }
@@ -600,14 +607,14 @@ class KdlBindsParser {
                 continue;
 
             std::string actionDetail;
+            ShortcutEntry entry;
             if (enabled)
-                actionDetail = parseAction(cancelled);
+                actionDetail = parseAction(entry.arguments, cancelled);
             skipBody(cancelled);
 
             if (!enabled || sequence.empty() || actionDetail.empty())
                 continue;
 
-            ShortcutEntry entry;
             entry.id = "s" + std::to_string(fileIndex) + "-shortcut-" + std::to_string(localIndex++) + "-" +
                        std::to_string(hotkeyOffset);
             entry.sequence = std::move(sequence);
