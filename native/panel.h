@@ -1,5 +1,6 @@
 #pragma once
 #include "apps.h"
+#include "resources.h"
 #include "sources.h"
 #include "wayland/wayland_connection.h"
 #include "wayland/surface.h"
@@ -10,11 +11,7 @@
 #include "layer-shell.h"
 #undef namespace
 
-// A portable lab snapshot may outlive its temporary Meson stage.
-inline const std::string &iconRoot() {
-    static const std::string root = g_getenv("AFLOAT_LAB_ICONS") ? g_getenv("AFLOAT_LAB_ICONS") : AFLOAT_ICONS;
-    return root;
-}
+inline const std::string &iconRoot() { return resources::icons(); }
 
 inline long long micros() { return g_get_monotonic_time(); }
 template <typename... Args> void trace(const char *event, const char *fields = "", Args... args) {

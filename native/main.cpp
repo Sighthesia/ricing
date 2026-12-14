@@ -90,8 +90,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     if (signals < 0)
         throw runtime_error("signalfd");
     setApplicationIdentity({"afloat-native", "AFLOAT_NATIVE"});
-    const char *assets = g_getenv("AFLOAT_LAB_ASSETS");
-    paths::setAssetRoots({iconRoot(), assets ? assets : NOCTALIA_ASSETS});
+    resources::requireBundle();
+    paths::setAssetRoots({iconRoot(), resources::assets()});
     codecs::installImageDecoder();
     auto colors = palette;
     colors.primary = lazer::accent;
@@ -168,8 +168,11 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         return max(0LL, (barDeadline - micros() + 999) / 1000);
     };
     bool prewarm = getenv("AFLOAT_PREWARM") ? g_strcmp0(getenv("AFLOAT_PREWARM"), "1") == 0 : shell || managed;
+    const bool profile = getenv("AFLOAT_PERF_TRACE") != nullptr;
+    int tracePolls = 0;
     auto launch = [&](string_view cmd) {
         bool show = cmd != "close" && (cmd != "toggle" || !(panel && panel->open));
+        tracePolls = profile && show ? 24 : 0;
         if (show) {
             if (managed) {
                 puts("opening");
@@ -301,7 +304,15 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             timeout = repeat;
         if (Surface::hasPendingFrameWork() || Surface::hasPendingRenders())
             timeout = 0;
+        // Separate time asleep in poll from rendering, dispatch and the
+        // compositor's callback delay. Never add a wakeup to a measured run.
+        const auto waitStart = tracePolls ? micros() : 0;
         int result = poll(fds.data(), fds.size(), timeout);
+        if (tracePolls && result >= 0) {
+            --tracePolls;
+            trace("poll", "wait_us=%lld timeout_ms=%d wayland=%d ready=%d",
+                  micros() - waitStart, timeout, fds[0].revents, result);
+        }
         if (result < 0 || !(fds[0].revents & POLLIN))
             wl_display_cancel_read(display);
         else if (wl_display_read_events(display) < 0)

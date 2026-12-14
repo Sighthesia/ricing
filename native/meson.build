@@ -19,6 +19,4 @@ categories = custom_target('application-categories',
 executable('afloat-native', 'src/main.cpp', 'src/audio.cpp', 'src/tray.cpp', 'src/controls.cpp',
   'src/niri.cpp', 'src/bar.cpp', 'src/bar_state.cpp', 'src/apps.cpp', 'src/panel.cpp',
   'src/notices.cpp', 'src/cards.cpp', 'src/media.cpp', 'src/sources.cpp', categories, layer,
-  dependencies: [noctalia_ui_codecs_dep, dependency('gio-unix-2.0'), dependency('threads'), dependency('libpulse')],
-  cpp_args: ['-DAFLOAT_ICONS="' + meson.current_source_dir() / 'afloat/modules/lazerbar/icons' + '"',
-             '-DNOCTALIA_ASSETS="' + noctalia_ui_assets_dir + '"'])
+  dependencies: [noctalia_ui_codecs_dep, dependency('gio-unix-2.0'), dependency('threads'), dependency('libpulse')])

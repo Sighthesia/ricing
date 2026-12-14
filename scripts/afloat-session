@@ -17,16 +17,15 @@ if qs ipc -c afloat show >/dev/null 2>&1; then
     echo 'Afloat is already running; refusing to start another session.' >&2
     exit 1
 fi
-unset AFLOAT_NATIVE_MODE AFLOAT_NATIVE_EXECUTABLE
+# An empty mode lets the checkout-local selector turn Native back on.
+# Explicit Quick and failed deployments must both override that selector.
+export AFLOAT_NATIVE_MODE=quick
+unset AFLOAT_NATIVE_EXECUTABLE
 export QML_IMPORT_PATH="$root${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}"
 if [[ $mode != --quick ]]; then
-    program=${AFLOAT_NATIVE:-$root/../afloat-native-desktop}
+    program=${AFLOAT_NATIVE:-$root/Afloat/Native/afloat-native}
     if [[ -x "$program" && -f "$program" ]]; then
         export AFLOAT_NATIVE_EXECUTABLE="$(realpath "$program")" AFLOAT_NATIVE_MODE="${mode#--}"
-        export AFLOAT_LAB_ICONS="$root/modules/lazerbar/icons"
-        if [[ -d "$root/../noctalia-assets" ]]; then
-            export AFLOAT_LAB_ASSETS="$root/../noctalia-assets"
-        fi
     else
         echo 'Native executable unavailable; staying on Quick.' >&2
     fi

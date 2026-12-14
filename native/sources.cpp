@@ -1,5 +1,6 @@
 #include "sources.h"
 #include "apps.h"
+#include "resources.h"
 
 #include <algorithm>
 #include <atomic>
@@ -397,13 +398,7 @@ class KdlBinds {
 };
 
 void shortcuts(const Lifetime &lifetime, Result &result) {
-#ifdef AFLOAT_ICONS
-    const auto icons = g_getenv("AFLOAT_LAB_ICONS");
-    auto repo = std::filesystem::path(icons ? icons : AFLOAT_ICONS).parent_path().parent_path().parent_path();
-#else
-    auto repo = std::filesystem::path(".");
-#endif
-    const auto helper = (repo / "scripts/niri_config_dump.py").string();
+    const auto &helper = resources::shortcutsHelper();
     const char *argv[] = {"python3", helper.c_str(), nullptr};
     g_autoptr(GBytes) bytes = nullptr;
     if (!command(lifetime, argv, &bytes)) {
