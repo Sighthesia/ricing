@@ -1,0 +1,60 @@
+#pragma once
+#include <chrono>
+#include <cstdint>
+#include <poll.h>
+#include <string>
+#include <vector>
+
+class Niri {
+  public:
+    struct Workspace {
+        uint64_t id;
+        int index;
+        std::string name, output;
+        bool active, focused;
+        uint64_t activeWindow;
+        bool operator==(const Workspace &) const = default;
+    };
+    struct Window {
+        uint64_t id, workspace;
+        std::string title, appId;
+        bool focused;
+        std::pair<unsigned, unsigned> position;
+        bool operator==(const Window &) const = default;
+    };
+    std::vector<Workspace> workspaces;
+    std::vector<Window> windows;
+    bool connected = false;
+    uint64_t revision = 0;
+
+    Niri();
+    Niri(const Niri &) = delete;
+    Niri &operator=(const Niri &) = delete;
+
+    void tick();
+    int timeoutMs() const;
+    void addPoll(std::vector<pollfd> &fds);
+    void dispatch(const std::vector<pollfd> &fds);
+    void focusWorkspace(uint64_t id);
+    void focusWindow(uint64_t id);
+
+  private:
+    using Clock = std::chrono::steady_clock;
+    struct Channel {
+        int fd = -1;
+        std::string out, in;
+        Clock::time_point deadline = Clock::time_point::max();
+        ~Channel();
+        void reset();
+        bool start(const std::string &path, std::string request);
+        bool pump(const std::vector<pollfd> &fds);
+    };
+
+    std::string path, nextAction;
+    Channel stream, request;
+    Clock::time_point retry{};
+    bool refresh = false, fetching = false;
+    uint64_t windowEpoch = 0, requestedEpoch = 0;
+    void disconnect();
+    bool receive(Channel &channel);
+};

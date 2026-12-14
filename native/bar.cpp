@@ -1,0 +1,633 @@
+#include "bar.h"
+#include "style.h"
+#include "core/ui_phase.h"
+#include "render/core/texture_manager.h"
+#include "ui/controls/glyph.h"
+#include <linux/input-event-codes.h>
+#include <unordered_map>
+#include <functional>
+
+using namespace std;
+using namespace lazer;
+
+namespace {
+struct Target {
+    enum Kind { None, Launcher, Workspace, Window, Popup } kind = None;
+    uint64_t id = 0;
+    Control control{};
+    bool operator==(const Target &) const = default;
+};
+struct Hit {
+    Target target;
+    float x, width;
+    Box *hover, *wash;
+    Tween level;
+};
+struct Slot {
+    string key;
+    float width;
+};
+using Group = vector<Slot>;
+float spanWidth(const Group &group) {
+    float w = 0;
+    for (auto &slot : group)
+        w += slot.width + 6;
+    return max(0.f, w - 6);
+}
+void fit(Group &group, float budget, bool framed = false) {
+    // Shrink elastic titles before dropping telemetry, preserve input controls last.
+    for (auto name : {"active-window", "workspaces"}) {
+        for (auto &slot : group)
+            if (slot.key == name)
+                slot.width = max(40.f, slot.width - max(0.f, spanWidth(group) - budget));
+    }
+    for (auto &slot : group)
+        if (slot.key == "tray" && spanWidth(group) > budget)
+            slot.width = 32;
+    for (auto name : {"system-monitor", "brightness", "network", "battery", "divider", "active-window", "clock", "tray",
+                      "volume", "launcher", "workspaces"}) {
+        while (spanWidth(group) > budget) {
+            auto it = ranges::find(group, name, &Slot::key);
+            if (it == group.end())
+                break;
+            group.erase(it);
+        }
+    }
+    if (framed && group.size() > 2)
+        return;
+    while (!group.empty() && group.front().key == "divider")
+        group.erase(group.begin());
+    while (!group.empty() && group.back().key == "divider")
+        group.pop_back();
+}
+string percent(int value) { return value < 0 ? "—" : to_string(value) + "%"; }
+} // namespace
+
+class BarScene {
+    Bar &bar;
+    const BarSettings &config;
+    AppIndex &index;
+    Color text, sub;
+    Node *content = nullptr;
+    float mid = 0;
+    bool reduce = reducedMotion();
+    Target pressed, flash;
+    long long flashStart = 0, wheel = 0;
+    float pointerX = -1;
+    vector<Hit> hits;
+    vector<const Niri::Workspace *> spaces;
+    unordered_map<string, const App *> apps;
+    vector<function<void(Renderer &)>> updates;
+    Tween marker, activeX, activeWidth;
+    Box *activeFill = nullptr;
+    bool light = false, hadActive = false;
+    Box *underline = nullptr;
+    bool hadFocus = false;
+    string clockTime, date;
+    Status status;
+    long long lastTime = -1;
+    uint64_t revision = 0, activeWindow = 0;
+    bool indexed = false;
+
+    Target hit() const {
+        for (auto &h : hits)
+            if (pointerX >= h.x && pointerX < h.x + h.width)
+                return h.target;
+        return {};
+    }
+    void button(Target t, float x, float width) {
+        auto hover = box(*content, text);
+        auto wash = box(*content, text);
+        for (auto b : {hover, wash})
+            place(*b, x, mid - 18, width, 36);
+        hits.push_back({t, x, width, hover, wash, {}});
+    }
+
+    const App *app(const Niri::Window &w) {
+        auto it = apps.find(fold(w.appId));
+        return it == apps.end() ? nullptr : it->second;
+    }
+    void icon(Renderer &r, const Niri::Window *win, float x, float size) {
+        auto a = win ? app(*win) : nullptr;
+        if (!a || a->icon.empty()) {
+            svg(*content, r, win ? "window.svg" : "niri.svg", size, sub)->setPosition(x, mid - size / 2);
+            return;
+        }
+        auto img = child<Image>(*content);
+        place(*img, x, mid - size / 2, size, size);
+        img->setSourceFile(r, a->icon);
+        updates.emplace_back([img](Renderer &r) {
+            if (img->loadState() == ImageLoadState::Failed && img->sourcePath() != iconRoot() + "/window.svg") {
+                img->setForegroundTint(fixedColorSpec(muted));
+                img->setSourceFile(r, iconRoot() + "/window.svg");
+            }
+        });
+    }
+
+    void glyph(Renderer &r, string name, float cx) {
+        auto g = child<Glyph>(*content);
+        g->setGlyph(name);
+        g->setGlyphSize(21);
+        g->setColor(text);
+        g->measure(r);
+        g->setPosition(round(cx - g->width() / 2), round(mid - g->height() / 2));
+    }
+
+    vector<const Niri::Window *> windows(uint64_t id) const {
+        vector<const Niri::Window *> result;
+        for (auto &win : niri.windows)
+            if (win.workspace == id)
+                result.push_back(&win);
+        ranges::sort(result, [](auto a, auto b) { return tie(a->position, a->id) < tie(b->position, b->id); });
+        return result;
+    }
+    float workspaceWidth() const {
+        float w = 0;
+        for (auto ws : spaces)
+            w += 40 + windows(ws->id).size() * 25;
+        return w + 8 * max(0, int(spaces.size()) - 1);
+    }
+    void drawSpaces(Renderer &r, float x, float width) {
+        // Preserve the active workspace and its focused icon when a section is crowded.
+        int count = min(int(spaces.size()), int((width + 8) / 48));
+        if (!count)
+            return;
+        int current = 0;
+        for (int i = 0; i < int(spaces.size()); ++i)
+            if (spaces[i]->active)
+                current = i;
+        int first = clamp(current - count / 2, 0, int(spaces.size()) - count);
+        int available = int((width + 8 - count * 48) / 25);
+        int reserved = min(available, int(windows(spaces[current]->id).size()));
+        available -= reserved;
+        for (int i = first; i < first + count; ++i) {
+            auto &ws = *spaces[i];
+            auto wins = windows(ws.id);
+            int icons = i == current ? reserved : min(available, int(wins.size()));
+            if (i != current)
+                available -= icons;
+            float w = 40 + icons * 25;
+            if (ws.active) {
+                activeFill = box(*content, withAlpha(accent, light ? .14f : .11f));
+                if (hadActive) {
+                    activeX.target(x);
+                    activeWidth.target(w);
+                } else {
+                    activeX.jump(x);
+                    activeWidth.jump(w);
+                }
+            }
+            button({Target::Workspace, ws.id}, x, icons ? 34.f : w);
+            if (ws.active)
+                place(*box(*content, accent), x + 9, mid - 12, 22, 24);
+            Color digit = ws.active ? (light ? ink : hex("#1A1210")) : withAlpha(text, .64f);
+            auto badge = label(*content, to_string(ws.index), 12, digit, FontWeight::Bold);
+            alignText(r, *badge, x + 20, mid, true);
+            auto focused = ranges::find_if(wins, [this](auto win) { return win->id == activeWindow; });
+            int start = focused == wins.end() ? 0 : max(0, int(focused - wins.begin()) + 1 - icons);
+            for (int k = 0; k < icons; ++k) {
+                auto win = wins[start + k];
+                float ix = x + 36 + 25 * k;
+                button({Target::Window, win->id}, ix - 2, k + 1 == icons ? 31 : 25);
+                icon(r, win, ix, 20);
+                if (win->id == activeWindow) {
+                    underline = box(*content, accent);
+                    if (hadFocus)
+                        marker.target(ix);
+                    else
+                        marker.jump(ix);
+                }
+            }
+            x += w + 8;
+        }
+    }
+
+    static string batteryGlyph(const Status &s) {
+        if (s.charging)
+            return "battery-charging";
+        return "battery-" + to_string(clamp((s.battery + 12) / 25, 0, 4));
+    }
+    float ideal(const string &id) const {
+        if (id == "settings" && config.managed)
+            return 36;
+        if (id == "notifications")
+            return 38;
+        if (id == "media" && bar.controls.player())
+            return 144;
+        if (id == "volume")
+            return 42;
+        if (id == "tray" && bar.controls.tray)
+            return min<size_t>(bar.controls.tray->items.size(), 5) * 32;
+        if (id == "workspaces")
+            return workspaceWidth();
+        if (id == "active-window")
+            return 320;
+        if (id == "launcher")
+            return 36;
+        if (id == "divider")
+            return 18;
+        if (id == "clock")
+            return config.seconds ? 92 : 80;
+        if (id == "system-monitor")
+            return 91;
+        if (id == "brightness" && status.brightness >= 0)
+            return 66;
+        if (id == "battery" && status.battery >= 0)
+            return 66;
+        if (id == "network" && !status.network.empty())
+            return 32;
+        return 0;
+    }
+
+    void draw(Renderer &r, const Slot &slot, float x) {
+        auto &id = slot.key;
+        float w = slot.width;
+        if (id == "clock" || id == "brightness" || id == "battery" || id == "network" || id == "system-monitor")
+            button({Target::Popup, 0, {id == "clock" ? Control::Calendar : Control::System, id}}, x, w);
+        if (id == "settings") {
+            button({Target::Popup, 0, {Control::Settings}}, x, w);
+            svg(*content, r, "settings.svg", 21, text)->setPosition(x + 7, mid - 11);
+        } else if (id == "notifications") {
+            auto &n = *bar.controls.notices;
+            button({Target::Popup, 0, {Control::Center}}, x, w);
+            bool quiet = config.managed ? bar.controls.remoteDnd : n.dnd;
+            svg(*content, r, quiet ? "bell-off.svg" : "bell.svg", 21, config.managed || n.connected ? text : sub)
+                ->setPosition(x + 7, mid - 11);
+            if (config.managed ? bar.controls.remoteUnread : ranges::any_of(n.history, &Notices::Entry::unread))
+                place(*box(*content, accent, 4), x + 25, mid - 12, 8, 8);
+        } else if (id == "media") {
+            auto p = bar.controls.player();
+            if (!p)
+                return;
+            button({Target::Popup, 0, {Control::Music}}, x, w);
+            svg(*content, r, p->playing ? "music.svg" : "pause.svg", 18, text)->setPosition(x + 5, mid - 9);
+            auto track = label(*content, p->title.empty() ? p->identity : p->title, 13, text, FontWeight::SemiBold);
+            track->setMaxWidth(max(1.f, w - 32));
+            alignText(r, *track, x + 29, mid);
+        } else if (id == "volume") {
+            auto d = bar.controls.sink();
+            button({Target::Popup, 0, {Control::Volume}}, x, w);
+            svg(*content, r, d && !d->muted ? "../../bar/icons/volume.svg" : "../../bar/icons/volume-muted.svg", 23,
+                d ? text : sub)
+                ->setPosition(x + 6, mid - 12);
+            place(*box(*content, withAlpha(sub, .35f)), x + 32, mid - 10, 3, 20);
+            float level = d && !d->muted ? 20 * unit(d->volume / 100.f) : 0;
+            place(*box(*content, accent), x + 32, mid + 10 - level, 3, level);
+        } else if (id == "tray") {
+            auto &items = bar.controls.tray->items;
+            size_t slots = w / 32;
+            if (items.size() > slots) {
+                button({Target::Popup, 0, {Control::Drawer}}, x, 32);
+                glyph(r, "chevron-down", x + 16);
+                x += 32;
+                --slots;
+            }
+            for (size_t i = 0; i < min(slots, items.size()); ++i, x += 32) {
+                auto &item = items[i];
+                button({Target::Popup, 0, {Control::Item, item.key}}, x, 32);
+                auto path = index.iconPath(item.iconName);
+                auto image = child<Image>(*content);
+                place(*image, x + 5, mid - 11, 22, 22);
+                if (!item.rgba.empty())
+                    image->setSourceRaw(r, item.rgba.data(), item.rgba.size(), item.width, item.height, item.width * 4,
+                                        PixmapFormat::RGBA);
+                else {
+                    if (path.empty() || path.contains("-symbolic."))
+                        image->setForegroundTint(fixedColorSpec(text));
+                    image->setSourceFile(r, path.empty() ? iconRoot() + "/apps.svg" : path);
+                }
+            }
+        } else if (id == "workspaces") {
+            drawSpaces(r, x, w);
+        } else if (id == "launcher") {
+            button({Target::Launcher}, x, w);
+            svg(*content, r, "search.svg", 24, text)->setPosition(x + 6, mid - 12);
+        } else if (id == "divider") {
+            auto color = sub;
+            color.a = .32f;
+            place(*box(*content, color), x + 9, mid - 11, 1, 22);
+        } else if (id == "active-window") {
+            auto it = ranges::find(niri.windows, activeWindow, &Niri::Window::id);
+            auto win = it == niri.windows.end() ? nullptr : &*it;
+            icon(r, win, x + 4, 24);
+            if (w < 60)
+                return;
+            auto a = win ? app(*win) : nullptr;
+            auto title = win ? win->title : niri.connected ? "桌面" : "Afloat";
+            auto caption = win ? (a ? a->title : win->appId) : niri.connected ? "Niri" : "Native";
+            auto l = label(*content, title.empty() ? caption : title, titleSize, text, FontWeight::SemiBold);
+            auto c = label(*content, caption, subtitleSize, sub);
+            for (auto item : {l, c})
+                item->setMaxWidth(w - 38);
+            alignText(r, *l, x + 36, mid - 7);
+            alignText(r, *c, x + 36, mid + 9);
+        } else if (id == "clock" || id == "system-monitor") {
+            bool clock = id == "clock";
+            auto top = label(*content, "", clock ? 16 : 12, text, FontWeight::SemiBold);
+            auto bottom = label(*content, "", 11, sub);
+            for (auto item : {top, bottom}) {
+                item->setFontFamily("monospace");
+                item->setMaxWidth(w);
+            }
+            updates.emplace_back([=, this](Renderer &r) {
+                top->setText(clock ? clockTime : "CPU " + percent(status.cpu));
+                bottom->setText(clock ? date : "RAM " + percent(status.memory));
+                alignText(r, *top, x + w / 2, mid - 7, true);
+                alignText(r, *bottom, x + w / 2, mid + 9, true);
+            });
+        } else if (id == "network") {
+            if (status.network == "ethernet")
+                svg(*content, r, "ethernet.svg", 20, text)->setPosition(x + 6, mid - 10);
+            else
+                glyph(r, status.network, x + 16);
+        } else if (id == "brightness" || id == "battery") {
+            bool sun = id == "brightness";
+            glyph(r, sun ? "sun" : batteryGlyph(status), x + 13);
+            auto l = label(*content, "", 13, text, FontWeight::SemiBold);
+            updates.emplace_back([=, this](Renderer &r) {
+                l->setText(percent(sun ? status.brightness : status.battery));
+                alignText(r, *l, x + 27, mid);
+            });
+        }
+    }
+
+    void layout(Renderer &r) {
+        dirty = false;
+        auto previous = std::move(hits);
+        hits.clear();
+        updates.clear();
+        spaces.clear();
+        activeFill = underline = nullptr;
+        if (content)
+            root.removeChild(content);
+        content = child<Node>(root);
+        float w = bar.width(), h = bar.height();
+        mid = round(h / 2);
+        root.setSize(w, h);
+        content->setSize(w, h);
+        auto bg = light ? barLight : barDark;
+        bg.a = config.opacity;
+        place(*box(*content, bg), 0, 0, w, h);
+        auto focused = ranges::find(niri.workspaces, true, &Niri::Workspace::focused);
+        // An exclusive layer takes keyboard focus, not the desktop window's place.
+        auto win = ranges::find(niri.windows, true, &Niri::Window::focused);
+        activeWindow = win != niri.windows.end()          ? win->id
+                       : focused != niri.workspaces.end() ? focused->activeWindow
+                                                          : 0;
+        for (auto &ws : niri.workspaces)
+            if (focused == niri.workspaces.end() || focused->output == ws.output)
+                spaces.push_back(&ws);
+        Group groups[3];
+        for (int i = 0; i < 3; ++i) {
+            auto &g = groups[i];
+            for (auto &key : config.sections[i]) {
+                float width = ideal(key);
+                if (!width || (key == "divider" && !g.empty() && g.back().key == key))
+                    continue;
+                g.push_back({key, width});
+            }
+        }
+        fit(groups[1], max(40.f, w * .48f), true);
+        float center = spanWidth(groups[1]);
+        float side = max(0.f, (w - center) / 2 - (center ? 34 : 18));
+        fit(groups[0], side);
+        fit(groups[2], side);
+        float start[]{15, round((w - center) / 2), w - 18 - spanWidth(groups[2])};
+        for (int i = 0; i < 3; ++i) {
+            float x = start[i];
+            for (auto &slot : groups[i]) {
+                draw(r, slot, x);
+                x += slot.width + 6;
+            }
+        }
+        // The two outer edge rules belong to BarContent, not to the widgets.
+        for (int i : {0, 2})
+            if (!groups[i].empty())
+                place(*box(*content, accent, 1.75f), i ? w - 10.5f : 7.f, 7, 3.5f, h - 14);
+        for (auto &old : previous) {
+            if (!old.level.current && !old.level.to)
+                continue;
+            auto it = ranges::find(hits, old.target, &Hit::target);
+            if (it != hits.end())
+                it->level = old.level;
+        }
+        hadActive = activeFill;
+        hadFocus = underline;
+    }
+
+  public:
+    Node root;
+    Niri &niri;
+    bool dirty = true, moving = false;
+    BarScene(Bar &owner, const BarSettings &cfg, Niri &n, AppIndex &idx)
+        : bar(owner), config(cfg), index(idx), text(cfg.light ? railInk : ink), sub(cfg.light ? hex("#625D70") : muted),
+          niri(n) {}
+
+    void sample(Status next) {
+        auto now = g_get_real_time() / G_USEC_PER_SEC;
+        auto stamp = config.seconds ? now : now / 60;
+        if (lastTime == stamp && status == next)
+            return;
+        lastTime = stamp;
+        g_autoptr(GDateTime) dt = g_date_time_new_from_unix_local(now);
+        g_autofree auto time = g_date_time_format(dt, config.seconds ? "%H:%M:%S" : "%H:%M");
+        g_autofree auto day = g_date_time_format(dt, "%Y.%m.%d");
+        bool nextLight = config.isLight(g_date_time_get_hour(dt) * 60 + g_date_time_get_minute(dt));
+        bool themeOrDay = nextLight != light || date != day;
+        dirty |= light != nextLight;
+        light = nextLight;
+        text = light ? hex("#1D1B20") : ink;
+        sub = light ? hex("#625D70") : muted;
+        clockTime = time;
+        date = day;
+        dirty |= (status.battery < 0) != (next.battery < 0) || batteryGlyph(status) != batteryGlyph(next) ||
+                 (status.brightness < 0) != (next.brightness < 0) || status.network != next.network;
+        status = std::move(next);
+        bar.controls.status = status;
+        bar.controls.light = light;
+        bar.controls.refresh(themeOrDay ? Control::None : Control::System);
+        bar.requestUpdate();
+    }
+
+    void sync() {
+        if (revision == niri.revision && indexed == index.loaded)
+            return;
+        revision = niri.revision;
+        if (indexed != index.loaded) {
+            apps.clear();
+            bar.controls.refresh(Control::Item);
+        }
+        indexed = index.loaded;
+        if (indexed && apps.empty())
+            for (auto &a : index.apps) {
+                auto id = fold(a.id);
+                if (id.ends_with(".desktop"))
+                    id.resize(id.size() - 8);
+                apps.try_emplace(id, &a);
+                apps.try_emplace(fold(a.title), &a);
+                if (auto dot = id.rfind('.'); dot != string::npos)
+                    apps.try_emplace(id.substr(dot + 1), &a);
+            }
+        auto focus = ranges::find(niri.windows, true, &Niri::Window::focused);
+        trace("bar_state", "connected=%d workspaces=%zu windows=%zu focus=%llu", niri.connected, niri.workspaces.size(),
+              niri.windows.size(), focus == niri.windows.end() ? 0ull : (unsigned long long)focus->id);
+        dirty = true;
+        bar.requestUpdate();
+    }
+    void prepare(Renderer &r) {
+        UiPhaseScope scope(UiPhase::Layout);
+        if (dirty)
+            layout(r);
+        for (auto &fn : updates)
+            fn(r);
+        moving = false;
+        auto selected = hit();
+        for (auto &h : hits) {
+            h.level.target(h.target == selected ? 1 : 0);
+            moving |= h.level.advance(fast, reduce);
+            h.hover->setOpacity(.12f * h.level.current);
+            float t = !reduce && h.target == flash ? unit(elapsed(flashStart) / 800) : 1;
+            h.wash->setOpacity(.3f * (1 - ease(t)));
+            moving |= t < 1;
+        }
+        if (activeFill) {
+            moving |= activeX.advance(travel, reduce);
+            moving |= activeWidth.advance(travel, reduce);
+            place(*activeFill, activeX.current, 5, activeWidth.current, bar.height() - 10);
+        }
+        if (underline) {
+            moving |= marker.advance(travel, reduce);
+            place(*underline, marker.current - 3, bar.height() - 9, 26, 3);
+        }
+        bar.requestRedraw();
+    }
+    void pointer(const PointerEvent &e) {
+        using P = PointerEvent::Type;
+        pointerX = e.type == P::Leave ? -1 : e.sx;
+        Target t = hit();
+        if (e.type == P::Leave)
+            pressed = {};
+        float anchor = pointerX;
+        for (auto &h : hits)
+            if (h.target == t)
+                anchor = h.x + h.width / 2;
+        if (e.type == P::Enter || e.type == P::Motion || e.type == P::Leave)
+            bar.controls.hover(t.control, anchor);
+        if (e.type == P::Axis && e.axis == WL_POINTER_AXIS_VERTICAL_SCROLL && t.kind == Target::Popup)
+            bar.controls.wheel(t.control, e);
+        if (e.type == P::Button && (e.button == BTN_LEFT || t.kind == Target::Popup)) {
+            if (e.pressed)
+                pressed = t;
+            else {
+                if (pressed == t && !bar.controls.suppressed)
+                    bar.controls.click(t.control, anchor, e.button);
+                if (pressed == t && t.kind != Target::None) {
+                    flash = t;
+                    flashStart = micros();
+                    if (t.kind == Target::Launcher)
+                        bar.toggle = true;
+                    if (t.kind == Target::Workspace)
+                        niri.focusWorkspace(t.id);
+                    if (t.kind == Target::Window)
+                        niri.focusWindow(t.id);
+                }
+                pressed = {};
+            }
+        }
+        if (e.type == P::Axis && e.axis == WL_POINTER_AXIS_VERTICAL_SCROLL &&
+            (t.kind == Target::Workspace || t.kind == Target::Window) && elapsed(wheel) >= 120) {
+            auto delta = e.axisValue120 ? e.axisValue120 : e.axisValue;
+            auto it = ranges::find(niri.workspaces, true, &Niri::Workspace::focused);
+            if (it != niri.workspaces.end() && delta) {
+                for (auto &ws : niri.workspaces)
+                    if (ws.output == it->output && ws.index == it->index + (delta > 0 ? 1 : -1)) {
+                        wheel = micros();
+                        niri.focusWorkspace(ws.id);
+                        break;
+                    }
+            }
+        }
+        bar.requestUpdate();
+    }
+};
+
+void Bar::invalidate() {
+    scene->dirty = true;
+    requestUpdate();
+}
+Bar::Bar(WaylandConnection &w, RenderContext &r, Niri &state, AppIndex &apps, bool managed)
+    : Surface(w), settings(BarSettings::load(managed)), controls(w, r, settings, apps),
+      scene(make_unique<BarScene>(*this, settings, state, apps)) {
+    setRenderContext(&r);
+    setSceneRoot(&scene->root);
+    setHoldFirstFrameForPendingContent(false);
+    setPrepareFrameCallback([this](bool, bool) { scene->prepare(renderTarget().renderer()); });
+    setConfigureCallback([this](uint32_t w, uint32_t h) {
+        trace("bar_configure", "width=%u height=%u scale=%.3f bottom=%d margin=%d", w, h, effectiveBufferScale(),
+              settings.bottom, settings.margin);
+        scene->dirty = true;
+        requestUpdate();
+    });
+    setScaleChangedCallback([this](float) {
+        scene->dirty = true;
+        requestUpdate();
+    });
+}
+bool Bar::initialize() {
+    if (!createWlSurface())
+        return false;
+    role = zwlr_layer_shell_v1_get_layer_surface(m_connection.extension<LayerShell>().shell, m_surface, nullptr,
+                                                 ZWLR_LAYER_SHELL_V1_LAYER_TOP, "afloat-native-bar");
+    if (!role)
+        return false;
+    static const zwlr_layer_surface_v1_listener listener{
+        [](void *data, zwlr_layer_surface_v1 *role, uint32_t serial, uint32_t w, uint32_t h) {
+            zwlr_layer_surface_v1_ack_configure(role, serial);
+            static_cast<Bar *>(data)->onConfigure(w, h);
+        },
+        [](void *data, zwlr_layer_surface_v1 *) { static_cast<Bar *>(data)->finished = true; }};
+    zwlr_layer_surface_v1_add_listener(role, &listener, this);
+    zwlr_layer_surface_v1_set_size(role, 0, settings.height);
+    zwlr_layer_surface_v1_set_anchor(
+        role, ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT |
+                  (settings.bottom ? ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM : ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP));
+    zwlr_layer_surface_v1_set_keyboard_interactivity(role, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
+    zwlr_layer_surface_v1_set_exclusive_zone(role, settings.height);
+    int m = settings.margin;
+    zwlr_layer_surface_v1_set_margin(role, settings.bottom ? 0 : m, m, settings.bottom ? m : 0, m);
+    setRunning(true);
+    wl_surface_commit(m_surface);
+    return true;
+}
+Bar::~Bar() {
+    setSceneRoot(nullptr);
+    scene.reset();
+    if (m_surface)
+        m_connection.unregisterSurface(m_surface);
+    if (role)
+        zwlr_layer_surface_v1_destroy(role);
+}
+void Bar::onFrameCallbackDone() {
+    if (!presented) {
+        presented = true;
+        trace("bar_frame_callback");
+    }
+    if (scene->moving)
+        requestUpdate();
+}
+void Bar::pointer(const PointerEvent &e) { scene->pointer(e); }
+void Bar::tick() {
+    if (micros() >= nextSample) {
+        scene->sample(source.read());
+        nextSample = micros() + 1000000 - g_get_real_time() % 1000000;
+    }
+    if (controls.tick()) {
+        scene->dirty = true;
+        requestUpdate();
+    }
+    scene->sync();
+}
+int Bar::timeoutMs() const {
+    int t = max(0LL, (nextSample - micros() + 999) / 1000), p = controls.timeoutMs();
+    return p < 0 ? t : min(t, p);
+}

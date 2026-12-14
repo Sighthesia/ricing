@@ -1,0 +1,64 @@
+#pragma once
+#include "audio.h"
+#include "media.h"
+#include "bar_state.h"
+#include "panel.h"
+#include "tray.h"
+#include <poll.h>
+
+struct Control {
+    enum Type { None, Volume, Item, Drawer, System, Calendar, Center, Music, Settings } type = None;
+    std::string key;
+    bool operator==(const Control &) const = default;
+};
+
+class Flyout;
+class ToastStack;
+
+// Shared lifecycle for non-grabbing previews and click-pinned system panels.
+class Controls {
+    WaylandConnection &wayland;
+    RenderContext &context;
+    std::unique_ptr<Flyout> flyout;
+    Control hovered;
+    float anchor = 0;
+    long long deadline = 0;
+    uint64_t audioRevision = 0, trayRevision = 0, itemsRevision = 0;
+    int displayedLevel = -2;
+    uint32_t lastAxis = 0;
+    uint64_t mediaRevision = 0, noticeRevision = 0;
+    bool holding = false;
+    std::string displayedTrack;
+    void show(Control, float x, bool pin);
+
+  public:
+    const BarSettings &config;
+    AppIndex &index;
+    std::unique_ptr<Notices> notices;
+    std::unique_ptr<Media> media;
+    std::unique_ptr<ToastStack> toasts;
+    const Media::Player *player() const;
+    void command(std::string_view);
+    std::unique_ptr<Audio> audio;
+    std::unique_ptr<Tray> tray;
+    Status status;
+    bool light = false;
+    bool remoteDnd = false, remoteUnread = false;
+    bool suppressed = false;
+    Controls(WaylandConnection &, RenderContext &, const BarSettings &, AppIndex &);
+    ~Controls();
+    const Audio::Device *sink() const;
+    const Tray::Item *item(const std::string &key) const;
+    void hover(Control, float x);
+    void click(Control, float x, uint32_t button);
+    void wheel(Control, const PointerEvent &);
+    void dismiss(bool immediate = false);
+    void inside(bool entered);
+    void pointer(const PointerEvent &);
+    void keyboard(const KeyboardEvent &);
+    void addPoll(std::vector<pollfd> &);
+    void dispatch(const std::vector<pollfd> &);
+    bool tick();
+    int timeoutMs() const;
+    void refresh(Control::Type type = Control::None);
+};

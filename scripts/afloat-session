@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Login entry point, never a second shell or a live-session installer.
+set -euo pipefail
+root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
+mode=${1:---quick}
+case "$mode" in
+    --quick|--launcher|--desktop) ;;
+    *) printf 'usage: %s [--quick|--launcher|--desktop]\n' "$0" >&2; exit 64 ;;
+esac
+if [[ $# -gt 1 ]]; then exit 64; fi
+registered=${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/afloat
+if [[ ! "$root/shell.qml" -ef "$registered/shell.qml" ]]; then
+    printf 'This checkout is not the registered afloat config: %s\n' "$registered" >&2
+    exit 1
+fi
+if qs ipc -c afloat show >/dev/null 2>&1; then
+    echo 'Afloat is already running; refusing to start another session.' >&2
+    exit 1
+fi
+unset AFLOAT_NATIVE_MODE AFLOAT_NATIVE_EXECUTABLE
+export QML_IMPORT_PATH="$root${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}"
+if [[ $mode != --quick ]]; then
+    program=${AFLOAT_NATIVE:-$root/../afloat-native-desktop}
+    if [[ -x "$program" && -f "$program" ]]; then
+        export AFLOAT_NATIVE_EXECUTABLE="$(realpath "$program")" AFLOAT_NATIVE_MODE="${mode#--}"
+        export AFLOAT_LAB_ICONS="$root/modules/lazerbar/icons"
+        if [[ -d "$root/../noctalia-assets" ]]; then
+            export AFLOAT_LAB_ASSETS="$root/../noctalia-assets"
+        fi
+    else
+        echo 'Native executable unavailable; staying on Quick.' >&2
+    fi
+fi
+exec qs -c afloat

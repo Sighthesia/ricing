@@ -1,0 +1,195 @@
+#include "apps.h"
+#include <algorithm>
+#include <filesystem>
+#include <sys/eventfd.h>
+#include <unistd.h>
+#include <stdexcept>
+#include <unordered_map>
+#include <nlohmann/json.hpp>
+using namespace std;
+namespace fs = std::filesystem;
+
+string fold(const string &text) {
+    g_autofree auto *s = g_utf8_casefold(text.c_str(), -1);
+    return s;
+}
+
+namespace {
+struct Category {
+    string id, icon;
+    vector<string> exact, families;
+};
+
+const Category categories[] = {
+    {"all", "layout.svg", {}, {}},
+#include "categories.inc"
+};
+static_assert(size(categories) == 10);
+
+int classify(const char *value) {
+    g_auto(GStrv) tokens = g_strsplit(value ? value : "", ";", -1);
+    for (bool family : {false, true}) {
+        for (int i = 1; i < int(size(categories)); ++i) {
+            const auto &bucket = categories[i];
+            for (int j = 0; tokens[j]; ++j) {
+                const auto word = fold(tokens[j]);
+                for (auto &test : (family ? bucket.families : bucket.exact)) {
+                    if (family ? (word.starts_with(test) || word.ends_with(test)) : word == test)
+                        return i;
+                }
+            }
+        }
+    }
+    return size(categories) - 1;
+}
+
+// Resolve file icons and the standard XDG fallback theme on the index
+// thread. Walk only the specific icon groups needed by the active surfaces.
+class Icons {
+    unordered_map<string, string> paths;
+    void add(const fs::path &root) {
+        error_code ec;
+        for (fs::directory_iterator it(root, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+            const auto &p = it->path();
+            if (p.extension() == ".png" || p.extension() == ".svg" || p.extension() == ".ico")
+                paths.try_emplace(p.stem().string(), p.string());
+        }
+    }
+
+  public:
+    Icons() {
+        vector<fs::path> dirs{g_get_user_data_dir()};
+        for (auto d = g_get_system_data_dirs(); *d; ++d)
+            dirs.emplace_back(*d);
+        for (auto &d : dirs) {
+            for (auto sz :
+                 {"scalable", "48x48", "64x64", "32x32", "128x128", "256x256", "96x96", "24x24", "512x512", "16x16"})
+                add(d / "icons/hicolor" / sz / "apps");
+            add(d / "pixmaps");
+        }
+    }
+    // Extend the existing worker-side index for SNI names; no theme walks on
+    // pointer movement or frame callbacks. Prefer application-provided artwork.
+    auto releaseIcons() {
+        for (auto d = g_get_system_data_dirs(); *d; ++d)
+            for (auto theme : {"hicolor", "Adwaita"})
+                for (auto sz : {"scalable", "32x32", "48x48", "24x24"})
+                    for (auto group : {"status", "mimetypes", "devices", "actions"})
+                        add(fs::path(*d) / "icons" / theme / sz / group);
+        return std::move(paths);
+    }
+    string resolve(GIcon *icon) const {
+        if (G_IS_FILE_ICON(icon)) {
+            g_autofree auto *file = g_file_get_path(g_file_icon_get_file(G_FILE_ICON(icon)));
+            if (file)
+                return file;
+        } else if (G_IS_THEMED_ICON(icon)) {
+            for (auto name = g_themed_icon_get_names(G_THEMED_ICON(icon)); *name; ++name) {
+                if (auto it = paths.find(*name); it != paths.end())
+                    return it->second;
+            }
+        }
+        return {};
+    }
+};
+} // namespace
+
+string categoryIcon(int index) { return categories[index].icon; }
+
+AppIndex::AppIndex() : fd(eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK)) {
+    if (fd < 0)
+        throw runtime_error("index eventfd");
+}
+AppIndex::~AppIndex() {
+    if (worker.joinable()) {
+        worker.request_stop();
+        worker.join();
+    }
+    close(fd);
+}
+
+void AppIndex::refresh(bool includeTrayIcons) {
+    if (worker.joinable())
+        return;
+    loaded = failed = false;
+    pending.clear();
+    worker = jthread([this, includeTrayIcons](stop_token stop) {
+        if (auto s = getenv("AFLOAT_INDEX_DELAY_MS"))
+            for (int ms = clamp(atoi(s), 0, 60000); ms > 0 && !stop.stop_requested(); ms -= 10)
+                this_thread::sleep_for(chrono::milliseconds(min(ms, 10)));
+        if (stop.stop_requested())
+            return;
+        pendingFailure = g_strcmp0(getenv("AFLOAT_INDEX_FAIL"), "1") == 0;
+        if (!pendingFailure) {
+            Icons icons;
+            GList *all = g_app_info_get_all();
+            for (auto *item = all; item; item = item->next) {
+                auto *info = G_APP_INFO(item->data);
+                if (!G_IS_DESKTOP_APP_INFO(info) || !g_app_info_should_show(info) || !g_app_info_get_id(info) ||
+                    !g_app_info_get_name(info))
+                    continue;
+                App app;
+                app.info = {G_APP_INFO(g_object_ref(info)), g_object_unref};
+                app.id = g_app_info_get_id(info);
+                app.title = g_app_info_get_name(info);
+                if (auto desc = g_app_info_get_description(info))
+                    app.comment = desc;
+                app.category = classify(g_desktop_app_info_get_categories(G_DESKTOP_APP_INFO(info)));
+                app.search = fold(app.title + " " + app.comment + " " + app.id + " " + categories[app.category].id);
+                g_autofree auto *key = g_utf8_collate_key(app.title.c_str(), -1);
+                app.sortKey = key;
+                app.icon = icons.resolve(g_app_info_get_icon(info));
+                pending.push_back(move(app));
+            }
+            g_list_free_full(all, g_object_unref);
+            if (includeTrayIcons)
+                pendingIcons = icons.releaseIcons();
+            ranges::sort(pending,
+                         [](const App &a, const App &b) { return tie(a.sortKey, a.id) < tie(b.sortKey, b.id); });
+        }
+        ready.store(true, memory_order_release);
+        eventfd_write(fd, 1);
+    });
+}
+
+void AppIndex::collect() {
+    eventfd_t count;
+    if (eventfd_read(fd, &count) < 0 || !ready.exchange(false, memory_order_acquire))
+        return;
+    worker.join();
+    apps = move(pending);
+    iconPaths = move(pendingIcons);
+    loaded = true;
+    failed = pendingFailure;
+    if (!ranks.empty())
+        setRanks(ranks);
+}
+
+// The host is the only writer of launch-counts.json. An early snapshot
+// can arrive before the desktop-entry worker hands back its first list.
+void AppIndex::setRanks(const string &snapshot) {
+    ranks = snapshot;
+    if (!loaded)
+        return;
+    auto data = nlohmann::json::parse(snapshot, nullptr, false);
+    if (!data.is_object())
+        return;
+    for (auto &app : apps) {
+        const auto id = app.id.ends_with(".desktop") ? app.id.substr(0, app.id.size() - 8) : app.id;
+        auto it = data.find(id);
+        if (it == data.end() || !it->is_array() || it->size() != 2 || !(*it)[0].is_number_integer() ||
+            !(*it)[1].is_number_integer())
+            continue;
+        app.launches = (*it)[0].get<int>();
+        app.lastUsed = (*it)[1].get<long>();
+    }
+}
+
+string AppIndex::iconPath(const string &name) const {
+    if (name.starts_with('/'))
+        return name;
+    auto it = iconPaths.find(name);
+    if (it == iconPaths.end())
+        it = iconPaths.find(name + "-symbolic");
+    return it == iconPaths.end() ? string{} : it->second;
+}

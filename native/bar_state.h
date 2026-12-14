@@ -1,0 +1,40 @@
+#pragma once
+#include "notices.h"
+#include <array>
+#include <condition_variable>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+struct BarSettings {
+    Notices::Config notifications;
+    std::string noticePosition = "top-right";
+    int height = 48, margin = 0, volumeStep = 5;
+    float opacity = 1;
+    bool bottom = false, light = false, seconds = false, automatic = false;
+    int sunrise = 390, sunset = 1110;
+    bool isLight(int minute) const;
+    std::array<std::vector<std::string>, 3> sections;
+    bool managed = false;
+    static BarSettings load(bool managed = false);
+};
+
+struct Status {
+    int cpu = -1, memory = -1, brightness = -1, battery = -1;
+    bool charging = false;
+    std::string network;
+    bool operator==(const Status &) const = default;
+};
+
+// Never touch potentially blocking kernel drivers on the Wayland thread.
+class StatusSource {
+    std::mutex mutex;
+    std::condition_variable_any wake;
+    Status latest;
+    std::jthread worker;
+
+  public:
+    explicit StatusSource(const BarSettings &);
+    Status read();
+};

@@ -2,25 +2,32 @@
 # Run a real Quickshell surface in disposable Niri/Xvfb without touching live Wayland.
 set -euo pipefail
 
-if (( $# < 2 || $# > 3 )); then
+command_mode=false
+if [[ ${1:-} == --command && $# -ge 2 ]]; then
+    command_mode=true
+    shift
+elif (( $# < 2 || $# > 3 )); then
     printf 'Usage: %s <probe.qml> <log-path> [session-fixture.py]\n' "$0" >&2
     exit 2
 fi
 
-probe_source=$(realpath "$1")
-log=$(realpath -m "$2")
 repo=$(git rev-parse --show-toplevel)
-helper=${3:-}
-if [[ -n $helper ]]; then helper=$(realpath "$helper"); fi
+helper=
 probe_copy=
-if [[ "$(dirname "$probe_source")" == "$repo" ]]; then
-    probe=$probe_source
-else
-    probe="$repo/.afloat-isolated-probe-$$.qml"
-    cp "$probe_source" "$probe"
-    probe_copy=$probe
+if ! $command_mode; then
+    probe_source=$(realpath "$1")
+    log=$(realpath -m "$2")
+    helper=${3:-}
+    if [[ -n $helper ]]; then helper=$(realpath "$helper"); fi
+    if [[ "$(dirname "$probe_source")" == "$repo" ]]; then
+        probe=$probe_source
+    else
+        probe="$repo/.afloat-isolated-probe-$$.qml"
+        cp "$probe_source" "$probe"
+        probe_copy=$probe
+    fi
+    mkdir -p "$(dirname "$log")"
 fi
-mkdir -p "$(dirname "$log")"
 
 sandbox=$(mktemp -d /tmp/afloat-niri.XXXXXX)
 printf 'isolated_runtime=%s\\n' "$sandbox" >&2
@@ -63,6 +70,15 @@ if [[ ! -s "$XDG_RUNTIME_DIR/display" ]]; then
 fi
 export DISPLAY=":$(<"$XDG_RUNTIME_DIR/display")"
 printf 'prefer-no-csd\n' >"$XDG_RUNTIME_DIR/niri.kdl"
+if $command_mode; then
+    printf 'hotkey-overlay { skip-at-startup; }\n' >>"$XDG_RUNTIME_DIR/niri.kdl"
+    if [[ ${AFLOAT_LAB_SCALE:-} == 1.25 ]]; then
+        printf 'output "winit" { scale 1.25; }\n' >>"$XDG_RUNTIME_DIR/niri.kdl"
+    fi
+    if [[ ${AFLOAT_LAB_BIND:-} == 1 && ${AFLOAT_NATIVE:-} =~ ^/[a-zA-Z0-9_./-]+$ ]]; then
+        printf 'binds { Super+Space { spawn "%s" "toggle"; }; }\n' "$AFLOAT_NATIVE" >>"$XDG_RUNTIME_DIR/niri.kdl"
+    fi
+fi
 setsid niri -c "$XDG_RUNTIME_DIR/niri.kdl" >"$XDG_RUNTIME_DIR/niri.log" 2>&1 &
 niri_pid=$!
 
@@ -107,6 +123,10 @@ if [[ -n $helper ]]; then
 fi
 
 cd "$repo"
+if $command_mode; then
+    env -u NIRI_SOCKET QT_QPA_PLATFORM=wayland "$@"
+    exit
+fi
 set +e
 env -u NIRI_SOCKET QT_QPA_PLATFORM=wayland \
     timeout "${AFLOAT_PROBE_TIMEOUT:-30}" qs -p "$probe" >"$log" 2>&1

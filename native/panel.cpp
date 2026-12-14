@@ -1,0 +1,1417 @@
+#include "style.h"
+#include "launcher_motion.h"
+#include "render/core/image_decoder.h"
+#include "core/ui_phase.h"
+#include "render/render_context.h"
+#include "render/core/texture_manager.h"
+#include "render/scene/input_dispatcher.h"
+#include "ui/controls/box.h"
+#include "ui/controls/image.h"
+#include "ui/controls/input.h"
+#include "ui/controls/label.h"
+#include "ui/controls/ring.h"
+#include "ui/controls/scroll_view.h"
+#include "ui/controls/virtual_list_view.h"
+#include <xkbcommon/xkbcommon-keysyms.h>
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+
+using namespace std;
+using namespace lazer;
+
+void LayerShell::onGlobal(wl_registry *registry, uint32_t name, string_view interface, uint32_t version) {
+    if (interface == zwlr_layer_shell_v1_interface.name && !shell)
+        shell = static_cast<zwlr_layer_shell_v1 *>(
+            wl_registry_bind(registry, name, &zwlr_layer_shell_v1_interface, min(4u, version)));
+}
+void LayerShell::releaseGlobals() {
+    if (shell)
+        zwlr_layer_shell_v1_destroy(shell);
+    shell = nullptr;
+}
+
+namespace {
+// WaveSurfaceLogic.js, MotionTokens.qml and the fixed LazerTheme palette.
+constexpr float pi = numbers::pi_v<float>;
+constexpr float pitch = 72, rowHeight = 64, resultsY = 134, headerHeight = 56;
+constexpr float angles[] = {13, -7, 4, -2}, rest[] = {-930, -560, -390, -220};
+constexpr const char *chips[] = {"全部", "游戏", "开发", "图形", "媒体", "网络", "办公", "系统", "工具", "其他"};
+constexpr const char *navIcons[] = {"apps.svg", "clipboard.svg", "keyboard.svg", "launcher.svg"};
+constexpr const char *navTitles[] = {"应用", "剪贴板", "快捷键", "完整启动器"};
+struct Row : Node {
+    Box *cardFace = box(*this, card, 6), *hover = box(*this, hex("#272332"), 6);
+    Box *highlight = box(*this, selectedFill, 6), *strip = box(*this, railInk, 6);
+    Label *name = label(*this, "", titleSize, ink, FontWeight::SemiBold),
+          *description = label(*this, "", subtitleSize, muted);
+    Image *icon = child<Image>(*this);
+    Tween hoverLevel, pressLevel;
+    float displayedY = 0, alpha = 0;
+    string boundId;
+    string source;
+    size_t index = 0;
+    bool pending = false;
+    explicit Row(const launcher::Look &look = {}) {
+        cardFace->setFill(look.face);
+        hover->setFill(look.hoverFill);
+        highlight->setFill(look.selectedFill);
+        strip->setFill(look.railInk);
+        name->setColor(look.ink);
+        description->setColor(look.muted);
+        icon->setTransformOrigin(14, 14);
+        place(*strip, 0, 0, 40, rowHeight);
+        place(*icon, 6, 18, 28, 28);
+    }
+    void assign(Renderer &r, const App &app, float w) {
+        if (boundId != app.id) {
+            boundId = app.id;
+            hoverLevel.jump(0);
+            pressLevel.jump(0);
+        }
+        for (auto b : {cardFace, hover, highlight})
+            place(*b, 0, 0, w, rowHeight);
+
+        name->setText(app.title);
+        description->setText(app.comment);
+        for (auto l : {name, description}) {
+            l->setMaxWidth(max(1.f, w - 64));
+            l->measure(r);
+        }
+        name->setPosition(52, app.comment.empty() ? round((rowHeight - name->height()) / 2) : 12);
+        description->setPosition(52, 14 + name->height());
+        description->setVisible(!app.comment.empty());
+        if (source != app.icon || icon->sourcePath().empty()) {
+            source = app.icon;
+            icon->clear(r);
+            pending = true;
+        }
+    }
+    void load(Renderer &r) {
+        static const auto fallback = iconRoot() + "/apps.svg";
+        if (pending) {
+            pending = false;
+            icon->setSourceFile(r, source.empty() ? fallback : source);
+        }
+        if (icon->loadState() == ImageLoadState::Failed && icon->sourcePath() != fallback)
+            icon->setSourceFile(r, fallback);
+    }
+};
+// The adapter owns the slot; its visual can finish folding elsewhere.
+struct Slot : Node {
+    Row *face = nullptr;
+    Row *painted() const { return parent()->visible() ? face : nullptr; }
+};
+struct Chip {
+    Image *icon = nullptr;
+    Label *title = nullptr, *count = nullptr;
+    Box *highlight = nullptr;
+    float x = 0, w = 0;
+    Tween hover;
+    launcher::Pulse flash;
+    Node *content = nullptr;
+    Tween press, emphasis, dim, number, center;
+    int shown = -1;
+
+    // SegmentedTabBar hands over the painted count and label centre
+    // on a recount. Don't measure text again on an unchanged frame.
+    void layout(Renderer &r, int total, bool active, const launcher::Look &look) {
+        title->setFontWeight(active ? FontWeight::SemiBold : FontWeight::Normal);
+        count->setFontWeight(active ? FontWeight::Bold : FontWeight::Normal);
+        count->setColor(active ? look.accent : look.muted);
+        count->setVisible(total > 0);
+        if (shown < 0 || look.reduce) {
+            number.jump(total);
+            emphasis.jump(active);
+            dim.jump(active || total ? 1 : .3f);
+        }
+        number.target(total);
+        dim.target(active || total ? 1 : .3f);
+        place(*highlight, x, 42, w, 24);
+        place(*content, x, 42, w, 24);
+        alignText(r, *title, 18, 12);
+        icon->setPosition(0, 5);
+        updateCount(r, true, look.reduce);
+    }
+    void updateCount(Renderer &r, bool layoutChanged, bool reduced) {
+        int value = lround(number.current);
+        if (!layoutChanged && value == shown)
+            return;
+        count->setText(to_string(value));
+        alignText(r, *count, 22 + title->width(), 12);
+        float width = 18 + title->width() + (count->visible() ? count->width() + 4 : 0);
+        float at = round((w - width) / 2);
+        if (shown < 0 || reduced)
+            center.jump(at);
+        center.target(at);
+        shown = value;
+    }
+    bool paint(Renderer &r, const launcher::Look &look, bool active, bool over, bool down) {
+        hover.target(over && !active);
+        press.target(down);
+        emphasis.target(over || active);
+        bool moving = false;
+        for (auto tween : {&hover, &press, &dim, &emphasis})
+            moving |= tween->advance(fast, look.reduce);
+        if (number.current != number.to) {
+            float left = 1 - unit(elapsed(number.start) / launcher::slow);
+            number.current = lerp(number.to, number.from, left * left * left);
+            moving |= left > 0;
+            updateCount(r, false, look.reduce);
+        }
+        moving |= center.advance(launcher::slow, look.reduce);
+        highlight->setOpacity(hover.current);
+        content->setOpacity(dim.current);
+        content->setScale(1 - .015f * press.current);
+        content->setTranslate(center.current, 0);
+        content->setTransformOrigin(w / 2 - center.current, 12);
+        icon->setForegroundTint(fixedColorSpec(lerpColor(look.muted, look.accent, emphasis.current)));
+        title->setColor(lerpColor(look.inactive, look.ink, emphasis.current));
+        return flash.draw(x, 42, w, 24) || moving;
+    }
+};
+} // namespace
+
+// Only application metadata is shared between openings. Every seat, animation,
+// query and virtual row belongs to one layer-surface lifetime.
+class Scene final : public VirtualListAdapter, public launcher::Look {
+  public:
+    Panel &panel;
+    TextInputService &ime;
+    AppIndex &index;
+    Sources &sources;
+    vector<App> otherRows;
+    bool apps() const { return sources.mode == Sources::Apps; }
+    bool loaded() const { return apps() ? index.loaded : !sources.loading; }
+    bool failed() const { return apps() ? index.failed : !sources.error.empty(); }
+    Node root;
+    InputDispatcher dispatch;
+    Node *viewport = child<Node>(root);
+    Box *bands[4]{};
+    Box *body = nullptr, *header = nullptr, *rail = nullptr, *query = nullptr, *tabMark = nullptr, *railMark = nullptr,
+        *activeNav = nullptr;
+    Label *title = nullptr, *subtitle = nullptr, *closeText = nullptr, *status = nullptr, *retryText = nullptr;
+    int navCount() const { return index.managed ? 4 : 3; }
+    Image *logo = nullptr, *navIcon[4]{}, *chevron = nullptr;
+    Label *navLabel[4]{};
+    Label *modeHint = nullptr;
+    Box *navWash[4]{};
+    Tween navHover[4], navY;
+    Chip tabs[10]{};
+    Box *retry = nullptr, *closeWash = nullptr;
+    Input *editor = nullptr;
+    Node *spinner = nullptr;
+    Box *plate = nullptr;
+    Ring *arc = nullptr;
+    Node *resultClip = nullptr;
+    VirtualListView *list = nullptr;
+    Box *focusFrame = nullptr;
+    vector<Slot *> pool;
+    vector<App *> matches;
+    int counts[10]{}, selected = 0, category = 0;
+    float baseBody = 0, baseWave = 0, progress = 0, wave = 0, w = 0, h = 0, railW = 170;
+    Tween sidebar, selection, scroll, closeHover, frameFade;
+    launcher::Trail tabTrail, railTrail;
+    launcher::Pulse navFlash[4], closeFlash, collapseFlash, retryFlash;
+    vector<launcher::Arrival> arrivals;
+    // Only visible cards that lose their slot are retained for the fold.
+    // They own no input, adapter indices, or references into the app index.
+    struct Fold {
+        Row *face;
+        float target;
+    };
+    vector<Fold> folds;
+    vector<unique_ptr<Node>> spares;
+    long long foldStart = 0;
+    Node *foldLayer = nullptr;
+    bool firstFill = true, modeSwap = false;
+    int arrivalMode = -1;
+    float markLength = 0;
+    bool moving = false, feedback = false, first = false, screen = false, settled = false, showRing = false,
+         paintList = false;
+    bool chromeDirty = true, activated = false, iconsLogged = false;
+    long long started = 0, spinEnd = 0, edgeSince = 0;
+    struct Fling {
+        App item;
+        long long start = 0;
+        float x = 0, y = 0, width = 0, velocity = 0;
+        int index = -1;
+        bool selected = false;
+        Row *ghost = nullptr;
+        launcher::Pulse flash;
+    } fling;
+    bool rebounding = false;
+    float scrollDuration = scrollMs;
+    size_t bound = 0, iconsReady = 0;
+
+    // Only the opening samples are timed. A paint-only invalidation can
+    // bypass prepare(), so discard its measurements after every swap.
+    struct FrameCost {
+        long long chrome = 0, editor = 0, list = 0, icons = 0, prepare = 0;
+    } cost;
+    unsigned swaps = 0;
+    const unsigned profileFrames = g_getenv("AFLOAT_PERF_TRACE") ? 32 : 8;
+    bool profiling() const { return panel.open && swaps < profileFrames; }
+
+    Scene(Panel &p, TextInputService &i, AppIndex &a, Sources &s, const launcher::Look &look)
+        : Look(look), panel(p), ime(i), index(a), sources(s) {
+        viewport->setClipChildren(true);
+        for (int k = 0; k < 4; ++k) {
+            bands[k] = box(*viewport, curtains[k]);
+            bands[k]->setRotation(angles[k] * pi / 180);
+        }
+        body = box(*viewport, surface);
+        header = box(*body, headerFill);
+        title = label(*header, "启动器", 20, ink, FontWeight::Bold);
+        subtitle = label(*header, "搜索应用", 12, inactive);
+        closeWash = box(*header, hoverWash);
+        closeText = label(*header, "x", 14, muted);
+        rail = box(*body, railInk);
+        for (int k = 0; k < navCount(); ++k)
+            navWash[k] = box(*rail, hoverWash, 10);
+        activeNav = box(*rail, selectedFill, 10);
+        for (int k = 0; k < navCount(); ++k)
+            navLabel[k] = label(*rail, navTitles[k], 14, k == 0 ? ink : inactive);
+        query = box(*body, railInk);
+        query->setClipChildren(true);
+        editor = child<Input>(*query);
+        editor->setFontSize(14);
+        editor->setControlHeight(40);
+        editor->setHorizontalPadding(12);
+        editor->setFrameVisible(false);
+        editor->setClearButtonEnabled(false);
+        editor->setOnChange([this](const string &value) {
+            trace("input", "bytes=%zu loading=%d", value.size(), !loaded());
+            filter();
+        });
+        editor->setOnCompositionChange([](bool active) { trace("preedit", "active=%d", active); });
+        for (int k = 0; k < 10; ++k) {
+            auto &c = tabs[k];
+            c.highlight = box(*query, hoverWash);
+            c.content = child<Node>(*query);
+            c.title = label(*c.content, chips[k], 12, muted);
+            c.count = label(*c.content, "", 10, muted);
+        }
+        modeHint = label(*query, "", 12, muted);
+        resultClip = child<Node>(*body);
+        resultClip->setClipChildren(true);
+        list = child<VirtualListView>(*resultClip);
+        foldLayer = child<Node>(*resultClip);
+        focusFrame = box(*resultClip, transparent, 6);
+        focusFrame->setBorder(accent, 1.5f);
+        list->setAdapter(this);
+        list->setItemGap(pitch - rowHeight);
+        list->setOverscanItems(2);
+        list->scrollView().setScrollbarVisible(false);
+        list->setClipChildren(true);
+        status = label(*body, "", 14, muted);
+        retry = box(*body, face, 6);
+        retryText = label(*retry, "重试", 13, ink);
+        retryFlash.mount(*retry, *this, 6);
+        spinner = child<Node>(*body);
+        plate = box(*spinner, withAlpha(ink, 0.7), 8);
+        place(*plate, 0, 0, 44, 44);
+        arc = child<Ring>(*spinner);
+        place(*arc, 10.45, 10.45, 23.1, 23.1);
+        arc->setFill(hex("#000000"));
+        arc->setTrack(transparent);
+        arc->setProgress(.75);
+        arc->setThickness(3.3);
+        sidebar.jump(index.railExpanded ? 170 : 70);
+        dispatch.setSceneRoot(&root);
+    }
+
+    ~Scene() override {
+        dispatch.setFocus(nullptr);
+        dispatch.setSceneRoot(nullptr);
+    }
+
+    void change(bool show) {
+        started = micros();
+        baseBody = progress;
+        baseWave = wave;
+        if (show) {
+            if (fling.ghost)
+                fling.ghost->setVisible(false);
+            fling.start = 0;
+            fling.index = -1;
+            firstFill = true;
+            modeSwap = false;
+            arrivals.clear();
+            releaseFolds();
+            paintList = false;
+            frameFade.jump(0);
+            feedback = first = screen = settled = showRing = activated = iconsLogged = false;
+            swaps = 0;
+            cost = {};
+            spinEnd = 0;
+            category = 0;
+            editor->setValue("");
+            filter();
+            dispatch.setFocus(editor->inputArea());
+        } else {
+            dispatch.pointerLeave();
+            dispatch.setFocus(nullptr);
+        }
+        panel.requestUpdate();
+        panel.requestRedraw();
+    }
+
+    void switchMode(Sources::Mode mode) {
+        if (mode == sources.mode && mode == Sources::Apps)
+            return;
+        sources.load(mode);
+        category = 0;
+        navY.target(50 * mode);
+        editor->setValue("");
+        showRing = false;
+        spinEnd = 0;
+        trace("mode", "source=%d", int(mode));
+        updateSource();
+    }
+    void updateSource() {
+        matches.clear();
+        otherRows.clear();
+        otherRows.reserve(sources.rows.size());
+        for (auto &row : sources.rows) {
+            auto &a = otherRows.emplace_back();
+            a.title = row.title;
+            a.comment = row.subtitle;
+            a.id = row.id;
+            a.search = row.search;
+            a.icon = row.icon.empty() ? iconRoot() + "/" + navIcons[sources.mode] : row.icon;
+        }
+        filter();
+    }
+    void filter() {
+        if (pressed >= 0)
+            pressed = -1;
+        auto q = fold(editor->value());
+        matches.clear();
+        fill(begin(counts), end(counts), 0);
+        if (loaded() && !failed()) {
+            for (auto &app : apps() ? index.apps : otherRows) {
+                if (!app.search.contains(q))
+                    continue;
+                ++counts[0];
+                if (app.category)
+                    ++counts[app.category];
+                if (!category || category == app.category)
+                    matches.push_back(&app);
+            }
+            if (apps())
+                stable_sort(matches.begin(), matches.end(), [](auto a, auto b) {
+                    return tie(a->launches, a->lastUsed) > tie(b->launches, b->lastUsed);
+                });
+        }
+        selected = 0;
+        selection.jump(0);
+        edgeSince = 0;
+        rebounding = false;
+        syncArrivals();
+        scroll.jump(0);
+        list->scrollView().setScrollOffset(0);
+        list->notifyDataChanged();
+        chromeDirty = true;
+        if (loaded() && showRing && !spinEnd)
+            spinEnd = micros();
+        trace("results", "count=%zu category=%d bytes=%zu", matches.size(), category, editor->value().size());
+        panel.requestUpdate();
+    }
+
+    // LauncherPage.playEntranceWave / playRefillCascade. Only the viewport
+    // participates: scrolling a recycled card into view must never hold it.
+    void syncArrivals() {
+        const int mode = int(sources.mode);
+        releaseFolds();
+        if (mode != arrivalMode) {
+            modeSwap = paintList && arrivalMode >= 0;
+            frameFade.jump(0);
+            arrivals.clear();
+            firstFill = true;
+            arrivalMode = mode;
+        }
+        if (!loaded() || !panel.height()) {
+            arrivals.clear();
+            return;
+        }
+        const auto now = micros();
+        const bool initial = firstFill && !modeSwap;
+        const bool instant = reduce || (initial && (!editor->value().empty() || matches.size() > 24));
+        const auto limit = min(matches.size(), size_t(max(1.f, ceil((panel.height() - resultsY) / pitch) + 2)));
+        // Snapshot the last *painted* pose before notifyDataChanged recycles
+        // the slots. A second keystroke can arrive halfway through a glide.
+        vector<Row *> visible;
+        if (!reduce && paintList && !firstFill) {
+            for (auto slot : pool)
+                if (auto row = slot->painted(); row && row->alpha > .01f && row->displayedY + rowHeight > 0 &&
+                                                row->displayedY < resultClip->height())
+                    visible.push_back(row);
+            ranges::sort(visible, {}, &Row::displayedY);
+        }
+        float landing = 0;
+        for (auto row : visible) {
+            auto it =
+                find_if(matches.begin(), matches.begin() + limit, [&](auto app) { return app->id == row->boundId; });
+            if (it != matches.begin() + limit) {
+                landing = float(it - matches.begin() + 1) * pitch;
+                continue;
+            }
+            // Reparent the already textured face, not another copy of its
+            // content. No icon decode or font layout on the first fold frame.
+            auto slot = static_cast<Slot *>(row->parent());
+            slot->face = nullptr;
+            foldLayer->addChild(slot->removeChild(row));
+            row->setTranslate(0, 0);
+            row->setClipChildren(true);
+            row->highlight->setVisible(false);
+            folds.push_back({row, landing});
+        }
+        foldStart = now;
+        vector<launcher::Arrival> next;
+        next.reserve(limit);
+        float space = folds.size() * pitch;
+        for (size_t i = 0; i < limit; ++i) {
+            const auto &id = matches[i]->id;
+            auto prev = ranges::find(arrivals, id, &launcher::Arrival::id);
+            auto old = ranges::find(visible, id, &Row::boundId);
+            if (prev != arrivals.end() && size_t(prev - arrivals.begin()) == i && !scroll.current) {
+                next.push_back(*prev);
+            } else if (old != visible.end()) {
+                space = (*old)->displayedY - float(i) * pitch;
+                next.push_back({id, now, space, (*old)->alpha});
+            } else {
+                const int delay = initial ? 120 + int(i) * 18 : min(150, int(i) * 12);
+                next.push_back({id, instant ? 0 : now + 1000LL * delay, max(0.f, space)});
+            }
+        }
+        arrivals.swap(next);
+        if (!matches.empty())
+            firstFill = false;
+    }
+
+    void releaseFolds() {
+        for (auto &fold : folds)
+            spares.push_back(foldLayer->removeChild(fold.face));
+        folds.clear();
+    }
+
+    bool drawFolds() {
+        if (folds.empty())
+            return false;
+        float remaining = 1 - ease(elapsed(foldStart) / launcher::slow);
+        if (remaining < .001f) {
+            releaseFolds();
+            return false;
+        }
+        for (auto &f : folds) {
+            auto &row = *f.face;
+            place(row, -8 * (1 - remaining), lerp(f.target, row.displayedY, remaining) - scroll.current,
+                  resultClip->width(), rowHeight * remaining);
+            row.setOpacity(row.alpha * remaining);
+        }
+        return true;
+    }
+
+    // Freeze geometry and content only after the launch succeeds. The
+    // continuation is not a live delegate, nor does it own any input.
+    void launchCard(int n, const App &app) {
+        if (reduce)
+            return;
+        for (auto slot : pool) {
+            auto row = slot->painted();
+            if (!row || int(row->index) != n || row->boundId != app.id || row->alpha <= .01f)
+                continue;
+            fling.item = app;
+            fling.start = micros();
+            fling.index = n;
+            fling.x = viewport->x() + resultClip->x() - (1 - row->alpha) * 8;
+            fling.y = body->y() + resultsY + row->displayedY;
+            fling.width = row->width();
+            fling.velocity = -.3f - .5f * g_random_double();
+            fling.selected = n == selected;
+            fling.flash.restart(false);
+            break;
+        }
+    }
+    bool drawFling(Renderer &r) {
+        if (!fling.start)
+            return false;
+        float ms = elapsed(fling.start), t = unit(ms / 600);
+        if (!fling.ghost) {
+            fling.ghost = static_cast<Row *>(root.addChild(make_unique<Row>(*this)));
+            fling.flash.mount(*fling.ghost, *this, 6);
+        }
+        Row &ghost = *fling.ghost;
+        if (t >= 1) {
+            ghost.setVisible(false);
+            fling.start = 0;
+            return false;
+        }
+        if (!ghost.visible() || ghost.boundId != fling.item.id || ghost.width() != fling.width) {
+            ghost.assign(r, fling.item, fling.width);
+            ghost.hover->setVisible(false);
+            ghost.highlight->setVisible(false);
+            ghost.cardFace->setFill(fling.selected ? selectedFill : face);
+            ghost.cardFace->setBorder(accent, fling.selected ? 1.5f : 0.f);
+            ghost.setTransformOrigin(fling.width / 2, rowHeight / 2);
+            ghost.setVisible(true);
+        }
+        ghost.load(r);
+        // LauncherExitCard's gravity in px/ms², integrated in wall time
+        // rather than stretching the parabola when a callback is late.
+        float dx = fling.velocity * ms;
+        place(ghost, fling.x + dx, fling.y + .5f * .005f * ms * ms, fling.width, rowHeight);
+        ghost.setRotation(dx * .1f * pi / 180);
+        ghost.setOpacity(1 - t * t);
+        fling.flash.draw(0, 0, fling.width, rowHeight);
+        return true;
+    }
+
+    void activate(int n) {
+        if (!apps() && failed()) {
+            switchMode(sources.mode);
+            return;
+        }
+        if (apps() && index.failed) {
+            index.refresh();
+            filter();
+            return;
+        }
+        if (!panel.open || n < 0 || n >= int(matches.size()) || activated)
+            return;
+        App &app = *matches[n];
+        if (!apps()) {
+            launchCard(n, app);
+            sources.activate(app.id);
+            activated = true;
+            panel.setOpen(false);
+            return;
+        }
+        g_autoptr(GError) error = nullptr;
+        if (!g_app_info_launch(app.info.get(), nullptr, nullptr, &error)) {
+            trace("activation_error", "message=%s", error->message);
+            return;
+        }
+        launchCard(n, app);
+        ++app.launches;
+        app.lastUsed = g_get_real_time() / 1000;
+        if (index.managed) {
+            auto id = app.id.ends_with(".desktop") ? app.id.substr(0, app.id.size() - 8) : app.id;
+            g_autofree auto escaped = g_uri_escape_string(id.c_str(), nullptr, false);
+            printf("launched:%s\n", escaped);
+            fflush(stdout);
+        }
+        trace("activate", "index=%d id=%s", n, app.id.c_str());
+        activated = true;
+        panel.setOpen(false);
+    }
+
+    size_t itemCount() const override { return paintList ? matches.size() : 0; }
+    float measureItem(Renderer &, size_t, float) override { return rowHeight; }
+    unique_ptr<Node> createItem() override {
+        auto slot = make_unique<Slot>();
+        pool.push_back(slot.get());
+        return slot;
+    }
+    void bindItem(Renderer &r, Node &item, size_t i, float width, bool) override {
+        auto &slot = static_cast<Slot &>(item);
+        if (!slot.face) {
+            if (spares.empty())
+                spares.push_back(make_unique<Row>(*this));
+            slot.face = static_cast<Row *>(slot.addChild(std::move(spares.back())));
+            spares.pop_back();
+            slot.face->setClipChildren(false);
+        }
+        auto &row = *slot.face;
+        place(row, 0, 0, width, rowHeight);
+        row.index = i;
+        row.assign(r, *matches[i], width);
+    }
+
+    void navigate(int n) {
+        if (matches.empty())
+            return;
+        selected = clamp(n, 0, int(matches.size() - 1));
+        selection.target(selected * pitch);
+        // Center the destination row; a wheel gesture can take over immediately.
+        edgeSince = 0;
+        rebounding = false;
+        scrollDuration = scrollMs;
+        float center = selected * pitch - max(0.f, (list->height() - pitch) / 2);
+        float maximum = max(0.f, matches.size() * pitch - 8 - list->height());
+        scroll.target(clamp(center, 0.f, maximum));
+        trace("select", "index=%d", selected);
+        panel.requestUpdate();
+    }
+
+    void keyboard(const KeyboardEvent &e) {
+        if (e.pressed && !editor->composing()) {
+            if (index.managed && (e.modifiers & KeyMod::Ctrl) && e.sym == XKB_KEY_4) {
+                if (!e.repeat && panel.open) {
+                    panel.classic = true;
+                    panel.setOpen(false);
+                }
+                return;
+            }
+            if ((e.modifiers & KeyMod::Ctrl) && e.sym >= XKB_KEY_1 && e.sym <= XKB_KEY_3) {
+                if (!e.repeat)
+                    switchMode(Sources::Mode(e.sym - XKB_KEY_1));
+                return;
+            }
+            if (sources.mode == Sources::Clipboard && e.sym == XKB_KEY_Delete && (e.modifiers & KeyMod::Shift)) {
+                if (!e.repeat && selected < int(matches.size()))
+                    sources.remove(matches[selected]->id);
+                return;
+            }
+            auto page = max(1, int(list->height() / pitch));
+            switch (e.sym) {
+            case XKB_KEY_Escape:
+                if (e.repeat)
+                    return;
+                if (!editor->value().empty()) {
+                    editor->setValue("");
+                    filter();
+                } else
+                    panel.setOpen(false);
+                return;
+            case XKB_KEY_Down:
+                return navigate(selected + 1);
+            case XKB_KEY_Up:
+                return navigate(selected - 1);
+            case XKB_KEY_Page_Down:
+                return navigate(selected + page);
+            case XKB_KEY_Page_Up:
+                return navigate(selected - page);
+            case XKB_KEY_Tab:
+            case XKB_KEY_ISO_Left_Tab: {
+                int step = e.sym == XKB_KEY_Tab ? 1 : 9;
+                if (!apps()) {
+                    switchMode(Sources::Mode((int(sources.mode) + (step == 1 ? 1 : 2)) % 3));
+                    return;
+                }
+                for (int k = 0; k < 10; ++k) {
+                    category = (category + step) % 10;
+                    if (counts[category] || category == 0)
+                        break;
+                }
+                filter();
+                return;
+            }
+            case XKB_KEY_Return:
+            case XKB_KEY_KP_Enter:
+                if (!e.repeat)
+                    activate(selected);
+                return;
+            }
+        }
+        dispatch.keyEvent(e.sym, e.utf32, e.modifiers, e.pressed, e.preedit);
+        panel.requestUpdate();
+    }
+
+    float pointerX = -1, pointerY = -1;
+    int pressed = -1;
+    bool editing = false;
+    uint32_t wheelTime = 0;
+    int wheelDetent = 0;
+
+    int hit(float x, float y) const {
+        if (x < 0 || x >= w)
+            return -2;
+        if (y < 0 || y >= h)
+            return -1;
+        if (y >= 12 && y < 44 && x >= w - 48 && x < w - 16)
+            return -2;
+        if (x < railW && y > h - 64)
+            return -3;
+        if (x >= 12 && x < railW - 12 && y >= 70 && y < 70 + 50 * navCount() && fmodf(y - 70, 50) < 42)
+            return -5 - int((y - 70) / 50);
+        if (apps() && y >= 98 && y < 122) {
+            for (int k = 0; k < 10; ++k)
+                if (x >= railW + tabs[k].x && x < railW + tabs[k].x + tabs[k].w)
+                    return -10 - k;
+        }
+        if (failed() && retry->containsScenePoint(pointerX, pointerY))
+            return -4;
+        if (x >= w - 8 || !paintList || !resultClip->containsScenePoint(pointerX, pointerY))
+            return -1;
+        // A survivor can be between slots while a search folds the list.
+        for (auto slot : pool)
+            if (auto row = slot->painted(); row && row->alpha > .01f && row->index < matches.size() &&
+                                            y >= resultsY + row->displayedY &&
+                                            y < resultsY + row->displayedY + rowHeight)
+                return int(row->index);
+        return -1;
+    }
+    void pointer(const PointerEvent &e) {
+        using P = PointerEvent::Type;
+        pointerX = e.sx;
+        pointerY = e.sy;
+        if (e.type == P::Leave) {
+            pointerX = pointerY = -1;
+            dispatch.pointerLeave();
+            pressed = -1;
+        } else if (e.type == P::Enter)
+            dispatch.pointerEnter(e.sx, e.sy, e.serial);
+        else if (e.type == P::Motion)
+            dispatch.pointerMotion(e.sx, e.sy, e.serial);
+        else if (e.type == P::Axis && e.axis == WL_POINTER_AXIS_VERTICAL_SCROLL &&
+                 resultClip->containsScenePoint(e.sx, e.sy)) {
+            // The nested Winit backend can deliver both halves of an
+            // X11 wheel click as indistinguishable full detents at the
+            // same timestamp. Preserve touchpads and fractional wheels.
+            if (e.axisSource == WL_POINTER_AXIS_SOURCE_WHEEL && e.time && abs(e.axisValue120) == 120) {
+                if (e.time == wheelTime && e.axisValue120 == wheelDetent) {
+                    trace("scroll_duplicate", "time=%u v120=%d", e.time, e.axisValue120);
+                    return;
+                }
+                wheelTime = e.time;
+                wheelDetent = e.axisValue120;
+            }
+            InputArea::PointerData data{.axisSource = e.axisSource,
+                                        .axisValue = e.axisValue,
+                                        .axisDiscrete = e.axisDiscrete,
+                                        .axisValue120 = e.axisValue120,
+                                        .axisLines = e.axisLines};
+            // LauncherPage.qml wheel contract: 40 px per detent, 80 px
+            // takeover zone, 88 px maximum stretch, no stretch in reduced motion.
+            float delta = data.scrollDelta(40);
+            const float maximum = list->scrollView().maxScrollOffset();
+            if (!delta || !itemCount())
+                return;
+            bool near = delta > 0 ? maximum - scroll.current <= 80 : scroll.current <= 80;
+            float base = rebounding ? scroll.current : scroll.to;
+            rebounding = false;
+            edgeSince = 0;
+            float target;
+            if (!reduce && near) {
+                edgeSince = micros();
+                float stretch = abs(base - clamp(base, 0.f, maximum));
+                target = clamp(base + delta * (1 - unit(stretch / 88)), -88.f, maximum + 88);
+                scrollDuration = 80;
+            } else {
+                target = clamp(base + delta, 0.f, maximum);
+                scrollDuration = scrollMs;
+            }
+            if (e.axisSource == WL_POINTER_AXIS_SOURCE_FINGER)
+                scroll.jump(target);
+            else
+                scroll.target(target);
+            trace("scroll", "target=%.1f time=%u source=%u lines=%.2f value=%.2f v120=%d", target, e.time, e.axisSource,
+                  e.axisLines, e.axisValue, e.axisValue120);
+        } else if (e.type == P::Button && e.button == BTN_LEFT) {
+            float x = e.sx - viewport->x(), y = e.sy - body->y();
+            int id = hit(x, y);
+            if (e.pressed) {
+                pressed = id;
+                editing = editor->containsScenePoint(e.sx, e.sy);
+            }
+            if (editing)
+                dispatch.pointerButton(e.sx, e.sy, e.button, e.pressed, e.serial, e.time, e.touch);
+            else if (!e.pressed && pressed == id) {
+                if (id <= -5 && id >= -8)
+                    navFlash[-5 - id].restart(reduce);
+                else if (id == -2 && x >= 0 && x < w)
+                    closeFlash.restart(reduce);
+                else if (id == -3)
+                    collapseFlash.restart(reduce);
+                else if (id == -4)
+                    retryFlash.restart(reduce);
+                else if (id <= -10 && (id == -10 || counts[-10 - id]))
+                    tabs[-10 - id].flash.restart(reduce);
+                if (id == -2)
+                    panel.setOpen(false);
+                else if (id == -3) {
+                    index.railExpanded = !index.railExpanded;
+                    sidebar.target(index.railExpanded ? 170 : 70);
+                    if (index.managed) {
+                        puts(index.railExpanded ? "rail:1" : "rail:0");
+                        fflush(stdout);
+                    }
+                } else if (id == -4)
+                    activate(-1);
+                else if (id <= -5 && id >= -7)
+                    switchMode(Sources::Mode(-5 - id));
+                else if (id == -8) {
+                    panel.classic = true;
+                    panel.setOpen(false);
+                } else if (id <= -10 && (id == -10 || counts[-10 - id])) {
+                    category = -10 - id;
+                    filter();
+                } else if (id >= 0)
+                    activate(id);
+            }
+            if (!e.pressed)
+                pressed = -1;
+        }
+        panel.requestUpdate();
+    }
+
+    void chrome(Renderer &r) {
+        if (!logo) {
+            logo = svg(*header, r, "launcher.svg", 22, logoTint);
+            logo->setPosition(25, 17);
+            for (int k = 0; k < navCount(); ++k)
+                navIcon[k] = svg(*rail, r, navIcons[k], 20, k ? inactive : accent);
+            for (int k = 0; k < 10; ++k)
+                tabs[k].icon = svg(*tabs[k].content, r, categoryIcon(k), 14, muted);
+            chevron = svg(*rail, r, "chevron-left.svg", 18, muted);
+            closeFlash.mount(*header, *this, 0);
+            for (int k = 0; k < navCount(); ++k)
+                navFlash[k].mount(*rail, *this, 10);
+            collapseFlash.mount(*rail, *this, 6);
+            railMark = box(*rail, accent, 2);
+            railTrail.pulse.mount(*rail, *this, 2, true);
+            for (auto &tab : tabs)
+                tab.flash.mount(*query, *this, 0);
+            // Bleed below the search strip, but remain inside the wave viewport.
+            tabMark = box(*body, accent, 1.5f);
+            tabTrail.pulse.mount(*body, *this, 1.5f, true);
+        }
+        place(*header, 0, 0, w, headerHeight);
+        subtitle->setText(apps() ? "搜索应用" : sources.mode == Sources::Clipboard ? "搜索剪贴板" : "搜索快捷键");
+        alignText(r, *title, 64, 28);
+        alignText(r, *subtitle, 76 + title->width(), 31);
+        place(*closeWash, w - 48, 12, 32, 32);
+        alignText(r, *closeText, w - 32, 28, true);
+        place(*rail, 0, 56, railW, h - 56);
+        place(*activeNav, 12, 14, railW - 24, 42);
+        place(*railMark, 4, 23, 4, 24);
+        for (int k = 0; k < navCount(); ++k) {
+            place(*navWash[k], 12, 14 + 50 * k, railW - 24, 42);
+            navIcon[k]->setForegroundTint(fixedColorSpec(k == sources.mode ? accent : inactive));
+            navLabel[k]->setColor(k == sources.mode ? ink : inactive);
+            navIcon[k]->setPosition(min(35.f, railW / 2) - 10 + 10 * (railW - 70) / 100, 25 + 50 * k);
+            alignText(r, *navLabel[k], 70, 35 + k * 50);
+            navLabel[k]->setOpacity(unit((railW - 100) / 70));
+        }
+        chevron->setPosition(railW / 2 - 9, h - 97);
+        chevron->setRotation(pi * (170 - railW) / 100);
+        float column = w - railW;
+        place(*query, railW, 56, column, 66);
+        place(*editor, 0, 0, column, 40);
+        float step = max(68.f, (column + 4) / 10);
+        modeHint->setVisible(!apps());
+        modeHint->setText(to_string(matches.size()) + (sources.mode == Sources::Clipboard
+                                                           ? " 条记录    ·    Enter 复制    ·    Shift+Delete 删除"
+                                                           : " 个快捷键    ·    Enter 复制组合键"));
+        alignText(r, *modeHint, 12, 54);
+        tabMark->setVisible(apps());
+        for (auto &tab : tabs) {
+            tab.content->setVisible(apps());
+            tab.highlight->setVisible(apps());
+        }
+        float offset = clamp((category + .5f) * step - column / 2, 0.f, max(0.f, step * 10 - column));
+        for (int k = 0; k < 10; ++k) {
+            auto &c = tabs[k];
+            bool active = category == k;
+            c.x = k * step - offset;
+            c.w = step;
+            if (apps())
+                c.layout(r, counts[k], active, *this);
+        }
+        auto &current = tabs[category];
+        float markX = current.x + 10;
+        markLength = current.w - 20;
+        tabTrail.target(category, railW + markX, reduce || !apps());
+        railTrail.target(int(sources.mode), 23.f + 50 * sources.mode, reduce);
+        // VirtualListView subtracts a scrollbar gutter on overflow even
+        // when its ScrollView hides the bar. Compensate only in that case.
+        const float gutter =
+            matches.size() * pitch - 8 > h - resultsY + .5f ? list->scrollView().scrollbarGutter() : 0.f;
+        place(*resultClip, railW + 8, resultsY, column - 16, h - resultsY);
+        place(*list, 0, 0, column - 16 + gutter, h - resultsY);
+        status->setText(failed()   ? (apps() ? string("无法加载应用") : sources.error)
+                        : category ? "该分类下没有结果"
+                                   : "没有结果");
+        status->setVisible(loaded() && matches.empty());
+        float cx = railW + column / 2, cy = (h + resultsY) / 2;
+        alignText(r, *status, cx, cy - (failed() ? 20 : 0), true);
+        retry->setVisible(failed());
+        place(*retry, cx - 48, cy, 96, 32);
+        alignText(r, *retryText, 48, 16, true);
+        place(*spinner, cx - 22, cy - 22, 44, 44);
+        chromeDirty = false;
+    }
+
+    void prepare() {
+        const bool profile = profiling();
+        const auto start = profile ? micros() : 0;
+        UiPhaseScope scope(UiPhase::Layout);
+        auto &r = panel.renderTarget().renderer();
+        float age = elapsed(started);
+        float width = panel.width() * .85f;
+        if (width != w || h != panel.height())
+            chromeDirty = true;
+        w = width;
+        h = panel.height();
+        root.setSize(panel.width(), h);
+        place(*viewport, (panel.width() - w) / 2, 0, w, h);
+        bool opening = panel.open;
+        float t = unit(age / (reduce ? fast : opening ? enter : leave));
+        float s = unit(age / (reduce ? fast : opening ? backdropEnter : leave));
+        progress = opening ? lerp(baseBody, 1.f, ease(t)) : baseBody * (1 - t * t);
+        wave = opening ? lerp(baseWave, 1.f, s * (2 - s)) : baseWave * cosf(s * pi / 2);
+        moving = t < 1;
+        for (int k = 0; k < 4; ++k) {
+            Box &b = *bands[k];
+            bool right = k % 2;
+            place(b, right ? -w / 2 : 0, reduce ? rest[k] : lerp(h, rest[k], wave), w * 1.5, h * 1.5);
+            b.setTransformOrigin(right ? w * 1.5f : 0, 0);
+            b.setOpacity(reduce ? wave : 1);
+        }
+        place(*body, 0, reduce ? 0 : 2 * h * (1 - progress), w, h);
+        body->setOpacity(reduce ? progress : 1);
+        // Keep the editor live; no body pixels can reach the viewport yet.
+        body->setVisible(body->y() < h);
+        // Present the curtain before paging in fonts or asking the icon
+        // loader for chrome. The editor already has focus and accepts keys.
+        // A late configure, a reversal or a fade must paint visible content.
+        if (opening && !feedback && !body->visible()) {
+            panel.requestRedraw();
+            if (profile)
+                cost.prepare += micros() - start;
+            return;
+        }
+        moving |= sidebar.advance(scrollMs, reduce);
+        if (railW != sidebar.current) {
+            railW = sidebar.current;
+            chromeDirty = true;
+        }
+        const auto chromeStart = profile ? micros() : 0;
+        if (chromeDirty)
+            chrome(r);
+        const auto editorStart = profile ? micros() : 0;
+        editor->layout(r);
+        if (editor->composing())
+            ime.notifyClientStateChanged(editor, TextInputChangeCause::Other);
+        if (profile) {
+            cost.chrome += editorStart - chromeStart;
+            cost.editor += micros() - editorStart;
+        }
+        int hovered = pointerX < 0 ? -1 : hit(pointerX - viewport->x(), pointerY - body->y());
+        closeHover.target(hovered == -2 && pointerX > viewport->x() && pointerX < viewport->x() + w);
+        moving |= closeHover.advance(fast, reduce);
+        closeWash->setOpacity(closeHover.current);
+        moving |= closeFlash.draw(w - 48, 12, 32, 32);
+        moving |= collapseFlash.draw(12, h - 106, railW - 24, 40);
+        moving |= retryFlash.draw(0, 0, 96, 32);
+        moving |= navY.advance(scrollMs, reduce);
+        activeNav->setPosition(12, 14 + navY.current);
+        moving |= railTrail.paint(*railMark, 4, 24, 4, true, light);
+        for (int k = 0; k < navCount(); ++k) {
+            navHover[k].target(hovered == -5 - k);
+            moving |= navHover[k].advance(fast, reduce);
+            navWash[k]->setOpacity(navHover[k].current);
+            moving |= navFlash[k].draw(12, 14 + 50 * k, railW - 24, 42);
+        }
+        if (apps())
+            moving |= tabTrail.paint(*tabMark, 119, markLength, 3, false, light);
+        else
+            tabTrail.pulse.cancel();
+        for (int k = 0; k < 10; ++k) {
+            if (apps()) {
+                bool enabled = counts[k] || k == category;
+                moving |= tabs[k].paint(r, *this, k == category, enabled && hovered == -10 - k,
+                                        enabled && pressed == -10 - k);
+            } else
+                tabs[k].flash.cancel();
+        }
+        if (!paintList && (feedback || reduce)) {
+            paintList = true;
+            if (arrivals.empty())
+                syncArrivals();
+            list->notifyDataChanged();
+        }
+        if (edgeSince && elapsed(edgeSince) >= 140) {
+            edgeSince = 0;
+            rebounding = true;
+            scroll.target(clamp(scroll.current, 0.f, list->scrollView().maxScrollOffset()));
+        }
+        if (rebounding) {
+            float k = unit(elapsed(scroll.start) / 260);
+            float cubic = k < .5f ? 4 * k * k * k : 1 - powf(2 - 2 * k, 3) / 2;
+            scroll.current = lerp(scroll.from, scroll.to, cubic);
+            rebounding = k < 1 && scroll.current != scroll.to;
+            moving |= rebounding;
+        } else {
+            moving |= scroll.advance(scrollDuration, reduce);
+            moving |= edgeSince != 0;
+        }
+        moving |= selection.advance(scrollMs, reduce);
+        const auto listStart = profile ? micros() : 0;
+        list->scrollView().setScrollOffset(scroll.current);
+        list->layout(r);
+        // Keep virtual scroll in bounds and translate only its visible face.
+        list->setTranslate(0, list->scrollView().scrollOffset() - scroll.current);
+        moving |= drawFolds();
+        float anchorX = 0, anchorY = 0;
+        if (size_t(selected) < arrivals.size()) {
+            const auto &a = arrivals[selected];
+            anchorY = a.shift(a.progress());
+        }
+        bool anchorShown = false;
+        const auto iconsStart = profile ? micros() : 0;
+        bound = iconsReady = 0;
+        int budget = 3;
+        for (auto slot : pool) {
+            auto row = slot->painted();
+            if (!row)
+                continue;
+            if (row->index >= itemCount())
+                continue;
+            float reveal = 1, offset = 0;
+            if (row->index < arrivals.size()) {
+                auto &anim = arrivals[row->index];
+                float t = anim.progress();
+                moving |= t < 1;
+                reveal = lerp(anim.fromAlpha, 1.f, t);
+                offset = anim.shift(t);
+            }
+            if (int(row->index) == fling.index)
+                reveal = 0;
+            float slide = -8 * (1 - reveal);
+            row->displayedY = row->index * pitch - scroll.current + offset;
+            row->alpha = reveal;
+            row->setTranslate(slide, offset);
+            row->setOpacity(reveal);
+            if (int(row->index) == selected) {
+                anchorShown = reveal > 0;
+                anchorX = slide;
+            }
+            row->hoverLevel.target(hovered == int(row->index));
+            row->pressLevel.target(pressed == int(row->index));
+            moving |= row->pressLevel.advance(fast, reduce);
+            row->icon->setScale(1 - .015f * row->pressLevel.current);
+            moving |= row->hoverLevel.advance(fast, reduce);
+            row->hover->setOpacity(row->hoverLevel.current);
+            // One moving outline across recycled cards. Only the part of
+            // each card under the outline receives the selection tint.
+            float from = selection.current + anchorY - row->index * pitch - offset;
+            place(*row->highlight, 0, max(0.f, from), row->width(), max(0.f, rowHeight - abs(from)));
+            row->highlight->setVisible(abs(from) < rowHeight);
+            if (!row->pending || budget-- > 0)
+                row->load(r);
+            else
+                moving = true;
+            float y = row->displayedY;
+            if (reveal > 0 && y + rowHeight > 0 && y < list->height()) {
+                ++bound;
+                if (row->icon->hasImage())
+                    ++iconsReady;
+            }
+        }
+        if (!anchorShown)
+            frameFade.jump(0);
+        frameFade.target(anchorShown);
+        moving |= frameFade.advance(fast, reduce);
+        place(*focusFrame, anchorX, selection.current + anchorY - scroll.current, resultClip->width(), rowHeight);
+        focusFrame->setVisible(itemCount() && frameFade.current > 0 && fling.index < 0);
+        focusFrame->setOpacity(frameFade.current);
+        if (profile) {
+            cost.list += iconsStart - listStart;
+            cost.icons += micros() - iconsStart;
+        }
+        if (!loaded() && opening) {
+            if (age >= 200 && !showRing) {
+                showRing = true;
+                trace("loading");
+            }
+            moving |= !reduce || !showRing;
+        }
+        float opacity = spinEnd ? 1 - ease(elapsed(spinEnd) / 250) : 1;
+        if (spinEnd && (opacity == 0 || reduce))
+            showRing = false;
+        spinner->setVisible(showRing);
+        if (showRing) {
+            moving |= !reduce;
+            float since = max(0.f, age - 200);
+            float quarter = since / 900;
+            float u = quarter - floor(quarter);
+            float turn = u < .5f ? 8 * powf(u, 4) : 1 - 8 * powf(1 - u, 4);
+            plate->setRotation(reduce ? 0 : (floor(quarter) + turn) * pi / 2);
+            arc->setRotation(pi / 4 + (reduce ? 0 : 2 * pi * since / 3150));
+            spinner->setOpacity(opacity);
+            spinner->setScale(reduce ? 1 : .6f + .4f * ease(since / 500) * opacity);
+        }
+        bool flying = drawFling(r);
+        moving |= flying;
+        if (!opening && t >= 1 && !flying)
+            panel.finished = true;
+        panel.requestRedraw();
+        if (profile)
+            cost.prepare += micros() - start;
+    }
+
+    void afterSwap() {
+        float y = body->y();
+        trace("swap", "open=%d y=%.2f wave=%.4f rows=%zu icons=%zu scroll=%.1f", panel.open, y, wave, bound, iconsReady,
+              scroll.current);
+        if (!panel.open)
+            return;
+        if (!feedback && wave > 0 && (reduce || bands[0]->y() < h - 1)) {
+            feedback = true;
+            trace("feedback");
+        }
+        if (!first && bound && y + resultsY + 32 < h) {
+            first = true;
+            trace("first_app", "rows=%zu", bound);
+        }
+        // A clipped last card can intersect the viewport without its centre
+        // ever entering it (e.g. 1024x640 at 1.25x). Count reachable centres.
+        int expected = min(int(matches.size()), max(0, int(ceil((list->height() - rowHeight / 2) / pitch))));
+        if (!screen && first && expected > 0 && bound >= size_t(expected) &&
+            y + resultsY + (expected - 1) * pitch + 32 < h) {
+            screen = true;
+            trace("viewport", "rows=%d bound=%zu icons=%zu", expected, bound, iconsReady);
+        }
+        if (screen && !iconsLogged && bound > 0 && iconsReady == bound) {
+            iconsLogged = true;
+            trace("viewport_icons", "rows=%zu", bound);
+        }
+        if (!settled && progress >= 1) {
+            settled = true;
+            trace("settled");
+        }
+    }
+};
+
+Panel::Panel(WaylandConnection &w, RenderContext &context, TextInputService &ime, AppIndex &apps, Sources &sources,
+             const launcher::Look &look)
+    : Surface(w), scene(make_unique<Scene>(*this, ime, apps, sources, look)) {
+    setRenderContext(&context);
+    // These replace Surface's crop hooks: preserve both its viewport crop
+    // and failure cleanup, including on fractionally scaled outputs.
+    renderTarget().setBeforePresent([this](uint32_t width, uint32_t height) {
+        applyViewportSource(width, height);
+        beforePresent = micros();
+    });
+    renderTarget().setPresentFailed([this] {
+        clearViewportSource();
+        beforePresent = 0;
+    });
+    setSceneRoot(&scene->root);
+    setHoldFirstFrameForPendingContent(false);
+    setPrepareFrameCallback([this](bool, bool) { scene->prepare(); });
+    setConfigureCallback([this](uint32_t w, uint32_t h) {
+        trace("configure", "width=%u height=%u scale=%.3f", w, h, effectiveBufferScale());
+        requestUpdate();
+    });
+    setScaleChangedCallback([this](float) {
+        scene->chromeDirty = true;
+        requestUpdate();
+    });
+}
+bool Panel::initialize() {
+    const auto surfaceStart = micros();
+    if (!createWlSurface())
+        return false;
+    const auto roleStart = micros();
+    role = zwlr_layer_shell_v1_get_layer_surface(m_connection.extension<LayerShell>().shell, m_surface, nullptr,
+                                                 ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "afloat-native");
+    if (!role)
+        return false;
+    static const zwlr_layer_surface_v1_listener listener{
+        [](void *data, zwlr_layer_surface_v1 *role, uint32_t serial, uint32_t w, uint32_t h) {
+            const auto start = micros();
+            zwlr_layer_surface_v1_ack_configure(role, serial);
+            static_cast<Panel *>(data)->onConfigure(w, h);
+            trace("panel_configure", "resize_us=%lld", micros() - start);
+        },
+        [](void *data, zwlr_layer_surface_v1 *) { static_cast<Panel *>(data)->finished = true; }};
+    zwlr_layer_surface_v1_add_listener(role, &listener, this);
+    zwlr_layer_surface_v1_set_size(role, 0, 0);
+    zwlr_layer_surface_v1_set_anchor(role, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
+                                               ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
+    zwlr_layer_surface_v1_set_exclusive_zone(role, -1);
+    zwlr_layer_surface_v1_set_margin(role, insetTop, 0, insetBottom, 0);
+    scene->dispatch.setTextInputContext(m_surface, &scene->ime, true);
+    scene->dispatch.setCursorShapeCallback(
+        [this](uint32_t serial, uint32_t shape) { m_connection.setCursorShape(serial, shape); });
+    setRunning(true);
+    trace("panel_setup", "scene_us=%lld surface_us=%lld role_us=%lld", surfaceStart - sceneStart,
+          roleStart - surfaceStart, micros() - roleStart);
+    return true;
+}
+Panel::~Panel() {
+    setSceneRoot(nullptr);
+    scene.reset();
+    m_connection.unregisterSurface(m_surface);
+    if (role)
+        zwlr_layer_surface_v1_destroy(role);
+}
+void Panel::setOpen(bool show) {
+    if (open == show)
+        return;
+    open = show;
+    if (show)
+        classic = false;
+    if (!show)
+        m_connection.stopKeyRepeat();
+    zwlr_layer_surface_v1_set_keyboard_interactivity(role, show ? ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE
+                                                                : ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
+    if (show)
+        wl_surface_set_input_region(m_surface, nullptr);
+    else
+        setInputRegion({});
+    wl_surface_commit(m_surface);
+    scene->change(show);
+    trace(show ? "opening" : "closing", "input=%d", show);
+}
+void Panel::indexChanged() {
+    if (scene->apps())
+        scene->filter();
+}
+void Panel::sourcesChanged() {
+    if (!scene->apps())
+        scene->updateSource();
+}
+void Panel::selectMode(Sources::Mode mode) { scene->switchMode(mode); }
+bool Panel::settled() const { return open && scene->settled; }
+void Panel::render() {
+    const auto start = scene->profiling() ? micros() : 0;
+    beforePresent = 0;
+    Surface::render();
+    if (!beforePresent) {
+        // beginFrame or eglQuerySurface may have aborted before the swap.
+        trace("panel_present_skipped");
+        return;
+    }
+    const auto end = start ? micros() : 0;
+    scene->afterSwap();
+    if (start) {
+        // Host-side time, not a GPU fence. draw includes makeCurrent, text
+        // and shader work; present includes swap and Surface bookkeeping.
+        const auto &c = scene->cost;
+        trace("frame_cost",
+              "frame=%u chrome_us=%lld editor_us=%lld list_us=%lld icons_us=%lld "
+              "prepare_us=%lld draw_us=%lld present_us=%lld",
+              ++scene->swaps, c.chrome, c.editor, c.list, c.icons, c.prepare, beforePresent - start,
+              end - beforePresent);
+        scene->cost = {};
+    }
+}
+void Panel::onFrameCallbackDone() {
+    trace("frame_callback");
+    if (scene->moving)
+        requestUpdate();
+}
+void Panel::focus(bool entered) {
+    scene->dispatch.setFocus(entered && open ? scene->editor->inputArea() : nullptr);
+    trace("focus", "entered=%d editable=%d", entered, entered && open);
+}
+void Panel::pointer(const PointerEvent &e) { scene->pointer(e); }
+void Panel::keyboard(const KeyboardEvent &e) { scene->keyboard(e); }
+
+void warmRenderer(WaylandConnection &connection, RenderContext &context, float scale) {
+    // Use the running renderer, not just Mesa's on-disk cache. This wl_surface
+    // never gets a role, frame callback, input context or seat. One swap exercises
+    // the normal EGL window path without mapping anything or waiting for a frame.
+    trace("warm_begin", "scale=%.3f", scale);
+    const auto start = micros();
+    unique_ptr<wl_surface, decltype(&wl_surface_destroy)> surface(wl_compositor_create_surface(connection.compositor()),
+                                                                  wl_surface_destroy);
+    if (!surface)
+        throw runtime_error("warm surface");
+    auto region = wl_compositor_create_region(connection.compositor());
+    if (!region)
+        throw runtime_error("warm input region");
+    wl_surface_set_input_region(surface.get(), region);
+    wl_region_destroy(region);
+
+    constexpr int width = 320, height = 176;
+    long long present = 0;
+    RenderTarget target;
+    target.setBeforePresent([&](uint32_t, uint32_t) { present = micros(); });
+    target.setPresentFailed([&] { present = 0; });
+    target.create(surface.get(), context);
+    target.setLogicalSize(width, height);
+    target.setContentScale(scale);
+    target.resize(lround(width * scale), lround(height * scale));
+    if (!target.isReady())
+        throw runtime_error("warm target");
+    const auto layoutStart = micros();
+
+    // Exercise the real rounded row, editor, CJK and Latin font weights,
+    // clipped transformed geometry, and boxed loader on a small buffer.
+    // Do not construct a Panel, request IME focus, or touch the user's index.
+    Node root;
+    // Match the non-full scissor used by the 85% launcher viewport.
+    place(root, 8, 0, width - 16, height);
+    root.setClipChildren(true);
+    auto &renderer = target.renderer();
+    auto curtain = box(root, launcher::Look{}.curtains[0]);
+    place(*curtain, 0, 0, width * 1.5f, height);
+    curtain->setRotation(angles[0] * pi / 180);
+    auto header = box(root, railInk);
+    place(*header, 0, 0, width, headerHeight);
+    alignText(renderer, *label(*header, "启动器", 20, ink, FontWeight::Bold), 12, 28);
+    alignText(renderer, *label(*header, "搜索应用", 12, inactive), 86, 31);
+    // Font fallback and glyph atlases are specific to size and weight.
+    // Warm the combinations actually measured by chrome(), not just the title.
+    alignText(renderer, *label(*header, navTitles[0], 14, ink), 166, 18);
+    alignText(renderer, *label(*header, chips[0], 12, ink, FontWeight::SemiBold), 166, 38);
+    alignText(renderer, *label(*header, "120", 10, accent, FontWeight::Bold), 198, 38);
+    alignText(renderer, *label(*header, "重试", 13, ink), 220, 38);
+    // Compact labels use different mask geometries than long heading strings.
+    for (int k = 1; k < 10; ++k)
+        alignText(renderer, *label(*header, chips[k], 12, muted), 4 + 30 * (k - 1), 50);
+    for (int k = 1; k < 3; ++k)
+        alignText(renderer, *label(*header, navTitles[k], 14, inactive), 50 * k, 10);
+    alignText(renderer, *label(*header, "x", 14, muted), 202, 14);
+    alignText(renderer, *label(*header, "0", 10, muted), 220, 14);
+    alignText(renderer, *label(*header, "12", 10, muted), 230, 14);
+    auto editor = child<Input>(root);
+    editor->setFrameVisible(false);
+    editor->setFontSize(14);
+    editor->setControlHeight(40);
+    editor->setValue("Afloat");
+    place(*editor, 0, headerHeight, width, 40);
+    editor->layout(renderer);
+    auto row = child<Row>(root);
+    place(*row, 0, height - rowHeight, width, rowHeight);
+    App sample;
+    sample.title = "Afloat";
+    sample.comment = "应用";
+    row->assign(renderer, sample, width);
+    auto outline = box(*row, transparent, 6);
+    outline->setBorder(accent, 1.5f);
+    outline->setSize(width, rowHeight);
+    auto plate = box(root, withAlpha(ink, .7f), 8);
+    place(*plate, width - 48, 6, 44, 44);
+    auto ring = child<Ring>(*plate);
+    place(*ring, 10.45f, 10.45f, 23.1f, 23.1f);
+    ring->setThickness(3.3f);
+    ring->setProgress(.75f);
+    ring->setTrack(transparent);
+
+    // Bundled, bounded SVGs prime both decode and upload. Submitting
+    // an async Image and destroying it here would cancel the pending request.
+    const auto iconStart = micros();
+    auto icon = loadImageFile(iconRoot() + "/apps.svg", 28);
+    const auto uploadStart = micros();
+    bool uploaded = icon && row->icon->setSourceRaw(renderer, icon->rgba.data(), icon->rgba.size(), icon->width,
+                                                    icon->height, icon->width * 4, PixmapFormat::RGBA);
+    // Prime both symbolic (tinted) and full-colour image draws. Real app
+    // textures include both power-of-two sizes and non-power-of-two SVGs.
+    for (int size : {16, 22, 32}) {
+        auto pixels = loadImageFile(iconRoot() + "/launcher.svg", size);
+        if (!pixels)
+            continue;
+        auto image = child<Image>(root);
+        place(*image, size * 5, 76, size, size);
+        if (size != 32)
+            image->setForegroundTint(fixedColorSpec(accent));
+        image->setSourceRaw(renderer, pixels->rgba.data(), pixels->rgba.size(), pixels->width, pixels->height,
+                            pixels->width * 4, PixmapFormat::RGBA);
+    }
+    const auto drawStart = micros();
+    context.renderScene(target, &root);
+    const auto end = micros();
+    if (!present)
+        throw runtime_error("warm swap skipped");
+    trace("warm_end",
+          "setup_us=%lld layout_us=%lld decode_us=%lld upload_and_variants_us=%lld icon=%d "
+          "draw_us=%lld present_us=%lld total_us=%lld",
+          layoutStart - start, iconStart - layoutStart, uploadStart - iconStart, drawStart - uploadStart, uploaded,
+          present - drawStart, end - present, end - start);
+}

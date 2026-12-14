@@ -1,0 +1,286 @@
+#include "niri.h"
+#include <algorithm>
+#include <cerrno>
+#include <cstdlib>
+#include <cstring>
+#include <nlohmann/json.hpp>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+using namespace std::chrono_literals;
+using Json = nlohmann::json;
+
+// Wire format: https://github.com/YaLTeR/niri/blob/v26.04/niri-ipc/src/lib.rs
+// EventStream starts with full snapshots, then never reads another request.
+// Keep action replies on a separate connection and never replay on reconnect.
+Niri::Niri() {
+    if (const char *socket = std::getenv("NIRI_SOCKET");
+        socket && socket[0] == '/' && std::strlen(socket) < sizeof(sockaddr_un::sun_path))
+        path = socket;
+}
+
+Niri::Channel::~Channel() { reset(); }
+
+void Niri::Channel::reset() {
+    if (fd >= 0)
+        close(fd);
+    fd = -1;
+    in.clear();
+    out.clear();
+    deadline = Clock::time_point::max();
+}
+
+bool Niri::Channel::start(const std::string &path, std::string command) {
+    sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    std::memcpy(addr.sun_path, path.c_str(), path.size() + 1);
+    fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd < 0)
+        return false;
+    if (connect(fd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) < 0 && errno != EINPROGRESS) {
+        reset();
+        return false;
+    }
+    out = std::move(command);
+    out += '\n';
+    deadline = Clock::now() + 2s;
+    return true;
+}
+
+static bool transient() { return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR; }
+
+bool Niri::Channel::pump(const std::vector<pollfd> &fds) {
+    auto it = std::ranges::find(fds, fd, &pollfd::fd);
+    if (it == fds.end() || !it->revents)
+        return true;
+    if (it->revents & (POLLERR | POLLNVAL))
+        return false;
+    if (it->revents & POLLOUT && !out.empty()) {
+        auto sent = send(fd, out.data(), out.size(), MSG_NOSIGNAL);
+        if (sent < 0)
+            return transient();
+        out.erase(0, sent);
+    }
+    // One bounded read per event loop turn; poll will wake again if needed.
+    if (it->revents & (POLLIN | POLLHUP)) {
+        char buf[32768];
+        auto n = recv(fd, buf, sizeof(buf), 0);
+        if (n < 0)
+            return transient();
+        if (!n)
+            return false;
+        in.append(buf, n);
+    }
+    return true;
+}
+
+void Niri::disconnect() {
+    stream.reset();
+    request.reset();
+    nextAction.clear();
+    refresh = fetching = false;
+    retry = Clock::now() + 2s;
+    if (connected) {
+        connected = false;
+        windows.clear();
+        workspaces.clear();
+        ++revision;
+    }
+}
+
+void Niri::tick() {
+    if (path.empty())
+        return;
+    auto now = Clock::now();
+    if (stream.fd < 0) {
+        if (now >= retry && !stream.start(path, R"("EventStream")"))
+            disconnect();
+        return;
+    }
+    if (now >= stream.deadline) {
+        disconnect();
+        return;
+    }
+    if (now >= request.deadline)
+        request.reset();
+    if (request.fd < 0 && (refresh || !nextAction.empty())) {
+        fetching = nextAction.empty();
+        requestedEpoch = windowEpoch;
+        request.start(path, fetching ? R"("Windows")" : std::move(nextAction));
+        nextAction.clear();
+        if (fetching)
+            refresh = false;
+    }
+}
+
+int Niri::timeoutMs() const {
+    if (path.empty())
+        return -1;
+    if (request.fd < 0 && (refresh || !nextAction.empty()))
+        return 0;
+    auto deadline = stream.fd < 0 ? retry : std::min(stream.deadline, request.deadline);
+    if (deadline == Clock::time_point::max())
+        return -1;
+    auto now = Clock::now();
+    return deadline <= now ? 0 : int(std::chrono::ceil<std::chrono::milliseconds>(deadline - now).count());
+}
+
+void Niri::addPoll(std::vector<pollfd> &fds) {
+    for (auto *ch : {&stream, &request})
+        if (ch->fd >= 0)
+            fds.push_back({ch->fd, short(ch->out.empty() ? POLLIN : POLLOUT), 0});
+}
+
+void Niri::dispatch(const std::vector<pollfd> &fds) {
+    if (stream.fd >= 0 && (!stream.pump(fds) || !receive(stream)))
+        disconnect();
+    if (request.fd >= 0 && (!request.pump(fds) || !receive(request)))
+        request.reset();
+}
+
+void Niri::focusWorkspace(uint64_t id) {
+    if (connected)
+        nextAction = Json{{"Action", {{"FocusWorkspace", {{"reference", {{"Id", id}}}}}}}}.dump();
+}
+
+void Niri::focusWindow(uint64_t id) {
+    if (connected)
+        nextAction = Json{{"Action", {{"FocusWindow", {{"id", id}}}}}}.dump();
+}
+
+namespace {
+std::string text(const Json &row, const char *key) {
+    auto p = row.find(key);
+    return p != row.end() && p->is_string() ? p->get<std::string>() : "";
+}
+
+uint64_t activeWindow(const Json &row) {
+    auto it = row.find("active_window_id");
+    return it == row.end() || it->is_null() ? 0 : it->get<uint64_t>();
+}
+
+std::pair<unsigned, unsigned> position(const Json &layout) {
+    auto it = layout.find("pos_in_scrolling_layout");
+    if (it == layout.end() || !it->is_array() || it->size() != 2)
+        return {~0u, ~0u};
+    return {it->at(0).get<unsigned>(), it->at(1).get<unsigned>()};
+}
+
+Niri::Window window(const Json &row) {
+    const auto &ws = row.at("workspace_id");
+    return {row.at("id").get<uint64_t>(), ws.is_null() ? 0 : ws.get<uint64_t>(), text(row, "title"),
+            text(row, "app_id"), row.at("is_focused").get<bool>(), position(row.at("layout"))};
+}
+
+void replaceWindows(Niri &state, const Json &rows) {
+    std::vector<Niri::Window> next;
+    for (const auto &row : rows.get_ref<const Json::array_t &>())
+        next.push_back(window(row));
+    if (next != state.windows) {
+        state.windows = std::move(next);
+        ++state.revision;
+    }
+}
+} // namespace
+
+bool Niri::receive(Channel &ch) try {
+    auto &in = ch.in;
+    size_t start = 0, end;
+    while ((end = in.find('\n', start)) != std::string::npos) {
+        const auto msg = Json::parse(in.begin() + start, in.begin() + end);
+        start = end + 1;
+        if (&ch == &request) {
+            // Activation can arrive without a focus event. Never overwrite
+            // newer stream data with a snapshot from the second socket.
+            if (fetching && requestedEpoch == windowEpoch && msg.contains("Ok"))
+                replaceWindows(*this, msg.at("Ok").at("Windows"));
+            return false;
+        }
+        if (!connected) {
+            if (msg.at("Ok") != "Handled")
+                return false;
+            connected = true;
+            stream.deadline = Clock::time_point::max();
+        } else if (msg.contains("WorkspacesChanged")) {
+            std::vector<Workspace> next;
+            for (const auto &ws :
+                 msg.at("WorkspacesChanged").at("workspaces").get_ref<const Json::array_t &>())
+                next.push_back({ws.at("id").get<uint64_t>(), ws.at("idx").get<int>(), text(ws, "name"),
+                                text(ws, "output"), ws.at("is_active").get<bool>(),
+                                ws.at("is_focused").get<bool>(), activeWindow(ws)});
+            std::ranges::stable_sort(next, {}, &Workspace::index);
+            if (workspaces == next)
+                continue;
+            workspaces = std::move(next);
+        } else if (msg.contains("WorkspaceActiveWindowChanged")) {
+            const auto &event = msg.at("WorkspaceActiveWindowChanged");
+            auto it = std::ranges::find(workspaces, event.at("workspace_id").get<uint64_t>(), &Workspace::id);
+            if (it == workspaces.end())
+                continue;
+            it->activeWindow = activeWindow(event);
+        } else if (msg.contains("WindowLayoutsChanged")) {
+            bool moved = false;
+            for (auto &change : msg.at("WindowLayoutsChanged").at("changes")) {
+                auto it = std::ranges::find(windows, change.at(0).get<uint64_t>(), &Window::id);
+                auto pos = position(change.at(1));
+                if (it != windows.end() && it->position != pos) {
+                    moved = true;
+                    it->position = pos;
+                }
+            }
+            if (!moved)
+                continue;
+            ++windowEpoch;
+        } else if (msg.contains("WorkspaceActivated")) {
+            const auto &event = msg.at("WorkspaceActivated");
+            auto id = event.at("id").get<uint64_t>();
+            auto active = std::ranges::find(workspaces, id, &Workspace::id);
+            if (active == workspaces.end())
+                continue;
+            bool focused = event.at("focused").get<bool>();
+            for (auto &ws : workspaces) {
+                if (ws.output == active->output)
+                    ws.active = ws.id == id;
+                if (focused)
+                    ws.focused = ws.id == id;
+            }
+            ++windowEpoch;
+            refresh = true;
+        } else if (msg.contains("WindowsChanged")) {
+            replaceWindows(*this, msg.at("WindowsChanged").at("windows"));
+            ++windowEpoch;
+            refresh = false;
+            continue;
+        } else if (msg.contains("WindowOpenedOrChanged")) {
+            auto next = window(msg.at("WindowOpenedOrChanged").at("window"));
+            ++windowEpoch;
+            auto it = std::ranges::find(windows, next.id, &Window::id);
+            if (it != windows.end() && *it == next)
+                continue;
+            if (next.focused)
+                for (auto &win : windows)
+                    win.focused = false;
+            if (it == windows.end())
+                windows.push_back(std::move(next));
+            else
+                *it = std::move(next);
+        } else if (msg.contains("WindowClosed")) {
+            auto id = msg.at("WindowClosed").at("id").get<uint64_t>();
+            ++windowEpoch;
+            std::erase_if(windows, [id](const auto &w) { return w.id == id; });
+        } else if (msg.contains("WindowFocusChanged")) {
+            const auto &id = msg.at("WindowFocusChanged").at("id");
+            ++windowEpoch;
+            for (auto &win : windows)
+                win.focused = id == win.id;
+        } else {
+            continue;
+        }
+        ++revision;
+    }
+    in.erase(0, start);
+    return in.size() <= 8 * 1024 * 1024;
+} catch (const Json::exception &) {
+    return false;
+}

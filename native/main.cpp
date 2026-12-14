@@ -1,0 +1,458 @@
+#include "bar.h"
+#include "style.h"
+#include "launcher_motion.h"
+#include "core/application_identity.h"
+#include "core/deferred_call.h"
+#include "core/files/resource_paths.h"
+#include "render/codecs/codecs.h"
+#include "render/core/async_texture_cache.h"
+#include "render/gl_shared_context.h"
+#include "render/render_context.h"
+#include "ui/palette.h"
+#include <GLES2/gl2.h>
+#include <clocale>
+#include <csignal>
+#include <stdexcept>
+#include <sys/un.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/signalfd.h>
+#include <sys/file.h>
+#include <fcntl.h>
+#include <array>
+#include <unistd.h>
+using namespace std;
+
+namespace {
+constexpr array launcherCommands = {"open", "close", "toggle", "openClipboard", "openShortcuts"};
+constexpr array serviceCommands = {"notifications", "dnd",    "media",          "previous",         "next",
+                                   "playPause",     "volume", "toggleSinkMute", "toggleSourceMute", "stepVolumeUp",
+                                   "stepVolumeDown"};
+bool accepts(auto &list, string_view command) { return ranges::find(list, command) != list.end(); }
+class Endpoint {
+    sockaddr_un address{};
+    bool owned = false;
+    int lockFd = -1;
+
+  public:
+    int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    explicit Endpoint(bool listen) {
+        auto dir = getenv("XDG_RUNTIME_DIR");
+        if (!dir || fd < 0)
+            throw runtime_error("Need runtime directory and Unix socket");
+        address.sun_family = AF_UNIX;
+        string path = string(dir) + "/afloat-native.sock";
+        if (path.size() >= sizeof(address.sun_path))
+            throw runtime_error("IPC path too long");
+        strcpy(address.sun_path, path.c_str());
+        if (listen) {
+            lockFd = ::open((path + ".lock").c_str(), O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
+            if (lockFd < 0 || flock(lockFd, LOCK_EX | LOCK_NB) < 0)
+                throw runtime_error("IPC endpoint already active or unavailable");
+            if (::bind(fd, (sockaddr *)&address, sizeof(address)) < 0) {
+                // Only recover an orphan socket, never a live older build or a file.
+                struct stat st{};
+                if (errno != EADDRINUSE || lstat(path.c_str(), &st) != 0 || !S_ISSOCK(st.st_mode) ||
+                    st.st_uid != getuid() || connect(fd, (sockaddr *)&address, sizeof(address)) == 0 ||
+                    errno != ECONNREFUSED || unlink(path.c_str()) < 0 ||
+                    ::bind(fd, (sockaddr *)&address, sizeof(address)) < 0)
+                    throw runtime_error("IPC bind: " + string(strerror(errno)));
+            }
+            owned = true;
+            chmod(address.sun_path, 0600);
+        }
+    }
+    ~Endpoint() {
+        if (owned)
+            unlink(address.sun_path);
+        close(fd);
+        if (lockFd >= 0)
+            close(lockFd);
+    }
+    int send(string_view command) {
+        if (!accepts(launcherCommands, command) && !accepts(serviceCommands, command) && command != "quit")
+            throw runtime_error("Unsupported native IPC command");
+        trace("request", "command=%s", command.data());
+        if (sendto(fd, command.data(), command.size(), 0, (sockaddr *)&address, sizeof(address)) < 0)
+            throw runtime_error("IPC send: " + string(strerror(errno)));
+        return 0;
+    }
+};
+
+int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
+    setlocale(LC_ALL, "");
+    sigset_t stop{};
+    sigemptyset(&stop);
+    sigaddset(&stop, SIGTERM);
+    sigaddset(&stop, SIGINT);
+    pthread_sigmask(SIG_BLOCK, &stop, nullptr);
+    int signals = signalfd(-1, &stop, SFD_CLOEXEC | SFD_NONBLOCK);
+    if (signals < 0)
+        throw runtime_error("signalfd");
+    setApplicationIdentity({"afloat-native", "AFLOAT_NATIVE"});
+    const char *assets = g_getenv("AFLOAT_LAB_ASSETS");
+    paths::setAssetRoots({iconRoot(), assets ? assets : NOCTALIA_ASSETS});
+    codecs::installImageDecoder();
+    auto colors = palette;
+    colors.primary = lazer::accent;
+    colors.onSurface = lazer::ink;
+    colors.onSurfaceVariant = lazer::muted;
+    colors.surface = lazer::railInk;
+    setPalette(colors);
+    AppIndex index;
+    index.managed = managed;
+    if (managed) {
+        // Do not pass the shell's control channel on to launched programs.
+        if (fcntl(STDIN_FILENO, F_SETFD, FD_CLOEXEC) < 0 || fcntl(STDOUT_FILENO, F_SETFD, FD_CLOEXEC) < 0)
+            throw runtime_error("cannot isolate host channel");
+    }
+    if (ipc && !getenv("AFLOAT_INDEX_DELAY_MS"))
+        index.refresh(shell);
+    // The connection borrows ime. On exceptions its destructor cleans
+    // up the still-attached service before disconnecting the display.
+    TextInputService ime;
+    WaylandConnection wayland;
+    if (!wayland.connect() || !wayland.extension<LayerShell>().shell)
+        throw runtime_error("Wayland layer shell unavailable");
+    wayland.setTextInputService(&ime);
+    auto display = wayland.display();
+    GlSharedContext gl;
+    gl.initialize(display);
+    RenderContext renderer;
+    renderer.initialize(gl);
+    renderer.setTextFontFamily(getenv("AFLOAT_FONT") ? getenv("AFLOAT_FONT") : "sans-serif");
+    if (!ipc) {
+        warmRenderer(wayland, renderer);
+        close(signals);
+        return 0;
+    }
+    AsyncTextureCache textures;
+    textures.initialize(&gl);
+    renderer.setAsyncTextureCache(&textures);
+    gl.makeCurrentSurfaceless();
+    trace("ready", "renderer=\"%s\" ime=%d", glGetString(GL_RENDERER), ime.isAvailable());
+
+    Niri niri;
+    Sources sources;
+    unique_ptr<Bar> bar;
+    unique_ptr<Panel> panel;
+    if (shell)
+        bar = make_unique<Bar>(wayland, renderer, niri, index, managed);
+    // Quickshell owns the compatibility session. Wait for its bar to yield
+    // and exit on EOF even if the parent is terminated without a shutdown.
+    if (managed) {
+        puts("ready");
+        fflush(stdout);
+        pollfd ack{STDIN_FILENO, POLLIN, 0};
+        char token = 0;
+        if (poll(&ack, 1, 5000) <= 0 || read(STDIN_FILENO, &token, 1) != 1 || token != '+')
+            throw runtime_error("missing shell handoff");
+    }
+    string input;
+    // A rank snapshot is one JSON line, often several pipe reads long.
+    // Bound its size separately from fixed control tokens. If oversized,
+    // drop just that line and keep consuming heartbeats and launch requests.
+    constexpr size_t maxRankLine = 4 * 1024 * 1024;
+    bool skipLine = false;
+    int hostReservation = 48;
+    launcher::Look look;
+    bool reported = false;
+    // Coalesce the first Niri, device and application snapshots. An opening
+    // already in flight takes priority over the bar's cold font/shader work.
+    const auto barDeadline = micros() + 100000;
+    auto barTimeout = [&]() -> int {
+        if (bar->wlSurface())
+            return bar->timeoutMs();
+        if (panel && !panel->settled())
+            return -1;
+        return max(0LL, (barDeadline - micros() + 999) / 1000);
+    };
+    bool prewarm = getenv("AFLOAT_PREWARM") ? g_strcmp0(getenv("AFLOAT_PREWARM"), "1") == 0 : shell || managed;
+    auto launch = [&](string_view cmd) {
+        bool show = cmd != "close" && (cmd != "toggle" || !(panel && panel->open));
+        if (show) {
+            if (managed) {
+                puts("opening");
+                fflush(stdout);
+            }
+            prewarm = false;
+            if (bar) {
+                bar->controls.dismiss(true);
+                bar->controls.suppressed = true;
+            }
+        }
+        if (show && !index.loaded)
+            index.refresh(shell);
+        if (show && !panel) {
+            panel = make_unique<Panel>(wayland, renderer, ime, index, sources, look);
+            if (bar)
+                panel->setInsets(bar->topInset(), bar->bottomInset());
+            else if (managed)
+                panel->setInsets(max(0, hostReservation), max(0, -hostReservation));
+            if (!panel->initialize())
+                throw runtime_error("layer surface creation");
+        }
+        if (show && panel)
+            panel->selectMode(cmd == "openClipboard"   ? Sources::Clipboard
+                              : cmd == "openShortcuts" ? Sources::Shortcuts
+                                                       : Sources::Apps);
+        if (panel)
+            panel->setOpen(show);
+    };
+    wayland.setKeyboardEventCallback([&](auto &event) {
+        if (panel && panel->open)
+            panel->keyboard(event);
+        else if (bar)
+            bar->controls.keyboard(event);
+    });
+    wayland.setKeyboardFocusCallback([&](wl_surface *s, bool entered) {
+        if (panel && panel->wlSurface() == s)
+            panel->focus(entered);
+    });
+    wayland.setPointerEventCallback([&](auto &e) {
+        if (bar && e.surface && e.surface == bar->wlSurface())
+            bar->pointer(e);
+        else if (panel && panel->open && e.surface == panel->wlSurface())
+            panel->pointer(e);
+        else if (bar)
+            bar->controls.pointer(e);
+    });
+    auto &timers = TimerManager::instance();
+    bool done = false;
+    while (!done) {
+        if (wl_display_dispatch_pending(display) < 0)
+            throw runtime_error(wayland.describeDisplayError());
+        for (auto &fn : DeferredCall::takePending())
+            fn();
+        timers.tick();
+        wayland.repeatTick();
+        if (bar) {
+            if (bar->finished)
+                break;
+            if (exchange(bar->toggle, false))
+                launch("toggle");
+            niri.tick();
+            if (!bar->wlSurface() && barTimeout() == 0) {
+                pollfd pending{ipc->fd, POLLIN, 0};
+                if (poll(&pending, 1, 0) == 0 && !bar->initialize())
+                    throw runtime_error("bar layer surface creation");
+            }
+            if (bar->wlSurface())
+                bar->tick();
+        }
+        Surface::drainPendingFrameWork();
+        Surface::drainPendingRenders();
+        if (managed && !reported && (!bar || bar->presented)) {
+            reported = true;
+            puts("mounted");
+            fflush(stdout);
+        }
+        if (panel && panel->finished) {
+            const bool classic = panel->classic;
+            panel.reset();
+            if (sources.mode != Sources::Apps)
+                sources.load(Sources::Apps);
+            if (bar)
+                bar->controls.suppressed = false;
+            textures.trimUnused(48);
+            trace("unmapped");
+            if (managed && classic) {
+                puts("classic");
+                fflush(stdout);
+            }
+        }
+        if (prewarm && (!bar || bar->presented) && !Surface::hasPendingFrameWork() && !Surface::hasPendingRenders()) {
+            pollfd pending{ipc->fd, POLLIN, 0};
+            if (poll(&pending, 1, 0) == 0) {
+                prewarm = false;
+                try {
+                    warmRenderer(wayland, renderer, bar ? bar->effectiveBufferScale() : 1.f);
+                } catch (const exception &e) {
+                    trace("warm_failed", "reason=%s", e.what());
+                }
+            }
+        }
+        if (wl_display_prepare_read(display) != 0)
+            continue;
+        short events = POLLIN;
+        if (wl_display_flush(display) < 0) {
+            if (errno != EAGAIN) {
+                wl_display_cancel_read(display);
+                throw runtime_error(wayland.describeDisplayError());
+            }
+            events |= POLLOUT;
+        }
+        vector<pollfd> fds{{wl_display_get_fd(display), events, 0}, {ipc->fd, POLLIN, 0}, {index.fd, POLLIN, 0},
+                           {DeferredCall::wakeFd(), POLLIN, 0},     {signals, POLLIN, 0}, {sources.fd, POLLIN, 0}};
+        if (managed)
+            fds.push_back({STDIN_FILENO, POLLIN, 0});
+        if (bar) {
+            niri.addPoll(fds);
+            bar->controls.addPoll(fds);
+        }
+        auto texIdx = textures.addPollFds(fds);
+        int timeout = timers.pollTimeoutMs();
+        if (bar)
+            for (int limit : {barTimeout(), niri.timeoutMs()})
+                if (limit >= 0 && (timeout < 0 || limit < timeout))
+                    timeout = limit;
+        int repeat = wayland.repeatPollTimeoutMs();
+        if (repeat >= 0 && (timeout < 0 || repeat < timeout))
+            timeout = repeat;
+        if (Surface::hasPendingFrameWork() || Surface::hasPendingRenders())
+            timeout = 0;
+        int result = poll(fds.data(), fds.size(), timeout);
+        if (result < 0 || !(fds[0].revents & POLLIN))
+            wl_display_cancel_read(display);
+        else if (wl_display_read_events(display) < 0)
+            throw runtime_error(wayland.describeDisplayError());
+        if (result < 0 && errno == EINTR)
+            continue;
+        if (result < 0 || fds[0].revents & (POLLHUP | POLLERR))
+            throw runtime_error("Wayland disconnected");
+        if (fds[4].revents)
+            break;
+        if (fds[3].revents)
+            DeferredCall::drainWakeFd();
+        if (managed && fds[6].revents) {
+            char bytes[8192];
+            auto n = read(STDIN_FILENO, bytes, sizeof(bytes));
+            if (n < 0 && errno == EINTR)
+                continue;
+            if (n <= 0)
+                break;
+            string_view chunk(bytes, n);
+            while (!chunk.empty()) {
+                const auto pos = chunk.find('\n');
+                const auto part = chunk.substr(0, pos);
+                if (!skipLine) {
+                    input.append(part);
+                    if (input.size() > (input.starts_with("ranks:") ? maxRankLine : 256)) {
+                        trace("bridge_line_too_long");
+                        input.clear();
+                        skipLine = true;
+                    }
+                }
+                if (pos == string_view::npos)
+                    break;
+                chunk.remove_prefix(pos + 1);
+                if (exchange(skipLine, false))
+                    continue;
+                string cmd;
+                cmd.swap(input);
+                if (cmd == "quit")
+                    done = true;
+                else if (cmd == "ping") {
+                    puts("pong");
+                    fflush(stdout);
+                } else if (cmd == "rail:1" || cmd == "rail:0") {
+                    index.railExpanded = cmd.back() == '1';
+                } else if (cmd.starts_with("inset:")) {
+                    hostReservation = clamp<gint64>(g_ascii_strtoll(cmd.c_str() + 6, nullptr, 10), -88, 88);
+                } else if (cmd.starts_with("look:")) {
+                    look = launcher::Look(string_view(cmd).substr(5));
+                    auto next = palette;
+                    next.primary = look.accent;
+                    next.onSurface = look.ink;
+                    next.onSurfaceVariant = look.muted;
+                    next.surface = look.railInk;
+                    setPalette(next);
+                    trace("look", "light=%d reduce=%d glow=%d", look.light, look.reduce, look.halo.a > 0);
+                } else if (cmd.starts_with("ranks:")) {
+                    index.setRanks(cmd.substr(6));
+                } else if (cmd == "hide") {
+                    if (bar)
+                        bar->controls.dismiss(true);
+                    launch("close");
+                } else if (accepts(launcherCommands, cmd)) {
+                    trace("bridge", "command=%s", cmd.c_str());
+                    launch(cmd);
+                } else if (bar && cmd.starts_with("bell:")) {
+                    bar->controls.remoteDnd = cmd.contains("dnd");
+                    bar->controls.remoteUnread = cmd.contains("unread");
+                    bar->invalidate();
+                }
+            }
+        }
+        if (fds[1].revents) {
+            char msg[32];
+            int n = recv(ipc->fd, msg, sizeof(msg), 0);
+            if (n > 0) {
+                string cmd(msg, n);
+                trace("ipc", "command=%s", cmd.c_str());
+                if (cmd == "quit")
+                    done = true;
+                else if (accepts(launcherCommands, cmd)) {
+                    launch(cmd);
+                } else if (bar && accepts(serviceCommands, cmd)) {
+                    if (cmd == "notifications" || cmd == "volume" || cmd == "media") {
+                        if (panel) {
+                            panel->setOpen(false);
+                            panel.reset();
+                            if (sources.mode != Sources::Apps)
+                                sources.load(Sources::Apps);
+                        }
+                        bar->controls.suppressed = false;
+                    }
+                    bar->controls.command(cmd);
+                }
+            }
+        }
+        if (fds[5].revents) {
+            sources.drain();
+            if (panel)
+                panel->sourcesChanged();
+        }
+        if (fds[2].revents) {
+            index.collect();
+            trace("index", "count=%zu failed=%d", index.apps.size(), index.failed);
+            if (panel)
+                panel->indexChanged();
+        }
+        if (bar) {
+            niri.dispatch(fds);
+            bar->controls.dispatch(fds);
+        }
+        textures.dispatch(fds, texIdx);
+    }
+    panel.reset();
+    bar.reset();
+    // Detaching alone would leave the proxy alive after disconnection.
+    ime.cleanup();
+    wayland.setTextInputService(nullptr);
+    wayland.setPointerEventCallback({});
+    wayland.setKeyboardEventCallback({});
+    wayland.setKeyboardFocusCallback({});
+    renderer.setAsyncTextureCache(nullptr);
+    wl_display_flush(display);
+    close(signals);
+    trace("exit");
+    return 0;
+}
+} // namespace
+
+int main(int argc, char **argv) try {
+    if (argc == 2 && string_view(argv[1]) == "warm")
+        return serve(nullptr);
+    string_view mode = argc == 2 ? argv[1] : "";
+    bool managed = mode == "--managed-launcher" || mode == "--managed-shell";
+    bool shell = mode == "--shell" || mode == "--managed-shell";
+    Endpoint ipc(argc == 1 || shell || managed);
+    if (shell || managed)
+        return serve(&ipc, shell, managed);
+    if (argc == 3) {
+        string_view target = argv[1], cmd = argv[2];
+        if ((target == "launcher" || target == "island") && accepts(launcherCommands, cmd))
+            return ipc.send(cmd);
+        if ((target == "MediaService" || target == "VolumeService") && accepts(serviceCommands, cmd))
+            return ipc.send(cmd);
+    }
+    if (argc == 2)
+        return ipc.send(argv[1]);
+    if (argc != 1)
+        throw runtime_error("afloat-native [--shell|open|close|toggle|quit|warm]");
+    return serve(&ipc);
+} catch (const exception &error) {
+    fprintf(stderr, "afloat-native: %s\n", error.what());
+    return 1;
+}
