@@ -516,14 +516,6 @@ std::string collateKey(const std::string &text) {
     return key ? std::string(key) : text;
 }
 
-void appendSearchTerm(std::string &buffer, std::string_view term) {
-    if (term.empty())
-        return;
-    if (!buffer.empty())
-        buffer.push_back(' ');
-    buffer.append(term);
-}
-
 void shortcuts(const Lifetime &lifetime, Result &result) {
     const auto &helper = resources::shortcutsHelper();
     const char *argv[] = {"python3", helper.c_str(), nullptr};
@@ -563,7 +555,6 @@ void shortcuts(const Lifetime &lifetime, Result &result) {
 
     struct RankedRow {
         Sources::Row row;
-        std::string foldedKey;
         std::string exactKey;
     };
 
@@ -589,30 +580,24 @@ void shortcuts(const Lifetime &lifetime, Result &result) {
         // Mirrors LauncherAdapters.js:1098-1099; keep pure combo in row.sequence.
         auto subtitle = detail.empty() ? sequence : sequence + " · " + detail;
 
-        std::string searchBuf;
-        appendSearchTerm(searchBuf, title);
-        appendSearchTerm(searchBuf, sequence);
-        appendSearchTerm(searchBuf, detail);
-        appendSearchTerm(searchBuf, category);
-
         Sources::Row row;
         row.id = std::move(entry.id);
+        row.search = fold(normalizedText(title + " " + sequence + " " + detail + " " + category));
         row.title = std::move(title);
         row.subtitle = std::move(subtitle);
-        row.search = fold(shortcut::normalizeWhitespace(searchBuf));
         row.sequence = std::move(sequence);
         row.category = std::move(category);
 
-        auto foldedKey = collateKey(fold(row.title));
+        // LauncherLogic uses the displayed title, not its search key.
         auto exactKey = collateKey(row.title);
-        ranked.push_back({std::move(row), std::move(foldedKey), std::move(exactKey)});
+        ranked.push_back({std::move(row), std::move(exactKey)});
     }
 
     if (lifetime.cancelled())
         return;
 
     std::ranges::sort(ranked, [](const RankedRow &a, const RankedRow &b) {
-        return std::tie(a.foldedKey, a.exactKey, a.row.id) < std::tie(b.foldedKey, b.exactKey, b.row.id);
+        return std::tie(a.exactKey, a.row.id) < std::tie(b.exactKey, b.row.id);
     });
 
     result.rows.reserve(ranked.size());

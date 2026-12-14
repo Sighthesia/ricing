@@ -42,6 +42,21 @@ constexpr float angles[] = {13, -7, 4, -2}, rest[] = {-930, -560, -390, -220};
 constexpr const char *chips[] = {"全部", "游戏", "开发", "图形", "媒体", "网络", "办公", "系统", "工具", "其他"};
 constexpr const char *navIcons[] = {"apps.svg", "clipboard.svg", "keyboard.svg", "launcher.svg"};
 constexpr const char *navTitles[] = {"应用", "剪贴板", "快捷键", "完整启动器"};
+constexpr const char *prefixes[] = {"", ">clip ", ">key "};
+
+// LauncherLogic.parseQuery: the prefix is editable, not a decoration.
+pair<Sources::Mode, string> parseQuery(const string &value) {
+    auto body = value.c_str();
+    while (*body && (g_unichar_isspace(g_utf8_get_char(body)) || g_utf8_get_char(body) == 0xfeff))
+        body = g_utf8_next_char(body);
+    for (auto mode : {Sources::Clipboard, Sources::Shortcuts}) {
+        const auto bytes = strlen(prefixes[mode]);
+        if (g_ascii_strncasecmp(body, prefixes[mode], bytes) == 0)
+            return {mode, normalizedText(body + bytes)};
+    }
+    return {Sources::Apps, normalizedText(body)};
+}
+
 struct Row : Node {
     Box *cardFace = box(*this, card, 6), *hover = box(*this, hex("#272332"), 6);
     Box *highlight = box(*this, selectedFill, 6), *strip = box(*this, railInk, 6);
@@ -207,7 +222,8 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
     AppIndex &index;
     Sources &sources;
     vector<App> otherRows;
-    int chipCount() const { return apps() ? 10 : sources.mode == Sources::Clipboard ? 7 : 0; }
+    vector<string> shortcutBuckets;
+    int chipCount() const { return apps() ? 10 : sources.mode == Sources::Clipboard ? 7 : int(shortcutBuckets.size()) + 1; }
     bool apps() const { return sources.mode == Sources::Apps; }
     bool loaded() const { return apps() ? index.loaded : !sources.loading; }
     bool failed() const { return apps() ? index.failed : !sources.error.empty(); }
@@ -221,7 +237,6 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
     int navCount() const { return index.managed ? 4 : 3; }
     Image *logo = nullptr, *navIcon[4]{}, *chevron = nullptr;
     Label *navLabel[4]{};
-    Label *modeHint = nullptr;
     Box *navWash[4]{};
     Tween navHover[4], navY;
     Chip tabs[10]{};
@@ -314,18 +329,11 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         editor->setClearButtonEnabled(false);
         editor->setOnChange([this](const string &value) {
             trace("input", "bytes=%zu loading=%d", value.size(), !loaded());
-            if (apps()) {
-                auto first = value.find_first_not_of(" \t\r\n");
-                if (first != string::npos && value[first] == '>') {
-                    const char *prefix = value.c_str() + first;
-                    const bool clip = g_ascii_strncasecmp(prefix, ">clip ", 6) == 0;
-                    if (clip || g_ascii_strncasecmp(prefix, ">key ", 5) == 0) {
-                        switchMode(clip ? Sources::Clipboard : Sources::Shortcuts, value.substr(first + (clip ? 6 : 5)));
-                        return;
-                    }
-                }
-            }
-            filter(true);
+            auto mode = parseQuery(value).first;
+            if (mode != sources.mode)
+                switchMode(mode, true);
+            else
+                filter(true);
         });
         editor->setOnCompositionChange([](bool active) { trace("preedit", "active=%d", active); });
         for (int k = 0; k < 10; ++k) {
@@ -336,7 +344,6 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             c.count = label(*c.content, "", 10, muted);
             c.count->setFontFamily("monospace");
         }
-        modeHint = label(*query, "", 12, muted);
         preview.mount(*body, *this);
         resultClip = child<Node>(*body);
         resultClip->setClipChildren(true);
@@ -391,7 +398,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             spinEnd = 0;
             category = 0;
             editingFx.reset();
-            editor->setValue("");
+            editor->setValue(prefixes[sources.mode]);
             filter();
             dispatch.setFocus(editor->inputArea());
         } else {
@@ -402,14 +409,15 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         panel.requestRedraw();
     }
 
-    void switchMode(Sources::Mode mode, string queryText = {}) {
+    void switchMode(Sources::Mode mode, bool keepQuery = false) {
         if (mode == sources.mode && mode == Sources::Apps)
             return;
         sources.load(mode);
         category = 0;
         navY.target(50 * mode);
         editingFx.reset();
-        editor->setValue(queryText);
+        if (!keepQuery)
+            editor->setValue(prefixes[mode]);
         showRing = false;
         spinEnd = 0;
         trace("mode", "source=%d", int(mode));
@@ -420,6 +428,18 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         matches.clear();
         otherRows.clear();
         otherRows.reserve(sources.rows.size());
+        // Unknown-to-the-taxonomy buckets come from the whole pool and
+        // stay in alphabetical order even when a search zeroes their counts.
+        shortcutBuckets.clear();
+        if (sources.mode == Sources::Shortcuts) {
+            for (auto &row : sources.rows)
+                if (!row.category.empty() && !ranges::contains(shortcutBuckets, row.category) &&
+                    shortcutBuckets.size() + 1 < size(tabs))
+                    shortcutBuckets.push_back(row.category);
+            ranges::sort(shortcutBuckets);
+            if (category >= chipCount())
+                category = 0;
+        }
         for (auto &row : sources.rows) {
             auto &a = otherRows.emplace_back();
             a.title = row.title;
@@ -430,7 +450,9 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
                 a.category = launcher::clipCategory(row.title);
                 launcher::describeClip(a);
             } else {
-                a.icon = row.icon.empty() ? iconRoot() + "/" + navIcons[sources.mode] : row.icon;
+                auto it = ranges::find(shortcutBuckets, row.category);
+                if (it != shortcutBuckets.end())
+                    a.category = int(it - shortcutBuckets.begin()) + 1;
             }
         }
         filter();
@@ -440,7 +462,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             dispatch.setFocus(editor->inputArea());
         if (pressed >= 0)
             pressed = -1;
-        auto q = fold(normalizedText(editor->value()));
+        auto q = fold(parseQuery(editor->value()).second);
         const auto previous = matches.size();
         // Only user edits retain pointers into the same, unchanged pool.
         auto anchor = editing && !q.empty() && size_t(selected) < previous ? matches[selected] : nullptr;
@@ -507,7 +529,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         }
         const auto now = micros();
         const bool initial = firstFill && !modeSwap;
-        const bool instant = reduce || (initial && (!editor->value().empty() || matches.size() > 24));
+        const bool instant = reduce || (initial && (!parseQuery(editor->value()).second.empty() || matches.size() > 24));
         const auto limit = min(matches.size(), size_t(max(1.f, ceil((panel.height() - resultsY) / pitch) + 2)));
         // Snapshot the last *painted* pose before notifyDataChanged recycles
         // the slots. A second keystroke can arrive halfway through a glide.
@@ -771,9 +793,9 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             case XKB_KEY_Escape:
                 if (e.repeat)
                     return;
-                if (!editor->value().empty()) {
+                if (!parseQuery(editor->value()).second.empty()) {
                     editingFx.reset();
-                    editor->setValue("");
+                    editor->setValue(prefixes[sources.mode]);
                     filter();
                 } else
                     panel.setOpen(false);
@@ -789,10 +811,6 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             case XKB_KEY_Tab:
             case XKB_KEY_ISO_Left_Tab: {
                 int step = e.sym == XKB_KEY_Tab ? 1 : 9;
-                if (!chipCount()) {
-                    switchMode(Sources::Mode((int(sources.mode) + (step == 1 ? 1 : 2)) % 3));
-                    return;
-                }
                 for (int k = 0; k < chipCount(); ++k) {
                     category = (category + (step == 1 ? 1 : chipCount() - 1)) % chipCount();
                     if (counts[category] || category == 0)
@@ -988,7 +1006,8 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         const float scale = panel.effectiveBufferScale();
         focusFrame->setBorder(accent, round(1.5f * scale) / scale);
         place(*header, 0, 0, w, headerHeight);
-        subtitle->setText(apps() ? "搜索应用" : sources.mode == Sources::Clipboard ? "搜索剪贴板历史" : "搜索快捷键");
+        subtitle->setText(apps() ? "搜索应用" : sources.mode == Sources::Clipboard ? "搜索剪贴板历史" :
+                          "搜索快捷键    ·    Enter 复制组合键");
         alignText(r, *title, 64, 28);
         alignText(r, *subtitle, 76 + title->width(), 30);
         place(*closeWash, w - 48, 12, 32, 32);
@@ -1011,9 +1030,6 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         place(*editor, 0, 0, column, 40);
         const int n = chipCount();
         float step = max(68.f, column / max(1, n));
-        modeHint->setVisible(!n);
-        modeHint->setText(to_string(matches.size()) + " 个快捷键    ·    Enter 复制组合键");
-        alignText(r, *modeHint, 12, 54);
         tabMark->setVisible(n);
         tabDivider->setVisible(n);
         place(*tabDivider, railW, 121, column, 1);
@@ -1028,8 +1044,18 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             c.x = k * step - offset;
             c.w = step;
             if (k < n) {
-                c.title->setText(apps() ? chips[k] : launcher::clipChips[k]);
-                const string file = apps() ? categoryIcon(k) : launcher::clipIcons[k];
+                string file;
+                if (apps() || !k) {
+                    c.title->setText(chips[k]);
+                    file = categoryIcon(k);
+                } else if (sources.mode == Sources::Clipboard) {
+                    c.title->setText(launcher::clipChips[k]);
+                    file = launcher::clipIcons[k];
+                } else {
+                    auto label = shortcutBuckets[k - 1];
+                    label[0] = g_ascii_toupper(label[0]);
+                    c.title->setText(label);
+                }
                 c.icon->setVisible(!file.empty());
                 if (!file.empty() && c.icon->sourcePath() != iconRoot() + "/" + file)
                     c.icon->setSourceFile(r, iconRoot() + "/" + file);
