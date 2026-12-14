@@ -19,6 +19,8 @@ class Sources {
     void drain();
     void activate(std::string id);
     void remove(std::string id);
+    void requestPreview(std::string id);
+    void copyText(std::string text);
 
     int fd;
     uint64_t revision = 0;
@@ -26,6 +28,12 @@ class Sources {
     bool loading = false;
     std::string error;
     std::vector<Row> rows;
+    struct Preview {
+        std::string id, text, error;
+        std::vector<std::uint8_t> rgba;
+        int width = 0, height = 0;
+        bool loading = false;
+    } preview;
 
   private:
     struct Worker;

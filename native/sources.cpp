@@ -1,15 +1,20 @@
 #include "sources.h"
 #include "apps.h"
+#include "render/core/image_decoder.h"
 #include "resources.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
+#include <cstddef>
+#include <cstring>
 #include <deque>
 #include <filesystem>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string_view>
 #include <thread>
@@ -26,7 +31,11 @@ namespace {
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
 
-enum class Operation { Load, Copy, Remove };
+constexpr std::size_t kMaxPreviewBytes = 16u * 1024u * 1024u;
+constexpr std::size_t kMaxPreviewTextBytes = 1024u * 1024u;
+constexpr std::size_t kMaxPreviewPixels = 16u * 1024u * 1024u;
+
+enum class Operation { Load, Copy, CopyText, Remove };
 
 struct Request {
     Operation operation;
@@ -41,18 +50,59 @@ struct Result {
     std::string error;
 };
 
-// Only list requests are invalidated by a mode switch. An explicit copy or
-// deletion must still finish if the launcher closes immediately afterward.
+struct PreviewRequest {
+    uint64_t listGeneration;
+    uint64_t previewGeneration;
+    std::string id;
+};
+
+struct PreviewResult {
+    uint64_t listGeneration = 0;
+    uint64_t previewGeneration = 0;
+    Sources::Preview preview;
+};
+
+// Only list and preview requests are invalidated by a mode switch; preview
+// requests are additionally invalidated by newer preview sequences. Explicit
+// copy and deletion actions still finish if the launcher closes immediately.
 struct Lifetime {
     std::stop_token stop;
     const std::atomic<uint64_t> &generation;
-    const Request &request;
+    const std::atomic<uint64_t> &previewGeneration;
+    bool cancelOnListChange = false;
+    uint64_t listGeneration = 0;
+    bool cancelOnPreviewChange = false;
+    uint64_t previewSeq = 0;
 
     bool cancelled() const {
-        return stop.stop_requested() ||
-               (request.operation == Operation::Load && generation.load() != request.generation);
+        if (stop.stop_requested())
+            return true;
+        if (cancelOnListChange && generation.load(std::memory_order_acquire) != listGeneration)
+            return true;
+        if (cancelOnPreviewChange && previewGeneration.load(std::memory_order_acquire) != previewSeq)
+            return true;
+        return false;
     }
 };
+
+bool isNumericId(std::string_view id) {
+    return !id.empty() && id.find_first_not_of("0123456789") == std::string_view::npos;
+}
+
+bool writeAll(int fd, std::string_view data) {
+    while (!data.empty()) {
+        const auto written = ::write(fd, data.data(), data.size());
+        if (written < 0) {
+            if (errno == EINTR)
+                continue;
+            return false;
+        }
+        if (written == 0)
+            return false;
+        data.remove_prefix(static_cast<std::size_t>(written));
+    }
+    return true;
+}
 
 struct Communication {
     GSubprocess *process;
@@ -188,10 +238,289 @@ bool copyClip(const Lifetime &lifetime, const std::string &id) {
     return command(lifetime, copy, nullptr, nullptr, std::exchange(clip, -1));
 }
 
-bool copyShortcut(const Lifetime &lifetime, const std::string &sequence) {
-    g_autoptr(GBytes) input = g_bytes_new_static(sequence.data(), sequence.size());
+bool copyPlainText(const Lifetime &lifetime, const std::string &text) {
+    g_autoptr(GBytes) input = g_bytes_new_static(text.data(), text.size());
     const char *argv[] = {"wl-copy", "--type", "text/plain;charset=utf-8", nullptr};
     return command(lifetime, argv, nullptr, input);
+}
+
+enum class CaptureStatus { Ok, TooLarge, Cancelled, Failed };
+
+struct BoundedCapture {
+    GSubprocess *process;
+    GCancellable *cancellable;
+    const Lifetime &lifetime;
+    Clock::time_point deadline;
+    bool cancelled = false;
+    bool timedOut = false;
+    bool chunkReady = false;
+    gssize chunkBytes = 0;
+    bool waitDone = false;
+    bool waitSuccess = false;
+};
+
+// Reads stdout incrementally with a hard byte cap so oversized clipboard items
+// are aborted immediately without buffering unbounded data or writing to disk.
+CaptureStatus captureBounded(const Lifetime &lifetime, const char *const *argv, std::string_view stdinData,
+                             std::size_t maxBytes, std::vector<std::uint8_t> &out) {
+    out.clear();
+    if (lifetime.cancelled())
+        return CaptureStatus::Cancelled;
+
+    g_autofd int inputFd = -1;
+    if (!stdinData.empty()) {
+        inputFd = memfd_create("afloat-clip-id", MFD_CLOEXEC);
+        if (inputFd < 0 || !writeAll(inputFd, stdinData) || lseek(inputFd, 0, SEEK_SET) < 0)
+            return CaptureStatus::Failed;
+    }
+
+    const auto flags = GSubprocessFlags(G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE);
+    g_autoptr(GSubprocessLauncher) launcher = g_subprocess_launcher_new(flags);
+    if (inputFd >= 0)
+        g_subprocess_launcher_take_stdin_fd(launcher, std::exchange(inputFd, -1));
+    if (lifetime.cancelled())
+        return CaptureStatus::Cancelled;
+
+    g_autoptr(GSubprocess) process = g_subprocess_launcher_spawnv(launcher, argv, nullptr);
+    if (!process)
+        return CaptureStatus::Failed;
+
+    GInputStream *stdoutPipe = g_subprocess_get_stdout_pipe(process);
+    if (!stdoutPipe) {
+        g_subprocess_force_exit(process);
+        return CaptureStatus::Failed;
+    }
+
+    g_autoptr(GCancellable) cancellable = g_cancellable_new();
+    BoundedCapture capture{process, cancellable, lifetime, Clock::now() + 5s};
+    g_autoptr(GSource) timeout = g_timeout_source_new(25);
+    g_source_set_callback(timeout, [](void *data) -> gboolean {
+        auto &state = *static_cast<BoundedCapture *>(data);
+        if (state.lifetime.cancelled()) {
+            state.cancelled = true;
+            g_cancellable_cancel(state.cancellable);
+            g_subprocess_force_exit(state.process);
+            return G_SOURCE_REMOVE;
+        }
+        if (Clock::now() >= state.deadline) {
+            state.timedOut = true;
+            g_cancellable_cancel(state.cancellable);
+            g_subprocess_force_exit(state.process);
+            return G_SOURCE_REMOVE;
+        }
+        return G_SOURCE_CONTINUE;
+    }, &capture, nullptr);
+    auto *context = g_main_context_get_thread_default();
+    g_source_attach(timeout, context);
+
+    std::array<std::uint8_t, 65536> chunk{};
+    bool readEof = false;
+    bool readError = false;
+    bool tooLarge = false;
+    while (!lifetime.cancelled() && !capture.cancelled && !capture.timedOut) {
+        capture.chunkReady = false;
+        capture.chunkBytes = 0;
+        g_input_stream_read_async(stdoutPipe, chunk.data(), chunk.size(), G_PRIORITY_DEFAULT, cancellable,
+            [](GObject *source, GAsyncResult *result, void *data) {
+                auto &state = *static_cast<BoundedCapture *>(data);
+                state.chunkBytes = g_input_stream_read_finish(G_INPUT_STREAM(source), result, nullptr);
+                state.chunkReady = true;
+            }, &capture);
+        while (!capture.chunkReady)
+            g_main_context_iteration(context, true);
+
+        if (lifetime.cancelled() || capture.cancelled)
+            break;
+        if (capture.chunkBytes < 0) {
+            readError = true;
+            break;
+        }
+        if (capture.chunkBytes == 0) {
+            readEof = true;
+            break;
+        }
+        const auto count = static_cast<std::size_t>(capture.chunkBytes);
+        if (count > maxBytes || out.size() > maxBytes - count) {
+            tooLarge = true;
+            break;
+        }
+        if (out.size() + count > out.capacity())
+            out.reserve(std::min(maxBytes, std::max(out.size() + count, out.capacity() * 2)));
+        out.insert(out.end(), chunk.data(), chunk.data() + count);
+    }
+
+    if (readEof && !lifetime.cancelled() && !capture.cancelled && !capture.timedOut) {
+        g_subprocess_wait_async(process, cancellable,
+            [](GObject *source, GAsyncResult *result, void *data) {
+                auto &state = *static_cast<BoundedCapture *>(data);
+                state.waitSuccess = g_subprocess_wait_finish(G_SUBPROCESS(source), result, nullptr);
+                state.waitDone = true;
+            }, &capture);
+        while (!capture.waitDone)
+            g_main_context_iteration(context, true);
+    } else {
+        g_cancellable_cancel(cancellable);
+        g_subprocess_force_exit(process);
+    }
+
+    g_source_destroy(timeout);
+    g_input_stream_close(stdoutPipe, nullptr, nullptr);
+
+    if (lifetime.cancelled() || capture.cancelled) {
+        g_subprocess_force_exit(process);
+        out.clear();
+        return CaptureStatus::Cancelled;
+    }
+    if (tooLarge) {
+        g_subprocess_force_exit(process);
+        out.clear();
+        return CaptureStatus::TooLarge;
+    }
+    if (capture.timedOut || readError || !readEof || !capture.waitSuccess || !g_subprocess_get_successful(process)) {
+        g_subprocess_force_exit(process);
+        out.clear();
+        return CaptureStatus::Failed;
+    }
+    return CaptureStatus::Ok;
+}
+
+bool isPlainText(const std::vector<std::uint8_t> &raw) {
+    if (raw.empty())
+        return false;
+    for (const std::uint8_t byte : raw) {
+        if (byte < 0x20 && byte != '\t' && byte != '\n' && byte != '\r')
+            return false;
+        if (byte == 0x7f)
+            return false;
+    }
+    return g_utf8_validate(reinterpret_cast<const char *>(raw.data()), static_cast<gssize>(raw.size()), nullptr) !=
+           FALSE;
+}
+
+bool isHeifBrand(const std::uint8_t *brand) {
+    static constexpr std::array<std::string_view, 12> kBrands = {
+        "heic", "heix", "hevc", "hevx", "heim", "heis", "hevm", "hevs", "mif1", "msf1", "avif", "avis",
+    };
+    const std::string_view candidate(reinterpret_cast<const char *>(brand), 4);
+    return std::ranges::contains(kBrands, candidate);
+}
+
+// Restricts raster decoding to real image containers so arbitrary binary data
+// is never misread by headerless formats (e.g. WBMP/TGA).
+bool looksLikeRasterImage(const std::vector<std::uint8_t> &raw) {
+    const auto *data = raw.data();
+    const auto size = raw.size();
+    if (size >= 8 && std::memcmp(data, "\x89PNG\r\n\x1a\n", 8) == 0)
+        return true;
+    if (size >= 3 && data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff)
+        return true;
+    if (size >= 6 && (std::memcmp(data, "GIF87a", 6) == 0 || std::memcmp(data, "GIF89a", 6) == 0))
+        return true;
+    if (size >= 12 && std::memcmp(data, "RIFF", 4) == 0 && std::memcmp(data + 8, "WEBP", 4) == 0)
+        return true;
+    if (size >= 26 && data[0] == 'B' && data[1] == 'M') {
+        const uint32_t dib = uint32_t(data[14]) | (uint32_t(data[15]) << 8) | (uint32_t(data[16]) << 16) |
+                             (uint32_t(data[17]) << 24);
+        if (dib == 12 || dib == 40 || dib == 52 || dib == 56 || dib == 108 || dib == 124)
+            return true;
+    }
+    if (size >= 22 && data[0] == 0x00 && data[1] == 0x00 && data[2] == 0x01 && data[3] == 0x00 &&
+        (data[4] != 0 || data[5] != 0))
+        return true;
+    if (size >= 14 && std::memcmp(data, "qoif", 4) == 0)
+        return true;
+    if ((size >= 2 && data[0] == 0xff && data[1] == 0x0a) ||
+        (size >= 12 && std::memcmp(data, "\x00\x00\x00\x0cJXL \x0d\x0a\x87\x0a", 12) == 0))
+        return true;
+    if (size >= 16 && std::memcmp(data + 4, "ftyp", 4) == 0) {
+        const uint32_t declared = (uint32_t(data[0]) << 24) | (uint32_t(data[1]) << 16) | (uint32_t(data[2]) << 8) |
+                                  uint32_t(data[3]);
+        if (declared == 0 || declared >= 16) {
+            const std::size_t boxEnd = declared == 0 ? size : std::min<std::size_t>(declared, size);
+            if (isHeifBrand(data + 8))
+                return true;
+            for (std::size_t offset = 16; offset + 4 <= boxEnd; offset += 4)
+                if (isHeifBrand(data + offset))
+                    return true;
+        }
+    }
+    return false;
+}
+
+PreviewResult previewClip(const Lifetime &lifetime, const PreviewRequest &request) {
+    PreviewResult result{request.listGeneration, request.previewGeneration, {}};
+    result.preview.id = request.id;
+    result.preview.loading = false;
+
+    if (!isNumericId(request.id)) {
+        result.preview.error = "无效的剪贴板条目";
+        return result;
+    }
+
+    const auto input = request.id + "\n";
+    const char *argv[] = {"cliphist", "decode", nullptr};
+    std::vector<std::uint8_t> raw;
+    switch (captureBounded(lifetime, argv, input, kMaxPreviewBytes, raw)) {
+    case CaptureStatus::Cancelled:
+        return result;
+    case CaptureStatus::TooLarge:
+        result.preview.error = "预览内容过大";
+        return result;
+    case CaptureStatus::Failed:
+        result.preview.error = "无法读取剪贴板预览";
+        return result;
+    case CaptureStatus::Ok:
+        break;
+    }
+
+    if (lifetime.cancelled())
+        return result;
+
+    if (raw.empty()) {
+        result.preview.error = "预览内容为空";
+        return result;
+    }
+
+    if (isPlainText(raw)) {
+        if (raw.size() > kMaxPreviewTextBytes) {
+            result.preview.error = "文本内容过大，无法预览";
+            return result;
+        }
+        result.preview.text.assign(reinterpret_cast<const char *>(raw.data()), raw.size());
+        return result;
+    }
+
+    if (!looksLikeRasterImage(raw)) {
+        result.preview.error = "不支持预览该二进制数据";
+        return result;
+    }
+
+    if (lifetime.cancelled())
+        return result;
+
+    auto decoded = decodeRasterImage(raw.data(), raw.size(), kMaxPreviewPixels);
+    if (lifetime.cancelled())
+        return result;
+    if (!decoded) {
+        result.preview.error =
+            decoded.error().contains("exceed limit") ? "图像尺寸超出预览限制" : "无法解码图像预览";
+        return result;
+    }
+
+    const int width = decoded->width;
+    const int height = decoded->height;
+    const std::uint64_t pixels =
+        (width > 0 && height > 0) ? static_cast<std::uint64_t>(width) * static_cast<std::uint64_t>(height) : 0;
+    if (pixels == 0 || pixels > kMaxPreviewPixels ||
+        decoded->pixels.size() != static_cast<std::size_t>(pixels) * 4) {
+        result.preview.error = "无法解码图像预览";
+        return result;
+    }
+
+    result.preview.rgba = std::move(decoded->pixels);
+    result.preview.width = width;
+    result.preview.height = height;
+    return result;
 }
 
 enum class Kind { End, Word, String, Open, Close, Divider, Equals, Disabled };
@@ -428,11 +757,14 @@ struct Sources::Worker {
         {
             std::scoped_lock lock(mutex);
             const auto current = ++generation;
-            std::erase_if(requests, [](const Request &request) {
+            ++previewGeneration;
+            pendingPreview.reset();
+            previewResult.reset();
+            std::erase_if(operations, [](const Request &request) {
                 return request.operation == Operation::Load;
             });
             if (mode != Apps)
-                requests.push_back({Operation::Load, mode, current, {}});
+                operations.push_back({Operation::Load, mode, current, {}});
         }
         ready.notify_one();
     }
@@ -440,61 +772,126 @@ struct Sources::Worker {
     void action(Operation operation, Mode mode, std::string value) {
         {
             std::scoped_lock lock(mutex);
-            requests.push_back({operation, mode, generation.load(), std::move(value)});
+            operations.push_back({operation, mode, generation.load(std::memory_order_acquire), std::move(value)});
         }
         ready.notify_one();
     }
 
-    std::deque<Result> take() {
+    void requestPreview(std::string id) {
+        {
+            std::scoped_lock lock(mutex);
+            const auto seq = ++previewGeneration;
+            previewResult.reset();
+            pendingPreview = PreviewRequest{generation.load(std::memory_order_acquire), seq, std::move(id)};
+        }
+        ready.notify_one();
+    }
+
+    void cancelPreview() {
         std::scoped_lock lock(mutex);
-        return std::exchange(results, {});
+        ++previewGeneration;
+        pendingPreview.reset();
+        previewResult.reset();
+    }
+
+    struct Batch {
+        std::deque<Result> results;
+        std::optional<PreviewResult> preview;
+    };
+
+    Batch take() {
+        std::scoped_lock lock(mutex);
+        return {std::exchange(results, {}), std::exchange(previewResult, std::nullopt)};
     }
 
     std::atomic<uint64_t> generation{0};
+    std::atomic<uint64_t> previewGeneration{0};
 
   private:
     void run(std::stop_token stop) {
         g_autoptr(GMainContext) context = g_main_context_new();
         g_main_context_push_thread_default(context);
         while (!stop.stop_requested()) {
-            std::unique_lock lock(mutex);
-            if (!ready.wait(lock, stop, [this] { return !requests.empty(); }))
-                break;
-            Result result{std::move(requests.front()), {}, {}};
-            requests.pop_front();
-            lock.unlock();
-
-            const auto &request = result.request;
-            const Lifetime lifetime{stop, generation, request};
-            if (lifetime.cancelled())
-                continue;
-            switch (request.operation) {
-            case Operation::Load:
-                if (request.mode == Clipboard)
-                    clipboard(lifetime, result);
-                else
-                    shortcuts(lifetime, result);
-                break;
-            case Operation::Copy: {
-                const bool copied = request.mode == Clipboard ? copyClip(lifetime, request.value)
-                                                               : copyShortcut(lifetime, request.value);
-                if (!copied)
-                    result.error = "复制失败";
-                break;
-            }
-            case Operation::Remove:
-                if (!removeClip(lifetime, request.value))
-                    result.error = "无法删除剪贴板记录";
-                break;
-            }
-
-            if (lifetime.cancelled())
-                continue;
+            std::optional<Request> operation;
+            std::optional<PreviewRequest> previewRequest;
             {
-                std::scoped_lock publish(mutex);
-                results.push_back(std::move(result));
+                std::unique_lock lock(mutex);
+                if (!ready.wait(lock, stop, [this] { return !operations.empty() || pendingPreview.has_value(); }))
+                    break;
+                if (!operations.empty()) {
+                    operation = std::move(operations.front());
+                    operations.pop_front();
+                } else {
+                    previewRequest = std::exchange(pendingPreview, std::nullopt);
+                }
             }
-            while (eventfd_write(wakeup, 1) < 0 && errno == EINTR) {}
+
+            if (operation) {
+                Result result{std::move(*operation), {}, {}};
+                const auto &request = result.request;
+                const Lifetime lifetime{
+                    stop, generation, previewGeneration, request.operation == Operation::Load, request.generation,
+                    false, 0};
+                if (lifetime.cancelled())
+                    continue;
+                switch (request.operation) {
+                case Operation::Load:
+                    if (request.mode == Clipboard)
+                        clipboard(lifetime, result);
+                    else
+                        shortcuts(lifetime, result);
+                    break;
+                case Operation::Copy: {
+                    const bool copied = request.mode == Clipboard ? copyClip(lifetime, request.value)
+                                                                  : copyPlainText(lifetime, request.value);
+                    if (!copied)
+                        result.error = "复制失败";
+                    break;
+                }
+                case Operation::CopyText:
+                    copyPlainText(lifetime, request.value);
+                    continue;
+                case Operation::Remove:
+                    if (!removeClip(lifetime, request.value))
+                        result.error = "无法删除剪贴板记录";
+                    break;
+                }
+
+                if (lifetime.cancelled())
+                    continue;
+                {
+                    std::scoped_lock publish(mutex);
+                    results.push_back(std::move(result));
+                }
+                while (eventfd_write(wakeup, 1) < 0 && errno == EINTR) {}
+                continue;
+            }
+
+            if (previewRequest) {
+                const Lifetime lifetime{stop,
+                                        generation,
+                                        previewGeneration,
+                                        true,
+                                        previewRequest->listGeneration,
+                                        true,
+                                        previewRequest->previewGeneration};
+                if (lifetime.cancelled())
+                    continue;
+                auto result = previewClip(lifetime, *previewRequest);
+                if (lifetime.cancelled())
+                    continue;
+                bool published = false;
+                {
+                    std::scoped_lock publish(mutex);
+                    if (result.listGeneration == generation.load(std::memory_order_acquire) &&
+                        result.previewGeneration == previewGeneration.load(std::memory_order_acquire)) {
+                        previewResult = std::move(result);
+                        published = true;
+                    }
+                }
+                if (published)
+                    while (eventfd_write(wakeup, 1) < 0 && errno == EINTR) {}
+            }
         }
         g_main_context_pop_thread_default(context);
     }
@@ -502,8 +899,10 @@ struct Sources::Worker {
     int wakeup;
     std::mutex mutex;
     std::condition_variable_any ready;
-    std::deque<Request> requests;
+    std::deque<Request> operations;
+    std::optional<PreviewRequest> pendingPreview;
     std::deque<Result> results;
+    std::optional<PreviewResult> previewResult;
     std::jthread thread;
 };
 
@@ -529,6 +928,7 @@ void Sources::load(Mode next) {
     loading = next != Apps;
     rows.clear();
     error.clear();
+    preview = {};
     ++revision;
 }
 
@@ -541,8 +941,9 @@ void Sources::drain() {
     if (status < 0)
         return;
 
-    for (auto &result : worker->take()) {
-        if (result.request.generation != worker->generation.load())
+    auto batch = worker->take();
+    for (auto &result : batch.results) {
+        if (result.request.generation != worker->generation.load(std::memory_order_acquire))
             continue;
 
         if (result.request.operation == Operation::Load) {
@@ -550,9 +951,21 @@ void Sources::drain() {
             loading = false;
         } else if (result.request.operation == Operation::Remove && result.error.empty()) {
             std::erase_if(rows, [&](const Row &row) { return row.id == result.request.value; });
+            if (preview.id == result.request.value) {
+                worker->cancelPreview();
+                preview = {};
+            }
         }
         error = std::move(result.error);
         ++revision;
+    }
+
+    if (batch.preview &&
+        batch.preview->listGeneration == worker->generation.load(std::memory_order_acquire) &&
+        batch.preview->previewGeneration == worker->previewGeneration.load(std::memory_order_acquire) &&
+        mode == Clipboard &&
+        preview.id == batch.preview->preview.id) {
+        preview = std::move(batch.preview->preview);
     }
 }
 
@@ -565,6 +978,32 @@ void Sources::activate(std::string id) {
 }
 
 void Sources::remove(std::string id) {
-    if (mode == Clipboard && std::ranges::find(rows, id, &Row::id) != rows.end())
-        worker->action(Operation::Remove, mode, std::move(id));
+    if (mode != Clipboard || std::ranges::find(rows, id, &Row::id) == rows.end())
+        return;
+    if (preview.id == id) {
+        worker->cancelPreview();
+        preview = {};
+    }
+    worker->action(Operation::Remove, mode, std::move(id));
+}
+
+void Sources::requestPreview(std::string id) {
+    if (id.empty() || mode != Clipboard || !isNumericId(id) ||
+        std::ranges::find(rows, id, &Row::id) == rows.end()) {
+        worker->cancelPreview();
+        preview = {};
+        return;
+    }
+    if (preview.id == id && (preview.loading || preview.error.empty()))
+        return;
+    preview = {};
+    preview.id = id;
+    preview.loading = true;
+    worker->requestPreview(std::move(id));
+}
+
+void Sources::copyText(std::string text) {
+    if (text.empty())
+        return;
+    worker->action(Operation::CopyText, mode, std::move(text));
 }
