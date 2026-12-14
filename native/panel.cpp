@@ -1,5 +1,6 @@
 #include "style.h"
 #include "launcher_motion.h"
+#include "editor_feedback.h"
 #include "render/core/image_decoder.h"
 #include "core/ui_phase.h"
 #include "render/render_context.h"
@@ -77,8 +78,11 @@ struct Row : Node {
             l->setMaxWidth(max(1.f, w - 64));
             l->measure(r);
         }
-        name->setPosition(52, app.comment.empty() ? round((rowHeight - name->height()) / 2) : 12);
-        description->setPosition(52, 14 + name->height());
+        // Pango's row box carries more leading than Quick's Text. Keep
+        // the ink baselines aligned, including recycled single-line rows.
+        const float titleY = app.comment.empty() ? round((rowHeight - name->height()) / 2) : 12;
+        name->setPosition(52, titleY - 1);
+        description->setPosition(52, titleY + name->height());
         description->setVisible(!app.comment.empty());
         if (source != app.icon || icon->sourcePath().empty()) {
             source = app.icon;
@@ -128,7 +132,7 @@ struct Chip {
         dim.target(active || total ? 1 : .3f);
         place(*highlight, x, 42, w, 24);
         place(*content, x, 42, w, 24);
-        alignText(r, *title, 18, 12);
+        alignText(r, *title, 18, 11);
         icon->setPosition(0, 5);
         updateCount(r, true, look.reduce);
     }
@@ -137,7 +141,7 @@ struct Chip {
         if (!layoutChanged && value == shown)
             return;
         count->setText(to_string(value));
-        alignText(r, *count, 22 + title->width(), 12);
+        alignText(r, *count, 22 + title->width(), 11);
         float width = 18 + title->width() + (count->visible() ? count->width() + 4 : 0);
         float at = round((w - width) / 2);
         if (shown < 0 || reduced)
@@ -199,6 +203,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
     Chip tabs[10]{};
     Box *retry = nullptr, *closeWash = nullptr;
     Input *editor = nullptr;
+    EditorFeedback editingFx;
     Node *spinner = nullptr;
     Box *plate = nullptr;
     Ring *arc = nullptr;
@@ -225,6 +230,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
     Node *foldLayer = nullptr;
     bool firstFill = true, modeSwap = false;
     int arrivalMode = -1;
+    Box *tabDivider = nullptr;
     float markLength = 0;
     bool moving = false, feedback = false, first = false, screen = false, settled = false, showRing = false,
          paintList = false;
@@ -276,7 +282,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         editor = child<Input>(*query);
         editor->setFontSize(14);
         editor->setControlHeight(40);
-        editor->setHorizontalPadding(12);
+        editingFx.mount(*editor, *query, *this);
         editor->setFrameVisible(false);
         editor->setClearButtonEnabled(false);
         editor->setOnChange([this](const string &value) {
@@ -290,6 +296,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             c.content = child<Node>(*query);
             c.title = label(*c.content, chips[k], 12, muted);
             c.count = label(*c.content, "", 10, muted);
+            c.count->setFontFamily("monospace");
         }
         modeHint = label(*query, "", 12, muted);
         resultClip = child<Node>(*body);
@@ -297,7 +304,6 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         list = child<VirtualListView>(*resultClip);
         foldLayer = child<Node>(*resultClip);
         focusFrame = box(*resultClip, transparent, 6);
-        focusFrame->setBorder(accent, 1.5f);
         list->setAdapter(this);
         list->setItemGap(pitch - rowHeight);
         list->setOverscanItems(2);
@@ -345,6 +351,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             cost = {};
             spinEnd = 0;
             category = 0;
+            editingFx.reset();
             editor->setValue("");
             filter();
             dispatch.setFocus(editor->inputArea());
@@ -362,6 +369,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         sources.load(mode);
         category = 0;
         navY.target(50 * mode);
+        editingFx.reset();
         editor->setValue("");
         showRing = false;
         spinEnd = 0;
@@ -669,6 +677,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
                 if (e.repeat)
                     return;
                 if (!editor->value().empty()) {
+                    editingFx.reset();
                     editor->setValue("");
                     filter();
                 } else
@@ -865,14 +874,20 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
                 tab.flash.mount(*query, *this, 0);
             // Bleed below the search strip, but remain inside the wave viewport.
             tabMark = box(*body, accent, 1.5f);
+            // SegmentedTabBar draws this over the bottom pixel of the mark.
+            tabDivider = box(*body, railInk == lazer::railInk ? withAlpha(hex("#2E2C32"), .7f)
+                                                               : withAlpha(muted, .196f));
             tabTrail.pulse.mount(*body, *this, 1.5f, true);
         }
+        // Quick snaps the 1.5 logical pixel outline to the physical grid.
+        const float scale = panel.effectiveBufferScale();
+        focusFrame->setBorder(accent, round(1.5f * scale) / scale);
         place(*header, 0, 0, w, headerHeight);
         subtitle->setText(apps() ? "搜索应用" : sources.mode == Sources::Clipboard ? "搜索剪贴板" : "搜索快捷键");
         alignText(r, *title, 64, 28);
-        alignText(r, *subtitle, 76 + title->width(), 31);
+        alignText(r, *subtitle, 76 + title->width(), 30);
         place(*closeWash, w - 48, 12, 32, 32);
-        alignText(r, *closeText, w - 32, 28, true);
+        alignText(r, *closeText, w - 32, 27, true);
         place(*rail, 0, 56, railW, h - 56);
         place(*activeNav, 12, 14, railW - 24, 42);
         place(*railMark, 4, 23, 4, 24);
@@ -889,13 +904,15 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         float column = w - railW;
         place(*query, railW, 56, column, 66);
         place(*editor, 0, 0, column, 40);
-        float step = max(68.f, (column + 4) / 10);
+        float step = max(68.f, column / 10);
         modeHint->setVisible(!apps());
         modeHint->setText(to_string(matches.size()) + (sources.mode == Sources::Clipboard
                                                            ? " 条记录    ·    Enter 复制    ·    Shift+Delete 删除"
                                                            : " 个快捷键    ·    Enter 复制组合键"));
         alignText(r, *modeHint, 12, 54);
         tabMark->setVisible(apps());
+        tabDivider->setVisible(apps());
+        place(*tabDivider, railW, 121, column, 1);
         for (auto &tab : tabs) {
             tab.content->setVisible(apps());
             tab.highlight->setVisible(apps());
@@ -982,6 +999,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             chrome(r);
         const auto editorStart = profile ? micros() : 0;
         editor->layout(r);
+        moving |= editingFx.draw(r, *editor, ink);
         if (editor->composing())
             ime.notifyClientStateChanged(editor, TextInputChangeCause::Other);
         if (profile) {
