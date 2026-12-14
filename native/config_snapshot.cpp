@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <fstream>
 #include <glib.h>
+#include <fcntl.h>
 
 namespace fs = std::filesystem;
 using Json = nlohmann::ordered_json;
@@ -41,6 +42,44 @@ const char *ConfigSnapshot::Document::status() const {
 ConfigSnapshot ConfigSnapshot::read() {
     const auto dir = stateDir();
     return {readDocument(dir / "settings.json"), readDocument(dir / "layout.json"), readDocument(dir / "launcher.json")};
+}
+
+// Offline transfer only. Copy the original bytes, not the lossy bar
+// projection or even a re-encoded JSON number. Publish only a complete set.
+int ConfigSnapshot::stage(const char *destination) {
+    const auto source = stateDir();
+    const auto target = fs::absolute(destination);
+    if (fs::exists(target) || fs::is_symlink(target))
+        throw std::runtime_error("configuration destination already exists");
+    auto pattern = (target.parent_path() / ".afloat-config-XXXXXX").string();
+    if (!mkdtemp(pattern.data()))
+        throw std::runtime_error("cannot create private configuration stage");
+    const fs::path temp(pattern);
+    try {
+        unsigned copied = 0;
+        for (const char *name : {"settings.json", "layout.json", "launcher.json"}) {
+            const auto file = source / name;
+            if (!fs::exists(file))
+                continue;
+            if (!fs::is_regular_file(file))
+                throw std::runtime_error("expected regular configuration files");
+            fs::copy_file(file, temp / name);
+            fs::permissions(temp / name, fs::perms::owner_read | fs::perms::owner_write);
+            if (readDocument(temp / name).state != Document::Loaded)
+                throw std::runtime_error("invalid configuration; no snapshot published");
+            ++copied;
+        }
+        if (!copied)
+            throw std::runtime_error("no configuration files to stage");
+        if (renameat2(AT_FDCWD, temp.c_str(), AT_FDCWD, target.c_str(), RENAME_NOREPLACE) != 0)
+            throw std::runtime_error("cannot publish configuration without replacement");
+        printf("staged %u configuration files\n", copied);
+    } catch (...) {
+        std::error_code ignored;
+        fs::remove_all(temp, ignored);
+        throw;
+    }
+    return 0;
 }
 
 bool ConfigSnapshot::readRail() {

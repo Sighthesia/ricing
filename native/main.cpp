@@ -442,6 +442,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
 } // namespace
 
 int main(int argc, char **argv) try {
+    if (argc == 3 && string_view(argv[1]) == "--stage-config")
+        return ConfigSnapshot::stage(argv[2]);
     if (argc == 2 && string_view(argv[1]) == "--inspect-config")
         return ConfigSnapshot::read().inspect();
     if (argc == 2 && string_view(argv[1]) == "warm")

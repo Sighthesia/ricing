@@ -11,6 +11,7 @@ struct ConfigSnapshot {
     };
     Document settings, layout, launcher;
     static ConfigSnapshot read();
+    static int stage(const char *destination);
     static bool readRail();
     bool railExpanded() const;
     bool valid() const;
