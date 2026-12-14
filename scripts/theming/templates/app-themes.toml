@@ -50,6 +50,14 @@ output_path = "~/.config/btop/themes/Afloat.theme"
 input_path = "./yazi-theme.toml"
 output_path = "~/.config/yazi/theme.toml"
 
+# Bennu: schema v2 单文件双模式（[light]/[dark] 各一份底色/文字/强调），
+# 与 opencode 同理不依赖 --mode，Bennu 按自身深浅模式选半边；它监视该文件
+# 并在变化时热更新窗口，所以不需要任何 reload 信号。生成只是第一步：
+# Bennu 设置 → 外观 → 配色须选中「Matugen」（发行包文档 /usr/share/doc/bennu/matugen.md）。
+[templates.bennu]
+input_path = "./bennu-colors.toml"
+output_path = "~/.config/bennu/matugen.toml"
+
 [templates.cava]
 input_path = "./cava-colors.ini"
 output_path = "~/.config/cava/config"

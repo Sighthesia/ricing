@@ -1,0 +1,16 @@
+# Bennu 配色模板（schema v2）：深浅各一套，只要底色、文字色、强调色，
+# 其余层次由 Bennu 自己算。Bennu 按设置里的深浅模式选用其中一套。
+# 与上游发行包模板逐字一致（/usr/share/bennu/matugen/bennu-colors.toml），
+# 渲染产物写到 ~/.config/bennu/matugen.toml；Bennu 需在 设置 → 外观 → 配色
+# 选择「Matugen」才使用它，并在文件变化时热更新已打开的窗口。
+version = 2
+
+[light]
+background = "{{ colors.surface.light.hex }}"
+text = "{{ colors.on_surface.light.hex }}"
+accent = "{{ colors.primary.light.hex }}"
+
+[dark]
+background = "{{ colors.surface.dark.hex }}"
+text = "{{ colors.on_surface.dark.hex }}"
+accent = "{{ colors.primary.dark.hex }}"
