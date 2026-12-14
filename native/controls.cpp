@@ -48,7 +48,9 @@ struct Region {
     Action action;
     int column;
     Box *hover;
+    Node *overlay;
     Tween level{};
+    Pulse pulse{};
 };
 string percent(int n) { return n < 0 ? "—" : to_string(n) + "%"; }
 string soundGlyph(bool muted, int volume) {
@@ -70,6 +72,7 @@ class Flyout final : public Surface {
     Node root;
     Node *face = nullptr, *sub = nullptr;
     Color paper, inkColor, secondary;
+    Look look;
     vector<Region> regions;
     vector<int> path;
     optional<Action> pressed, highlight, flash;
@@ -111,7 +114,7 @@ class Flyout final : public Surface {
         hover->setOpacity(0);
         rect.x += originX;
         rect.y += originY;
-        regions.push_back({rect, std::move(a), column, hover});
+        regions.push_back({rect, std::move(a), column, hover, &n});
     }
     void header(Node &n, Renderer &r, string title, string icon, float w) {
         place(*box(n, accent), 0, 0, 4, 48);
@@ -529,6 +532,18 @@ class Flyout final : public Surface {
         face = sub = nullptr;
         mainRect = subRect = {};
         root.setSize(width(), height());
+        look = host.hostLook.value_or(Look{});
+        if (!host.hostLook) {
+            look.light = host.light;
+            if (look.light) {
+                look.wash = accent;
+                look.halo = rgba(std::lerp(accent.r, 1.f, .95f), std::lerp(accent.g, 1.f, .95f),
+                                 std::lerp(accent.b, 1.f, .95f), 1.f);
+            }
+            if (!host.config.flashGlow)
+                look.halo = transparent;
+        }
+        reduce = look.reduce;
         paper = host.light ? barLight : card;
         inkColor = host.light ? railInk : ink;
         secondary = host.light ? hex("#625D70") : muted;
@@ -584,6 +599,7 @@ class Flyout final : public Surface {
     }
     void prepare() {
         UiPhaseScope scope(UiPhase::Layout);
+        reduce = host.hostLook ? host.hostLook->reduce : reducedMotion();
         moving = reveal.advance(travel, reduce);
         for (auto &s : scroll) {
             if (s.to != s.current)
@@ -606,9 +622,17 @@ class Flyout final : public Surface {
             bool parent = !h.column && h.action.type == Action::Submenu && !path.empty() && path.back() == h.action.id;
             h.level.target(highlight == h.action || parent ? 1 : 0);
             moving |= h.level.advance(fast, reduce);
-            float t = !reduce && !closing && flash == h.action ? unit(elapsed(flashStart) / enter) : 1;
-            h.hover->setOpacity(.12f * h.level.current + .3f * (1 - ease(t)));
-            moving |= t < 1;
+            h.hover->setOpacity(.12f * h.level.current);
+            // Device snapshots can rebuild the scene during the fade. Keep
+            // identity and the click clock, not pointers into the old scene.
+            if (!reduce && !closing && flash == h.action && elapsed(flashStart) < clickFlashDuration) {
+                if (!h.pulse.wash)
+                    h.pulse.mount(*h.overlay, look, 0);
+                h.pulse.start = flashStart;
+                moving |= h.pulse.draw(h.hover->x(), h.hover->y(), h.rect.w, h.rect.h);
+            } else if (h.pulse.start) {
+                h.pulse.cancel();
+            }
         }
         // Clip the reveal at the physical bar edge. This layer never paints
         // on the bar, even when attached to a floating bottom edge.

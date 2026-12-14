@@ -30,12 +30,12 @@ class LayerShell final : public WaylandExtension {
 };
 
 class Scene;
-namespace launcher {
+namespace lazer {
 struct Look;
 }
 class Panel final : public Surface {
   public:
-    Panel(WaylandConnection &, RenderContext &, TextInputService &, AppIndex &, Sources &, const launcher::Look &);
+    Panel(WaylandConnection &, RenderContext &, TextInputService &, AppIndex &, Sources &, const lazer::Look &);
     void selectMode(Sources::Mode);
     void sourcesChanged();
     ~Panel() override;

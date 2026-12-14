@@ -1,5 +1,7 @@
 #pragma once
 #include "audio.h"
+#include "feedback.h"
+#include <optional>
 #include "media.h"
 #include "bar_state.h"
 #include "panel.h"
@@ -42,6 +44,7 @@ class Controls {
     std::unique_ptr<Audio> audio;
     std::unique_ptr<Tray> tray;
     Status status;
+    std::optional<lazer::Look> hostLook;
     bool light = false;
     bool remoteDnd = false, remoteUnread = false;
     bool suppressed = false;

@@ -19,7 +19,7 @@ struct BarSettings {
     bool isLight(int minute) const;
     std::array<std::vector<std::string>, 3> sections;
     bool managed = false;
-    bool layoutValid = true;
+    bool layoutValid = true, flashGlow = true;
     unsigned unsupported = 0;
     static BarSettings project(const ConfigSnapshot &);
     static BarSettings load(bool managed = false);

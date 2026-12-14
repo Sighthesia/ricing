@@ -51,7 +51,7 @@ struct Row : Node {
     string source;
     size_t index = 0;
     bool pending = false;
-    explicit Row(const launcher::Look &look = {}) {
+    explicit Row(const lazer::Look &look = {}) {
         cardFace->setFill(look.face);
         hover->setFill(look.hoverFill);
         highlight->setFill(look.selectedFill);
@@ -107,14 +107,14 @@ struct Chip {
     Box *highlight = nullptr;
     float x = 0, w = 0;
     Tween hover;
-    launcher::Pulse flash;
+    lazer::Pulse flash;
     Node *content = nullptr;
     Tween press, emphasis, dim, number, center;
     int shown = -1;
 
     // SegmentedTabBar hands over the painted count and label centre
     // on a recount. Don't measure text again on an unchanged frame.
-    void layout(Renderer &r, int total, bool active, const launcher::Look &look) {
+    void layout(Renderer &r, int total, bool active, const lazer::Look &look) {
         title->setFontWeight(active ? FontWeight::SemiBold : FontWeight::Normal);
         count->setFontWeight(active ? FontWeight::Bold : FontWeight::Normal);
         count->setColor(active ? look.accent : look.muted);
@@ -145,7 +145,7 @@ struct Chip {
         center.target(at);
         shown = value;
     }
-    bool paint(Renderer &r, const launcher::Look &look, bool active, bool over, bool down) {
+    bool paint(Renderer &r, const lazer::Look &look, bool active, bool over, bool down) {
         hover.target(over && !active);
         press.target(down);
         emphasis.target(over || active);
@@ -153,12 +153,12 @@ struct Chip {
         for (auto tween : {&hover, &press, &dim, &emphasis})
             moving |= tween->advance(fast, look.reduce);
         if (number.current != number.to) {
-            float left = 1 - unit(elapsed(number.start) / launcher::slow);
+            float left = 1 - unit(elapsed(number.start) / lazer::slow);
             number.current = lerp(number.to, number.from, left * left * left);
             moving |= left > 0;
             updateCount(r, false, look.reduce);
         }
-        moving |= center.advance(launcher::slow, look.reduce);
+        moving |= center.advance(lazer::slow, look.reduce);
         highlight->setOpacity(hover.current);
         content->setOpacity(dim.current);
         content->setScale(1 - .015f * press.current);
@@ -173,7 +173,7 @@ struct Chip {
 
 // Only application metadata is shared between openings. Every seat, animation,
 // query and virtual row belongs to one layer-surface lifetime.
-class Scene final : public VirtualListAdapter, public launcher::Look {
+class Scene final : public VirtualListAdapter, public lazer::Look {
   public:
     Panel &panel;
     TextInputService &ime;
@@ -211,7 +211,7 @@ class Scene final : public VirtualListAdapter, public launcher::Look {
     float baseBody = 0, baseWave = 0, progress = 0, wave = 0, w = 0, h = 0, railW = 170;
     Tween sidebar, selection, scroll, closeHover, frameFade;
     launcher::Trail tabTrail, railTrail;
-    launcher::Pulse navFlash[4], closeFlash, collapseFlash, retryFlash;
+    lazer::Pulse navFlash[4], closeFlash, collapseFlash, retryFlash;
     vector<launcher::Arrival> arrivals;
     // Only visible cards that lose their slot are retained for the fold.
     // They own no input, adapter indices, or references into the app index.
@@ -237,7 +237,7 @@ class Scene final : public VirtualListAdapter, public launcher::Look {
         int index = -1;
         bool selected = false;
         Row *ghost = nullptr;
-        launcher::Pulse flash;
+        lazer::Pulse flash;
     } fling;
     bool rebounding = false;
     float scrollDuration = scrollMs;
@@ -252,7 +252,7 @@ class Scene final : public VirtualListAdapter, public launcher::Look {
     const unsigned profileFrames = g_getenv("AFLOAT_PERF_TRACE") ? 32 : 8;
     bool profiling() const { return panel.open && swaps < profileFrames; }
 
-    Scene(Panel &p, TextInputService &i, AppIndex &a, Sources &s, const launcher::Look &look)
+    Scene(Panel &p, TextInputService &i, AppIndex &a, Sources &s, const lazer::Look &look)
         : Look(look), panel(p), ime(i), index(a), sources(s) {
         viewport->setClipChildren(true);
         for (int k = 0; k < 4; ++k) {
@@ -498,7 +498,7 @@ class Scene final : public VirtualListAdapter, public launcher::Look {
     bool drawFolds() {
         if (folds.empty())
             return false;
-        float remaining = 1 - ease(elapsed(foldStart) / launcher::slow);
+        float remaining = 1 - ease(elapsed(foldStart) / lazer::slow);
         if (remaining < .001f) {
             releaseFolds();
             return false;
@@ -1176,7 +1176,7 @@ class Scene final : public VirtualListAdapter, public launcher::Look {
 };
 
 Panel::Panel(WaylandConnection &w, RenderContext &context, TextInputService &ime, AppIndex &apps, Sources &sources,
-             const launcher::Look &look)
+             const lazer::Look &look)
     : Surface(w), scene(make_unique<Scene>(*this, ime, apps, sources, look)) {
     setRenderContext(&context);
     // These replace Surface's crop hooks: preserve both its viewport crop
@@ -1339,7 +1339,7 @@ void warmRenderer(WaylandConnection &connection, RenderContext &context, float s
     place(root, 8, 0, width - 16, height);
     root.setClipChildren(true);
     auto &renderer = target.renderer();
-    auto curtain = box(root, launcher::Look{}.curtains[0]);
+    auto curtain = box(root, lazer::Look{}.curtains[0]);
     place(*curtain, 0, 0, width * 1.5f, height);
     curtain->setRotation(angles[0] * pi / 180);
     auto header = box(root, railInk);

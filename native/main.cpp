@@ -3,7 +3,7 @@
 #include "config_snapshot.h"
 #include "ipc_protocol.h"
 #include "style.h"
-#include "launcher_motion.h"
+#include "feedback.h"
 #include "core/application_identity.h"
 #include "core/deferred_call.h"
 #include "core/files/resource_paths.h"
@@ -171,7 +171,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     }
     HostBridge bridge;
     int hostReservation = 48;
-    launcher::Look look;
+    lazer::Look look;
     bool reported = false;
     // Coalesce the first Niri, device and application snapshots. An opening
     // already in flight takes priority over the bar's cold font/shader work.
@@ -359,7 +359,11 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 } else if (cmd.starts_with("inset:")) {
                     hostReservation = clamp<gint64>(g_ascii_strtoll(cmd.c_str() + 6, nullptr, 10), -88, 88);
                 } else if (cmd.starts_with("look:")) {
-                    look = launcher::Look(string_view(cmd).substr(5));
+                    look = lazer::Look(string_view(cmd).substr(5));
+                    if (bar) {
+                        bar->controls.hostLook = look;
+                        bar->controls.refresh();
+                    }
                     auto next = palette;
                     next.primary = look.accent;
                     next.onSurface = look.ink;
