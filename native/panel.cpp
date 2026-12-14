@@ -21,6 +21,8 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <sys/resource.h>
+#include <time.h>
 
 using namespace std;
 using namespace lazer;
@@ -297,8 +299,32 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
 
     // Only the opening samples are timed. A paint-only invalidation can
     // bypass prepare(), so discard its measurements after every swap.
+    struct ThreadSample {
+        long long cpu;
+        long minor, major, voluntary, involuntary;
+        static ThreadSample read() {
+            rusage usage{};
+            getrusage(RUSAGE_THREAD, &usage);
+            timespec t{};
+            clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+            return {t.tv_sec * 1000000LL + t.tv_nsec / 1000, usage.ru_minflt, usage.ru_majflt,
+                    usage.ru_nvcsw, usage.ru_nivcsw};
+        }
+        void add(ThreadSample delta) {
+            cpu += delta.cpu;
+            minor += delta.minor;
+            major += delta.major;
+            voluntary += delta.voluntary;
+            involuntary += delta.involuntary;
+        }
+        ThreadSample operator-(ThreadSample from) const {
+            return {cpu - from.cpu, minor - from.minor, major - from.major,
+                    voluntary - from.voluntary, involuntary - from.involuntary};
+        }
+    };
     struct FrameCost {
         long long chrome = 0, editor = 0, list = 0, icons = 0, prepare = 0;
+        ThreadSample layout{}, beforeSwap{};
     } cost;
     unsigned swaps = 0;
     const bool detailedTrace = g_getenv("AFLOAT_PERF_TRACE") != nullptr;
@@ -1430,6 +1456,8 @@ Panel::Panel(WaylandConnection &w, RenderContext &context, TextInputService &ime
     // and failure cleanup, including on fractionally scaled outputs.
     renderTarget().setBeforePresent([this](uint32_t width, uint32_t height) {
         applyViewportSource(width, height);
+        if (scene->detailedTrace && scene->profiling())
+            scene->cost.beforeSwap = Scene::ThreadSample::read();
         beforePresent = micros();
     });
     renderTarget().setPresentFailed([this] {
@@ -1438,7 +1466,13 @@ Panel::Panel(WaylandConnection &w, RenderContext &context, TextInputService &ime
     });
     setSceneRoot(&scene->root);
     setHoldFirstFrameForPendingContent(false);
-    setPrepareFrameCallback([this](bool, bool) { scene->prepare(); });
+    setPrepareFrameCallback([this](bool, bool) {
+        if (!scene->detailedTrace || !scene->profiling())
+            return scene->prepare();
+        const auto start = Scene::ThreadSample::read();
+        scene->prepare();
+        scene->cost.layout.add(Scene::ThreadSample::read() - start);
+    });
     setConfigureCallback([this](uint32_t w, uint32_t h) {
         trace("configure", "width=%u height=%u scale=%.3f", w, h, effectiveBufferScale());
         requestUpdate();
@@ -1557,6 +1591,8 @@ void Panel::selectMode(Sources::Mode mode) { scene->switchMode(mode); }
 bool Panel::settled() const { return open && scene->settled; }
 void Panel::render() {
     const auto start = scene->profiling() ? micros() : 0;
+    const bool sample = start && scene->detailedTrace;
+    const auto begin = sample ? Scene::ThreadSample::read() : Scene::ThreadSample{};
     beforePresent = 0;
     Surface::render();
     if (!beforePresent) {
@@ -1565,6 +1601,7 @@ void Panel::render() {
         return;
     }
     const auto end = start ? micros() : 0;
+    const auto finish = sample ? Scene::ThreadSample::read() : Scene::ThreadSample{};
     scene->afterSwap();
     if (start) {
         // Host-side time, not a GPU fence. draw includes makeCurrent, text
@@ -1575,6 +1612,15 @@ void Panel::render() {
               "prepare_us=%lld draw_us=%lld present_us=%lld",
               ++scene->swaps, c.chrome, c.editor, c.list, c.icons, c.prepare, beforePresent - start,
               end - beforePresent);
+        if (sample) {
+            const auto render = finish - begin;
+            trace("frame_thread",
+                  "frame=%u prepare_cpu_us=%lld draw_cpu_us=%lld present_cpu_us=%lld "
+                  "minflt=%ld majflt=%ld voluntary=%ld involuntary=%ld",
+                  scene->swaps, c.layout.cpu, (c.beforeSwap - begin).cpu, (finish - c.beforeSwap).cpu,
+                  c.layout.minor + render.minor, c.layout.major + render.major,
+                  c.layout.voluntary + render.voluntary, c.layout.involuntary + render.involuntary);
+        }
         scene->cost = {};
     }
 }
