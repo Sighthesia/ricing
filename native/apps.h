@@ -28,7 +28,7 @@ class AppIndex {
     void collect();
     int fd;
     bool loaded = false, failed = false, managed = false, railExpanded = true;
-    void setRanks(const std::string &snapshot);
+    bool setRanks(const std::string &snapshot);
     std::vector<App> apps;
     std::string iconPath(const std::string &name) const;
 

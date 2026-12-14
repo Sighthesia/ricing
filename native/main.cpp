@@ -1,4 +1,5 @@
 #include "bar.h"
+#include "bridge.h"
 #include "config_snapshot.h"
 #include "ipc_protocol.h"
 #include "style.h"
@@ -159,6 +160,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     // Quickshell owns the compatibility session. Wait for its bar to yield
     // and exit on EOF even if the parent is terminated without a shutdown.
     if (managed) {
+        // Older Quick hosts ignore the optional announcement.
+        puts("hello:1:ordered-receipts");
         puts("ready");
         fflush(stdout);
         pollfd ack{STDIN_FILENO, POLLIN, 0};
@@ -166,12 +169,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         if (poll(&ack, 1, 5000) <= 0 || read(STDIN_FILENO, &token, 1) != 1 || token != '+')
             throw runtime_error("missing shell handoff");
     }
-    string input;
-    // A rank snapshot is one JSON line, often several pipe reads long.
-    // Bound its size separately from fixed control tokens. If oversized,
-    // drop just that line and keep consuming heartbeats and launch requests.
-    constexpr size_t maxRankLine = 4 * 1024 * 1024;
-    bool skipLine = false;
+    HostBridge bridge;
     int hostReservation = 48;
     launcher::Look look;
     bool reported = false;
@@ -350,25 +348,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 continue;
             if (n <= 0)
                 break;
-            string_view chunk(bytes, n);
-            while (!chunk.empty()) {
-                const auto pos = chunk.find('\n');
-                const auto part = chunk.substr(0, pos);
-                if (!skipLine) {
-                    input.append(part);
-                    if (input.size() > (input.starts_with("ranks:") ? maxRankLine : 256)) {
-                        trace("bridge_line_too_long");
-                        input.clear();
-                        skipLine = true;
-                    }
-                }
-                if (pos == string_view::npos)
-                    break;
-                chunk.remove_prefix(pos + 1);
-                if (exchange(skipLine, false))
-                    continue;
-                string cmd;
-                cmd.swap(input);
+            bridge.feed(string_view(bytes, n), [&](const string &cmd) {
                 if (cmd == "quit")
                     done = true;
                 else if (cmd == "ping") {
@@ -388,7 +368,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                     setPalette(next);
                     trace("look", "light=%d reduce=%d glow=%d", look.light, look.reduce, look.halo.a > 0);
                 } else if (cmd.starts_with("ranks:")) {
-                    index.setRanks(cmd.substr(6));
+                    if (!index.setRanks(cmd.substr(6)))
+                        return false;
                 } else if (cmd == "hide") {
                     if (bar)
                         bar->controls.dismiss(true);
@@ -400,8 +381,11 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                     bar->controls.remoteDnd = cmd.contains("dnd");
                     bar->controls.remoteUnread = cmd.contains("unread");
                     bar->invalidate();
+                } else {
+                    return false;
                 }
-            }
+                return true;
+            });
         }
         if (fds[1].revents) {
             const auto cmd = ipc->receive(managed, bool(bar), launch);

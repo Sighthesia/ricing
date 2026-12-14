@@ -167,14 +167,15 @@ void AppIndex::collect() {
 
 // The host is the only writer of launch-counts.json. An early snapshot
 // can arrive before the desktop-entry worker hands back its first list.
-void AppIndex::setRanks(const string &snapshot) {
-    ranks = snapshot;
-    if (!loaded)
-        return;
+bool AppIndex::setRanks(const string &snapshot) {
     auto data = nlohmann::json::parse(snapshot, nullptr, false);
     if (!data.is_object())
-        return;
+        return false;
+    ranks = snapshot;
     for (auto &app : apps) {
+        // A replacement snapshot can also remove entries.
+        app.launches = 0;
+        app.lastUsed = 0;
         const auto id = app.id.ends_with(".desktop") ? app.id.substr(0, app.id.size() - 8) : app.id;
         auto it = data.find(id);
         if (it == data.end() || !it->is_array() || it->size() != 2 || !(*it)[0].is_number_integer() ||
@@ -183,6 +184,7 @@ void AppIndex::setRanks(const string &snapshot) {
         app.launches = (*it)[0].get<int>();
         app.lastUsed = (*it)[1].get<long>();
     }
+    return true;
 }
 
 string AppIndex::iconPath(const string &name) const {

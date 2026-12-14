@@ -32,6 +32,10 @@ Singleton {
     property bool mounted: false
     property bool stopping: false
     property int missed: 0
+    property int generation: 0
+    property bool receipts: false
+    property int sent: 0
+    property int acknowledged: 0
     property string bell: ""
     readonly property bool preferred: enabled && configured && Quickshell.screens.length === 1
     readonly property bool wanted: preferred && allowed
@@ -42,8 +46,23 @@ Singleton {
     function send(command) {
         if (!active)
             return false
-        child.write(command + "\n")
+        const prefix = receipts ? (++sent + ":") : ""
+        child.write(prefix + command + "\n")
         return true
+    }
+    function receipt(line) {
+        const parts = line.split(":")
+        const revision = Number(parts[2])
+        if (!receipts || parts.length !== 3 || Number(parts[1]) !== generation
+                || !Number.isInteger(revision) || revision <= acknowledged || revision > sent) {
+            console.warn("[native] ignored stale or invalid receipt")
+            return
+        }
+        acknowledged = revision
+        if (parts[0] === "reject")
+            console.warn("[native] rejected revision", revision)
+        else if (revision === 1)
+            console.info("[native] first receipt", generation)
     }
     function syncBell() {
         if (barActive && bell)
@@ -59,6 +78,10 @@ Singleton {
         }
         if (!child.running && !stopping) {
             missed = 0
+            generation++
+            receipts = false
+            sent = 0
+            acknowledged = 0
             child.running = true
         }
     }
@@ -113,16 +136,31 @@ Singleton {
             onRead: line => {
                 if (!root.wanted || root.stopping)
                     return
-                if (line === "ready") {
+                if (line.startsWith("hello:")) {
+                    if (line !== "hello:1:ordered-receipts" || root.yielded) {
+                        console.warn("[native] incompatible bridge; keeping Quick")
+                        root.enabled = false
+                        return
+                    }
+                    root.receipts = true
+                } else if (line === "ready") {
                     root.yielded = true
+                    const current = root.generation
                     Qt.callLater(() => {
-                        if (root.wanted && child.running && root.yielded && !root.stopping)
-                            child.write("+")
+                        if (root.wanted && child.running && root.yielded && !root.stopping && current === root.generation)
+                            child.write(root.receipts ? "+v1:" + current + "\n" : "+")
                     })
-                } else if (line === "mounted") {
+                } else if (line === "mounted" && root.yielded) {
+                    // active rebinds reservation, rail, ranks and shell.qml's
+                    // look. Never replay actions from a previous generation.
                     root.mounted = true
                     root.syncBell()
-                    console.info("[native] mounted", root.desktop ? "desktop" : "launcher")
+                    console.info("[native] mounted", root.desktop ? "desktop" : "launcher",
+                                 root.receipts ? "v1" : "legacy", root.generation)
+                } else if (line.startsWith("ack:") || line.startsWith("reject:")) {
+                    root.receipt(line)
+                } else if (line === "oversize:" + root.generation) {
+                    console.warn("[native] oversized snapshot discarded")
                 } else if (line === "pong") {
                     root.missed = 0
                 } else if (root.active && (line === "rail:0" || line === "rail:1")) {
