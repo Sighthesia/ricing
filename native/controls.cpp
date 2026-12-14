@@ -51,6 +51,7 @@ struct Region {
     Node *overlay;
     Tween level{};
     Pulse pulse{};
+    SliderTick slider{};
 };
 string percent(int n) { return n < 0 ? "—" : to_string(n) + "%"; }
 string soundGlyph(bool muted, int volume) {
@@ -202,10 +203,16 @@ class Flyout final : public Surface {
                 float length = max(1.f, w - 84), level = length * clamp(d.volume / 150.f, 0.f, 1.f);
                 if (d.volumeWritable)
                     action(body, {58, y + 32, length, 26}, {Action::Volume, 0, kind, d.id});
-                place(*box(body, withAlpha(secondary, .22f), 2), 58, y + 43, length, 4);
-                place(*box(body, d.muted ? secondary : accent, 2), 58, y + 43, level, 4);
-                place(*box(body, secondary), 58 + length * 2 / 3, y + 41, 1, 8);
-                place(*box(body, d.muted ? secondary : inkColor, 5), 53 + level, y + 40, 10, 10);
+                auto track = child<Node>(body);
+                place(*track, 58, y + 32, length, 26);
+                track->setTransformOrigin(length / 2, 13);
+                place(*box(*track, withAlpha(secondary, .22f), 2), 0, 11, length, 4);
+                auto fill = box(*track, d.muted ? secondary : accent, 2);
+                place(*fill, 0, 11, level, 4);
+                place(*box(*track, secondary), length * 2 / 3, 9, 1, 8);
+                place(*box(*track, d.muted ? secondary : inkColor, 5), level - 5, 8, 10, 10);
+                if (d.volumeWritable)
+                    regions.back().slider = {track, fill, d.volume};
                 y += 66;
             }
         }
@@ -541,7 +548,7 @@ class Flyout final : public Surface {
                                  std::lerp(accent.b, 1.f, .95f), 1.f);
             }
             if (!host.config.flashGlow)
-                look.halo = transparent;
+                look.halo = look.tickHalo = transparent;
         }
         reduce = look.reduce;
         paper = host.light ? barLight : card;
@@ -577,11 +584,14 @@ class Flyout final : public Surface {
             return;
         }
         for (auto &old : previous) {
-            if (!old.level.current && !old.level.to)
+            if (!old.level.current && !old.level.to && !old.slider.track)
                 continue;
             auto it = ranges::find(regions, old.action, &Region::action);
-            if (it != regions.end())
+            if (it != regions.end()) {
                 it->level = old.level;
+                if (it->slider.track)
+                    it->slider.follow(old.slider, reduce);
+            }
         }
         if (!keyboardMode) {
             auto h = hit();
@@ -623,6 +633,10 @@ class Flyout final : public Surface {
             h.level.target(highlight == h.action || parent ? 1 : 0);
             moving |= h.level.advance(fast, reduce);
             h.hover->setOpacity(.12f * h.level.current);
+            if (h.slider.track) {
+                moving |= h.slider.draw(h.pulse, look, reduce || closing);
+                continue;
+            }
             // Device snapshots can rebuild the scene during the fade. Keep
             // identity and the click clock, not pointers into the old scene.
             if (!reduce && !closing && flash == h.action && elapsed(flashStart) < clickFlashDuration) {

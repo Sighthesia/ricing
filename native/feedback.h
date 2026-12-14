@@ -83,4 +83,40 @@ struct Pulse {
         return true;
     }
 };
+
+// LazerSettingsSlider: the visual track bumps around its centre. The pointer
+// region stays fixed; only the travelled part of the track carries the flash.
+struct SliderTick {
+    Node *track = nullptr;
+    Box *fill = nullptr;
+    int value = 0;
+    long long start = 0;
+    void follow(const SliderTick &old, bool reduced) {
+        if (old.track && !reduced)
+            start = value == old.value ? old.start : micros();
+    }
+    bool draw(Pulse &pulse, const Look &look, bool stop) {
+        if (!start)
+            return false;
+        const float age = elapsed(start);
+        if (stop || age >= clickFlashDuration) {
+            start = 0;
+            track->setScale(1);
+            pulse.cancel();
+            return false;
+        }
+        constexpr float bumpReturn = 220, bumpScale = 1.015f;
+        track->setScale(std::lerp(bumpScale, 1.f, ease(age / bumpReturn)));
+        if (fill->width() <= 0)
+            return age < bumpReturn;
+        if (!pulse.wash) {
+            auto tint = look;
+            tint.wash = look.tick;
+            tint.halo = look.tickHalo;
+            pulse.mount(*track, tint, 2);
+        }
+        pulse.start = start;
+        return pulse.draw(fill->x(), fill->y(), fill->width(), fill->height());
+    }
+};
 } // namespace lazer
