@@ -87,7 +87,7 @@ class BarScene {
     Status status;
     long long lastTime = -1;
     uint64_t revision = 0, activeWindow = 0;
-    bool indexed = false;
+    uint64_t indexed = 0;
 
     Target hit() const {
         for (auto &h : hits)
@@ -450,14 +450,14 @@ class BarScene {
     }
 
     void sync() {
-        if (revision == niri.revision && indexed == index.loaded)
+        if (revision == niri.revision && indexed == index.revision)
             return;
         revision = niri.revision;
-        if (indexed != index.loaded) {
+        if (indexed != index.revision) {
             apps.clear();
             bar.controls.refresh(Control::Item);
         }
-        indexed = index.loaded;
+        indexed = index.revision;
         if (indexed && apps.empty())
             for (auto &a : index.apps) {
                 auto id = fold(a.id);

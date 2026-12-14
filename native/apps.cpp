@@ -130,18 +130,41 @@ AppIndex::~AppIndex() {
 }
 
 void AppIndex::refresh(bool includeTrayIcons) {
-    if (worker.joinable())
-        return;
+    if (worker.joinable()) {
+        if (!failed)
+            return;
+        worker.join();
+    }
     loaded = failed = false;
-    pending.clear();
     worker = jthread([this, includeTrayIcons](stop_token stop) {
         if (auto s = getenv("AFLOAT_INDEX_DELAY_MS"))
             for (int ms = clamp(atoi(s), 0, 60000); ms > 0 && !stop.stop_requested(); ms -= 10)
                 this_thread::sleep_for(chrono::milliseconds(min(ms, 10)));
         if (stop.stop_requested())
             return;
-        pendingFailure = g_strcmp0(getenv("AFLOAT_INDEX_FAIL"), "1") == 0;
-        if (!pendingFailure) {
+        g_autoptr(GMainContext) context = g_main_context_new();
+        g_main_context_push_thread_default(context);
+        stop_callback wake(stop, [context] { g_main_context_wakeup(context); });
+        bool changed = true;
+        // GIO delivers changes to this thread's context and re-arms the
+        // monitor on enumeration. Never rescan icons on the Wayland thread.
+        auto *monitor = g_app_info_monitor_get();
+        g_signal_connect(monitor, "changed", G_CALLBACK(+[](GAppInfoMonitor *, gpointer flag) {
+            *static_cast<bool *>(flag) = true;
+        }), &changed);
+        while (!stop.stop_requested()) {
+            if (!changed) {
+                g_main_context_iteration(context, true);
+                continue;
+            }
+            changed = false;
+            if (g_strcmp0(getenv("AFLOAT_INDEX_FAIL"), "1") == 0) {
+                lock_guard lock(publication);
+                pendingFailure = true;
+                eventfd_write(fd, 1);
+                break;
+            }
+            vector<App> next;
             Icons icons;
             GList *all = g_app_info_get_all();
             for (auto *item = all; item; item = item->next) {
@@ -163,28 +186,33 @@ void AppIndex::refresh(bool includeTrayIcons) {
                 g_autofree auto *key = g_utf8_collate_key(app.title.c_str(), -1);
                 app.sortKey = key;
                 app.icon = icons.resolve(g_app_info_get_icon(info));
-                pending.push_back(move(app));
+                next.push_back(move(app));
             }
             g_list_free_full(all, g_object_unref);
-            if (includeTrayIcons)
-                pendingIcons = icons.releaseIcons();
-            ranges::sort(pending,
-                         [](const App &a, const App &b) { return tie(a.sortKey, a.id) < tie(b.sortKey, b.id); });
+            auto paths = includeTrayIcons ? icons.releaseIcons() : decltype(pendingIcons){};
+            lock_guard lock(publication);
+            pending.swap(next);
+            pendingIcons.swap(paths);
+            pendingFailure = false;
+            eventfd_write(fd, 1);
         }
-        ready.store(true, memory_order_release);
-        eventfd_write(fd, 1);
+        g_object_unref(monitor);
+        g_main_context_pop_thread_default(context);
     });
 }
 
 void AppIndex::collect() {
     eventfd_t count;
-    if (eventfd_read(fd, &count) < 0 || !ready.exchange(false, memory_order_acquire))
-        return;
-    worker.join();
-    apps = move(pending);
-    iconPaths = move(pendingIcons);
+    {
+        lock_guard lock(publication);
+        if (eventfd_read(fd, &count) < 0)
+            return;
+        apps.swap(pending);
+        iconPaths.swap(pendingIcons);
+        failed = pendingFailure;
+    }
+    ++revision;
     loaded = true;
-    failed = pendingFailure;
     if (!ranks.empty())
         setRanks(ranks);
 }

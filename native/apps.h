@@ -5,7 +5,7 @@
 #include <thread>
 #include <vector>
 #include <unordered_map>
-#include <atomic>
+#include <mutex>
 
 struct App {
     std::shared_ptr<GAppInfo> info;
@@ -19,8 +19,8 @@ std::string fold(const std::string &text);
 std::string normalizedText(const std::string &text);
 std::string categoryIcon(int index);
 
-// Only the worker touches pending until the release/acquire handoff. The
-// eventfd wakes poll even if no surfaces or frame callbacks exist.
+// The index worker publishes a whole snapshot. The eventfd wakes poll
+// even if no surfaces or frame callbacks exist.
 class AppIndex {
   public:
     AppIndex();
@@ -28,6 +28,7 @@ class AppIndex {
     void refresh(bool includeTrayIcons = false);
     void collect();
     int fd;
+    uint64_t revision = 0;
     bool loaded = false, failed = false, managed = false, railExpanded = true;
     bool setRanks(const std::string &snapshot);
     bool setCommands(const std::string &snapshot);
@@ -38,7 +39,7 @@ class AppIndex {
   private:
     std::string ranks;
     std::jthread worker;
-    std::atomic<bool> ready{false};
+    std::mutex publication;
     std::vector<App> pending;
     std::unordered_map<std::string, std::string> iconPaths, pendingIcons;
     bool pendingFailure = false;
