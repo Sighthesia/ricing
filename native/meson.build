@@ -13,7 +13,7 @@ foreach mode, suffix : {'client-header':'h', 'private-code':'c'}
     command: [scanner, mode, '@INPUT@', '@OUTPUT@'])
 endforeach
 categories = custom_target('application-categories',
-  input: 'afloat/services/launcher/LauncherCategories.js', output: 'categories.inc',
+  input: 'afloat/services/launcher/LauncherCategories.js', output: ['categories.inc', 'clipboard.inc'],
   command: [find_program('python3'), files('src/categories.py'), '@INPUT@', '@OUTPUT@'])
 
 executable('afloat-native', 'src/main.cpp', 'src/audio.cpp', 'src/tray.cpp', 'src/controls.cpp',

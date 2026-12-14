@@ -1,6 +1,8 @@
 #include "style.h"
 #include "launcher_motion.h"
 #include "editor_feedback.h"
+#include "clip_preview.h"
+#include "clip_taxonomy.h"
 #include "render/core/image_decoder.h"
 #include "core/ui_phase.h"
 #include "render/render_context.h"
@@ -132,7 +134,7 @@ struct Chip {
         dim.target(active || total ? 1 : .3f);
         place(*highlight, x, 42, w, 24);
         place(*content, x, 42, w, 24);
-        alignText(r, *title, 18, 11);
+        alignText(r, *title, icon->visible() ? 18 : 0, 11);
         icon->setPosition(0, 5);
         updateCount(r, true, look.reduce);
     }
@@ -141,8 +143,9 @@ struct Chip {
         if (!layoutChanged && value == shown)
             return;
         count->setText(to_string(value));
-        alignText(r, *count, 22 + title->width(), 11);
-        float width = 18 + title->width() + (count->visible() ? count->width() + 4 : 0);
+        const float labelWidth = (icon->visible() ? 18 : 0) + title->width();
+        alignText(r, *count, labelWidth + 4, 11);
+        float width = labelWidth + (count->visible() ? count->width() + 4 : 0);
         float at = round((w - width) / 2);
         if (shown < 0 || reduced)
             center.jump(at);
@@ -184,6 +187,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
     AppIndex &index;
     Sources &sources;
     vector<App> otherRows;
+    int chipCount() const { return apps() ? 10 : sources.mode == Sources::Clipboard ? 7 : 0; }
     bool apps() const { return sources.mode == Sources::Apps; }
     bool loaded() const { return apps() ? index.loaded : !sources.loading; }
     bool failed() const { return apps() ? index.failed : !sources.error.empty(); }
@@ -204,6 +208,9 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
     Box *retry = nullptr, *closeWash = nullptr;
     Input *editor = nullptr;
     EditorFeedback editingFx;
+    launcher::ClipPreview preview;
+    uint64_t listRevision = 0;
+    bool selectingText = false;
     Node *spinner = nullptr;
     Box *plate = nullptr;
     Ring *arc = nullptr;
@@ -299,6 +306,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             c.count->setFontFamily("monospace");
         }
         modeHint = label(*query, "", 12, muted);
+        preview.mount(*body, *this);
         resultClip = child<Node>(*body);
         resultClip->setClipChildren(true);
         list = child<VirtualListView>(*resultClip);
@@ -377,12 +385,15 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         updateSource();
     }
     void updateSource() {
+        listRevision = sources.revision;
         matches.clear();
         otherRows.clear();
         otherRows.reserve(sources.rows.size());
         for (auto &row : sources.rows) {
             auto &a = otherRows.emplace_back();
             a.title = row.title;
+            if (sources.mode == Sources::Clipboard)
+                a.category = launcher::clipCategory(row.title);
             a.comment = row.subtitle;
             a.id = row.id;
             a.search = row.search;
@@ -391,6 +402,8 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         filter();
     }
     void filter() {
+        if (preview.focused())
+            dispatch.setFocus(editor->inputArea());
         if (pressed >= 0)
             pressed = -1;
         auto q = fold(editor->value());
@@ -653,6 +666,22 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
     }
 
     void keyboard(const KeyboardEvent &e) {
+        if (e.pressed && preview.focused()) {
+            // Do not return focus on the modifier half of a copy chord.
+            if (e.sym == XKB_KEY_Control_L || e.sym == XKB_KEY_Control_R || e.sym == XKB_KEY_Shift_L ||
+                e.sym == XKB_KEY_Shift_R || e.sym == XKB_KEY_Alt_L || e.sym == XKB_KEY_Alt_R)
+                return;
+            if (e.modifiers == KeyMod::Ctrl && (e.sym == XKB_KEY_c || e.sym == XKB_KEY_C)) {
+                if (!e.repeat)
+                    preview.copy(sources);
+                return;
+            }
+            if (e.modifiers == KeyMod::Ctrl && (e.sym == XKB_KEY_a || e.sym == XKB_KEY_A)) {
+                dispatch.keyEvent(e.sym, e.utf32, e.modifiers, e.pressed, e.preedit);
+                return;
+            }
+            dispatch.setFocus(editor->inputArea());
+        }
         if (e.pressed && !editor->composing()) {
             if (index.managed && (e.modifiers & KeyMod::Ctrl) && e.sym == XKB_KEY_4) {
                 if (!e.repeat && panel.open) {
@@ -694,12 +723,12 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             case XKB_KEY_Tab:
             case XKB_KEY_ISO_Left_Tab: {
                 int step = e.sym == XKB_KEY_Tab ? 1 : 9;
-                if (!apps()) {
+                if (!chipCount()) {
                     switchMode(Sources::Mode((int(sources.mode) + (step == 1 ? 1 : 2)) % 3));
                     return;
                 }
-                for (int k = 0; k < 10; ++k) {
-                    category = (category + step) % 10;
+                for (int k = 0; k < chipCount(); ++k) {
+                    category = (category + (step == 1 ? 1 : chipCount() - 1)) % chipCount();
                     if (counts[category] || category == 0)
                         break;
                 }
@@ -734,8 +763,8 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             return -3;
         if (x >= 12 && x < railW - 12 && y >= 70 && y < 70 + 50 * navCount() && fmodf(y - 70, 50) < 42)
             return -5 - int((y - 70) / 50);
-        if (apps() && y >= 98 && y < 122) {
-            for (int k = 0; k < 10; ++k)
+        if (chipCount() && y >= 98 && y < 122) {
+            for (int k = 0; k < chipCount(); ++k)
                 if (x >= railW + tabs[k].x && x < railW + tabs[k].x + tabs[k].w)
                     return -10 - k;
         }
@@ -764,7 +793,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         else if (e.type == P::Motion)
             dispatch.pointerMotion(e.sx, e.sy, e.serial);
         else if (e.type == P::Axis && e.axis == WL_POINTER_AXIS_VERTICAL_SCROLL &&
-                 resultClip->containsScenePoint(e.sx, e.sy)) {
+                 (resultClip->containsScenePoint(e.sx, e.sy) || preview.contains(e.sx, e.sy))) {
             // The nested Winit backend can deliver both halves of an
             // X11 wheel click as indistinguishable full detents at the
             // same timestamp. Preserve touchpads and fractional wheels.
@@ -784,6 +813,11 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             // LauncherPage.qml wheel contract: 40 px per detent, 80 px
             // takeover zone, 88 px maximum stretch, no stretch in reduced motion.
             float delta = data.scrollDelta(40);
+            if (preview.contains(e.sx, e.sy)) {
+                preview.wheel(delta);
+                panel.requestUpdate();
+                return;
+            }
             const float maximum = list->scrollView().maxScrollOffset();
             if (!delta || !itemCount())
                 return;
@@ -812,7 +846,10 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             int id = hit(x, y);
             if (e.pressed) {
                 pressed = id;
-                editing = editor->containsScenePoint(e.sx, e.sy);
+                selectingText = preview.selectable(e.sx, e.sy);
+                if (!selectingText && preview.focused())
+                    dispatch.setFocus(editor->inputArea());
+                editing = editor->containsScenePoint(e.sx, e.sy) || selectingText;
             }
             if (editing)
                 dispatch.pointerButton(e.sx, e.sy, e.button, e.pressed, e.serial, e.time, e.touch);
@@ -849,8 +886,10 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
                 } else if (id >= 0)
                     activate(id);
             }
-            if (!e.pressed)
+            if (!e.pressed) {
                 pressed = -1;
+                selectingText = false;
+            }
         }
         panel.requestUpdate();
     }
@@ -883,7 +922,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         const float scale = panel.effectiveBufferScale();
         focusFrame->setBorder(accent, round(1.5f * scale) / scale);
         place(*header, 0, 0, w, headerHeight);
-        subtitle->setText(apps() ? "搜索应用" : sources.mode == Sources::Clipboard ? "搜索剪贴板" : "搜索快捷键");
+        subtitle->setText(apps() ? "搜索应用" : sources.mode == Sources::Clipboard ? "搜索剪贴板历史" : "搜索快捷键");
         alignText(r, *title, 64, 28);
         alignText(r, *subtitle, 76 + title->width(), 30);
         place(*closeWash, w - 48, 12, 32, 32);
@@ -904,39 +943,49 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         float column = w - railW;
         place(*query, railW, 56, column, 66);
         place(*editor, 0, 0, column, 40);
-        float step = max(68.f, column / 10);
-        modeHint->setVisible(!apps());
-        modeHint->setText(to_string(matches.size()) + (sources.mode == Sources::Clipboard
-                                                           ? " 条记录    ·    Enter 复制    ·    Shift+Delete 删除"
-                                                           : " 个快捷键    ·    Enter 复制组合键"));
+        const int n = chipCount();
+        float step = max(68.f, column / max(1, n));
+        modeHint->setVisible(!n);
+        modeHint->setText(to_string(matches.size()) + " 个快捷键    ·    Enter 复制组合键");
         alignText(r, *modeHint, 12, 54);
-        tabMark->setVisible(apps());
-        tabDivider->setVisible(apps());
+        tabMark->setVisible(n);
+        tabDivider->setVisible(n);
         place(*tabDivider, railW, 121, column, 1);
-        for (auto &tab : tabs) {
-            tab.content->setVisible(apps());
-            tab.highlight->setVisible(apps());
+        for (int k = 0; k < 10; ++k) {
+            tabs[k].content->setVisible(k < n);
+            tabs[k].highlight->setVisible(k < n);
         }
-        float offset = clamp((category + .5f) * step - column / 2, 0.f, max(0.f, step * 10 - column));
+        float offset = clamp((category + .5f) * step - column / 2, 0.f, max(0.f, step * n - column));
         for (int k = 0; k < 10; ++k) {
             auto &c = tabs[k];
             bool active = category == k;
             c.x = k * step - offset;
             c.w = step;
-            if (apps())
+            if (k < n) {
+                c.title->setText(apps() ? chips[k] : launcher::clipChips[k]);
+                const string file = apps() ? categoryIcon(k) : launcher::clipIcons[k];
+                c.icon->setVisible(!file.empty());
+                if (!file.empty() && c.icon->sourcePath() != iconRoot() + "/" + file)
+                    c.icon->setSourceFile(r, iconRoot() + "/" + file);
                 c.layout(r, counts[k], active, *this);
+            }
         }
         auto &current = tabs[category];
         float markX = current.x + 10;
         markLength = current.w - 20;
-        tabTrail.target(category, railW + markX, reduce || !apps());
+        tabTrail.target(category, railW + markX, reduce || !n);
         railTrail.target(int(sources.mode), 23.f + 50 * sources.mode, reduce);
         // VirtualListView subtracts a scrollbar gutter on overflow even
         // when its ScrollView hides the bar. Compensate only in that case.
         const float gutter =
             matches.size() * pitch - 8 > h - resultsY + .5f ? list->scrollView().scrollbarGutter() : 0.f;
-        place(*resultClip, railW + 8, resultsY, column - 16, h - resultsY);
-        place(*list, 0, 0, column - 16 + gutter, h - resultsY);
+        const bool split = sources.mode == Sources::Clipboard && !matches.empty();
+        const float paneWidth = split ? column * .5f : 0;
+        const float listWidth = column - 16 - (split ? paneWidth + 12 : 0);
+        place(*resultClip, railW + 8, resultsY, listWidth, h - resultsY);
+        place(*list, 0, 0, listWidth + gutter, h - resultsY);
+        if (split)
+            preview.layout(w - 8 - paneWidth, resultsY, paneWidth, h - resultsY);
         status->setText(failed()   ? (apps() ? string("无法加载应用") : sources.error)
                         : category ? "该分类下没有结果"
                                    : "没有结果");
@@ -1008,6 +1057,13 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         }
         int hovered = pointerX < 0 ? -1 : hit(pointerX - viewport->x(), pointerY - body->y());
         closeHover.target(hovered == -2 && pointerX > viewport->x() && pointerX < viewport->x() + w);
+        const App *subject = nullptr;
+        if (opening && sources.mode == Sources::Clipboard && !matches.empty()) {
+            int at = hovered >= 0 && !selectingText ? hovered : selected;
+            if (at >= 0 && size_t(at) < matches.size())
+                subject = matches[at];
+        }
+        moving |= preview.draw(r, sources, subject, reduce);
         moving |= closeHover.advance(fast, reduce);
         closeWash->setOpacity(closeHover.current);
         moving |= closeFlash.draw(w - 48, 12, 32, 32);
@@ -1022,12 +1078,12 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             navWash[k]->setOpacity(navHover[k].current);
             moving |= navFlash[k].draw(12, 14 + 50 * k, railW - 24, 42);
         }
-        if (apps())
+        if (chipCount())
             moving |= tabTrail.paint(*tabMark, 119, markLength, 3, false, light);
         else
             tabTrail.pulse.cancel();
         for (int k = 0; k < 10; ++k) {
-            if (apps()) {
+            if (k < chipCount()) {
                 bool enabled = counts[k] || k == category;
                 moving |= tabs[k].paint(r, *this, k == category, enabled && hovered == -10 - k,
                                         enabled && pressed == -10 - k);
@@ -1280,8 +1336,10 @@ void Panel::indexChanged() {
         scene->filter();
 }
 void Panel::sourcesChanged() {
-    if (!scene->apps())
+    if (!scene->apps() && scene->listRevision != scene->sources.revision)
         scene->updateSource();
+    else if (!scene->apps())
+        requestUpdate();
 }
 void Panel::selectMode(Sources::Mode mode) { scene->switchMode(mode); }
 bool Panel::settled() const { return open && scene->settled; }

@@ -10,7 +10,6 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
-#include <cstring>
 #include <deque>
 #include <filesystem>
 #include <mutex>
@@ -397,54 +396,12 @@ bool isPlainText(const std::vector<std::uint8_t> &raw) {
            FALSE;
 }
 
-bool isHeifBrand(const std::uint8_t *brand) {
-    static constexpr std::array<std::string_view, 12> kBrands = {
-        "heic", "heix", "hevc", "hevx", "heim", "heis", "hevm", "hevs", "mif1", "msf1", "avif", "avis",
-    };
-    const std::string_view candidate(reinterpret_cast<const char *>(brand), 4);
-    return std::ranges::contains(kBrands, candidate);
-}
-
-// Restricts raster decoding to real image containers so arbitrary binary data
-// is never misread by headerless formats (e.g. WBMP/TGA).
+// Use the same platform MIME detector as whole-item copy. Reject generic
+// binary data before the decoder can guess a headerless format.
 bool looksLikeRasterImage(const std::vector<std::uint8_t> &raw) {
-    const auto *data = raw.data();
-    const auto size = raw.size();
-    if (size >= 8 && std::memcmp(data, "\x89PNG\r\n\x1a\n", 8) == 0)
-        return true;
-    if (size >= 3 && data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff)
-        return true;
-    if (size >= 6 && (std::memcmp(data, "GIF87a", 6) == 0 || std::memcmp(data, "GIF89a", 6) == 0))
-        return true;
-    if (size >= 12 && std::memcmp(data, "RIFF", 4) == 0 && std::memcmp(data + 8, "WEBP", 4) == 0)
-        return true;
-    if (size >= 26 && data[0] == 'B' && data[1] == 'M') {
-        const uint32_t dib = uint32_t(data[14]) | (uint32_t(data[15]) << 8) | (uint32_t(data[16]) << 16) |
-                             (uint32_t(data[17]) << 24);
-        if (dib == 12 || dib == 40 || dib == 52 || dib == 56 || dib == 108 || dib == 124)
-            return true;
-    }
-    if (size >= 22 && data[0] == 0x00 && data[1] == 0x00 && data[2] == 0x01 && data[3] == 0x00 &&
-        (data[4] != 0 || data[5] != 0))
-        return true;
-    if (size >= 14 && std::memcmp(data, "qoif", 4) == 0)
-        return true;
-    if ((size >= 2 && data[0] == 0xff && data[1] == 0x0a) ||
-        (size >= 12 && std::memcmp(data, "\x00\x00\x00\x0cJXL \x0d\x0a\x87\x0a", 12) == 0))
-        return true;
-    if (size >= 16 && std::memcmp(data + 4, "ftyp", 4) == 0) {
-        const uint32_t declared = (uint32_t(data[0]) << 24) | (uint32_t(data[1]) << 16) | (uint32_t(data[2]) << 8) |
-                                  uint32_t(data[3]);
-        if (declared == 0 || declared >= 16) {
-            const std::size_t boxEnd = declared == 0 ? size : std::min<std::size_t>(declared, size);
-            if (isHeifBrand(data + 8))
-                return true;
-            for (std::size_t offset = 16; offset + 4 <= boxEnd; offset += 4)
-                if (isHeifBrand(data + offset))
-                    return true;
-        }
-    }
-    return false;
+    g_autofree char *type = g_content_type_guess(nullptr, raw.data(), std::min<size_t>(raw.size(), 8192), nullptr);
+    g_autofree char *mime = g_content_type_get_mime_type(type);
+    return mime && g_str_has_prefix(mime, "image/");
 }
 
 PreviewResult previewClip(const Lifetime &lifetime, const PreviewRequest &request) {
@@ -457,7 +414,9 @@ PreviewResult previewClip(const Lifetime &lifetime, const PreviewRequest &reques
         return result;
     }
 
-    const auto input = request.id + "\n";
+    // cliphist decode expects the tab delimiter of a list row. With a bare
+    // newline it parses the newline as part of the numeric id.
+    const auto input = request.id + "\t\n";
     const char *argv[] = {"cliphist", "decode", nullptr};
     std::vector<std::uint8_t> raw;
     switch (captureBounded(lifetime, argv, input, kMaxPreviewBytes, raw)) {
