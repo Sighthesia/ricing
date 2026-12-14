@@ -2,7 +2,7 @@
 
 **建议：分块接管，最后移除日常会话对 Quickshell 的依赖。** 不推倒已验证的启动器，也不把“换一条顶栏”当作终点。先让 Native 在没有 Quick 的隔离环境中读懂配置、响应命令、画出同一套控件，再把用户实际看到的界面和背后的服务分开交接。正式登录、锁屏和会话最后单独放行。
 
-这是设计与执行清单，不是迁移完成报告。现在仍用原来的登录入口与托管 Native 启动器。本文不改变桌面、快捷键或系统配置。
+进度：[发行记录与实测](../docs/native-launcher/release.md) · [入口交接表](native-handoff.md)。M0 已落地，M1 完成只读导入和首批独立 IPC；日常会话仍用原来的登录入口与托管 Native 启动器。
 
 ## 1. 范围与基线
 
@@ -15,7 +15,7 @@
 
 [可复查清单](native-migration-inventory.md)：`services/qmldir` 注册 43 个单例，lazerbar 另有 5 个；静态 IPC 为 10 个目标、40 个方法，当前具名实例的 `qs ipc -c afloat show` 也列出这些入口。Quick 顶栏 14 种 ID；原生识别列表也是 14 种，但缺 bluetooth，多 system-monitor。不要用数量相同、文件迁走或单次截图判断完成。
 
-- 计划位于主仓库。现有原生树相对主仓库为 `.agent-workflow/tasks/native-launcher/source`，证据在该树的 `docs/native-launcher/{motion,replacement,controls,shell}/`，归档为其上级的 `afloat-native-desktop.bundle`。在主仓库根执行 `python3 scripts/native-inventory.py .agent-workflow/tasks/native-launcher/source` 可复算静态清单；收编后参数改为 `.`。不读取桌面内容。
+- M0 已从实验树按路径引入原生代码、构建入口、采样工具和历史证据到本仓库。运行 `python3 scripts/native-inventory.py` 可复算静态清单，不读取桌面内容。原始报告见 `docs/native-launcher/{motion,replacement,controls,shell}/`；下文带主仓库和实验树版本号的内容均为迁移前基线。
 - 基线以已提交版本为准。主工作区尚有 7 个未提交的菜单、音量、窗口提示等文件，不能被实验树覆盖。计划执行前重取最新主线，并单列差异。主线的应用主题同步改动也不能被旧实验分支回退。
 - 备选方案：永久双栈保住现成服务，但仍要养两套运行时，不能达到终点；整套一次替换最容易遗漏输入、持久化和锁屏边界。推荐下述按责任交接方案。
 
@@ -40,7 +40,7 @@ Niri 登录入口 ── 会话入口（选择已发布版本、互斥、恢复�
 
 |对象|过渡期|交接条件与恢复|
 |---|---|---|
-|settings.json、layout.json|继续从 `-c afloat` 对应 by-shell 桶读取，不用工作树路径重新生成键；Quick 唯一写，Native 发意图|覆盖 bar、appearance、notifications、controls、ui、power、media、widgetSettings、widgetInstanceSettings；按实例保留未知字段、顺序、重复项。只读导入 → 带版本备份 → 原子写 → 重启回读；旧版无法读取的新字段须提供兼容导出或禁止降级写入|
+|settings.json、layout.json|继续从 `-c afloat` 对应 by-shell 桶读取，不用工作树路径重新生成键；Quick 唯一写，Native 发意图|覆盖 bar、appearance、notifications、controls、ui、power、media、tray、widgetSettings、widgetInstanceSettings；按实例保留未知字段、顺序、重复项。只读导入 → 带版本备份 → 原子写 → 重启回读；旧版无法读取的新字段须提供兼容导出或禁止降级写入|
 |应用排名、折叠状态、剪贴板|LaunchCountService、LauncherService 和现有历史采集链仍为权威|统一应用 ID 与排序；激活一次只计一次；保留 launcher.json、排名及 cliphist 元数据，缩略图可重建。绝不再开一个采集者|
 |日历、提醒、天气、主题和媒体|区分 `~/.config/afloat` 中的用户数据、现有缓存桶及可再生缓存|事件、世界时钟、覆盖项、订阅配置和提醒去重记录先保真，过期缓存重建。回退不以旧备份覆盖后续新事件；订阅地址、剪贴板、通知正文不入仓库或采样|
 |Niri 与外部主题|主题模板、快捷键、配色 include 由旧方写，Native 先输出到私有目录比较|保留用户自定义、注释和非管理区域。校验成功再替换受管片段，失败恢复原文件。应用主题沿用主线最新模板，不回写旧 Muse 配置|
@@ -58,8 +58,8 @@ Niri 登录入口 ── 会话入口（选择已发布版本、互斥、恢复�
 
 从最新主线建集成分支。按路径引入实验树的 native/、构建脚本、协议生成、隔离采样工具、上游声明和历史证据，不整体合并旧 shell.qml、服务与主题脚本。核对 NativeBridge 登录选择器和实验版命令行的区别。把二进制、图标、字体回退、分类数据、翻译、脚本、着色器和版本清单打成一致版本。旧发行包和纯 Quick 入口可独立选择，不依赖开发目录。
 
-- [ ] AC-00 在新目录按固定依赖干净构建并运行；报告构建号、上游提交、动态依赖、资源来源与散列。离开源码目录后可启动，缺资源可诊断，试退旧包不碰真实登录配置。
-- [ ] AC-01 用清单给入口分配负责人、消费方、写入者和基线证据。记录 Quick、当前托管版、独立版的同机时序、整树资源、状态与未验证项。先定位长闲置回调空档，不把首帧等同可输入。
+- [x] AC-00 在新目录按固定依赖干净构建并运行；报告构建号、上游提交、动态依赖、资源来源与散列。离开源码目录后可启动，缺资源可诊断，试退旧包不碰真实登录配置。
+- [x] AC-01 用清单给入口分配负责人、消费方、写入者和基线证据。记录 Quick、当前托管版、独立版的同机时序、整树资源、状态与未验证项。先定位长闲置回调空档，不把首帧等同可输入。
 
 ### M1 · 配置、IPC、主题和通用交互
 

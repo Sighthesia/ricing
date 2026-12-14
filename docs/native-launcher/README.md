@@ -1,6 +1,6 @@
 # Afloat Native · 可逆替换候选
 
-最新：[启动器动效并排实拍、Radeon 与闲置对照](motion/README.md)。[可逆替换、完整进程树和历史换页对照](replacement/README.md)。单屏可用 `scripts/afloat-session --launcher` 或 `--desktop` 交接，实验入口默认仍为 Quick。前版：[托盘与混音器](controls/README.md)、[独立顶栏](shell/README.md)。
+当前：[可搬移发行包与交接验证](release.md)。历史：[启动器动效并排实拍、Radeon 与闲置对照](motion/README.md)。[可逆替换、完整进程树和历史换页对照](replacement/README.md)。单屏可用 `scripts/afloat-session --launcher` 或 `--desktop` 交接，实验入口默认仍为 Quick。前版：[托盘与混音器](controls/README.md)、[独立顶栏](shell/README.md)。
 仪器实测：[AMD Radeon 硬件对照](radeon.md)；下方历史记录为软件渲染。
 
 原生二进制无参数仍是独立启动器，`--shell` 为独立顶栏与服务实验，并非完整登录会话。不要与日常 Shell 叠加运行。基线 `166f2555e581878757deed0de7b90b69b669006d`，原生历史测量版 `4b47e759`。早期测量与限制见[记录](measurements.md)。
@@ -15,7 +15,7 @@
 
 当前版本还需 `libpulse` 开发文件（Arch：`libpulse`）。只有集成模式的音量控件启动服务连接，兼容 PipeWire 的 Pulse 服务；私有音频夹具依赖见[控件说明](controls/README.md)。
 
-从实验 worktree 根执行。以下命令适用于 fish，路径须选未占用的位置，构建后保留源目录和构建目录（资源按路径读取）。
+从仓库根执行。以下是开发构建，开发目录以软链接引用资源；发行请使用 [release.py](release.md)，不要只复制可执行文件。
 
 ```fish
 git clone --depth 1 --branch v5.7.0 https://github.com/noctalia-dev/noctalia.git /tmp/noctalia-src
