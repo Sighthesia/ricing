@@ -29,6 +29,18 @@ class Confirmation {
     float bodyAt = 0, waveAt = 0, dimAt = 0, bodyNow = 0, waveNow = 0, dimNow = 0;
     float cx = 0, cy = 0;
 
+    // MotionTokens.outSoft: invert x(t) of the cubic (0.22,1,0.36,1).
+    static float backdrop(float x) {
+        if (x >= 1 || x <= 0)
+            return unit(x);
+        float t = x;
+        for (int i = 0; i < 5; ++i) {
+            float delta = t * (.66f + t * (-.24f + .58f * t)) - x;
+            t = unit(t - delta / (.66f + t * (-.48f + 1.74f * t)));
+        }
+        return 1 - (1 - t) * (1 - t) * (1 - t);
+    }
+
     Color color(size_t i) const {
         const auto &c = style.colors[i];
         return rgba(c[0], c[1], c[2], c[3]);
@@ -159,7 +171,7 @@ class Confirmation {
         const float s = unit(age / (look.reduce ? fast : closing ? leave : backdropEnter));
         bodyNow = closing ? bodyAt * (1 - t * t) : ease(t);
         waveNow = closing ? waveAt * std::cos(s * std::numbers::pi_v<float> / 2) : s * (2 - s);
-        dimNow = closing ? dimAt * (1 - unit(age / fast)) : ease(age / (look.reduce ? fast : 120));
+        dimNow = closing ? dimAt * (1 - backdrop(age / fast)) : backdrop(age / (look.reduce ? fast : 120));
         if (closing && t >= 1) {
             close(true);
             return false;
@@ -180,7 +192,7 @@ class Confirmation {
         cy = center + body->y() + content->y();
         place(*tile, cx - 80, center - 80, 160, 160);
         tile->setFill(lerpColor(color(0), look.hoverFill, hover.current));
-        tile->setOpacity(busy ? .5f : 1);
+        tile->setOpacity(busy ? .45f : 1);
         // Zero uses the SVG's 24px intrinsic raster, even in a 96px frame.
         if (icon->sourcePath() != path)
             icon->setSourceFile(r, path, {.targetSize = 96});
