@@ -3,6 +3,7 @@
 #include "render/core/image_decoder.h"
 #include "render/core/image_resize.h"
 #include "resources.h"
+#include "shortcut_parser.h"
 
 #include <algorithm>
 #include <array>
@@ -18,6 +19,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <thread>
+#include <tuple>
 #include <utility>
 
 #include <fcntl.h>
@@ -500,208 +502,27 @@ PreviewResult previewClip(const Lifetime &lifetime, const PreviewRequest &reques
     return result;
 }
 
-enum class Kind { End, Word, String, Open, Close, Divider, Equals, Disabled };
-struct Token {
-    Kind kind;
-    std::string_view raw;
-    std::string_view text;
-};
+std::string safeUtf8(std::string_view text) {
+    if (text.empty())
+        return {};
+    if (g_utf8_validate(text.data(), static_cast<gssize>(text.size()), nullptr))
+        return std::string(text);
+    g_autofree char *valid = g_utf8_make_valid(text.data(), static_cast<gssize>(text.size()));
+    return valid ? std::string(valid) : std::string{};
+}
 
-// Walk the same binds blocks as services/nirishortcuts/NiriShortcutParser.js;
-// the launcher only needs node names, overlay titles, and the first action.
-class KdlBinds {
-  public:
-    explicit KdlBinds(std::string_view source) : remaining(source), token(next()) {}
+std::string collateKey(const std::string &text) {
+    g_autofree char *key = g_utf8_collate_key(text.c_str(), -1);
+    return key ? std::string(key) : text;
+}
 
-    void append(std::vector<Sources::Row> &rows, const Lifetime &lifetime) {
-        while (token.kind != Kind::End && !lifetime.cancelled()) {
-            const bool enabled = !take(Kind::Disabled);
-            const auto name = pop();
-            if (name.kind != Kind::Word && name.kind != Kind::String)
-                continue;
-            header();
-            if (!take(Kind::Open))
-                continue;
-            if (enabled && name.text == "binds")
-                block(rows, lifetime);
-            else
-                skipBody();
-        }
-    }
-
-  private:
-    std::string_view remaining;
-    Token token;
-
-    Token scan(Kind kind, size_t length, size_t trim = 0) {
-        const auto raw = remaining.substr(0, length);
-        remaining.remove_prefix(length);
-        return {kind, raw, raw.substr(trim, length - 2 * trim)};
-    }
-
-    Token next() {
-        while (!remaining.empty()) {
-            const char ch = remaining.front();
-            if (ch == ' ' || ch == '\t' || ch == '\r') {
-                remaining.remove_prefix(1);
-            } else if (remaining.starts_with("//")) {
-                auto end = remaining.find('\n');
-                remaining.remove_prefix(std::min(end, remaining.size()));
-            } else if (remaining.starts_with("/*")) {
-                remaining.remove_prefix(2);
-                int depth = 1;
-                while (depth && !remaining.empty()) {
-                    if (remaining.starts_with("/*")) {
-                        ++depth;
-                        remaining.remove_prefix(2);
-                    } else if (remaining.starts_with("*/")) {
-                        --depth;
-                        remaining.remove_prefix(2);
-                    } else {
-                        remaining.remove_prefix(1);
-                    }
-                }
-            } else if (ch == '\\') {
-                // KDL line continuation in a property or action header.
-                auto end = remaining.find('\n');
-                remaining.remove_prefix(end == remaining.npos ? remaining.size() : end + 1);
-            } else {
-                break;
-            }
-        }
-
-        if (remaining.empty())
-            return {Kind::End, {}, {}};
-        switch (remaining.front()) {
-        case '{': return scan(Kind::Open, 1);
-        case '}': return scan(Kind::Close, 1);
-        case ';':
-        case '\n': return scan(Kind::Divider, 1);
-        case '=': return scan(Kind::Equals, 1);
-        default: break;
-        }
-        if (remaining.starts_with("/-"))
-            return scan(Kind::Disabled, 2);
-
-        if (remaining.front() == '"') {
-            for (size_t i = 1; i < remaining.size(); ++i) {
-                if (remaining[i] == '"')
-                    return scan(Kind::String, i + 1, 1);
-                if (remaining[i] == '\\')
-                    ++i;
-            }
-            return scan(Kind::String, remaining.size());
-        }
-        const size_t rawPrefix = remaining.starts_with('r');
-        auto quote = rawPrefix;
-        while (quote < remaining.size() && remaining[quote] == '#')
-            ++quote;
-        if (quote && quote < remaining.size() && remaining[quote] == '"') {
-            const auto delimiters = remaining.substr(rawPrefix, quote - rawPrefix);
-            for (auto end = remaining.find('"', quote + 1); end != remaining.npos;
-                 end = remaining.find('"', end + 1)) {
-                if (remaining.substr(end + 1).starts_with(delimiters)) {
-                    auto raw = scan(Kind::String, end + 1 + delimiters.size());
-                    raw.text = raw.raw.substr(quote + 1, end - quote - 1);
-                    return raw;
-                }
-            }
-            return scan(Kind::String, remaining.size());
-        }
-
-        size_t end = 1;
-        while (end < remaining.size() && std::string_view(" \t\r\n{};=\"\\").find(remaining[end]) == remaining.npos &&
-               !remaining.substr(end).starts_with("//") && !remaining.substr(end).starts_with("/*"))
-            ++end;
-        return scan(Kind::Word, end);
-    }
-
-    Token pop() { return std::exchange(token, next()); }
-
-    bool take(Kind kind) {
-        if (token.kind != kind)
-            return false;
-        pop();
-        return true;
-    }
-
-    bool headerToken() const {
-        return token.kind != Kind::End && token.kind != Kind::Divider &&
-               token.kind != Kind::Open && token.kind != Kind::Close;
-    }
-
-    void header(std::string *title = nullptr) {
-        while (headerToken()) {
-            const bool enabled = !take(Kind::Disabled);
-            if (!headerToken())
-                return;
-            const auto name = pop().text;
-            if (take(Kind::Equals) && headerToken()) {
-                const auto value = pop();
-                if (title && enabled && name == "hotkey-overlay-title" && value.kind == Kind::String) {
-                    const auto decoded = nlohmann::json::parse(value.raw, nullptr, false);
-                    *title = decoded.is_string() ? decoded.get<std::string>() : std::string(value.text);
-                }
-            }
-        }
-    }
-
-    void skipBody() {
-        unsigned depth = 1;
-        while (depth && token.kind != Kind::End) {
-            if (token.kind == Kind::Open)
-                ++depth;
-            else if (token.kind == Kind::Close)
-                --depth;
-            pop();
-        }
-    }
-
-    std::string action() {
-        while (take(Kind::Divider)) {}
-        while (take(Kind::Disabled)) {
-            header();
-            if (take(Kind::Open))
-                skipBody();
-            while (take(Kind::Divider)) {}
-        }
-        if (!headerToken())
-            return {};
-        std::string summary(pop().text);
-        std::ranges::replace(summary, '-', ' ');
-        std::ranges::replace(summary, '_', ' ');
-        while (headerToken()) {
-            summary += ' ';
-            summary += pop().raw;
-        }
-        return summary;
-    }
-
-    void block(std::vector<Sources::Row> &rows, const Lifetime &lifetime) {
-        while (token.kind != Kind::End && token.kind != Kind::Close && !lifetime.cancelled()) {
-            if (take(Kind::Divider))
-                continue;
-            const bool enabled = !take(Kind::Disabled);
-            if (token.kind != Kind::Word && token.kind != Kind::String) {
-                pop();
-                continue;
-            }
-            std::string key(pop().text), title;
-            header(&title);
-            if (!take(Kind::Open))
-                continue;
-            const auto summary = enabled ? action() : std::string{};
-            skipBody();
-            if (summary.empty())
-                continue;
-            if (title.empty())
-                title = summary;
-            rows.push_back({std::to_string(rows.size()), title, key,
-                            fold(title + " " + key + " " + summary), {}});
-        }
-        take(Kind::Close);
-    }
-};
+void appendSearchTerm(std::string &buffer, std::string_view term) {
+    if (term.empty())
+        return;
+    if (!buffer.empty())
+        buffer.push_back(' ');
+    buffer.append(term);
+}
 
 void shortcuts(const Lifetime &lifetime, Result &result) {
     const auto &helper = resources::shortcutsHelper();
@@ -718,12 +539,85 @@ void shortcuts(const Lifetime &lifetime, Result &result) {
         return;
     }
 
+    const auto cancelled = [&lifetime] { return lifetime.cancelled(); };
+    std::vector<shortcut::ShortcutEntry> entries;
+    std::size_t fileIndex = 0;
     for (const auto &entry : dump["files"]) {
         if (lifetime.cancelled())
             return;
-        if (entry.is_object() && entry.contains("text") && entry["text"].is_string())
-            KdlBinds(entry["text"].get_ref<const std::string &>()).append(result.rows, lifetime);
+        if (entry.is_object() && entry.contains("text") && entry["text"].is_string()) {
+            const auto &rawText = entry["text"].get_ref<const std::string &>();
+            std::string sanitized;
+            std::string_view source = rawText;
+            if (!rawText.empty() && !g_utf8_validate(rawText.data(), static_cast<gssize>(rawText.size()), nullptr)) {
+                sanitized = safeUtf8(rawText);
+                source = sanitized;
+            }
+            shortcut::KdlBindsParser(source).append(fileIndex, entries, cancelled);
+        }
+        ++fileIndex;
     }
+
+    if (lifetime.cancelled())
+        return;
+
+    struct RankedRow {
+        Sources::Row row;
+        std::string foldedKey;
+        std::string exactKey;
+    };
+
+    std::vector<RankedRow> ranked;
+    ranked.reserve(entries.size());
+
+    for (auto &entry : entries) {
+        if (lifetime.cancelled())
+            return;
+
+        auto sequence = safeUtf8(entry.sequence);
+        if (sequence.empty())
+            continue;
+        auto detail = safeUtf8(entry.detail);
+        auto overlayTitle = safeUtf8(entry.overlayTitle);
+        auto category = safeUtf8(entry.category);
+
+        // Mirrors NiriShortcutParser.js:399 & NiriShortcutService.qml:66.
+        auto title = !overlayTitle.empty() ? std::move(overlayTitle) : shortcut::prettyActionLabel(detail);
+        if (title.empty())
+            title = "未命名快捷键";
+
+        // Mirrors LauncherAdapters.js:1098-1099; keep pure combo in row.sequence.
+        auto subtitle = detail.empty() ? sequence : sequence + " · " + detail;
+
+        std::string searchBuf;
+        appendSearchTerm(searchBuf, title);
+        appendSearchTerm(searchBuf, sequence);
+        appendSearchTerm(searchBuf, detail);
+        appendSearchTerm(searchBuf, category);
+
+        Sources::Row row;
+        row.id = std::move(entry.id);
+        row.title = std::move(title);
+        row.subtitle = std::move(subtitle);
+        row.search = fold(shortcut::normalizeWhitespace(searchBuf));
+        row.sequence = std::move(sequence);
+        row.category = std::move(category);
+
+        auto foldedKey = collateKey(fold(row.title));
+        auto exactKey = collateKey(row.title);
+        ranked.push_back({std::move(row), std::move(foldedKey), std::move(exactKey)});
+    }
+
+    if (lifetime.cancelled())
+        return;
+
+    std::ranges::sort(ranked, [](const RankedRow &a, const RankedRow &b) {
+        return std::tie(a.foldedKey, a.exactKey, a.row.id) < std::tie(b.foldedKey, b.exactKey, b.row.id);
+    });
+
+    result.rows.reserve(ranked.size());
+    for (auto &item : ranked)
+        result.rows.push_back(std::move(item.row));
 }
 } // namespace
 
@@ -950,8 +844,14 @@ void Sources::activate(std::string id) {
     if (mode == Apps)
         return;
     const auto selected = std::ranges::find(rows, id, &Row::id);
-    if (selected != rows.end())
-        worker->action(Operation::Copy, mode, mode == Clipboard ? std::move(id) : selected->subtitle);
+    if (selected == rows.end())
+        return;
+    if (mode == Clipboard) {
+        worker->action(Operation::Copy, mode, std::move(id));
+        return;
+    }
+    if (!selected->sequence.empty())
+        worker->action(Operation::Copy, mode, selected->sequence);
 }
 
 void Sources::remove(std::string id) {

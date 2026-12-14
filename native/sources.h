@@ -11,6 +11,8 @@ class Sources {
     enum Mode { Apps, Clipboard, Shortcuts };
     struct Row {
         std::string id, title, subtitle, search, icon;
+        std::string sequence{};
+        std::string category{};
     };
 
     Sources();
