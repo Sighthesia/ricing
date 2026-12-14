@@ -1,6 +1,7 @@
 #include "sources.h"
 #include "apps.h"
 #include "render/core/image_decoder.h"
+#include "render/core/image_resize.h"
 #include "resources.h"
 
 #include <algorithm>
@@ -476,7 +477,24 @@ PreviewResult previewClip(const Lifetime &lifetime, const PreviewRequest &reques
         return result;
     }
 
-    result.preview.rgba = std::move(decoded->pixels);
+    // Bound GPU transfers; derive the rail thumbnail from the same decode.
+    auto &preview = result.preview;
+    const auto extent = fitImageWithin(width, height, 2048, 2048);
+    preview.rasterWidth = extent.width;
+    preview.rasterHeight = extent.height;
+    preview.rgba = extent.width == width && extent.height == height
+                       ? std::move(decoded->pixels)
+                       : resizeToRgba(decoded->pixels.data(), width, height, ResizeSourceLayout::Rgba,
+                                      extent.width, extent.height);
+    if (preview.rgba.empty() || lifetime.cancelled()) {
+        preview.error = "无法缩放图像";
+        return result;
+    }
+    const auto thumb = fitImageWithin(extent.width, extent.height, 72, 104);
+    preview.thumbWidth = thumb.width;
+    preview.thumbHeight = thumb.height;
+    preview.thumbnail = resizeToRgba(preview.rgba.data(), extent.width, extent.height,
+                                     ResizeSourceLayout::Rgba, thumb.width, thumb.height);
     result.preview.width = width;
     result.preview.height = height;
     return result;

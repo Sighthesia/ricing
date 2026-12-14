@@ -42,6 +42,12 @@ class ClipPreview {
     }
     bool focused() const { return text->focused(); }
     void wheel(float delta) { scroll.target(std::clamp(scroll.to + delta, 0.f, limit)); }
+    void retry(Sources &sources) {
+        if (!subject.empty() && subject == sources.preview.id && !sources.preview.error.empty()) {
+            ready = false;
+            sources.requestPreview(subject);
+        }
+    }
     bool copy(Sources &sources) {
         auto selection = text->selectedText();
         if (!focused() || selection.empty())
@@ -87,8 +93,8 @@ class ClipPreview {
         if (changed || (!ready && resolved)) {
             ready = resolved;
             bool picture = ready && !data.rgba.empty() &&
-                           image->setSourceRaw(r, data.rgba.data(), data.rgba.size(), data.width, data.height,
-                                               data.width * 4, PixmapFormat::RGBA, true);
+                           image->setSourceRaw(r, data.rgba.data(), data.rgba.size(), data.rasterWidth,
+                                               data.rasterHeight, data.rasterWidth * 4, PixmapFormat::RGBA, true);
             backdrop->setVisible(picture);
             text->setVisible(!picture);
             if (picture) {
@@ -98,7 +104,7 @@ class ClipPreview {
             } else {
                 painted = ready && data.error.empty() ? data.text : row->title;
                 text->setText(painted, false);
-                caption->setText(!ready ? row->comment : !data.error.empty() ? data.error :
+                caption->setText(!ready ? row->comment : !data.error.empty() ? data.error + "  ·  F5 重试" :
                                  data.rgba.empty() ? "text/plain  ·  " + std::to_string(g_utf8_strlen(painted.c_str(), -1)) + " 字符"
                                                    : "图像预览不可用");
             }

@@ -112,6 +112,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     codecs::installImageDecoder();
     auto colors = palette;
     colors.primary = lazer::accent;
+    colors.primaryContainer = lazer::Look{}.logoTint;
     colors.onSurface = lazer::ink;
     colors.onSurfaceVariant = lazer::muted;
     colors.surface = lazer::railInk;
@@ -366,6 +367,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                     }
                     auto next = palette;
                     next.primary = look.accent;
+                    next.primaryContainer = look.logoTint;
                     next.onSurface = look.ink;
                     next.onSurfaceVariant = look.muted;
                     next.surface = look.railInk;

@@ -66,7 +66,8 @@ struct Row : Node {
         place(*icon, 6, 18, 28, 28);
     }
     void assign(Renderer &r, const App &app, float w) {
-        if (boundId != app.id) {
+        const bool rebound = boundId != app.id;
+        if (rebound) {
             boundId = app.id;
             hoverLevel.jump(0);
             pressLevel.jump(0);
@@ -86,11 +87,30 @@ struct Row : Node {
         name->setPosition(52, titleY - 1);
         description->setPosition(52, titleY + name->height());
         description->setVisible(!app.comment.empty());
+        if (app.icon.empty() && !app.info) {
+            // A text clip has an empty rail, not the application fallback.
+            if (rebound || !source.empty())
+                icon->clear(r);
+            source.clear();
+            pending = false;
+            icon->setVisible(icon->hasImage());
+            return;
+        }
+        icon->setVisible(true);
+        place(*icon, 6, 18, 28, 28);
         if (source != app.icon || icon->sourcePath().empty()) {
             source = app.icon;
             icon->clear(r);
             pending = true;
         }
+    }
+    void setThumbnail(Renderer &r, const Sources::Preview &data) {
+        if (data.id != boundId || data.thumbnail.empty() || icon->hasImage())
+            return;
+        place(*icon, 2, 6, 36, 52);
+        icon->setFit(ImageFit::Contain);
+        icon->setVisible(icon->setSourceRaw(r, data.thumbnail.data(), data.thumbnail.size(),
+                                             data.thumbWidth, data.thumbHeight, data.thumbWidth * 4, PixmapFormat::RGBA));
     }
     void load(Renderer &r) {
         static const auto fallback = iconRoot() + "/apps.svg";
@@ -392,12 +412,15 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         for (auto &row : sources.rows) {
             auto &a = otherRows.emplace_back();
             a.title = row.title;
-            if (sources.mode == Sources::Clipboard)
-                a.category = launcher::clipCategory(row.title);
             a.comment = row.subtitle;
             a.id = row.id;
             a.search = row.search;
-            a.icon = row.icon.empty() ? iconRoot() + "/" + navIcons[sources.mode] : row.icon;
+            if (sources.mode == Sources::Clipboard) {
+                a.category = launcher::clipCategory(row.title);
+                launcher::describeClip(a);
+            } else {
+                a.icon = row.icon.empty() ? iconRoot() + "/" + navIcons[sources.mode] : row.icon;
+            }
         }
         filter();
     }
@@ -702,6 +725,10 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             }
             auto page = max(1, int(list->height() / pitch));
             switch (e.sym) {
+            case XKB_KEY_F5:
+                if (!e.repeat && sources.mode == Sources::Clipboard)
+                    preview.retry(sources);
+                return;
             case XKB_KEY_Escape:
                 if (e.repeat)
                     return;
@@ -1163,6 +1190,8 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             float from = selection.current + anchorY - row->index * pitch - offset;
             place(*row->highlight, 0, max(0.f, from), row->width(), max(0.f, rowHeight - abs(from)));
             row->highlight->setVisible(abs(from) < rowHeight);
+            if (sources.mode == Sources::Clipboard)
+                row->setThumbnail(r, sources.preview);
             if (!row->pending || budget-- > 0)
                 row->load(r);
             else

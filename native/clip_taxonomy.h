@@ -1,6 +1,8 @@
 #pragma once
 #include <gio/gio.h>
+#include <algorithm>
 #include <memory>
+#include <sstream>
 #include <string_view>
 
 namespace launcher {
@@ -25,6 +27,26 @@ inline int clipCategory(const std::string &summary) {
         if (rule.regex && g_regex_match(rule.regex.get(), trimmed, G_REGEX_MATCH_DEFAULT, nullptr))
             return rule.category;
     return 1;
+}
+
+// cliphist emits a summary, not the actual file. Only display metadata
+// present in the row; never count a truncated text summary as the full clip.
+inline void describeClip(App &app) {
+    if (app.category == 4) {
+        std::istringstream in(app.title.substr(app.title.find("data ") + 5));
+        std::string amount, unit, format, dimensions;
+        if (in >> amount >> unit >> format >> dimensions && dimensions.contains('x')) {
+            app.title = "[图片] " + dimensions;
+            app.comment = "image/" + format + "  ·  " + amount + " " + unit;
+        } else {
+            app.title = "二进制数据";
+        }
+    } else if (std::ranges::any_of(app.title, [](unsigned char c) { return c < 32 && c != '\t'; })) {
+        app.title = "二进制数据";
+        app.comment = "application/octet-stream";
+    } else {
+        app.comment = "text/plain";
+    }
 }
 
 constexpr const char *clipChips[] = {"全部", "文本", "链接", "代码", "图片", "颜色", "数字"};

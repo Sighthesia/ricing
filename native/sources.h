@@ -30,7 +30,8 @@ class Sources {
     std::vector<Row> rows;
     struct Preview {
         std::string id, text, error;
-        std::vector<std::uint8_t> rgba;
+        std::vector<std::uint8_t> rgba, thumbnail;
+        int rasterWidth = 0, rasterHeight = 0, thumbWidth = 0, thumbHeight = 0;
         int width = 0, height = 0;
         bool loading = false;
     } preview;
