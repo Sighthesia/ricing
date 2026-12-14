@@ -1,0 +1,354 @@
+guard-launcher-v1-cpu15-1-baseline-wait0
+data ready 369.064 idle CPU % 0.0 closed PSS/SwapPss (66.619140625, 0.0) exit 0
+first send→ipc 51.81 {'feedback': 144.78, 'focus': 147.14, 'first_app': 520.15, 'viewport': 560.37, 'viewport_icons': 567.35, 'settled': 832.68} gap 256.2 PSS 66.7 SwapPss 0.0 maj 0
+first from_send_ms {'feedback': 196.59, 'focus': 198.95, 'first_title': 571.87, 'nine_titles': 581.54}
+ready→send 91.65 from_spawn_ms {'feedback': 657.3, 'first_title': 1032.58, 'nine_titles': 1042.25}
+first largest_gap_ms 256.2 ending_frame {'frame': 2, 'chrome_us': 235476, 'editor_us': 96, 'list_us': 28, 'icons_us': 1, 'prepare_us': 235622, 'draw_us': 17453, 'present_us': 476}
+reopen send→ipc 12.16 {'feedback': 5.58, 'focus': 7.43, 'first_app': 143.61, 'viewport': 510.72, 'viewport_icons': 510.76, 'settled': 793.98} gap 32.86 PSS 66.7 SwapPss 0.0 maj 0
+reopen from_send_ms {'feedback': 17.74, 'focus': 19.59, 'first_title': 155.7, 'nine_titles': 456.39}
+reopen largest_gap_ms 32.86 ending_frame {'frame': 3, 'chrome_us': 0, 'editor_us': 0, 'list_us': 0, 'icons_us': 0, 'prepare_us': 29143, 'draw_us': 1036, 'present_us': 451}
+
+guard-launcher-v1-cpu15-1-native-wait0
+data ready 373.569 idle CPU % 0.0 closed PSS/SwapPss (66.0771484375, 0.0) exit 0
+first send→ipc 55.02 {'feedback': 155.89, 'focus': 158.12, 'first_app': 532.47, 'viewport': 558.25, 'viewport_icons': 585.05, 'settled': 831.74} gap 266.51 PSS 66.1 SwapPss 0.0 maj 0
+first from_send_ms {'feedback': 210.91, 'focus': 213.14, 'first_title': 587.39, 'nine_titles': 600.08}
+ready→send 89.08 from_spawn_ms {'feedback': 673.56, 'first_title': 1050.04, 'nine_titles': 1062.73}
+first largest_gap_ms 266.51 ending_frame {'frame': 2, 'chrome_us': 236738, 'editor_us': 113, 'list_us': 28, 'icons_us': 1, 'prepare_us': 236903, 'draw_us': 26018, 'present_us': 1036, 'prepare_cpu_us': 60484, 'draw_cpu_us': 22633, 'present_cpu_us': 842, 'minflt': 398, 'majflt': 0, 'voluntary': 42, 'involuntary': 37}
+reopen send→ipc 12.84 {'feedback': 6.23, 'focus': 8.3, 'first_app': 141.49, 'viewport': 526.11, 'viewport_icons': 526.15, 'settled': 794.99} gap 36.18 PSS 66.1 SwapPss 0.0 maj 0
+reopen from_send_ms {'feedback': 19.07, 'focus': 21.14, 'first_title': 154.25, 'nine_titles': 455.11}
+reopen largest_gap_ms 36.18 ending_frame {'frame': 3, 'chrome_us': 0, 'editor_us': 0, 'list_us': 0, 'icons_us': 0, 'prepare_us': 32439, 'draw_us': 739, 'present_us': 496, 'prepare_cpu_us': 5371, 'draw_cpu_us': 582, 'present_cpu_us': 372, 'minflt': 0, 'majflt': 0, 'voluntary': 6, 'involuntary': 6}
+
+guard-launcher-v1-cpu15-1-native-wait0.09
+data ready 368.841 idle CPU % 0.0 closed PSS/SwapPss (66.4375, 0.0) exit 0
+first send→ipc 33.65 {'feedback': 145.97, 'focus': 148.16, 'first_app': 453.77, 'viewport': 564.4, 'viewport_icons': 564.46, 'settled': 831.11} gap 186.29 PSS 66.4 SwapPss 0.0 maj 0
+first from_send_ms {'feedback': 179.62, 'focus': 181.81, 'first_title': 487.34, 'nine_titles': 522.31}
+ready→send 181.78 from_spawn_ms {'feedback': 730.24, 'first_title': 1037.96, 'nine_titles': 1072.94}
+first largest_gap_ms 186.29 ending_frame {'frame': 2, 'chrome_us': 165924, 'editor_us': 100, 'list_us': 28, 'icons_us': 1, 'prepare_us': 166076, 'draw_us': 17327, 'present_us': 432, 'prepare_cpu_us': 48878, 'draw_cpu_us': 14100, 'present_cpu_us': 294, 'minflt': 296, 'majflt': 0, 'voluntary': 31, 'involuntary': 24}
+reopen send→ipc 13.26 {'feedback': 7.47, 'focus': 9.57, 'first_app': 147.96, 'viewport': 514.83, 'viewport_icons': 514.87, 'settled': 781.62} gap 36.4 PSS 66.4 SwapPss 0.0 maj 0
+reopen from_send_ms {'feedback': 20.73, 'focus': 22.82, 'first_title': 161.15, 'nine_titles': 461.26}
+reopen largest_gap_ms 36.4 ending_frame {'frame': 3, 'chrome_us': 0, 'editor_us': 0, 'list_us': 0, 'icons_us': 0, 'prepare_us': 31826, 'draw_us': 998, 'present_us': 502, 'prepare_cpu_us': 4808, 'draw_cpu_us': 745, 'present_cpu_us': 384, 'minflt': 0, 'majflt': 0, 'voluntary': 5, 'involuntary': 4}
+
+guard-launcher-v1-cpu15-1-baseline-wait0.09
+data ready 385.9 idle CPU % 0.0 closed PSS/SwapPss (66.564453125, 0.0) exit 0
+first send→ipc 31.91 {'feedback': 146.44, 'focus': 148.77, 'first_app': 459.94, 'viewport': 556.38, 'viewport_icons': 556.43, 'settled': 822.77} gap 191.58 PSS 66.5 SwapPss 0.0 maj 0
+first from_send_ms {'feedback': 178.35, 'focus': 180.67, 'first_title': 491.75, 'nine_titles': 522.81}
+ready→send 185.23 from_spawn_ms {'feedback': 749.48, 'first_title': 1062.88, 'nine_titles': 1093.95}
+first largest_gap_ms 191.58 ending_frame {'frame': 2, 'chrome_us': 170866, 'editor_us': 102, 'list_us': 55, 'icons_us': 1, 'prepare_us': 171059, 'draw_us': 17323, 'present_us': 501}
+reopen send→ipc 11.77 {'feedback': 5.64, 'focus': 7.59, 'first_app': 144.66, 'viewport': 511.52, 'viewport_icons': 511.56, 'settled': 778.25} gap 34.1 PSS 66.6 SwapPss 0.0 maj 0
+reopen from_send_ms {'feedback': 17.4, 'focus': 19.36, 'first_title': 156.33, 'nine_titles': 456.73}
+reopen largest_gap_ms 34.1 ending_frame {'frame': 3, 'chrome_us': 0, 'editor_us': 0, 'list_us': 0, 'icons_us': 0, 'prepare_us': 30574, 'draw_us': 743, 'present_us': 487}
+
+guard-launcher-v1-cpu15-1-baseline-wait5
+data ready 386.679 idle CPU % 0.0 closed PSS/SwapPss (66.396484375, 0.0) exit 0
+first send→ipc 14.04 {'feedback': 5.88, 'focus': 7.98, 'first_app': 144.2, 'viewport': 523.82, 'viewport_icons': 523.88, 'settled': 790.3} gap 19.93 PSS 66.4 SwapPss 0.0 maj 0
+first from_send_ms {'feedback': 19.92, 'focus': 22.02, 'first_title': 158.15, 'nine_titles': 454.92}
+ready→send 5047.97 from_spawn_ms {'feedback': 5454.56, 'first_title': 5592.8, 'nine_titles': 5889.56}
+first largest_gap_ms 19.93 ending_frame {'frame': 9, 'chrome_us': 0, 'editor_us': 37, 'list_us': 98, 'icons_us': 12, 'prepare_us': 175, 'draw_us': 3548, 'present_us': 413}
+reopen send→ipc 11.88 {'feedback': 4.72, 'focus': 7.05, 'first_app': 145.2, 'viewport': 512.65, 'viewport_icons': 512.7, 'settled': 778.93} gap 17.23 PSS 66.4 SwapPss 0.0 maj 0
+reopen from_send_ms {'feedback': 16.6, 'focus': 18.93, 'first_title': 157.02, 'nine_titles': 457.39}
+reopen largest_gap_ms 17.23 ending_frame {'frame': 10, 'chrome_us': 0, 'editor_us': 34, 'list_us': 68, 'icons_us': 3, 'prepare_us': 130, 'draw_us': 904, 'present_us': 542}
+
+guard-launcher-v1-cpu15-1-native-wait5
+data ready 378.904 idle CPU % 0.0 closed PSS/SwapPss (67.56640625, 0.0) exit 0
+first send→ipc 12.94 {'feedback': 6.31, 'focus': 8.21, 'first_app': 155.34, 'viewport': 520.27, 'viewport_icons': 520.31, 'settled': 786.9} gap 21.8 PSS 67.6 SwapPss 0.0 maj 0
+first from_send_ms {'feedback': 19.25, 'focus': 21.15, 'first_title': 150.61, 'nine_titles': 449.79}
+ready→send 5045.12 from_spawn_ms {'feedback': 5443.28, 'first_title': 5574.64, 'nine_titles': 5873.81}
+first largest_gap_ms 21.8 ending_frame {'frame': 5, 'chrome_us': 0, 'editor_us': 34, 'list_us': 100, 'icons_us': 57, 'prepare_us': 219, 'draw_us': 169, 'present_us': 6877, 'prepare_cpu_us': 230, 'draw_cpu_us': 162, 'present_cpu_us': 264, 'minflt': 0, 'majflt': 0, 'voluntary': 1, 'involuntary': 0}
+reopen send→ipc 12.91 {'feedback': 6.49, 'focus': 8.72, 'first_app': 148.7, 'viewport': 516.01, 'viewport_icons': 516.05, 'settled': 782.59} gap 17.46 PSS 67.6 SwapPss 0.0 maj 0
+reopen from_send_ms {'feedback': 19.4, 'focus': 21.63, 'first_title': 161.52, 'nine_titles': 461.99}
+reopen largest_gap_ms 17.46 ending_frame {'frame': 9, 'chrome_us': 0, 'editor_us': 34, 'list_us': 66, 'icons_us': 13, 'prepare_us': 137, 'draw_us': 407, 'present_us': 585, 'prepare_cpu_us': 154, 'draw_cpu_us': 396, 'present_cpu_us': 328, 'minflt': 0, 'majflt': 0, 'voluntary': 1, 'involuntary': 0}
+
+guard-launcher-v1-1-baseline-wait0
+data ready 281.727 idle CPU % 0.0 closed PSS/SwapPss (68.748046875, 0.0) exit 0
+first send→ipc 37.53 {'feedback': 146.57, 'focus': 149.11, 'first_app': 518.61, 'viewport': 556.09, 'viewport_icons': 556.13, 'settled': 823.06} gap 270.48 PSS 68.6 SwapPss 0.0 maj 1
+first from_send_ms {'feedback': 184.09, 'focus': 186.64, 'first_title': 556.02, 'nine_titles': 561.85}
+ready→send 50.18 from_spawn_ms {'feedback': 516.0, 'first_title': 887.92, 'nine_titles': 893.75}
+first largest_gap_ms 270.48 ending_frame {'frame': 2, 'chrome_us': 248142, 'editor_us': 100, 'list_us': 27, 'icons_us': 1, 'prepare_us': 248293, 'draw_us': 18618, 'present_us': 718}
+reopen send→ipc 13.02 {'feedback': 5.93, 'focus': 7.79, 'first_app': 155.11, 'viewport': 522.0, 'viewport_icons': 522.04, 'settled': 788.54} gap 34.88 PSS 68.7 SwapPss 0.0 maj 0
+reopen from_send_ms {'feedback': 18.94, 'focus': 20.81, 'first_title': 151.66, 'nine_titles': 451.13}
+reopen largest_gap_ms 34.88 ending_frame {'frame': 3, 'chrome_us': 0, 'editor_us': 0, 'list_us': 0, 'icons_us': 0, 'prepare_us': 30793, 'draw_us': 98, 'present_us': 1525}
+
+guard-launcher-v1-1-native-wait0
+data ready 224.098 idle CPU % 0.0 closed PSS/SwapPss (66.0185546875, 0.0) exit 0
+first send→ipc 14.45 {'feedback': 147.86, 'focus': 150.16, 'first_app': 349.28, 'viewport': 558.01, 'viewport_icons': 558.05, 'settled': 824.52} gap 129.24 PSS 66.0 SwapPss 0.0 maj 0
+first from_send_ms {'feedback': 162.31, 'focus': 164.61, 'first_title': 363.64, 'nine_titles': 505.93}
+ready→send 47.41 from_spawn_ms {'feedback': 433.82, 'first_title': 635.15, 'nine_titles': 777.44}
+first largest_gap_ms 129.24 ending_frame {'frame': 2, 'chrome_us': 108543, 'editor_us': 102, 'list_us': 28, 'icons_us': 1, 'prepare_us': 108701, 'draw_us': 17137, 'present_us': 809, 'prepare_cpu_us': 21978, 'draw_cpu_us': 10743, 'present_cpu_us': 487, 'minflt': 59, 'majflt': 0, 'voluntary': 15, 'involuntary': 4}
+reopen send→ipc 12.8 {'feedback': 5.99, 'focus': 8.21, 'first_app': 151.06, 'viewport': 518.06, 'viewport_icons': 518.1, 'settled': 784.53} gap 17.55 PSS 66.0 SwapPss 0.0 maj 0
+reopen from_send_ms {'feedback': 18.79, 'focus': 21.01, 'first_title': 163.77, 'nine_titles': 464.05}
+reopen largest_gap_ms 17.55 ending_frame {'frame': 9, 'chrome_us': 0, 'editor_us': 16, 'list_us': 47, 'icons_us': 4, 'prepare_us': 85, 'draw_us': 284, 'present_us': 1263, 'prepare_cpu_us': 99, 'draw_cpu_us': 277, 'present_cpu_us': 527, 'minflt': 1, 'majflt': 0, 'voluntary': 2, 'involuntary': 0}
+
+guard-launcher-v1-1-native-wait0.09
+data ready 212.268 idle CPU % 0.0 closed PSS/SwapPss (67.6025390625, 0.0) exit 0
+first send→ipc 12.98 {'feedback': 142.96, 'focus': 145.07, 'first_app': 305.29, 'viewport': 552.27, 'viewport_icons': 552.31, 'settled': 819.34} gap 94.79 PSS 67.6 SwapPss 0.0 maj 0
+first from_send_ms {'feedback': 155.94, 'focus': 158.05, 'first_title': 318.16, 'nine_titles': 498.97}
+ready→send 133.39 from_spawn_ms {'feedback': 501.59, 'first_title': 663.81, 'nine_titles': 844.63}
+first largest_gap_ms 94.79 ending_frame {'frame': 2, 'chrome_us': 74458, 'editor_us': 96, 'list_us': 27, 'icons_us': 1, 'prepare_us': 74604, 'draw_us': 17173, 'present_us': 594, 'prepare_cpu_us': 23958, 'draw_cpu_us': 11741, 'present_cpu_us': 365, 'minflt': 311, 'majflt': 0, 'voluntary': 14, 'involuntary': 1}
+reopen send→ipc 13.15 {'feedback': 6.4, 'focus': 8.41, 'first_app': 156.08, 'viewport': 523.49, 'viewport_icons': 523.54, 'settled': 789.18} gap 18.05 PSS 67.6 SwapPss 0.0 maj 0
+reopen from_send_ms {'feedback': 19.55, 'focus': 21.56, 'first_title': 152.51, 'nine_titles': 452.53}
+reopen largest_gap_ms 18.05 ending_frame {'frame': 9, 'chrome_us': 0, 'editor_us': 32, 'list_us': 77, 'icons_us': 17, 'prepare_us': 152, 'draw_us': 338, 'present_us': 1693, 'prepare_cpu_us': 171, 'draw_cpu_us': 332, 'present_cpu_us': 615, 'minflt': 0, 'majflt': 0, 'voluntary': 2, 'involuntary': 0}
+
+guard-launcher-v1-1-baseline-wait0.09
+data ready 256.591 idle CPU % 0.0 closed PSS/SwapPss (68.712890625, 0.0) exit 0
+first send→ipc 18.07 {'feedback': 137.78, 'focus': 140.01, 'first_app': 439.5, 'viewport': 564.3, 'viewport_icons': 564.34, 'settled': 830.66} gap 220.52 PSS 68.0 SwapPss 0.0 maj 0
+first from_send_ms {'feedback': 155.85, 'focus': 158.08, 'first_title': 412.6, 'nine_titles': 498.75}
+ready→send 135.08 from_spawn_ms {'feedback': 547.52, 'first_title': 804.27, 'nine_titles': 890.42}
+first largest_gap_ms 220.52 ending_frame {'frame': 3, 'chrome_us': 139263, 'editor_us': 105, 'list_us': 47151, 'icons_us': 61, 'prepare_us': 186608, 'draw_us': 30264, 'present_us': 1219}
+reopen send→ipc 13.08 {'feedback': 6.25, 'focus': 8.52, 'first_app': 146.91, 'viewport': 513.21, 'viewport_icons': 513.26, 'settled': 780.31} gap 32.35 PSS 68.7 SwapPss 0.0 maj 0
+reopen from_send_ms {'feedback': 19.33, 'focus': 21.6, 'first_title': 159.92, 'nine_titles': 460.23}
+reopen largest_gap_ms 32.35 ending_frame {'frame': 3, 'chrome_us': 0, 'editor_us': 0, 'list_us': 0, 'icons_us': 0, 'prepare_us': 28163, 'draw_us': 80, 'present_us': 1475}
+
+guard-launcher-v1-1-baseline-wait5
+data ready 268.75 idle CPU % 0.0 closed PSS/SwapPss (70.173828125, 0.0) exit 0
+first send→ipc 12.35 {'feedback': 5.58, 'focus': 7.66, 'first_app': 148.85, 'viewport': 513.09, 'viewport_icons': 513.23, 'settled': 780.15} gap 20.32 PSS 70.2 SwapPss 0.0 maj 0
+first from_send_ms {'feedback': 17.93, 'focus': 20.01, 'first_title': 161.11, 'nine_titles': 458.5}
+ready→send 5049.69 from_spawn_ms {'feedback': 5336.37, 'first_title': 5479.55, 'nine_titles': 5776.94}
+first largest_gap_ms 20.32 ending_frame {'frame': 10, 'chrome_us': 0, 'editor_us': 46, 'list_us': 80, 'icons_us': 6, 'prepare_us': 176, 'draw_us': 4099, 'present_us': 696}
+reopen send→ipc 12.65 {'feedback': 6.88, 'focus': 8.96, 'first_app': 149.47, 'viewport': 516.95, 'viewport_icons': 516.99, 'settled': 783.11} gap 17.82 PSS 70.2 SwapPss 0.0 maj 0
+reopen from_send_ms {'feedback': 19.53, 'focus': 21.6, 'first_title': 162.04, 'nine_titles': 462.49}
+reopen largest_gap_ms 17.82 ending_frame {'frame': 30, 'chrome_us': 0, 'editor_us': 29, 'list_us': 65, 'icons_us': 6, 'prepare_us': 132, 'draw_us': 1233, 'present_us': 1184}
+
+guard-launcher-v1-1-native-wait5
+data ready 218.019 idle CPU % 0.0 closed PSS/SwapPss (68.91015625, 0.0) exit 0
+first send→ipc 13.15 {'feedback': 6.21, 'focus': 8.49, 'first_app': 152.86, 'viewport': 517.17, 'viewport_icons': 517.24, 'settled': 783.83} gap 20.43 PSS 68.9 SwapPss 0.0 maj 0
+first from_send_ms {'feedback': 19.36, 'focus': 21.64, 'first_title': 165.49, 'nine_titles': 463.71}
+ready→send 5051.46 from_spawn_ms {'feedback': 5288.83, 'first_title': 5434.96, 'nine_titles': 5733.18}
+first largest_gap_ms 20.43 ending_frame {'frame': 9, 'chrome_us': 1, 'editor_us': 16, 'list_us': 80, 'icons_us': 4, 'prepare_us': 111, 'draw_us': 3396, 'present_us': 1165, 'prepare_cpu_us': 120, 'draw_cpu_us': 3211, 'present_cpu_us': 348, 'minflt': 8, 'majflt': 0, 'voluntary': 2, 'involuntary': 2}
+reopen send→ipc 13.23 {'feedback': 6.47, 'focus': 8.43, 'first_app': 153.89, 'viewport': 520.95, 'viewport_icons': 520.99, 'settled': 787.52} gap 17.42 PSS 68.9 SwapPss 0.0 maj 0
+reopen from_send_ms {'feedback': 19.7, 'focus': 21.66, 'first_title': 150.56, 'nine_titles': 450.73}
+reopen largest_gap_ms 17.42 ending_frame {'frame': 15, 'chrome_us': 0, 'editor_us': 16, 'list_us': 69, 'icons_us': 3, 'prepare_us': 100, 'draw_us': 393, 'present_us': 1975, 'prepare_cpu_us': 90, 'draw_cpu_us': 387, 'present_cpu_us': 440, 'minflt': 0, 'majflt': 0, 'voluntary': 2, 'involuntary': 0}
+
+worker-launcher-v1-1-baseline-wait0
+data ready 438.903 idle CPU % 0.0 closed PSS/SwapPss (68.3056640625, 0.0) exit 0
+first send→ipc 66.55 {'feedback': 225.56, 'focus': 227.62, 'first_app': 746.59, 'viewport': 805.05, 'viewport_icons': 827.9, 'settled': 861.23} gap 521.02 PSS 68.3 SwapPss 0.0 maj 0
+first from_send_ms {'feedback': 292.11, 'focus': 294.17, 'first_title': 812.98, 'nine_titles': 871.48}
+ready→send 78.67 from_spawn_ms {'feedback': 809.68, 'first_title': 1330.55, 'nine_titles': 1389.05}
+first largest_gap_ms 521.02 ending_frame {'frame': 2, 'chrome_us': 416224, 'editor_us': 124, 'list_us': 61092, 'icons_us': 80, 'prepare_us': 477557, 'draw_us': 39581, 'present_us': 1395}
+reopen send→ipc 16.62 {'feedback': 6.46, 'focus': 8.48, 'first_app': 142.54, 'viewport': 526.44, 'viewport_icons': 526.5, 'settled': 793.16} gap 54.86 PSS 68.3 SwapPss 0.0 maj 0
+reopen from_send_ms {'feedback': 23.08, 'focus': 25.1, 'first_title': 159.06, 'nine_titles': 460.03}
+reopen largest_gap_ms 54.86 ending_frame {'frame': 3, 'chrome_us': 0, 'editor_us': 0, 'list_us': 0, 'icons_us': 0, 'prepare_us': 51069, 'draw_us': 138, 'present_us': 1329}
+
+worker-launcher-v1-1-native-wait0
+data ready 328.155 idle CPU % 0.0 closed PSS/SwapPss (67.6875, 0.0) exit 0
+first send→ipc 16.84 {'feedback': 240.78, 'focus': 243.09, 'first_app': 548.66, 'viewport': 615.24, 'viewport_icons': 625.9, 'settled': 871.2} gap 307.91 PSS 67.7 SwapPss 0.0 maj 0
+first from_send_ms {'feedback': 257.63, 'focus': 259.93, 'first_title': 565.39, 'nine_titles': 624.11}
+ready→send 76.73 from_spawn_ms {'feedback': 662.51, 'first_title': 970.27, 'nine_titles': 1028.99}
+first largest_gap_ms 307.91 ending_frame {'frame': 2, 'chrome_us': 231424, 'editor_us': 166, 'list_us': 30070, 'icons_us': 101, 'prepare_us': 261799, 'draw_us': 42526, 'present_us': 818, 'prepare_cpu_us': 46759, 'draw_cpu_us': 35088, 'present_cpu_us': 555, 'minflt': 427, 'majflt': 0, 'voluntary': 17, 'involuntary': 10}
+reopen send→ipc 17.96 {'feedback': 5.43, 'focus': 7.36, 'first_app': 151.57, 'viewport': 518.83, 'viewport_icons': 518.89, 'settled': 785.36} gap 17.87 PSS 67.7 SwapPss 0.0 maj 0
+reopen from_send_ms {'feedback': 23.39, 'focus': 25.33, 'first_title': 169.44, 'nine_titles': 469.9}
+reopen largest_gap_ms 17.87 ending_frame {'frame': 9, 'chrome_us': 0, 'editor_us': 29, 'list_us': 113, 'icons_us': 10, 'prepare_us': 174, 'draw_us': 551, 'present_us': 1362, 'prepare_cpu_us': 176, 'draw_cpu_us': 489, 'present_cpu_us': 656, 'minflt': 1, 'majflt': 0, 'voluntary': 2, 'involuntary': 0}
+
+worker-launcher-v1-1-native-wait0.09
+data ready 243.002 idle CPU % 0.0 closed PSS/SwapPss (67.75, 0.0) exit 0
+first send→ipc 16.63 {'feedback': 225.51, 'focus': 228.25, 'first_app': 483.59, 'viewport': 586.47, 'viewport_icons': 586.53, 'settled': 852.45} gap 258.08 PSS 67.8 SwapPss 0.0 maj 1
+first from_send_ms {'feedback': 242.13, 'focus': 244.88, 'first_title': 500.1, 'nine_titles': 570.27}
+ready→send 180.56 from_spawn_ms {'feedback': 665.7, 'first_title': 923.66, 'nine_titles': 993.83}
+first largest_gap_ms 258.08 ending_frame {'frame': 2, 'chrome_us': 179605, 'editor_us': 139, 'list_us': 30308, 'icons_us': 75, 'prepare_us': 210168, 'draw_us': 43952, 'present_us': 777, 'prepare_cpu_us': 46979, 'draw_cpu_us': 35027, 'present_cpu_us': 505, 'minflt': 434, 'majflt': 0, 'voluntary': 18, 'involuntary': 2}
+reopen send→ipc 16.62 {'feedback': 5.41, 'focus': 8.85, 'first_app': 141.97, 'viewport': 526.29, 'viewport_icons': 526.35, 'settled': 792.1} gap 19.17 PSS 67.7 SwapPss 0.0 maj 0
+reopen from_send_ms {'feedback': 22.02, 'focus': 25.47, 'first_title': 158.49, 'nine_titles': 458.68}
+
+worker-launcher-v1-1-baseline-wait0.09
+data ready 270.162 idle CPU % 0.0 closed PSS/SwapPss (69.16015625, 0.0) exit 0
+first send→ipc 39.43 {'feedback': 147.02, 'focus': 149.31, 'first_app': 447.07, 'viewport': 558.09, 'viewport_icons': 558.13, 'settled': 825.04} gap 223.66 PSS 68.4 SwapPss 0.0 maj 0
+first from_send_ms {'feedback': 186.46, 'focus': 188.74, 'first_title': 443.63, 'nine_titles': 530.74}
+ready→send 134.77 from_spawn_ms {'feedback': 591.39, 'first_title': 848.56, 'nine_titles': 935.67}
+first largest_gap_ms 223.66 ending_frame {'frame': 3, 'chrome_us': 140710, 'editor_us': 100, 'list_us': 51465, 'icons_us': 71, 'prepare_us': 192377, 'draw_us': 27813, 'present_us': 1175}
+reopen send→ipc 11.91 {'feedback': 4.94, 'focus': 7.1, 'first_app': 156.45, 'viewport': 523.39, 'viewport_icons': 523.45, 'settled': 791.47} gap 33.41 PSS 69.2 SwapPss 0.0 maj 0
+reopen from_send_ms {'feedback': 16.85, 'focus': 19.02, 'first_title': 151.3, 'nine_titles': 451.82}
+reopen largest_gap_ms 33.41 ending_frame {'frame': 3, 'chrome_us': 0, 'editor_us': 0, 'list_us': 0, 'icons_us': 0, 'prepare_us': 29144, 'draw_us': 79, 'present_us': 1506}
+
+worker-launcher-v1-1-baseline-wait5
+data ready 271.065 idle CPU % 0.0 closed PSS/SwapPss (69.154296875, 0.0) exit 0
+first send→ipc 11.64 {'feedback': 6.36, 'focus': 8.36, 'first_app': 156.0, 'viewport': 521.17, 'viewport_icons': 521.25, 'settled': 788.28} gap 19.75 PSS 69.2 SwapPss 0.0 maj 0
+first from_send_ms {'feedback': 18.0, 'focus': 20.0, 'first_title': 151.78, 'nine_titles': 449.51}
+ready→send 5045.6 from_spawn_ms {'feedback': 5334.66, 'first_title': 5468.45, 'nine_titles': 5766.18}
+first largest_gap_ms 19.75 ending_frame {'frame': 9, 'chrome_us': 0, 'editor_us': 46, 'list_us': 67, 'icons_us': 6, 'prepare_us': 145, 'draw_us': 2922, 'present_us': 1025}
+reopen send→ipc 11.78 {'feedback': 5.35, 'focus': 7.62, 'first_app': 154.22, 'viewport': 521.45, 'viewport_icons': 521.49, 'settled': 788.17} gap 17.78 PSS 69.2 SwapPss 0.0 maj 0
+reopen from_send_ms {'feedback': 17.13, 'focus': 19.41, 'first_title': 149.59, 'nine_titles': 449.75}
+reopen largest_gap_ms 17.78 ending_frame {'frame': 23, 'chrome_us': 0, 'editor_us': 22, 'list_us': 89, 'icons_us': 4, 'prepare_us': 132, 'draw_us': 621, 'present_us': 2753}
+
+worker-launcher-v1-1-native-wait5
+data ready 212.165 idle CPU % 0.0 closed PSS/SwapPss (66.5810546875, 0.0) exit 0
+first send→ipc 12.11 {'feedback': 5.16, 'focus': 7.54, 'first_app': 143.95, 'viewport': 526.05, 'viewport_icons': 526.1, 'settled': 791.59} gap 20.18 PSS 66.6 SwapPss 0.0 maj 0
+first from_send_ms {'feedback': 17.27, 'focus': 19.64, 'first_title': 155.9, 'nine_titles': 452.92}
+ready→send 5047.22 from_spawn_ms {'feedback': 5276.65, 'first_title': 5415.29, 'nine_titles': 5712.31}
+first largest_gap_ms 20.18 ending_frame {'frame': 9, 'chrome_us': 1, 'editor_us': 33, 'list_us': 92, 'icons_us': 5, 'prepare_us': 159, 'draw_us': 3496, 'present_us': 1020, 'prepare_cpu_us': 170, 'draw_cpu_us': 3390, 'present_cpu_us': 468, 'minflt': 0, 'majflt': 0, 'voluntary': 2, 'involuntary': 1}
+reopen send→ipc 11.83 {'feedback': 5.79, 'focus': 7.29, 'first_app': 153.27, 'viewport': 519.68, 'viewport_icons': 519.74, 'settled': 786.43} gap 17.87 PSS 66.6 SwapPss 0.0 maj 0
+reopen from_send_ms {'feedback': 17.61, 'focus': 19.12, 'first_title': 148.09, 'nine_titles': 448.05}
+reopen largest_gap_ms 17.87 ending_frame {'frame': 9, 'chrome_us': 0, 'editor_us': 27, 'list_us': 69, 'icons_us': 35, 'prepare_us': 151, 'draw_us': 414, 'present_us': 1145, 'prepare_cpu_us': 139, 'draw_cpu_us': 404, 'present_cpu_us': 470, 'minflt': 0, 'majflt': 0, 'voluntary': 2, 'involuntary': 0}
+
+worker-launcher-v1-2-native-wait0
+data ready 217.898 idle CPU % 0.0 closed PSS/SwapPss (67.6240234375, 0.0) exit 0
+first send→ipc 12.64 {'feedback': 155.76, 'focus': 157.77, 'first_app': 370.07, 'viewport': 566.27, 'viewport_icons': 566.35, 'settled': 832.82} gap 155.04 PSS 67.6 SwapPss 0.0 maj 0
+first from_send_ms {'feedback': 168.4, 'focus': 170.41, 'first_title': 382.6, 'nine_titles': 495.48}
+ready→send 42.81 from_spawn_ms {'feedback': 429.1, 'first_title': 643.3, 'nine_titles': 756.19}
+first largest_gap_ms 155.04 ending_frame {'frame': 2, 'chrome_us': 119030, 'editor_us': 168, 'list_us': 45, 'icons_us': 2, 'prepare_us': 119276, 'draw_us': 32321, 'present_us': 1097, 'prepare_cpu_us': 26423, 'draw_cpu_us': 24714, 'present_cpu_us': 1001, 'minflt': 356, 'majflt': 0, 'voluntary': 14, 'involuntary': 19}
+reopen send→ipc 11.96 {'feedback': 5.42, 'focus': 7.31, 'first_app': 142.21, 'viewport': 525.94, 'viewport_icons': 526.02, 'settled': 791.97} gap 17.69 PSS 67.6 SwapPss 0.0 maj 0
+reopen from_send_ms {'feedback': 17.38, 'focus': 19.27, 'first_title': 153.95, 'nine_titles': 454.38}
+reopen largest_gap_ms 17.69 ending_frame {'frame': 28, 'chrome_us': 1, 'editor_us': 17, 'list_us': 49, 'icons_us': 5, 'prepare_us': 88, 'draw_us': 610, 'present_us': 1899, 'prepare_cpu_us': 96, 'draw_cpu_us': 578, 'present_cpu_us': 338, 'minflt': 0, 'majflt': 0, 'voluntary': 3, 'involuntary': 1}
+
+worker-launcher-v1-2-baseline-wait0
+data ready 275.949 idle CPU % 0.0 closed PSS/SwapPss (68.576171875, 0.0) exit 0
+first send→ipc 43.63 {'feedback': 147.69, 'focus': 150.09, 'first_app': 537.49, 'viewport': 552.39, 'viewport_icons': 569.2, 'settled': 835.39} gap 276.29 PSS 68.5 SwapPss 0.0 maj 0
+first from_send_ms {'feedback': 191.33, 'focus': 193.72, 'first_title': 581.04, 'nine_titles': 587.04}
+ready→send 45.84 from_spawn_ms {'feedback': 513.12, 'first_title': 902.83, 'nine_titles': 908.83}
+first largest_gap_ms 276.29 ending_frame {'frame': 2, 'chrome_us': 255340, 'editor_us': 102, 'list_us': 28, 'icons_us': 1, 'prepare_us': 255493, 'draw_us': 17442, 'present_us': 660}
+reopen send→ipc 11.71 {'feedback': 5.0, 'focus': 7.05, 'first_app': 152.58, 'viewport': 519.91, 'viewport_icons': 519.95, 'settled': 786.77} gap 33.98 PSS 68.6 SwapPss 0.0 maj 0
+reopen from_send_ms {'feedback': 16.71, 'focus': 18.75, 'first_title': 147.45, 'nine_titles': 447.67}
+reopen largest_gap_ms 33.98 ending_frame {'frame': 3, 'chrome_us': 0, 'editor_us': 0, 'list_us': 0, 'icons_us': 0, 'prepare_us': 30209, 'draw_us': 77, 'present_us': 1289}
+
+worker-launcher-v1-2-baseline-wait0.09
+data ready 292.48 idle CPU % 0.0 closed PSS/SwapPss (68.2880859375, 0.0) exit 0
+first send→ipc 35.64 {'feedback': 153.55, 'focus': 155.8, 'first_app': 450.51, 'viewport': 552.67, 'viewport_icons': 552.71, 'settled': 820.0} gap 200.75 PSS 68.2 SwapPss 0.0 maj 0
+first from_send_ms {'feedback': 189.2, 'focus': 191.45, 'first_title': 486.05, 'nine_titles': 521.77}
+ready→send 134.0 from_spawn_ms {'feedback': 615.68, 'first_title': 912.54, 'nine_titles': 948.25}
+first largest_gap_ms 200.75 ending_frame {'frame': 2, 'chrome_us': 168790, 'editor_us': 101, 'list_us': 27, 'icons_us': 1, 'prepare_us': 168943, 'draw_us': 28362, 'present_us': 937}
+reopen send→ipc 11.85 {'feedback': 4.81, 'focus': 6.79, 'first_app': 154.22, 'viewport': 521.36, 'viewport_icons': 521.41, 'settled': 787.9} gap 38.49 PSS 68.3 SwapPss 0.0 maj 0
+reopen from_send_ms {'feedback': 16.66, 'focus': 18.64, 'first_title': 149.8, 'nine_titles': 449.12}
+reopen largest_gap_ms 38.49 ending_frame {'frame': 3, 'chrome_us': 0, 'editor_us': 0, 'list_us': 0, 'icons_us': 0, 'prepare_us': 34242, 'draw_us': 117, 'present_us': 1469}
+
+worker-launcher-v1-2-native-wait0.09
+data ready 228.217 idle CPU % 0.0 closed PSS/SwapPss (67.5830078125, 0.0) exit 0
+first send→ipc 11.89 {'feedback': 151.16, 'focus': 153.51, 'first_app': 324.66, 'viewport': 553.41, 'viewport_icons': 553.46, 'settled': 837.54} gap 104.1 PSS 67.4 SwapPss 0.0 maj 0
+first from_send_ms {'feedback': 163.05, 'focus': 165.4, 'first_title': 336.39, 'nine_titles': 497.94}
+ready→send 138.75 from_spawn_ms {'feedback': 530.02, 'first_title': 703.36, 'nine_titles': 864.91}
+first largest_gap_ms 104.1 ending_frame {'frame': 2, 'chrome_us': 81837, 'editor_us': 143, 'list_us': 39, 'icons_us': 1, 'prepare_us': 82062, 'draw_us': 18551, 'present_us': 808, 'prepare_cpu_us': 26106, 'draw_cpu_us': 12581, 'present_cpu_us': 383, 'minflt': 313, 'majflt': 0, 'voluntary': 15, 'involuntary': 15}
+reopen send→ipc 12.48 {'feedback': 5.09, 'focus': 6.98, 'first_app': 150.75, 'viewport': 518.14, 'viewport_icons': 518.18, 'settled': 784.47} gap 18.47 PSS 67.6 SwapPss 0.0 maj 0
+reopen from_send_ms {'feedback': 17.57, 'focus': 19.46, 'first_title': 163.14, 'nine_titles': 463.72}
+
+worker-launcher-v1-2-native-wait5
+data ready 234.423 idle CPU % 0.0 closed PSS/SwapPss (69.83984375, 0.0) exit 0
+first send→ipc 12.07 {'feedback': 5.62, 'focus': 7.51, 'first_app': 142.78, 'viewport': 524.13, 'viewport_icons': 524.18, 'settled': 790.6} gap 19.87 PSS 69.8 SwapPss 0.0 maj 0
+first from_send_ms {'feedback': 17.69, 'focus': 19.58, 'first_title': 154.77, 'nine_titles': 452.23}
+ready→send 5052.51 from_spawn_ms {'feedback': 5304.62, 'first_title': 5441.7, 'nine_titles': 5739.17}
+first largest_gap_ms 19.87 ending_frame {'frame': 9, 'chrome_us': 0, 'editor_us': 23, 'list_us': 94, 'icons_us': 4, 'prepare_us': 136, 'draw_us': 3521, 'present_us': 1026, 'prepare_cpu_us': 145, 'draw_cpu_us': 3292, 'present_cpu_us': 496, 'minflt': 7, 'majflt': 0, 'voluntary': 2, 'involuntary': 2}
+reopen send→ipc 12.19 {'feedback': 5.66, 'focus': 7.73, 'first_app': 155.78, 'viewport': 522.48, 'viewport_icons': 522.52, 'settled': 789.48} gap 18.38 PSS 69.8 SwapPss 0.0 maj 0
+reopen from_send_ms {'feedback': 17.86, 'focus': 19.92, 'first_title': 150.95, 'nine_titles': 451.56}
+reopen largest_gap_ms 18.38 ending_frame {'frame': 9, 'chrome_us': 0, 'editor_us': 30, 'list_us': 79, 'icons_us': 18, 'prepare_us': 154, 'draw_us': 417, 'present_us': 1737, 'prepare_cpu_us': 168, 'draw_cpu_us': 411, 'present_cpu_us': 591, 'minflt': 0, 'majflt': 0, 'voluntary': 2, 'involuntary': 0}
+
+worker-launcher-v1-2-baseline-wait5
+data ready 264.795 idle CPU % 0.0 closed PSS/SwapPss (68.6708984375, 0.0) exit 0
+first send→ipc 12.05 {'feedback': 5.83, 'focus': 7.97, 'first_app': 144.89, 'viewport': 509.97, 'viewport_icons': 510.01, 'settled': 793.22} gap 19.48 PSS 68.7 SwapPss 0.0 maj 0
+first from_send_ms {'feedback': 17.87, 'focus': 20.01, 'first_title': 156.86, 'nine_titles': 454.65}
+ready→send 5045.33 from_spawn_ms {'feedback': 5327.99, 'first_title': 5466.98, 'nine_titles': 5764.77}
+first largest_gap_ms 19.48 ending_frame {'frame': 9, 'chrome_us': 0, 'editor_us': 41, 'list_us': 53, 'icons_us': 5, 'prepare_us': 157, 'draw_us': 3202, 'present_us': 1223}
+reopen send→ipc 11.8 {'feedback': 4.92, 'focus': 6.71, 'first_app': 143.38, 'viewport': 510.36, 'viewport_icons': 510.4, 'settled': 793.93} gap 17.64 PSS 68.7 SwapPss 0.0 maj 0
+reopen from_send_ms {'feedback': 16.72, 'focus': 18.52, 'first_title': 155.1, 'nine_titles': 456.25}
+reopen largest_gap_ms 17.64 ending_frame {'frame': 9, 'chrome_us': 0, 'editor_us': 50, 'list_us': 62, 'icons_us': 6, 'prepare_us': 142, 'draw_us': 183, 'present_us': 1297}
+
+worker-launcher-v1-cpu15-1-baseline-wait0
+data ready 402.194 idle CPU % 0.0 closed PSS/SwapPss (65.779296875, 0.0) exit 0
+first send→ipc 54.62 {'feedback': 151.98, 'focus': 154.27, 'first_app': 544.44, 'viewport': 577.46, 'viewport_icons': 596.64, 'settled': 820.43} gap 269.83 PSS 65.8 SwapPss 0.0 maj 0
+first from_send_ms {'feedback': 206.6, 'focus': 208.89, 'first_title': 598.97, 'nine_titles': 613.19}
+ready→send 91.54 from_spawn_ms {'feedback': 700.34, 'first_title': 1092.7, 'nine_titles': 1106.92}
+first largest_gap_ms 269.83 ending_frame {'frame': 2, 'chrome_us': 248747, 'editor_us': 115, 'list_us': 29, 'icons_us': 1, 'prepare_us': 248915, 'draw_us': 17878, 'present_us': 487}
+reopen send→ipc 11.91 {'feedback': 6.67, 'focus': 8.7, 'first_app': 154.66, 'viewport': 522.16, 'viewport_icons': 522.2, 'settled': 788.34} gap 34.59 PSS 65.8 SwapPss 0.0 maj 0
+reopen from_send_ms {'feedback': 18.58, 'focus': 20.61, 'first_title': 150.27, 'nine_titles': 450.67}
+reopen largest_gap_ms 34.59 ending_frame {'frame': 3, 'chrome_us': 0, 'editor_us': 0, 'list_us': 0, 'icons_us': 0, 'prepare_us': 30356, 'draw_us': 1207, 'present_us': 492}
+
+worker-launcher-v1-cpu15-1-native-wait0
+data ready 453.03 idle CPU % 0.0 closed PSS/SwapPss (66.4130859375, 0.0) exit 0
+first send→ipc 24.47 {'feedback': 291.32, 'focus': 293.58, 'first_app': 477.58, 'viewport': 599.77, 'viewport_icons': 599.82, 'settled': 866.61} gap 186.29 PSS 66.4 SwapPss 0.0 maj 0
+first from_send_ms {'feedback': 315.79, 'focus': 318.04, 'first_title': 501.96, 'nine_titles': 573.14}
+ready→send 126.98 from_spawn_ms {'feedback': 895.8, 'first_title': 1081.97, 'nine_titles': 1153.15}
+first largest_gap_ms 186.29 ending_frame {'frame': 2, 'chrome_us': 119084, 'editor_us': 105, 'list_us': 16678, 'icons_us': 2347, 'prepare_us': 138250, 'draw_us': 44895, 'present_us': 470, 'prepare_cpu_us': 28046, 'draw_cpu_us': 29520, 'present_cpu_us': 320, 'minflt': 145, 'majflt': 0, 'voluntary': 21, 'involuntary': 33}
+reopen send→ipc 11.95 {'feedback': 6.61, 'focus': 8.5, 'first_app': 146.93, 'viewport': 513.96, 'viewport_icons': 514.0, 'settled': 780.85} gap 17.43 PSS 66.4 SwapPss 0.0 maj 0
+reopen from_send_ms {'feedback': 18.55, 'focus': 20.44, 'first_title': 158.8, 'nine_titles': 459.38}
+reopen largest_gap_ms 17.43 ending_frame {'frame': 9, 'chrome_us': 1, 'editor_us': 23, 'list_us': 55, 'icons_us': 5, 'prepare_us': 106, 'draw_us': 421, 'present_us': 735, 'prepare_cpu_us': 116, 'draw_cpu_us': 410, 'present_cpu_us': 281, 'minflt': 0, 'majflt': 0, 'voluntary': 1, 'involuntary': 0}
+
+worker-launcher-v1-cpu15-1-native-wait0.09
+data ready 476.234 idle CPU % 0.0 closed PSS/SwapPss (67.0068359375, 0.0) exit 0
+first send→ipc 26.77 {'feedback': 268.78, 'focus': 271.16, 'first_app': 421.51, 'viewport': 603.4, 'viewport_icons': 603.44, 'settled': 870.54} gap 152.73 PSS 67.0 SwapPss 0.0 maj 1
+first from_send_ms {'feedback': 295.55, 'focus': 297.93, 'first_title': 448.19, 'nine_titles': 564.68}
+ready→send 181.75 from_spawn_ms {'feedback': 953.53, 'first_title': 1106.17, 'nine_titles': 1222.66}
+first largest_gap_ms 152.73 ending_frame {'frame': 2, 'chrome_us': 87570, 'editor_us': 104, 'list_us': 16010, 'icons_us': 2405, 'prepare_us': 106118, 'draw_us': 43354, 'present_us': 507, 'prepare_cpu_us': 28497, 'draw_cpu_us': 27924, 'present_cpu_us': 339, 'minflt': 151, 'majflt': 0, 'voluntary': 16, 'involuntary': 30}
+reopen send→ipc 12.02 {'feedback': 6.78, 'focus': 8.76, 'first_app': 148.05, 'viewport': 515.16, 'viewport_icons': 515.2, 'settled': 781.78} gap 18.59 PSS 67.0 SwapPss 0.0 maj 0
+reopen from_send_ms {'feedback': 18.79, 'focus': 20.77, 'first_title': 159.99, 'nine_titles': 460.42}
+
+worker-launcher-v1-cpu15-1-baseline-wait0.09
+data ready 374.307 idle CPU % 0.0 closed PSS/SwapPss (66.71484375, 0.0) exit 0
+first send→ipc 34.49 {'feedback': 153.29, 'focus': 155.67, 'first_app': 460.68, 'viewport': 561.74, 'viewport_icons': 561.81, 'settled': 828.57} gap 185.9 PSS 66.7 SwapPss 0.0 maj 0
+first from_send_ms {'feedback': 187.78, 'focus': 190.16, 'first_title': 495.08, 'nine_titles': 526.94}
+ready→send 181.85 from_spawn_ms {'feedback': 743.93, 'first_title': 1051.23, 'nine_titles': 1083.09}
+first largest_gap_ms 185.9 ending_frame {'frame': 2, 'chrome_us': 165723, 'editor_us': 100, 'list_us': 27, 'icons_us': 1, 'prepare_us': 165874, 'draw_us': 16865, 'present_us': 463}
+reopen send→ipc 11.95 {'feedback': 6.52, 'focus': 8.52, 'first_app': 154.86, 'viewport': 521.48, 'viewport_icons': 521.52, 'settled': 787.93} gap 34.13 PSS 66.7 SwapPss 0.0 maj 0
+reopen from_send_ms {'feedback': 18.47, 'focus': 20.47, 'first_title': 149.75, 'nine_titles': 450.42}
+reopen largest_gap_ms 34.13 ending_frame {'frame': 3, 'chrome_us': 0, 'editor_us': 0, 'list_us': 0, 'icons_us': 0, 'prepare_us': 30597, 'draw_us': 814, 'present_us': 490}
+
+worker-launcher-v1-cpu15-1-baseline-wait5
+data ready 377.547 idle CPU % 0.0 closed PSS/SwapPss (67.5751953125, 0.0) exit 0
+first send→ipc 12.88 {'feedback': 7.69, 'focus': 9.59, 'first_app': 150.72, 'viewport': 515.03, 'viewport_icons': 515.07, 'settled': 781.04} gap 20.43 PSS 67.6 SwapPss 0.0 maj 0
+first from_send_ms {'feedback': 20.57, 'focus': 22.47, 'first_title': 163.53, 'nine_titles': 461.44}
+ready→send 5047.5 from_spawn_ms {'feedback': 5445.62, 'first_title': 5588.58, 'nine_titles': 5886.49}
+first largest_gap_ms 20.43 ending_frame {'frame': 10, 'chrome_us': 0, 'editor_us': 18, 'list_us': 85, 'icons_us': 4, 'prepare_us': 120, 'draw_us': 4062, 'present_us': 507}
+reopen send→ipc 12.97 {'feedback': 8.43, 'focus': 10.8, 'first_app': 150.94, 'viewport': 518.17, 'viewport_icons': 518.21, 'settled': 784.77} gap 17.57 PSS 67.6 SwapPss 0.0 maj 0
+reopen from_send_ms {'feedback': 21.4, 'focus': 23.77, 'first_title': 163.84, 'nine_titles': 464.08}
+reopen largest_gap_ms 17.57 ending_frame {'frame': 9, 'chrome_us': 0, 'editor_us': 33, 'list_us': 51, 'icons_us': 5, 'prepare_us': 111, 'draw_us': 835, 'present_us': 515}
+
+worker-launcher-v1-cpu15-1-native-wait5
+data ready 465.162 idle CPU % 0.0 closed PSS/SwapPss (67.525390625, 0.0) exit 0
+first send→ipc 12.22 {'feedback': 6.0, 'focus': 8.08, 'first_app': 152.34, 'viewport': 515.84, 'viewport_icons': 515.88, 'settled': 782.95} gap 20.56 PSS 67.5 SwapPss 0.0 maj 0
+first from_send_ms {'feedback': 18.22, 'focus': 20.3, 'first_title': 164.49, 'nine_titles': 461.38}
+ready→send 5043.9 from_spawn_ms {'feedback': 5527.28, 'first_title': 5673.55, 'nine_titles': 5970.45}
+first largest_gap_ms 20.56 ending_frame {'frame': 10, 'chrome_us': 0, 'editor_us': 21, 'list_us': 92, 'icons_us': 4, 'prepare_us': 147, 'draw_us': 4135, 'present_us': 423, 'prepare_cpu_us': 160, 'draw_cpu_us': 3525, 'present_cpu_us': 276, 'minflt': 4, 'majflt': 0, 'voluntary': 0, 'involuntary': 4}
+reopen send→ipc 14.71 {'feedback': 5.03, 'focus': 7.0, 'first_app': 153.65, 'viewport': 520.73, 'viewport_icons': 520.77, 'settled': 787.51} gap 17.72 PSS 67.5 SwapPss 0.0 maj 0
+reopen from_send_ms {'feedback': 19.73, 'focus': 21.71, 'first_title': 151.42, 'nine_titles': 452.16}
+reopen largest_gap_ms 17.72 ending_frame {'frame': 9, 'chrome_us': 0, 'editor_us': 18, 'list_us': 47, 'icons_us': 4, 'prepare_us': 82, 'draw_us': 831, 'present_us': 531, 'prepare_cpu_us': 90, 'draw_cpu_us': 800, 'present_cpu_us': 359, 'minflt': 0, 'majflt': 0, 'voluntary': 1, 'involuntary': 0}
+
+worker-launcher-v1-cpu15-2-native-wait0
+data ready 462.324 idle CPU % 0.0 closed PSS/SwapPss (66.5556640625, 0.0) exit 0
+first send→ipc 26.04 {'feedback': 267.96, 'focus': 270.19, 'first_app': 443.31, 'viewport': 594.75, 'viewport_icons': 594.79, 'settled': 878.14} gap 175.34 PSS 66.6 SwapPss 0.0 maj 0
+first from_send_ms {'feedback': 294.01, 'focus': 296.23, 'first_title': 469.27, 'nine_titles': 549.79}
+ready→send 131.79 from_spawn_ms {'feedback': 888.12, 'first_title': 1063.38, 'nine_titles': 1143.9}
+first largest_gap_ms 175.34 ending_frame {'frame': 2, 'chrome_us': 111284, 'editor_us': 125, 'list_us': 16242, 'icons_us': 679, 'prepare_us': 128363, 'draw_us': 43975, 'present_us': 460, 'prepare_cpu_us': 26435, 'draw_cpu_us': 27242, 'present_cpu_us': 303, 'minflt': 142, 'majflt': 0, 'voluntary': 19, 'involuntary': 25}
+reopen send→ipc 12.69 {'feedback': 5.81, 'focus': 7.84, 'first_app': 146.15, 'viewport': 514.27, 'viewport_icons': 514.31, 'settled': 780.05} gap 19.14 PSS 66.6 SwapPss 0.0 maj 0
+reopen from_send_ms {'feedback': 18.5, 'focus': 20.53, 'first_title': 158.76, 'nine_titles': 459.38}
+
+worker-launcher-v1-cpu15-2-baseline-wait0
+data ready 373.087 idle CPU % 0.0 closed PSS/SwapPss (67.828125, 0.0) exit 0
+first send→ipc 53.93 {'feedback': 162.96, 'focus': 164.93, 'first_app': 555.01, 'viewport': 583.98, 'viewport_icons': 602.1, 'settled': 833.04} gap 262.64 PSS 67.8 SwapPss 0.0 maj 0
+first from_send_ms {'feedback': 216.89, 'focus': 218.86, 'first_title': 608.84, 'nine_titles': 620.71}
+ready→send 91.22 from_spawn_ms {'feedback': 681.2, 'first_title': 1073.15, 'nine_titles': 1085.02}
+first largest_gap_ms 262.64 ending_frame {'frame': 2, 'chrome_us': 242285, 'editor_us': 107, 'list_us': 29, 'icons_us': 1, 'prepare_us': 242445, 'draw_us': 17389, 'present_us': 543}
+reopen send→ipc 12.65 {'feedback': 6.51, 'focus': 8.44, 'first_app': 149.1, 'viewport': 516.28, 'viewport_icons': 516.32, 'settled': 782.97} gap 32.15 PSS 67.8 SwapPss 0.0 maj 0
+reopen from_send_ms {'feedback': 19.15, 'focus': 21.09, 'first_title': 161.65, 'nine_titles': 461.92}
+reopen largest_gap_ms 32.15 ending_frame {'frame': 3, 'chrome_us': 0, 'editor_us': 0, 'list_us': 0, 'icons_us': 0, 'prepare_us': 28778, 'draw_us': 686, 'present_us': 445}
+
+worker-launcher-v1-cpu15-2-baseline-wait0.09
+data ready 382.658 idle CPU % 0.0 closed PSS/SwapPss (67.841796875, 0.0) exit 0
+first send→ipc 32.53 {'feedback': 147.36, 'focus': 149.57, 'first_app': 452.3, 'viewport': 559.54, 'viewport_icons': 559.59, 'settled': 826.36} gap 185.73 PSS 67.8 SwapPss 0.0 maj 0
+first from_send_ms {'feedback': 179.88, 'focus': 182.1, 'first_title': 484.72, 'nine_titles': 525.71}
+ready→send 181.72 from_spawn_ms {'feedback': 744.26, 'first_title': 1049.1, 'nine_titles': 1090.09}
+first largest_gap_ms 185.73 ending_frame {'frame': 2, 'chrome_us': 163049, 'editor_us': 141, 'list_us': 28, 'icons_us': 0, 'prepare_us': 163247, 'draw_us': 19296, 'present_us': 636}
+reopen send→ipc 13.83 {'feedback': 6.31, 'focus': 8.64, 'first_app': 141.12, 'viewport': 524.51, 'viewport_icons': 524.55, 'settled': 791.41} gap 38.73 PSS 67.8 SwapPss 0.0 maj 0
+reopen from_send_ms {'feedback': 20.14, 'focus': 22.47, 'first_title': 154.87, 'nine_titles': 454.94}
+reopen largest_gap_ms 38.73 ending_frame {'frame': 3, 'chrome_us': 0, 'editor_us': 0, 'list_us': 0, 'icons_us': 0, 'prepare_us': 34308, 'draw_us': 989, 'present_us': 493}
+
+worker-launcher-v1-cpu15-2-native-wait0.09
+data ready 454.331 idle CPU % 0.0 closed PSS/SwapPss (66.640625, 0.0) exit 0
+first send→ipc 26.28 {'feedback': 270.17, 'focus': 272.41, 'first_app': 417.97, 'viewport': 605.7, 'viewport_icons': 605.74, 'settled': 872.04} gap 147.78 PSS 66.6 SwapPss 0.0 maj 0
+first from_send_ms {'feedback': 296.45, 'focus': 298.69, 'first_title': 444.15, 'nine_titles': 565.35}
+ready→send 183.45 from_spawn_ms {'feedback': 934.23, 'first_title': 1081.93, 'nine_titles': 1203.13}
+first largest_gap_ms 147.78 ending_frame {'frame': 2, 'chrome_us': 84853, 'editor_us': 98, 'list_us': 15845, 'icons_us': 2329, 'prepare_us': 103154, 'draw_us': 41596, 'present_us': 450, 'prepare_cpu_us': 27508, 'draw_cpu_us': 26644, 'present_cpu_us': 321, 'minflt': 144, 'majflt': 0, 'voluntary': 17, 'involuntary': 19}
+reopen send→ipc 12.37 {'feedback': 6.38, 'focus': 8.39, 'first_app': 151.38, 'viewport': 519.31, 'viewport_icons': 519.35, 'settled': 785.46} gap 18.97 PSS 66.6 SwapPss 0.0 maj 0
+reopen from_send_ms {'feedback': 18.75, 'focus': 20.76, 'first_title': 163.65, 'nine_titles': 447.49}
+
+worker-launcher-v1-cpu15-2-native-wait5
+data ready 475.623 idle CPU % 0.0 closed PSS/SwapPss (67.6923828125, 0.0) exit 0
+first send→ipc 12.11 {'feedback': 7.16, 'focus': 8.88, 'first_app': 158.38, 'viewport': 523.6, 'viewport_icons': 523.66, 'settled': 790.49} gap 19.65 PSS 67.7 SwapPss 0.0 maj 0
+first from_send_ms {'feedback': 19.28, 'focus': 21.0, 'first_title': 154.46, 'nine_titles': 452.84}
+ready→send 5045.15 from_spawn_ms {'feedback': 5540.05, 'first_title': 5675.23, 'nine_titles': 5973.61}
+first largest_gap_ms 19.65 ending_frame {'frame': 9, 'chrome_us': 0, 'editor_us': 29, 'list_us': 74, 'icons_us': 6, 'prepare_us': 128, 'draw_us': 3910, 'present_us': 399, 'prepare_cpu_us': 141, 'draw_cpu_us': 2914, 'present_cpu_us': 226, 'minflt': 0, 'majflt': 0, 'voluntary': 0, 'involuntary': 5}
+reopen send→ipc 12.51 {'feedback': 5.48, 'focus': 7.39, 'first_app': 142.7, 'viewport': 509.98, 'viewport_icons': 510.03, 'settled': 793.47} gap 17.51 PSS 67.7 SwapPss 0.0 maj 0
+reopen from_send_ms {'feedback': 17.99, 'focus': 19.9, 'first_title': 155.14, 'nine_titles': 455.31}
+reopen largest_gap_ms 17.51 ending_frame {'frame': 5, 'chrome_us': 0, 'editor_us': 25, 'list_us': 99, 'icons_us': 30, 'prepare_us': 172, 'draw_us': 242, 'present_us': 395, 'prepare_cpu_us': 183, 'draw_cpu_us': 204, 'present_cpu_us': 260, 'minflt': 0, 'majflt': 0, 'voluntary': 1, 'involuntary': 0}
+
+worker-launcher-v1-cpu15-2-baseline-wait5
+data ready 390.511 idle CPU % 0.0 closed PSS/SwapPss (67.5703125, 0.0) exit 0
+first send→ipc 12.91 {'feedback': 7.79, 'focus': 9.81, 'first_app': 159.24, 'viewport': 522.66, 'viewport_icons': 522.7, 'settled': 789.42} gap 23.1 PSS 67.6 SwapPss 0.0 maj 0
+first from_send_ms {'feedback': 20.7, 'focus': 22.72, 'first_title': 154.85, 'nine_titles': 452.44}
+ready→send 5048.01 from_spawn_ms {'feedback': 5459.22, 'first_title': 5593.37, 'nine_titles': 5890.96}
+first largest_gap_ms 23.1 ending_frame {'frame': 5, 'chrome_us': 0, 'editor_us': 35, 'list_us': 87, 'icons_us': 65, 'prepare_us': 210, 'draw_us': 174, 'present_us': 9389}
+reopen send→ipc 12.86 {'feedback': 7.0, 'focus': 8.78, 'first_app': 150.05, 'viewport': 517.52, 'viewport_icons': 517.56, 'settled': 783.77} gap 17.58 PSS 67.6 SwapPss 0.0 maj 0
+reopen from_send_ms {'feedback': 19.86, 'focus': 21.64, 'first_title': 162.83, 'nine_titles': 463.49}
+reopen largest_gap_ms 17.58 ending_frame {'frame': 10, 'chrome_us': 0, 'editor_us': 20, 'list_us': 70, 'icons_us': 4, 'prepare_us': 120, 'draw_us': 1563, 'present_us': 377}

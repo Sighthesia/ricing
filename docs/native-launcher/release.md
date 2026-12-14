@@ -15,6 +15,8 @@ cd /tmp/afloat-r1; and sha256sum -c SHA256SUMS
 
 输入控件使用 [Noctalia Input](https://github.com/noctalia-dev/noctalia/tree/e0a4374110154eda3c0d012f70a4e375f0f33a27/lib/ui/controls) 的原生编辑、排版与输入法定位。[小补丁](../../native/noctalia-input.patch)只给主动启用的编辑器提供外绘光标、选区颜色和可见文字几何，不改变默认行为。构建时从固定提交导出 lib 至独立构建目录并零模糊匹配应用补丁，不修改上游检出。更新上游时核对 Input 的文字内缩、可见切片、光标与双向选区逻辑，再验证拼音预编辑、选择、删除和关闭重开。
 
+[渲染补丁](../../native/noctalia-text.patch)同样只作用于私有导出。默认在图形初始化期间独立准备 [Noctalia CairoTextRenderer](https://github.com/noctalia-dev/noctalia/tree/e0a4374110154eda3c0d012f70a4e375f0f33a27/lib/render/text)，只移交一次，图形资源仍归主线程。仅有一颗可用逻辑 CPU 时保留主线程分片路径；`AFLOAT_PREWARM=0` 禁止启动时的后台排版和空闲预绘。见[实测](pressure/README.md)。
+
 - 整目录搬移。每个程序的 NEEDED 文件列出 ELF 直接依赖，不把系统图形栈复制进包。可执行文件从 Linux 实际映像所在目录定位资源，不按 cwd 或正在跳转的版本链接查找。仅开发构建使用阶段内软链接。缺失启动必需文件会明确报错；完整校验使用 SHA256SUMS。
 - 清单包含 Afloat 两套图标、Noctalia Tabler 字体与映射、声明、版本、快捷键辅助脚本。分类表由当前 LauncherCategories.js 静态生成并编入程序，仍属于构建输入；内置文字、着色器随程序/静态库。主字体回退由系统 Fontconfig 提供。GIO 应用目录、图标主题、Python 3、cliphist 等按相应功能使用。不是把 Quick 的翻译、完整插件或系统服务全部移进了发行包。
 - 37444cb8 是 M0 基线。在另一干净检出、空 Meson 阶段重建，生成的二进制和 79 项清单与首次打包逐字节一致。83ef2c42 另含轻量客户端和配置投影；81 项清单通过校验。二者的图形程序均未链接 Qt，第二个程序只直接依赖 libc、libgcc_s 和 libstdc++。私有头文件目录可出现在第三方断言字符串里，不是运行时查找路径。
