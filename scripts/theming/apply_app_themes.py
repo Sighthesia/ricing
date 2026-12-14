@@ -471,29 +471,45 @@ def reload_herdr() -> bool:
         return False
 
 
-# Muse loads ~/.codex/themes/<name>.tmTheme once at startup, selected by
-# [tui] theme in ~/.codex/config.toml: no reload signal, and no single file
-# can hold a per-mode variant (contrast opencode), so light/dark sync is
-# two files plus switching that one line - the herdr shape above. The line
-# is owned outright while app-theme sync is on: a theme hand-picked in
-# Codex's /theme picker is overwritten on the next apply (that is what
-# "sync" means here). Only the `theme` line inside `[tui]` is touched;
-# sibling keys, Codex's own `[tui.*]` subtables and comments stay put.
+# Muse resolves its syntax theme only at startup and in its /theme
+# picker: a running Codex never re-reads config.toml or theme files, and
+# its terminal palette source (DECSET 2031 + OSC 10/11) refreshes only the
+# terminal default colors - so per-mode RGB files cannot follow a flip
+# live (verified against Codex 0.177.4 / upstream: theme resolution
+# happens in set_theme_override at startup and SyntaxThemeSelected in the
+# picker, nowhere else). The afloat theme is therefore ANSI-indexed:
+# Codex passes palette slots 0-15 through to the terminal, which resolves
+# them against its current palette, so kitty's flip remaps already-drawn
+# Codex text with no restart. The [tui] line is owned outright while
+# app-theme sync is on (a hand-picked /theme choice is overwritten on the
+# next apply) and only that line inside `[tui]` is touched; sibling keys,
+# Codex's own `[tui.*]` subtables and comments stay put.
 _CODEX_TUI_HEADER = re.compile(r"^\[\s*tui\s*\]\s*(#.*)?$")
 _CODEX_THEME_LINE = re.compile(r"^\s*theme\s*=")
+# Products of the previous per-mode RGB scheme; removed so the /theme
+# picker does not keep offering themes that no longer update.
+_CODEX_STALE_THEMES = ("afloat-dark.tmTheme", "afloat-light.tmTheme")
 
 
-def sync_codex_theme(home: Path, mode: str) -> bool:
-    """Point Codex's [tui] theme at afloat-{mode}; True when config changed.
+def sync_codex_theme(home: Path) -> bool:
+    """Point Codex's [tui] theme at afloat; True when config changed.
 
-    Skips when ~/.codex/config.toml does not exist: inventing a Codex
-    config to hold one line would hand a Codex-less home a config only
-    this sync wants. Never raises, like the other syncs.
+    Stale per-mode products are removed regardless of whether the config
+    line changed. Skips the config edit when ~/.codex/config.toml does
+    not exist: inventing a Codex config to hold one line would hand a
+    Codex-less home a config only this sync wants. Never raises, like
+    the other syncs.
     """
+    for stale in _CODEX_STALE_THEMES:
+        try:
+            (home / ".codex" / "themes" / stale).unlink(missing_ok=True)
+        except OSError as e:
+            print(f"Warning: cannot remove stale Codex theme {stale}: {e}",
+                  file=sys.stderr)
     target = home / ".codex" / "config.toml"
     if not target.exists():
         return False
-    want = f'theme = "afloat-{mode}"'
+    want = 'theme = "afloat"'
     try:
         original = target.read_text()
         lines = original.splitlines()
@@ -524,7 +540,7 @@ def sync_codex_theme(home: Path, mode: str) -> bool:
         if rendered == original:
             return False
         target.write_text(rendered)
-        print(f"Codex: [tui] theme -> afloat-{mode}")
+        print("Codex: [tui] theme -> afloat")
         return True
     except OSError as e:
         print(f"Warning: Codex theme sync failed: {e}", file=sys.stderr)
@@ -780,7 +796,7 @@ def main() -> int:
     sync_qtct_theme(home)
     sync_niri_config(home)
     herdr_changed = sync_herdr_theme(home, args.mode)
-    codex_changed = sync_codex_theme(home, args.mode)
+    codex_changed = sync_codex_theme(home)
 
     if args.home_prefix is None:
         notify_kde_theme()
@@ -798,11 +814,11 @@ def main() -> int:
                 print("Herdr: a running TUI applies the new palette on "
                       "prefix+shift+r (keys.reload_config)")
         if codex_changed:
-            # Codex reads its theme once at startup and has no reload
-            # signal; the /theme picker re-reads the file on selection, so
-            # re-picking afloat-<mode> there applies it without a restart.
-            print(f"Codex: theme=afloat-{args.mode} written - restart "
-                  "Codex or re-pick it via /theme to apply")
+            # The indexed theme still has to be loaded once (restart, or
+            # re-pick via /theme); after that, palette flips reach a
+            # running Codex through the terminal palette itself.
+            print("Codex: theme=afloat written - restart Codex once (or "
+                  "re-pick via /theme); later flips apply live")
 
     print(f"App themes applied: palette={args.palette} mode={args.mode}")
     return 0

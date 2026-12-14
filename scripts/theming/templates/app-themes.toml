@@ -131,19 +131,19 @@ input_path = "./pi-theme.json"
 output_path = "~/.pi/agent/themes/afloat.json"
 write_mode = "in-place"
 
-# Muse: Codex loads ~/.codex/themes/<name>.tmTheme at startup according
-# to [tui] theme in ~/.codex/config.toml; there is no reload signal and no
-# single-file light/dark variant, so (like herdr above) both modes are
-# rendered every apply and sync_codex_theme() points [tui] theme at
-# afloat-dark / afloat-light for the effective mode. A running Codex picks
-# the new palette up on restart, or immediately by re-picking the theme in
-# its /theme picker (which re-reads the file). Generation also creates the
-# files when Codex was never run; the config line is only written when
-# ~/.codex/config.toml already exists.
-[templates.codex-dark]
-input_path = "./codex-theme-dark.tmTheme"
-output_path = "~/.codex/themes/afloat-dark.tmTheme"
-
-[templates.codex-light]
-input_path = "./codex-theme-light.tmTheme"
-output_path = "~/.codex/themes/afloat-light.tmTheme"
+# Muse: Codex resolves its syntax theme only at startup and in its
+# /theme picker - a running Codex never re-reads config.toml or theme
+# files (its terminal palette source refreshes default fg/bg only), so
+# per-mode RGB files (the previous afloat-dark/light pair) could not
+# follow a light/dark flip without a restart. The theme is therefore
+# ANSI palette-indexed (Codex passes slots 0-15 through to the terminal):
+# kitty resolves them against its current palette, so a flip remaps
+# already-drawn Codex text live. One generation, mode-independent;
+# sync_codex_theme() points [tui] theme at "afloat" once (and removes the
+# stale afloat-dark/light products). The config line is only written when
+# ~/.codex/config.toml already exists. Trade-offs (dim outline comments,
+# raw light-mode slot values, no diff row backgrounds) are documented in
+# the template header.
+[templates.codex]
+input_path = "./codex-theme.tmTheme"
+output_path = "~/.codex/themes/afloat.tmTheme"

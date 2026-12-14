@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Afloat-generated Muse theme - ANSI palette-indexed, mode-independent.
+     Rendered by apply_app_themes.py to ~/.codex/themes/afloat.tmTheme, and
+     sync_codex_theme() points [tui] theme at "afloat" (once).
+
+     Why indexed instead of RGB: Codex resolves its syntax theme only at
+     startup and in its /theme picker - it never re-reads config or theme
+     files in a running session (its DECSET 2031 palette source refreshes
+     only the terminal default colors, not the syntax theme). An index
+     color here (#RRGGBBAA with AA=00 and RR=palette index, the encoding
+     bat's ansi/base16 themes use) is emitted to the terminal as an ANSI
+     palette color, so the terminal resolves it against its CURRENT
+     palette: when Afloat flips light/dark and kitty reloads its colors,
+     already-drawn Codex text remaps live, no Codex restart needed.
+     (One restart / /theme re-pick is still needed the first time, to load
+     this theme at all.)
+
+     Slots follow the kitty template's semantic ANSI mapping, which is
+     stable across modes (values flip, assignments do not):
+       1 error, 2 primary, 3 secondary, 4 tertiary,
+       8 outline (muted text), 15 on_surface (main text).
+     Scope assignments mirror the RGB mapping this replaces, minus what
+     16 slots cannot express: muted text falls back to outline (dimmer
+     than on_surface_variant), and diff rows carry foreground only (no
+     row background). Light-mode accent slots are the raw light palette
+     values, which sit lower-contrast than the set_lightness values the
+     RGB templates used - accepted trade for live flipping. -->
+
+<plist version="1.0">
+<dict>
+  <key>name</key><string>Afloat</string>
+  <key>settings</key>
+  <array>
+    <dict><key>settings</key><dict><key>foreground</key><string>#0F000000</string></dict></dict>
+    <dict>
+      <key>scope</key><string>codex.accent</string>
+      <key>settings</key><dict><key>foreground</key><string>#02000000</string></dict>
+    </dict>
+    <dict>
+      <key>scope</key><string>codex.secondary</string>
+      <key>settings</key><dict><key>foreground</key><string>#03000000</string></dict>
+    </dict>
+    <dict>
+      <key>scope</key><string>codex.info</string>
+      <key>settings</key><dict><key>foreground</key><string>#02000000</string></dict>
+    </dict>
+    <dict>
+      <key>scope</key><string>codex.success</string>
+      <key>settings</key><dict><key>foreground</key><string>#04000000</string></dict>
+    </dict>
+    <dict>
+      <key>scope</key><string>codex.warning</string>
+      <key>settings</key><dict><key>foreground</key><string>#03000000</string></dict>
+    </dict>
+    <dict>
+      <key>scope</key><string>codex.danger</string>
+      <key>settings</key><dict><key>foreground</key><string>#01000000</string></dict>
+    </dict>
+    <dict>
+      <key>scope</key><string>comment, punctuation.definition.comment</string>
+      <key>settings</key><dict><key>foreground</key><string>#08000000</string></dict>
+    </dict>
+    <dict>
+      <key>scope</key><string>string, punctuation.definition.string</string>
+      <key>settings</key><dict><key>foreground</key><string>#04000000</string></dict>
+    </dict>
+    <dict>
+      <key>scope</key><string>keyword, storage, markup.heading</string>
+      <key>settings</key><dict><key>foreground</key><string>#03000000</string></dict>
+    </dict>
+    <dict>
+      <key>scope</key><string>support.type, support.class, support.variable, entity.name.type</string>
+      <key>settings</key><dict><key>foreground</key><string>#02000000</string></dict>
+    </dict>
+    <dict>
+      <key>scope</key><string>constant, constant.numeric</string>
+      <key>settings</key><dict><key>foreground</key><string>#01000000</string></dict>
+    </dict>
+    <dict>
+      <key>scope</key><string>punctuation, keyword.operator</string>
+      <key>settings</key><dict><key>foreground</key><string>#08000000</string></dict>
+    </dict>
+    <dict>
+      <key>scope</key><string>markup.inserted</string>
+      <key>settings</key><dict>
+        <key>foreground</key><string>#04000000</string>
+      </dict>
+    </dict>
+    <dict>
+      <key>scope</key><string>markup.deleted</string>
+      <key>settings</key><dict>
+        <key>foreground</key><string>#01000000</string>
+      </dict>
+    </dict>
+  </array>
+</dict>
+</plist>

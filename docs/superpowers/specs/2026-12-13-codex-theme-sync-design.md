@@ -1,7 +1,7 @@
 # Muse 配色同步设计
 
 - **日期**：2026-12-13
-- **状态**：已批准（双文件 + 自动切 config 方案）
+- **状态**：已批准；2026-12-14 修订为 ANSI 索引动态版（见文末），取代下文双文件自动切方案
 - **目标分支**：`lazer`
 
 ## 原始需求
@@ -74,3 +74,58 @@
 用内置预设调色板）：产物能被 plist 解析、所有颜色是 `#RRGGBB`、
 config.toml 的 `[tui] theme` 正确切换且其余内容不变、重复跑幂等、
 config 不存在时不报错。不动真实 `~/.codex`。
+
+---
+
+## 修订（2026-12-14）：ANSI 索引动态版取代双 RGB 文件
+
+### 实测根因
+
+双 RGB 版落地后实测：系统（Afloat）变为暗色时，运行中的 Codex 不换配色。
+核对本机 Codex 0.177.4 与上游源码后确认这是上游限制，不是同步没触发
+（文件与 config 都已正确写入）：
+
+- 主题解析只有两条路径——启动时 `set_theme_override`（OnceLock，只调
+  一次）与 `/theme` 选择器选中时的 `SyntaxThemeSelected`。外部改
+  config.toml / `.tmTheme` 文件没有任何重读路径；`restore_runtime_theme_
+  from_config` 也只用内存里的旧 `local_settings`，且只在切工作目录等
+  时机被调。
+- Codex 的 PaletteSource 订阅终端 DECSET 2031 变色通知并重查 OSC 10/11，
+  但只更新终端默认色缓存后重绘一帧，不重解析语法主题。连它自己的
+  自适应默认主题（按终端背景亮度选深/浅）也是启动时定死。
+
+### 修订方案
+
+改为单份 **ANSI 索引色** 主题 `afloat.tmTheme`（`tui.theme = "afloat"`
+只设一次）：Codex 对索引色（plist `#RRGGBBAA`、AA=00、RR=槽位号，即
+bat ansi/base16 的编码）的处理是直通终端调色板，槽位 0–15 不做 RGB
+量化、也不被模式判定回退。终端在当前调色板下实时渲染已画格子，故
+kitty 随 Afloat 亮暗翻转重载调色板时，运行中的 Codex 界面随之变色，
+无需重启。第一次加载该主题仍需重启 Codex 或在 `/theme` 里重选一次。
+
+槽位借用 kitty 模板的语义映射（亮暗值翻转、槽位归属不变）：1=error、
+2=primary、3=secondary、4=tertiary、8=outline（弱化文字）、15=
+on_surface（主文字）。scope 归属与 RGB 版一一对应。
+
+### 接受的损失（索引版固有，用户已知情选择）
+
+- 弱化文字没有 on_surface_variant 槽位，只能用 outline：深色下约
+  2.1:1（Dracula/Catppuccin 实测），比 RGB 版暗一档；
+- 浅色强调槽位是原始浅色 token（secondary/tertiary/error 约
+  2.6–4.8:1），不及 RGB 版 `set_lightness` 压暗后的可读性；
+- diff 行只有前景色、没有行底色（槽位里没有合适的容器底色）。
+
+这些都可后续单独修（例如 kitty 浅色槽位统一压暗），不在本次范围。
+
+### 未验证边界
+
+- herdr pane 内索引色是否原样透传到外层 kitty 未实测。若 herdr 按 pane
+  快照把索引色转成 RGB，herdr 里的 Codex 仍不会动态变，需在 herdr 内
+  重启 Codex 或重选主题；直连 kitty 的 Codex 不受此限。
+
+### 验证
+
+沙盒 dark/light 两路：产物为同一份静态索引文件（plist 可解析、颜色
+全部形如 `#XX000000` 且槽位 ≤15）、config 的 `[tui] theme` 只写一次为
+`afloat` 且其余不变、旧 `afloat-dark/light.tmTheme` 被清理、重复跑
+幂等、config 不存在时不报错。不动真实 `~/.codex`。
