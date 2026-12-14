@@ -929,8 +929,22 @@ Variants {
         Connections {
             target: Services.LauncherService
             function onNativeSessionAction(actionId, requiresConfirmation) {
-                if (Quickshell.screens[0] === screenScope.modelData && !launcherSurface.confirmActive)
-                    launcherSurface.handleSessionAction(actionId, requiresConfirmation)
+                if (Quickshell.screens[0] !== screenScope.modelData || launcherSurface.confirmActive)
+                    return
+                launcherSurface.returnGeneration = requiresConfirmation ? Services.NativeBridge.generation : -1
+                launcherSurface.handleSessionAction(actionId, requiresConfirmation)
+            }
+        }
+
+        // The cover releases its input region before the native editor
+        // returns. Never reopen a different child after a restart or fallback.
+        Connections {
+            target: launcherSurface.powerConfirmItem
+            function onClosed() {
+                const generation = launcherSurface.returnGeneration
+                launcherSurface.returnGeneration = -1
+                if (generation === Services.NativeBridge.generation)
+                    Services.NativeBridge.send("resume-confirmation")
             }
         }
 
@@ -1421,6 +1435,7 @@ Variants {
                     ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
             LauncherSurface {
                 id: launcherSurface; anchors.fill: parent
+                property int returnGeneration: -1
                 coordinator: overlayCoordinator
                 session: Services.LauncherService
                 sessionService: Services.SessionService

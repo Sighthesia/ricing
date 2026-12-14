@@ -665,6 +665,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
                 launchCard(n, app);
                 activated = true;
                 panel.hostRequest = "builtin:" + app.id;
+                panel.returnState = {editor->value(), app.id, category};
                 panel.setOpen(false);
             }
             return;
@@ -1384,8 +1385,10 @@ void Panel::setOpen(bool show) {
     if (open == show)
         return;
     open = show;
-    if (show)
+    if (show) {
         hostRequest.clear();
+        returnState = {};
+    }
     if (!show)
         m_connection.stopKeyRepeat();
     zwlr_layer_surface_v1_set_keyboard_interactivity(role, show ? ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE
@@ -1397,6 +1400,15 @@ void Panel::setOpen(bool show) {
     wl_surface_commit(m_surface);
     scene->change(show);
     trace(show ? "opening" : "closing", "input=%d", show);
+}
+void Panel::restore(const ReturnState &state) {
+    scene->editor->setValue(state.query);
+    scene->category = state.category;
+    scene->filter();
+    auto &rows = scene->matches;
+    auto match = ranges::find(rows, state.id, &App::id);
+    if (match != rows.end())
+        scene->navigate(int(match - rows.begin()));
 }
 void Panel::indexChanged() {
     if (scene->apps())

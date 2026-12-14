@@ -156,6 +156,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     Sources sources;
     unique_ptr<Bar> bar;
     unique_ptr<Panel> panel;
+    Panel::ReturnState interrupted;
     if (shell)
         bar = make_unique<Bar>(wayland, renderer, niri, index, managed);
     // Quickshell owns the compatibility session. Wait for its bar to yield
@@ -188,6 +189,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     const bool profile = getenv("AFLOAT_PERF_TRACE") != nullptr;
     int tracePolls = 0;
     auto launch = [&](string_view cmd) {
+        // A new open or an explicit hide supersedes any pending return.
+        interrupted = {};
         bool show = cmd != "close" && (cmd != "toggle" || !(panel && panel->open));
         tracePolls = profile && show ? 24 : 0;
         if (show) {
@@ -270,6 +273,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         }
         if (panel && panel->finished) {
             auto request = std::move(panel->hostRequest);
+            interrupted = std::move(panel->returnState);
             panel.reset();
             if (sources.mode != Sources::Apps)
                 sources.load(Sources::Apps);
@@ -384,6 +388,12 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                         return false;
                     if (panel)
                         panel->indexChanged();
+                } else if (cmd == "resume-confirmation") {
+                    if (!panel && !interrupted.id.empty()) {
+                        auto state = std::move(interrupted);
+                        launch("open");
+                        panel->restore(state);
+                    }
                 } else if (cmd == "hide") {
                     if (bar)
                         bar->controls.dismiss(true);

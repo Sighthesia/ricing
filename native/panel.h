@@ -49,6 +49,11 @@ class Panel final : public Surface {
     void pointer(const PointerEvent &);
     void focus(bool entered);
     void indexChanged();
+    struct ReturnState {
+        std::string query, id;
+        int category = 0;
+    } returnState;
+    void restore(const ReturnState &state);
     bool settled() const;
     bool open = false, finished = false;
     std::string hostRequest;
