@@ -61,7 +61,12 @@ def frame():
                  for y in (55, 735))
 
 
+def owner():
+    return sp.check_output(["scripts/afloat-ipc", "native", "status"], text=True, timeout=5).strip()
+
+
 def opening(label):
+    initial = owner()
     samples = []
     start = time.monotonic()
     client = None
@@ -74,7 +79,10 @@ def opening(label):
         time.sleep(.005)
     client.wait(timeout=5)
     samples = [[(stamp - sent) / 1000, *strips] for stamp, *strips in samples]
-    mark(label, sent=sent, frames=samples)
+    final = owner()
+    mark(label, sent=sent, frames=samples, owner_before=initial, owner_after=final)
+    if initial != final:
+        print(label, "owner changed during sample:", initial, "→", final, flush=True)
     for i, name in enumerate(("top", "bottom"), 1):
         changes = [b[0] for a, b in zip(samples, samples[1:]) if a[i] != b[i]]
         print(label, name, "changes", len(changes), "first/last ms", changes[:1], changes[-1:], flush=True)
@@ -87,7 +95,14 @@ with (out / "shell.log").open("wb") as log:
     session = sp.Popen(["scripts/afloat-session", "--" + mode], stdout=log, stderr=sp.STDOUT)
     try:
         time.sleep(6)
-        actual = sp.check_output(["scripts/afloat-ipc", "native", "status"], text=True).strip()
+        # On a pressured system Quick may still own the first toggle at 6 s.
+        # Preserve that observation; never label a Quick opening as Native.
+        actual = owner()
+        mark("initial_owner", actual=actual)
+        deadline = time.monotonic() + 12
+        while actual != mode and time.monotonic() < deadline:
+            time.sleep(.5)
+            actual = owner()
         mark("owner", actual=actual)
         print("owner", actual, flush=True)
         snapshot("before")

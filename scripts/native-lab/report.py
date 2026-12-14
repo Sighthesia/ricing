@@ -19,7 +19,13 @@ def resident(path, marks):
           "survivors CPU %", round(cpu, 1) if live else "-", "maj", delta("major") if live else "-",
           "PSS/SwapPss", [round(sum(p[k] for p in b["tree"]) / 1024, 1) for k in ("Pss", "SwapPss")])
     for label in ("first", "reopen"):
-        frames = marks[label]["frames"]
+        sample = marks[label]
+        if sample.get("owner_before") != sample.get("owner_after"):
+            print(label, "owner changed; excluding transition")
+            continue
+        if "owner_before" in sample:
+            print(label, "owner", sample["owner_before"])
+        frames = sample["frames"]
         for i, strip in enumerate(("top", "bottom"), 1):
             changes = [y[0] for x, y in zip(frames, frames[1:]) if x[i] != y[i]]
             first = round(changes[0], 1) if changes and changes[0] >= 0 else "-"
