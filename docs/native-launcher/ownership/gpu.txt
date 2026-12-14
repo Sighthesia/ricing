@@ -1,0 +1,19 @@
+1-qml-wait0 AMD Radeon Graphics (radeonsi, rembrandt, ACO, DRM 3.64, 7.3.8-zen1-1-zen)
+data ready 652.339 idle CPU % 0.0 closed PSS/SwapPss (199.8349609375, 0.0) exit -15
+first send→ipc 105.0 {'feedback': 411, 'focus': 469, 'first_app': 585, 'viewport': 833, 'settled': 1201} gap 295 PSS 187.8 SwapPss 0.0 maj 23
+reopen send→ipc 87.0 {'feedback': 9, 'focus': 68, 'first_app': 135, 'viewport': 452, 'settled': 802} gap 33 PSS 211.9 SwapPss 0.0 maj 2
+
+1-native-wait0 AMD Radeon Graphics (radeonsi, rembrandt, ACO, DRM 3.64, 7.3.8-zen1-1-zen)
+data ready 211.145 idle CPU % 0.0 closed PSS/SwapPss (73.5185546875, 0.0) exit 0
+first send→ipc 19.02 {'feedback': 66.73, 'focus': 67.65, 'first_app': 361.14, 'viewport': 536.89, 'viewport_icons': 536.9, 'settled': 806.94} gap 241.37 PSS 74.5 SwapPss 0.0 maj 6
+reopen send→ipc 16.76 {'feedback': 3.19, 'focus': 6.01, 'first_app': 140.97, 'viewport': 508.23, 'viewport_icons': 508.25, 'settled': 791.51} gap 17.3 PSS 74.5 SwapPss 0.0 maj 0
+
+1-native-wait5 AMD Radeon Graphics (radeonsi, rembrandt, ACO, DRM 3.64, 7.3.8-zen1-1-zen)
+data ready 141.326 idle CPU % 0.0 closed PSS/SwapPss (74.1201171875, 0.0) exit 0
+first send→ipc 16.08 {'feedback': 67.23, 'focus': 68.05, 'first_app': 297.16, 'viewport': 521.67, 'viewport_icons': 521.68, 'settled': 788.48} gap 179.59 PSS 74.2 SwapPss 0.0 maj 0
+reopen send→ipc 16.37 {'feedback': 4.44, 'focus': 5.12, 'first_app': 153.97, 'viewport': 521.15, 'viewport_icons': 521.17, 'settled': 787.56} gap 17.47 PSS 74.1 SwapPss 0.0 maj 0
+
+1-qml-wait5 AMD Radeon Graphics (radeonsi, rembrandt, ACO, DRM 3.64, 7.3.8-zen1-1-zen)
+data ready 942.334 idle CPU % 0.0 closed PSS/SwapPss (180.59375, 0.0) exit -15
+first send→ipc 75.0 {'feedback': 83, 'focus': 107, 'first_app': 174, 'viewport': 474, 'settled': 843} gap 34 PSS 205.1 SwapPss 0.0 maj 7
+reopen send→ipc 37.0 {'feedback': 9, 'focus': 27, 'first_app': 111, 'viewport': 427, 'settled': 778} gap 20 PSS 179.9 SwapPss 0.0 maj 0

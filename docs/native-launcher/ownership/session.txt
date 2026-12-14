@@ -1,0 +1,64 @@
+== solo-history-final.log ==
+isolated_runtime=/tmp/afloat-niri.IlcHJ7\ne474b00dc516d57f0a0063ad5abbc6189c87dfaf7d3b8fe1ef3b0263bf85d59f  /tmp/afloat-niri.IlcHJ7/cache/quickshell/by-shell/b2617586c87235f3a421bad27c3e3264/launch-counts.json
+mono_us=41327773243 event=activate index=1 id=org.afloat.lab-b.desktop
+-rw------- 1 Sighthesia Sighthesia 90 Dec 14 22:42 /tmp/afloat-niri.IlcHJ7/state/afloat/native/launch-history.json
+{"launchCounts":{"org.afloat.lab-b":1},"lastLaunches":{"org.afloat.lab-b":1797259366900}}
+e474b00dc516d57f0a0063ad5abbc6189c87dfaf7d3b8fe1ef3b0263bf85d59f  /tmp/afloat-niri.IlcHJ7/cache/quickshell/by-shell/b2617586c87235f3a421bad27c3e3264/launch-counts.json
+-rw------- 1 Sighthesia Sighthesia 90 Dec 14 22:42 /tmp/afloat-niri.IlcHJ7/state/afloat/native/launch-history.json
+{"launchCounts":{"org.afloat.lab-b":1},"lastLaunches":{"org.afloat.lab-b":1797259366900}}
+e474b00dc516d57f0a0063ad5abbc6189c87dfaf7d3b8fe1ef3b0263bf85d59f  /tmp/afloat-niri.IlcHJ7/cache/quickshell/by-shell/b2617586c87235f3a421bad27c3e3264/launch-counts.json
+history: cannot read launch-history.json as a JSON object
+mono_us=41342849240 event=activate index=1 id=org.afloat.lab-b.desktop
+history: cannot read launch-history.json as a JSON object
+-rw------- 1 Sighthesia Sighthesia 7 Dec 14 22:42 /tmp/afloat-niri.IlcHJ7/state/afloat/native/launch-history.json
+{broken
+e474b00dc516d57f0a0063ad5abbc6189c87dfaf7d3b8fe1ef3b0263bf85d59f  /tmp/afloat-niri.IlcHJ7/cache/quickshell/by-shell/b2617586c87235f3a421bad27c3e3264/launch-counts.json
+bf1fc6b217000bbb9558a670c53ab820826e7496f8ef331bf24c8102097b9afd  /tmp/afloat-niri.IlcHJ7/cache/quickshell/by-shell/b2617586c87235f3a421bad27c3e3264/launch-counts.json
+history: cannot read launch-counts.json as a JSON object
+mono_us=41350179896 event=activate index=0 id=org.afloat.lab-b.desktop
+-rw------- 1 Sighthesia Sighthesia 111 Dec 14 22:43 /tmp/afloat-niri.IlcHJ7/state/afloat/native/launch-history.json
+{"launchCounts":{"org.afloat.lab-b":2},"lastLaunches":{"org.afloat.lab-b":1797259389307},"unknown":"retained"}
+bf1fc6b217000bbb9558a670c53ab820826e7496f8ef331bf24c8102097b9afd  /tmp/afloat-niri.IlcHJ7/cache/quickshell/by-shell/b2617586c87235f3a421bad27c3e3264/launch-counts.json
+
+== solo-keys-final.log ==
+Chord: Mod+X
+hello two words
+mono_us=41309711935 event=exit
+
+== own-real.log ==
+  INFO qml: [native] mounted launcher v1 1
+  INFO qml: [native] first receipt 1
+Opening owner: launcher
+/tmp/afloat-niri.QwqsBQ/home/marker-d
+{"launchCounts":{"org.afloat.lab-a":3,"org.afloat.lab-b":3,"org.afloat.lab-c":3,"org.afloat.lab-d":7},"lastLaunches":{"org.afloat.lab-a":22,"org.afloat.lab-b":22,"org.afloat.lab-c":30,"org.afloat.lab-d":1797259116356}}{"launchCounts": {"org.afloat.lab-a": 3, "org.afloat.lab-b": 3, "org.afloat.lab-c": 3, "org.afloat.lab-d": 6}, "lastLaunches": {"org.afloat.lab-a": 22, "org.afloat.lab-b": 22, "org.afloat.lab-c": 30, "org.afloat.lab-d": 1}}
+  no QML errors, no service failures  (546 environment line(s) ignored)
+
+== cover-4.native ==
+mono_us=41186967587 event=configure width=1280 height=752 scale=1.000
+mono_us=41187000629 event=focus entered=1 editable=1
+mono_us=41194072025 event=cover_open
+mono_us=41194235353 event=configure width=1280 height=800 scale=1.000
+mono_us=41194490171 event=cover_armed
+mono_us=41196437512 event=cover_close
+mono_us=41197024903 event=configure width=1280 height=752 scale=1.000
+mono_us=41198121131 event=cover_open
+mono_us=41198172574 event=configure width=1280 height=800 scale=1.000
+mono_us=41198373586 event=cover_armed
+mono_us=41199974106 event=cover_answer
+mono_us=41200041625 event=cover_refused
+mono_us=41200268556 event=cover_armed
+mono_us=41200930508 event=cover_answer
+mono_us=41200973246 event=cover_completed
+mono_us=41200973266 event=cover_close
+mono_us=41201580926 event=configure width=1280 height=752 scale=1.000
+mono_us=41206143145 event=activate index=0 id=org.afloat.lab-d.desktop
+mono_us=41206177485 event=focus entered=0 editable=0
+mono_us=41206753407 event=unmapped
+
+== cover-4.log ==
+  INFO qml: [native] mounted launcher v1 1
+  INFO qml: [native] first receipt 1
+Opening owner: launcher
+  INFO qml: [fixture] refused intent logout
+  INFO qml: [fixture] simulated completion logout
+  no QML errors, no service failures  (546 environment line(s) ignored)
