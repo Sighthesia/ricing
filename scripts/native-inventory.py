@@ -56,13 +56,14 @@ def handlers(path):
             block.append(body)
         source = "\n".join(block)
         target = re.search(r'^\s*target:\s*"([^"]+)"', source, re.M)
-        methods = re.findall(r"^\s*function\s+(\w+)\s*\(", source, re.M)
+        declarations = re.findall(r"^\s*function\s+(\w+)\s*\(([^)]*)\)\s*(?::\s*(\w+))?", source, re.M)
+        methods = [f"{name}({params.strip()}): {result or 'void'}" for name, params, result in declarations]
         yield target[1] if target else "待核对", path, methods
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("native", type=Path, help="Native 源码树根目录（含 native/bar_state.cpp）")
+    parser.add_argument("native", type=Path, nargs="?", default=ROOT, help="Native 源码树根目录（默认当前仓库）")
     args = parser.parse_args()
     print("# 迁移基线清单\n")
     print("由 scripts/native-inventory.py 读取工作树中已跟踪文件生成。"
@@ -98,7 +99,7 @@ def main():
     print(f"- 仅 Native：{names(sorted(set(native) - set(quick)))}")
     entries = sorted(entry for p in sources if p.suffix == ".qml" for entry in handlers(p))
     print(f"\n## 静态 IPC：{len(entries)} 个目标，{sum(len(row[2]) for row in entries)} 个方法\n")
-    print("|目标|声明文件|方法（不含参数，交接前逐一核对签名和语义）|")
+    print("|目标|声明文件|源签名（省略返回类型记为 void；运行期以具名实例 show 为准）|")
     print("|---|---|---|")
     for target, path, methods in entries:
         print(f"|{target}|{path}|{names(methods)}|")

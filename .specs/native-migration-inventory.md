@@ -37,18 +37,18 @@
 
 ## 静态 IPC：10 个目标，40 个方法
 
-|目标|声明文件|方法（不含参数，交接前逐一核对签名和语义）|
+|目标|声明文件|源签名（省略返回类型记为 void；运行期以具名实例 show 为准）|
 |---|---|---|
-|BrightnessService|services/BrightnessService.qml|`setBrightness`、`stepBrightnessUp`、`stepBrightnessDown`|
-|LidService|services/LidService.qml|`setLidScreenOff`、`lidScreenOff`|
-|MediaService|services/MediaService.qml|`playPause`、`previous`、`next`、`debugState`|
-|VolumeService|services/VolumeService.qml|`setSinkVolume`、`stepVolumeUp`、`stepVolumeDown`、`toggleSinkMute`、`toggleSourceMute`|
-|debugFullscreenBar|shell.qml|`state`|
-|island|services/IslandService.qml|`toggle`、`open`、`close`、`openClipboard`、`openShortcuts`|
-|launcher|services/LauncherService.qml|`classic`、`toggle`、`openClipboard`、`openShortcuts`、`chrome`、`iconStats`|
-|lock|modules/lock/Lock.qml|`lock`、`unlock`、`isLocked`|
-|native|services/NativeBridge.qml|`stop`、`start`、`status`|
-|settings|services/SettingsService.qml|`toggle`、`debugHover`、`lastHover`、`snapshotHover`、`debugSurface`、`openHoverDebug`、`debugCategory`、`maskOverride`|
+|BrightnessService|services/BrightnessService.qml|`setBrightness(delta: real): void`、`stepBrightnessUp(): void`、`stepBrightnessDown(): void`|
+|LidService|services/LidService.qml|`setLidScreenOff(enabled: bool): void`、`lidScreenOff(): bool`|
+|MediaService|services/MediaService.qml|`playPause(): void`、`previous(): void`、`next(): void`、`debugState(): string`|
+|VolumeService|services/VolumeService.qml|`setSinkVolume(volume: real): void`、`stepVolumeUp(): void`、`stepVolumeDown(): void`、`toggleSinkMute(): void`、`toggleSourceMute(): void`|
+|debugFullscreenBar|shell.qml|`state(): void`|
+|island|services/IslandService.qml|`toggle(): void`、`open(): void`、`close(): void`、`openClipboard(): void`、`openShortcuts(): void`|
+|launcher|services/LauncherService.qml|`classic(): void`、`toggle(): void`、`openClipboard(): void`、`openShortcuts(): void`、`chrome(): void`、`iconStats(): void`|
+|lock|modules/lock/Lock.qml|`lock(): void`、`unlock(): void`、`isLocked(): bool`|
+|native|services/NativeBridge.qml|`stop(): void`、`start(): void`、`status(): string`|
+|settings|services/SettingsService.qml|`toggle(): void`、`debugHover(enabled: string): void`、`lastHover(): void`、`snapshotHover(): void`、`debugSurface(mode: string): void`、`openHoverDebug(screenName: string): void`、`debugCategory(category: string): void`、`maskOverride(mode: string): void`|
 
 ## 逐目录核对索引
 
@@ -126,6 +126,6 @@
 
 以下包含开发工具与隔离夹具，不等于发行依赖。按实际调用链区分随包交付、仅开发、替换与退役。
 
-`Assets/ColorScheme/README.md`、`assets/pam.d/passwd`、`plugin/CMakeLists.txt`、`plugin/src/beattracker.cpp`、`plugin/src/beattracker.hpp`、`scripts/afloat-ipc`、`scripts/beat_tracker_bridge.py`、`scripts/build-beat-plugin.sh`、`scripts/check-motion.py`、`scripts/check-shell.sh`、`scripts/check-theme-parity.py`、`scripts/check-theme-tokens.sh`、`scripts/gen_xkb_keycodes.py`、`scripts/isolated-niri-run.sh`、`scripts/isolated-session.sh`、`scripts/native-inventory.py`、`scripts/netease_web_lyrics_bridge.py`、`scripts/niri_config_dump.py`、`scripts/private-session-bus.xml`、`scripts/semantic_blank_region.py`、`scripts/tampermonkey/netease-web-lyrics.user.js`、`scripts/test-private-niri.sh`、`scripts/theme-parity-dump.qml`、`scripts/theming/apply_app_themes.py`、`scripts/theming/lib/__init__.py`、`scripts/theming/lib/color.py`、`scripts/theming/lib/contrast.py`、`scripts/theming/lib/hct.py`、`scripts/theming/lib/image.py`、`scripts/theming/lib/material.py`、`scripts/theming/lib/palette.py`、`scripts/theming/lib/quantizer.py`、`scripts/theming/lib/renderer.py`、`scripts/theming/lib/scheme.py`、`scripts/theming/lib/theme.py`、`scripts/theming/merge_previews.py`、`scripts/theming/template-processor.py`、`scripts/tray-dbus-fixture.py`、`scripts/tray-fixture-probe.qml`、`scripts/tray-fixture-register-probe.qml`、`scripts/wallpaper_clock_layout.py`、`scripts/window_hint_trigger.py`
+`Assets/ColorScheme/README.md`、`assets/pam.d/passwd`、`plugin/CMakeLists.txt`、`plugin/src/beattracker.cpp`、`plugin/src/beattracker.hpp`、`scripts/afloat-ipc`、`scripts/afloat-session`、`scripts/beat_tracker_bridge.py`、`scripts/build-beat-plugin.sh`、`scripts/check-motion.py`、`scripts/check-shell.sh`、`scripts/check-theme-parity.py`、`scripts/check-theme-tokens.sh`、`scripts/gen_xkb_keycodes.py`、`scripts/isolated-niri-run.sh`、`scripts/isolated-session.sh`、`scripts/native-inventory.py`、`scripts/native-lab/Launcher.qml`、`scripts/native-lab/capture.py`、`scripts/native-lab/compare.py`、`scripts/native-lab/controls-session.sh`、`scripts/native-lab/desktop-session.sh`、`scripts/native-lab/report.py`、`scripts/native-lab/resident.py`、`scripts/native-lab/sample.py`、`scripts/native-lab/virtual.py`、`scripts/netease_web_lyrics_bridge.py`、`scripts/niri_config_dump.py`、`scripts/private-session-bus.xml`、`scripts/semantic_blank_region.py`、`scripts/tampermonkey/netease-web-lyrics.user.js`、`scripts/test-private-niri.sh`、`scripts/theme-parity-dump.qml`、`scripts/theming/apply_app_themes.py`、`scripts/theming/lib/__init__.py`、`scripts/theming/lib/color.py`、`scripts/theming/lib/contrast.py`、`scripts/theming/lib/hct.py`、`scripts/theming/lib/image.py`、`scripts/theming/lib/material.py`、`scripts/theming/lib/palette.py`、`scripts/theming/lib/quantizer.py`、`scripts/theming/lib/renderer.py`、`scripts/theming/lib/scheme.py`、`scripts/theming/lib/theme.py`、`scripts/theming/merge_previews.py`、`scripts/theming/template-processor.py`、`scripts/tray-dbus-fixture.py`、`scripts/tray-fixture-probe.qml`、`scripts/tray-fixture-register-probe.qml`、`scripts/wallpaper_clock_layout.py`、`scripts/window_hint_trigger.py`
 
 另核对 scripts/theming/templates、Assets/ColorScheme、图标目录、预编译着色器和仓库外调用者。
