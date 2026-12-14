@@ -63,6 +63,7 @@ def report(path):
         before, after = marks[label + "_before"], marks[label + "_after"]
         events = {}
         swaps = []
+        frame_costs = {}
         if native:
             for t, key, detail in re.findall(r"mono_us=(\d+) event=(\w+)([^\n]*)", raw):
                 t = int(t) / 1000
@@ -78,6 +79,9 @@ def report(path):
                             events.setdefault("nine_titles", t)
                     if key == "swap" and "settled" not in events:
                         swaps.append(t)
+                    if key in ("frame_cost", "frame_thread"):
+                        fields = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", detail)}
+                        frame_costs.setdefault(fields["frame"], {}).update(fields)
         else:
             times = re.findall(r"launcher.ipc.toggle t=(\d+)", raw)
             events["ipc"] = next(int(t) for t in times if int(t) >= sent)
@@ -113,6 +117,16 @@ def report(path):
             print(label, "from_send_ms",
                   {k: round(events[k]-sent, 2) for k in ("feedback", "focus", "first_title", "nine_titles")
                    if k in events})
+        if native and label == "first":
+            print("ready→send", round(sent - marks["ready"][clock] / unit, 2), "from_spawn_ms",
+                  {k: round(events[k] - marks["spawn"][clock] / unit, 2)
+                   for k in ("feedback", "first_title", "nine_titles") if k in events})
+        # Only match a measured gap to its ending swap. The first swap has
+        # no preceding gap and a late gap can be outside the profiling window.
+        if frame_costs and len(swaps) > 1:
+            gap, frame = max((b - a, n) for n, (a, b) in enumerate(zip(swaps, swaps[1:]), 2))
+            if frame in frame_costs:
+                print(label, "largest_gap_ms", round(gap, 2), "ending_frame", frame_costs[frame])
 
 
 for name in sys.argv[1:]:
