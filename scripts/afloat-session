@@ -20,6 +20,7 @@ fi
 # An empty mode lets the checkout-local selector turn Native back on.
 # Explicit Quick and failed deployments must both override that selector.
 export AFLOAT_NATIVE_MODE=quick
+export AFLOAT_IPC_BACKEND=quick
 unset AFLOAT_NATIVE_EXECUTABLE
 export QML_IMPORT_PATH="$root${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}"
 if [[ $mode != --quick ]]; then

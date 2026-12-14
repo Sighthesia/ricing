@@ -59,17 +59,19 @@ def main():
         bundle.mkdir()
         binary = bundle / "afloat-native"
         shutil.copy(args.stage / "build/afloat-native", binary)
+        shutil.copy(args.stage / "build/afloat-native-ipc", bundle)
         copy_tracked(ROOT, bundle, *RESOURCES)
         copy_tracked(upstream, bundle / "noctalia-assets", "lib/assets", relative_to="lib/assets")
         shutil.copyfile(ROOT / NOTICE, bundle / "NOTICE.txt")
         if stamp != versions():
             raise SystemExit("Source revision changed during build")
         (bundle / "VERSION").write_text(stamp)
-        dynamic = subprocess.check_output(["readelf", "-d", binary], text=True)
-        needed = re.findall(r"\(NEEDED\).*?\[(.*?)\]", dynamic)
-        if not needed:
-            raise SystemExit("Cannot identify ELF dependencies")
-        (bundle / "NEEDED").write_text("\n".join(needed) + "\n")
+        for program in (binary, bundle / "afloat-native-ipc"):
+            dynamic = subprocess.check_output(["readelf", "-d", program], text=True)
+            needed = re.findall(r"\(NEEDED\).*?\[(.*?)\]", dynamic)
+            if not needed:
+                raise SystemExit(f"Cannot identify ELF dependencies of {program.name}")
+            (bundle / f"{program.name}.NEEDED").write_text("\n".join(needed) + "\n")
         manifest = "".join(f"{digest(p)}  {p.relative_to(bundle)}\n"
                            for p in sorted(bundle.rglob("*")) if p.is_file())
         (bundle / "SHA256SUMS").write_text(manifest)

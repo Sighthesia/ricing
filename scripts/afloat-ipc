@@ -7,6 +7,19 @@ if [ "$#" -lt 2 ]; then
     exit 64
 fi
 
+# Only an explicitly selected standalone session may bypass Quick. In
+# particular, finding a native socket is not enough: a managed child also
+# listens there, while its parent decides who owns the current overlay.
+case ${AFLOAT_IPC_BACKEND:-quick} in
+    quick) ;;
+    native)
+        case ${AFLOAT_NATIVE:-} in
+            /*) exec "${AFLOAT_NATIVE%/*}/afloat-native-ipc" "$@" ;;
+            *) echo 'Native IPC requires an absolute AFLOAT_NATIVE path.' >&2; exit 64 ;;
+        esac ;;
+    *) echo 'Unknown AFLOAT_IPC_BACKEND.' >&2; exit 64 ;;
+esac
+
 # Address the instance by its registered config name, not by this checkout's
 # path: the session launches `qs -c afloat` through the stable
 # ~/.config/quickshell/afloat link, so `-p "$(dirname $0)/.."` would miss the

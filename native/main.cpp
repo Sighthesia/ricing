@@ -1,5 +1,6 @@
 #include "bar.h"
 #include "config_snapshot.h"
+#include "ipc_protocol.h"
 #include "style.h"
 #include "launcher_motion.h"
 #include "core/application_identity.h"
@@ -31,22 +32,17 @@ constexpr array serviceCommands = {"notifications", "dnd",    "media",          
                                    "stepVolumeDown"};
 bool accepts(auto &list, string_view command) { return ranges::find(list, command) != list.end(); }
 class Endpoint {
-    sockaddr_un address{};
+    sockaddr_un address = ipc::endpoint();
     bool owned = false;
     int lockFd = -1;
 
   public:
     int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     explicit Endpoint(bool listen) {
-        auto dir = getenv("XDG_RUNTIME_DIR");
-        if (!dir || fd < 0)
-            throw runtime_error("Need runtime directory and Unix socket");
-        address.sun_family = AF_UNIX;
-        string path = string(dir) + "/afloat-native.sock";
-        if (path.size() >= sizeof(address.sun_path))
-            throw runtime_error("IPC path too long");
-        strcpy(address.sun_path, path.c_str());
+        if (fd < 0)
+            throw runtime_error("Cannot open Unix socket");
         if (listen) {
+            const string path(address.sun_path);
             lockFd = ::open((path + ".lock").c_str(), O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
             if (lockFd < 0 || flock(lockFd, LOCK_EX | LOCK_NB) < 0)
                 throw runtime_error("IPC endpoint already active or unavailable");
@@ -69,6 +65,25 @@ class Endpoint {
         close(fd);
         if (lockFd >= 0)
             close(lockFd);
+    }
+    // An addressed v1 datagram gets a receipt. A legacy one-way datagram
+    // returns its bare command to the existing dispatcher, never to both.
+    string receive(bool managed, bool bar, auto &&launch) {
+        char msg[256];
+        sockaddr_un peer{};
+        socklen_t size = sizeof(peer);
+        const auto n = recvfrom(fd, msg, sizeof(msg), MSG_TRUNC, reinterpret_cast<sockaddr *>(&peer), &size);
+        if (n <= 0 || n > ssize_t(sizeof(msg)))
+            return {};
+        string_view packet(msg, n);
+        if (!packet.contains(' '))
+            return string(packet);
+        if (size <= sizeof(sa_family_t) || size > sizeof(peer))
+            return {};
+        const auto reply = ipc::reply(packet, managed, bar, launch);
+        if (!reply.empty())
+            sendto(fd, reply.data(), reply.size(), 0, reinterpret_cast<sockaddr *>(&peer), size);
+        return {};
     }
     int send(string_view command) {
         if (!accepts(launcherCommands, command) && !accepts(serviceCommands, command) && command != "quit")
@@ -389,27 +404,24 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             }
         }
         if (fds[1].revents) {
-            char msg[32];
-            int n = recv(ipc->fd, msg, sizeof(msg), 0);
-            if (n > 0) {
-                string cmd(msg, n);
+            const auto cmd = ipc->receive(managed, bool(bar), launch);
+            if (accepts(launcherCommands, cmd) || accepts(serviceCommands, cmd) || cmd == "quit")
                 trace("ipc", "command=%s", cmd.c_str());
-                if (cmd == "quit")
-                    done = true;
-                else if (accepts(launcherCommands, cmd)) {
-                    launch(cmd);
-                } else if (bar && accepts(serviceCommands, cmd)) {
-                    if (cmd == "notifications" || cmd == "volume" || cmd == "media") {
-                        if (panel) {
-                            panel->setOpen(false);
-                            panel.reset();
-                            if (sources.mode != Sources::Apps)
-                                sources.load(Sources::Apps);
-                        }
-                        bar->controls.suppressed = false;
+            if (cmd == "quit")
+                done = true;
+            else if (accepts(launcherCommands, cmd)) {
+                launch(cmd);
+            } else if (bar && accepts(serviceCommands, cmd)) {
+                if (cmd == "notifications" || cmd == "volume" || cmd == "media") {
+                    if (panel) {
+                        panel->setOpen(false);
+                        panel.reset();
+                        if (sources.mode != Sources::Apps)
+                            sources.load(Sources::Apps);
                     }
-                    bar->controls.command(cmd);
+                    bar->controls.suppressed = false;
                 }
+                bar->controls.command(cmd);
             }
         }
         if (fds[5].revents) {
