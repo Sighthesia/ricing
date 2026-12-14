@@ -2,7 +2,7 @@
 
 **建议：分块接管，最后移除日常会话对 Quickshell 的依赖。** 不推倒已验证的启动器，也不把“换一条顶栏”当作终点。先让 Native 在没有 Quick 的隔离环境中读懂配置、响应命令、画出同一套控件，再把用户实际看到的界面和背后的服务分开交接。正式登录、锁屏和会话最后单独放行。
 
-进度：[发行记录与实测](../docs/native-launcher/release.md) · [入口交接表](native-handoff.md)。M0 与 M1 的 AC-02 已通过。AC-03、AC-04、AC-05 进行中：[启动器与混音器的闪光、辉光和减弱动效](../docs/native-launcher/feedback/README.md) · [输入和剪贴板实拍](../docs/native-launcher/parity/README.md) · [应用、命令及快捷键实拍](../docs/native-launcher/behavior/README.md) · [独立历史、快捷键执行、原生确认与 GPU 对照](../docs/native-launcher/ownership/README.md)。日常会话仍用原来的登录入口与托管 Native 启动器。
+进度：[发行记录与实测](../docs/native-launcher/release.md) · [入口交接表](native-handoff.md)。M0 与 M1 的 AC-02 已通过。AC-03、AC-04、AC-05 进行中：[启动器与混音器的闪光、辉光和减弱动效](../docs/native-launcher/feedback/README.md) · [输入和剪贴板实拍](../docs/native-launcher/parity/README.md) · [应用、命令及快捷键实拍](../docs/native-launcher/behavior/README.md) · [独立历史、快捷键执行、原生确认与 GPU 对照](../docs/native-launcher/ownership/README.md) · [首开分帧、标题同口径与轻量 IPC](../docs/native-launcher/cold/README.md)。日常会话仍用原来的登录入口与托管 Native 启动器。
 
 ## 1. 范围与基线
 

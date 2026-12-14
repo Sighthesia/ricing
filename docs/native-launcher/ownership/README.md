@@ -32,6 +32,8 @@
 
 ## 性能
 
+> 后续核查发现，本表 Native 统计卡片中心，Quick 统计标题刚露出。最后两列保留作各端历史记录，不能直接解释成同一视觉时刻。请以[统一标题口径复测](../cold/README.md)为准。
+
 [同机原始采样](gpu.txt)。在独立工作树用 `AFLOAT_NATIVE=/发行目录/afloat-native python3 scripts/native-lab/compare.py --rounds 1`，私有 KWin/Xwayland/Niri，AMD Radeon，双方同一份 120 项目录，独立进程、默认动效。采样版本 6b58ac5c，之后仅调整确认页遮罩曲线和禁用透明度。每种条件各一次，顺序交叉；**不是统计区间，也没模拟长时间换出**。表中均为外部发送到应用报告的事件（毫秒，已加 send→ipc），不含显示器延迟。就绪后等待发生在首次打开之前。
 
 |等待 / 打开|反馈 Quick / Native|焦点 Quick / Native|首行 Quick / Native|九行 Quick / Native|
