@@ -63,7 +63,8 @@ OFFSET_FILE="$GIT_COMMON/afloat-shell-check.offset"
 log_pattern="/run/user/[^ ]*qslog"
 if [[ ${AFLOAT_ISOLATED_NIRI:-} = 1 ]]; then
     # Never consume the live log or its shared worktree checkpoint in a lab.
-    if [[ ! ${XDG_RUNTIME_DIR:-} =~ ^/tmp/afloat-niri\.[[:alnum:]]+/runtime$ ]]; then
+    # Python TemporaryDirectory (native-lab/virtual.py) also uses underscores.
+    if [[ ! ${XDG_RUNTIME_DIR:-} =~ ^/tmp/afloat-niri\.[[:alnum:]_]+/runtime$ ]]; then
         echo 'check-shell: invalid isolated runtime' >&2
         exit 2
     fi
