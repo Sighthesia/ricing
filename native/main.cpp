@@ -17,6 +17,7 @@
 #include <clocale>
 #include <csignal>
 #include <future>
+#include <sched.h>
 #include <stdexcept>
 #include <sys/un.h>
 #include <sys/socket.h>
@@ -105,6 +106,13 @@ class Endpoint {
 // Prepare the same private Pango context that will paint the launcher.
 // No display, texture manager, or mutable scene state enters this task.
 RenderContext::PreparedText prepareFonts(string family, float scale) {
+    // With one runnable CPU the worker competes with EGL and the first
+    // curtain. Keep the interruptible, one-run-per-idle path instead.
+    cpu_set_t cpus{};
+    if (sched_getaffinity(0, sizeof(cpus), &cpus) == 0 && CPU_COUNT(&cpus) < 2) {
+        trace("prime_serial", "reason=single_cpu");
+        return {};
+    }
     try {
         return async(launch::async, [family = std::move(family), scale] {
             auto fonts = make_unique<CairoTextRenderer>();
