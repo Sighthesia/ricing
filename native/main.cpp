@@ -1,4 +1,5 @@
 #include "bar.h"
+#include "config_snapshot.h"
 #include "style.h"
 #include "launcher_motion.h"
 #include "core/application_identity.h"
@@ -101,6 +102,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     setPalette(colors);
     AppIndex index;
     index.managed = managed;
+    if (!managed && ipc)
+        index.railExpanded = ConfigSnapshot::readRail();
     if (managed) {
         // Do not pass the shell's control channel on to launched programs.
         if (fcntl(STDIN_FILENO, F_SETFD, FD_CLOEXEC) < 0 || fcntl(STDOUT_FILENO, F_SETFD, FD_CLOEXEC) < 0)
@@ -443,6 +446,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
 } // namespace
 
 int main(int argc, char **argv) try {
+    if (argc == 2 && string_view(argv[1]) == "--inspect-config")
+        return ConfigSnapshot::read().inspect();
     if (argc == 2 && string_view(argv[1]) == "warm")
         return serve(nullptr);
     string_view mode = argc == 2 ? argv[1] : "";

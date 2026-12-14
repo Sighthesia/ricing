@@ -17,6 +17,6 @@ categories = custom_target('application-categories',
   command: [find_program('python3'), files('src/categories.py'), '@INPUT@', '@OUTPUT@'])
 
 executable('afloat-native', 'src/main.cpp', 'src/audio.cpp', 'src/tray.cpp', 'src/controls.cpp',
-  'src/niri.cpp', 'src/bar.cpp', 'src/bar_state.cpp', 'src/apps.cpp', 'src/panel.cpp',
+  'src/niri.cpp', 'src/bar.cpp', 'src/bar_state.cpp', 'src/config_snapshot.cpp', 'src/apps.cpp', 'src/panel.cpp',
   'src/notices.cpp', 'src/cards.cpp', 'src/media.cpp', 'src/sources.cpp', categories, layer,
   dependencies: [noctalia_ui_codecs_dep, dependency('gio-unix-2.0'), dependency('threads'), dependency('libpulse')])

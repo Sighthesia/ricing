@@ -7,6 +7,8 @@
 #include <thread>
 #include <vector>
 
+struct ConfigSnapshot;
+
 struct BarSettings {
     Notices::Config notifications;
     std::string noticePosition = "top-right";
@@ -17,6 +19,9 @@ struct BarSettings {
     bool isLight(int minute) const;
     std::array<std::vector<std::string>, 3> sections;
     bool managed = false;
+    bool layoutValid = true;
+    unsigned unsupported = 0;
+    static BarSettings project(const ConfigSnapshot &);
     static BarSettings load(bool managed = false);
 };
 

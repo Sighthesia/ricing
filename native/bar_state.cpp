@@ -1,33 +1,14 @@
 #include "bar_state.h"
+#include "config_snapshot.h"
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
-#include <glib.h>
-#include <nlohmann/json.hpp>
+#include <stdexcept>
 using namespace std;
 namespace fs = std::filesystem;
-using Json = nlohmann::json;
+using Json = nlohmann::ordered_json;
 
 namespace {
-fs::path stateDir() {
-    if (auto override = g_getenv("AFLOAT_STATE_DIR"))
-        return override;
-    auto file = fs::path(g_get_user_config_dir()) / "quickshell/afloat/shell.qml";
-    g_autofree auto id = g_compute_checksum_for_string(G_CHECKSUM_MD5, file.c_str(), -1);
-    return fs::path(g_get_user_state_dir()) / "quickshell/by-shell" / id;
-}
-
-Json loadFile(const fs::path &path) {
-    ifstream f(path);
-    if (!f)
-        return Json::object();
-    auto obj = Json::parse(f, nullptr, false);
-    if (obj.is_object())
-        return obj;
-    fprintf(stderr, "bar: invalid %s, using defaults\n", path.filename().c_str());
-    return Json::object();
-}
-
 template <class T> T value(const Json &obj, const char *key, T fallback) {
     try {
         return obj.value(key, fallback);
@@ -85,17 +66,25 @@ bool BarSettings::isLight(int minute) const {
 }
 
 BarSettings BarSettings::load(bool managed) {
-    BarSettings out;
+    const auto snapshot = ConfigSnapshot::read();
+    auto out = project(snapshot);
+    if (managed && (!snapshot.valid() || !out.layoutValid || out.unsupported))
+        throw runtime_error("unsupported desktop configuration; leaving the Quick bar in place");
     out.managed = managed;
     out.notifications.claimBus = !managed;
-    auto dir = stateDir();
-    auto settings = loadFile(dir / "settings.json");
-    auto &bar = settings["bar"], &appearance = settings["appearance"];
+    return out;
+}
+
+BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
+    BarSettings out;
+    const auto &settings = snapshot.settings.data;
+    const auto bar = value(settings, "bar", Json::object());
+    const auto appearance = value(settings, "appearance", Json::object());
     out.height = clamp(value(bar, "height", 48), 40, 64);
     out.bottom = value(bar, "position", "top"s) == "bottom";
     if (value(bar, "floating", false))
         out.margin = clamp(value(bar, "floatingMargin", 4), 0, 24);
-    auto scheme = value(appearance, "colorScheme", "dark"s);
+    auto scheme = value(appearance, "colorScheme", "auto"s);
     out.light = scheme == "light";
     out.automatic = scheme == "auto";
     auto minutes = [&](const char *field, int fallback) {
@@ -107,7 +96,7 @@ BarSettings BarSettings::load(bool managed) {
     };
     out.sunrise = minutes("autoSunrise", out.sunrise);
     out.sunset = minutes("autoSunset", out.sunset);
-    out.opacity = clamp(value(appearance, "panelOpacity", 1.f), .35f, 1.f);
+    out.opacity = clamp(value(appearance, "panelOpacity", .9f), .35f, 1.f);
     out.volumeStep =
         clamp(int(value(value(settings, "controls", Json::object()), "volumeStep", .05f) * 100 + .5f), 1, 50);
     auto widgets = value(settings, "widgetSettings", Json::object());
@@ -121,32 +110,79 @@ BarSettings BarSettings::load(bool managed) {
     cfg.timeoutCritical = max(0, value(n, "timeoutCritical", cfg.timeoutCritical));
     out.seconds = value(value(widgets, "clock", Json::object()), "timeFormat", ""s).contains("ss");
 
-    auto layout = loadFile(dir / "layout.json");
+    // A missing model uses Quick's shipped default. An explicitly empty
+    // widgets array is a valid empty bar, not a request to seed defaults.
+    const auto &layout = snapshot.layout.data;
     auto model = value(layout, "layoutModel", Json::object());
-    auto items = value(model, "widgets", Json());
-    if (!items.is_array()) {
-        out.sections = {{{"launcher", "active-window", "media"},
-                         {"workspaces"},
-                         {"tray", "volume", "notifications", "brightness", "battery", "network", "settings", "divider",
-                          "clock", "system-monitor"}}};
-        return out;
+    if (!model.is_object()) {
+        out.layoutValid = false;
+        model = Json::object();
     }
-    ranges::stable_sort(items.get_ref<Json::array_t &>(), {}, [](const Json &w) { return value(w, "order", 0); });
-    for (auto &item : items) {
-        if (!value(item, "enabled", true))
-            continue;
-        auto section = value(item, "section", ""s), id = value(item, "id", ""s);
-        if (section != "left" && section != "center" && section != "right")
-            continue;
-        static const vector<string> supported{"launcher",       "active-window", "workspaces", "clock",      "divider",
-                                              "tray",           "volume",        "network",    "brightness", "battery",
-                                              "system-monitor", "notifications", "media",      "settings"};
-        if (ranges::find(supported, id) == supported.end()) {
-            fprintf(stderr, "bar: unsupported widget skipped: %.64s\n", id.c_str());
-            continue;
+    if (model.contains("version") && value(model, "version", -1) != 1)
+        out.layoutValid = false;
+    struct Placement {
+        string id, key;
+        double order;
+    };
+    array<vector<Placement>, 3> sections;
+    static const array<string, 3> names{"left", "center", "right"};
+    static const vector<string> supported{"launcher", "active-window", "workspaces", "clock", "divider",
+                                          "tray", "volume", "network", "brightness", "battery",
+                                          "system-monitor", "notifications", "media", "settings"};
+    auto append = [&](const Json &items, size_t fallback) {
+        if (!items.is_array()) {
+            out.layoutValid = false;
+            return;
         }
-        out.sections[section == "left" ? 0 : section == "center" ? 1 : 2].push_back(id);
+        for (size_t i = 0; i < items.size(); ++i) {
+            const auto &item = items[i];
+            if (!item.is_object()) {
+                out.layoutValid = false;
+                continue;
+            }
+            if (!value(item, "enabled", true))
+                continue;
+            auto id = value(item, "id", ""s);
+            if (id.empty() || id == "dynamic-island-dock-zone" || id == "DynamicIslandDockZone" ||
+                id == "placeholder" || id == "widget-picker-button" ||
+                value(item, "source", ""s).contains("DynamicIslandDockZone"))
+                id = "clock";
+            if (ranges::find(supported, id) == supported.end()) {
+                ++out.unsupported;
+                continue;
+            }
+            const auto section = ranges::find(names, value(item, "section", ""s));
+            const auto slot = section == names.end() ? fallback : size_t(section - names.begin());
+            auto key = value(item, "instanceKey", ""s);
+            if (key.empty())
+                key = id + ":" + to_string(i);
+            sections[slot].push_back({id, key, value(item, "order", double(i))});
+        }
+    };
+    if (model.contains("widgets")) {
+        append(model.at("widgets"), 1);
+    } else {
+        // Older layouts store a separate array for each of the three zones.
+        bool any = false;
+        for (size_t i = 0; i < names.size(); ++i) {
+            if (auto entries = model.find(names[i]); entries != model.end()) {
+                append(*entries, i);
+                any |= !entries->empty();
+            }
+        }
+        if (!any) {
+            out.sections = {{{"launcher", "active-window", "media"}, {"workspaces"},
+                             {"tray", "volume", "brightness", "notifications", "settings", "clock"}}};
+            return out;
+        }
     }
+    for (size_t i = 0; i < sections.size(); ++i) {
+        ranges::stable_sort(sections[i], {}, [](const Placement &p) { return tie(p.order, p.key); });
+        for (const auto &entry : sections[i])
+            out.sections[i].push_back(entry.id);
+    }
+    if (out.unsupported)
+        fprintf(stderr, "bar: %u unsupported enabled widget(s)\n", out.unsupported);
     return out;
 }
 
