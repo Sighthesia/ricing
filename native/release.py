@@ -48,7 +48,8 @@ def main():
 
     def versions():
         app = revision(ROOT, "native", "services/launcher/LauncherCategories.js", NOTICE, *RESOURCES)
-        library = revision(upstream, "lib", "protocols")
+        library = revision(upstream, "lib", "protocols", "src/system/icon_resolver.*",
+                           "src/system/freedesktop_key_file.*")
         return f"afloat={app}\nnoctalia={library}\n"
 
     stamp = versions()

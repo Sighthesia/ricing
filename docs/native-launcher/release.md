@@ -4,12 +4,14 @@
 
 ## 构建两个可独立选择的程序
 
-依赖见[开发构建](README.md#构建)，构建需 Git、tar 与 patch，发行另需 readelf。Noctalia 固定在 [e0a4374110154eda3c0d012f70a4e375f0f33a27](https://github.com/noctalia-dev/noctalia/tree/e0a4374110154eda3c0d012f70a4e375f0f33a27)，只编译 lib、解码器及协议，不构建上游桌面。以下从干净检出执行，使用已有的 Noctalia 检出，最后一个参数是尚不存在的发行目录：
+依赖见[开发构建](README.md#构建)，构建需 Git、tar 与 patch，发行另需 readelf。Noctalia 固定在 [e0a4374110154eda3c0d012f70a4e375f0f33a27](https://github.com/noctalia-dev/noctalia/tree/e0a4374110154eda3c0d012f70a4e375f0f33a27)，只编译 lib、解码器、图标解析器、键文件读取器及协议，不构建上游桌面。以下从干净检出执行，使用已有的 Noctalia 检出，最后一个参数是尚不存在的发行目录：
 
 ```fish
 env JOBS=2 python3 native/release.py /tmp/noctalia-src /tmp/afloat-stage /tmp/afloat-r1
 cd /tmp/afloat-r1; and sha256sum -c SHA256SUMS
 ```
+
+应用图标由 [Noctalia IconResolver 和 FreedesktopKeyFile](https://github.com/noctalia-dev/noctalia/tree/e0a4374110154eda3c0d012f70a4e375f0f33a27/src/system) 在索引线程处理。构建脚本从固定提交提取这两对头文件与源文件到私有导出，不引入 GTK 界面和上游 Shell。许可证见 [NOTICE](NOTICE.txt)。[GIO 应用目录监视器](https://docs.gtk.org/gio/type_func.AppInfoMonitor.get.html) 在同一线程的私有主上下文中监听，变更后重新枚举，再整体提交给界面，避免逐项重排。
 
 输入控件使用 [Noctalia Input](https://github.com/noctalia-dev/noctalia/tree/e0a4374110154eda3c0d012f70a4e375f0f33a27/lib/ui/controls) 的原生编辑、排版与输入法定位。[小补丁](../../native/noctalia-input.patch)只给主动启用的编辑器提供外绘光标、选区颜色和可见文字几何，不改变默认行为。构建时从固定提交导出 lib 至独立构建目录并零模糊匹配应用补丁，不修改上游检出。更新上游时核对 Input 的文字内缩、可见切片、光标与双向选区逻辑，再验证拼音预编辑、选择、删除和关闭重开。
 

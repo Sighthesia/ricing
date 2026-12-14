@@ -24,7 +24,7 @@ set -gx AFLOAT_NATIVE /tmp/afloat-stage/build/afloat-native
 ```
 
 - Linux，C++23，Meson ≥1.1、Ninja、Python 3、pkg-config、Wayland scanner。Arch 包：`gcc meson ninja python pkgconf wayland wayland-protocols libglvnd mesa freetype2 fontconfig cairo pango harfbuzz libxkbcommon glib2 nlohmann-json stb librsvg libwebp libjxl`。本次缺的两个头文件包用 pacman 数据库的 SHA-256 校验后只解包到临时目录；这种方式在构建命令的 env 后另加 `CPATH=/path/to/stage/usr/include PKG_CONFIG_PATH=/path/to/stage/usr/share/pkgconfig`。
-- [Noctalia v5.7.0](https://github.com/noctalia-dev/noctalia/tree/e0a4374110154eda3c0d012f70a4e375f0f33a27) 的 `lib/` 与 codec pack 直接链接，无上游补丁。未链接 `src/`。遵循其 [UI 阶段约束](https://github.com/noctalia-dev/noctalia/blob/v5.7.0/ARCHITECTURE.md)，依赖取自 [lib/meson.build](https://github.com/noctalia-dev/noctalia/blob/v5.7.0/lib/meson.build)，不需要 [完整桌面依赖](https://github.com/noctalia-dev/noctalia/blob/v5.7.0/BUILDING.md)。
+- [Noctalia v5.7.0](https://github.com/noctalia-dev/noctalia/tree/e0a4374110154eda3c0d012f70a4e375f0f33a27) 的 `lib/` 与 codec pack 直接链接；构建期仅在私有导出中应用输入样式补丁，并引入 `src/system` 的图标解析器和键文件读取器。[来源及集成](release.md)。遵循其 [UI 阶段约束](https://github.com/noctalia-dev/noctalia/blob/v5.7.0/ARCHITECTURE.md)，依赖取自 [lib/meson.build](https://github.com/noctalia-dev/noctalia/blob/v5.7.0/lib/meson.build)，不需要 [完整桌面依赖](https://github.com/noctalia-dev/noctalia/blob/v5.7.0/BUILDING.md)。
 - 宿主提供标识、资源根、解码器注册、poll、输入与 text-input-v3、GIO 应用索引、IPC 和 Layer Shell 角色。上游负责 Wayland 连接、EGL/GLES、文本、场景图、虚拟列表和异步纹理。分类表从 Afloat JS 提取，图标来自原工程和系统；字体走系统 sans-serif，可设 AFLOAT_FONT。未复制系统字体、主题或安装第三方组件。MIT、Wuffs、Tabler、协议和头文件声明见 [NOTICE](NOTICE.txt)，不是完整二进制再发行许可审计。
 
 ## 只在隔离桌面运行

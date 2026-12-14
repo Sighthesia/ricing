@@ -1,5 +1,6 @@
 #include "apps.h"
 #include "resources.h"
+#include "system/icon_resolver.h"
 #include <algorithm>
 #include <filesystem>
 #include <sys/eventfd.h>
@@ -64,9 +65,10 @@ int classify(const char *value) {
     return size(categories) - 1;
 }
 
-// Resolve file icons and the standard XDG fallback theme on the index
-// thread. Walk only the specific icon groups needed by the active surfaces.
+// Use the pinned Noctalia theme resolver on the index worker. Only the bar
+// needs the additional name map for asynchronous StatusNotifierItem updates.
 class Icons {
+    IconResolver theme{true};
     unordered_map<string, string> paths;
     void add(const fs::path &root) {
         error_code ec;
@@ -78,7 +80,7 @@ class Icons {
     }
 
   public:
-    Icons() {
+    auto releaseIcons() {
         vector<fs::path> dirs{g_get_user_data_dir()};
         for (auto d = g_get_system_data_dirs(); *d; ++d)
             dirs.emplace_back(*d);
@@ -88,10 +90,6 @@ class Icons {
                 add(d / "icons/hicolor" / sz / "apps");
             add(d / "pixmaps");
         }
-    }
-    // Extend the existing worker-side index for SNI names; no theme walks on
-    // pointer movement or frame callbacks. Prefer application-provided artwork.
-    auto releaseIcons() {
         for (auto d = g_get_system_data_dirs(); *d; ++d)
             for (auto theme : {"hicolor", "Adwaita"})
                 for (auto sz : {"scalable", "32x32", "48x48", "24x24"})
@@ -99,18 +97,21 @@ class Icons {
                         add(fs::path(*d) / "icons" / theme / sz / group);
         return std::move(paths);
     }
-    string resolve(GIcon *icon) const {
+    string resolve(GIcon *icon) {
         if (G_IS_FILE_ICON(icon)) {
             g_autofree auto *file = g_file_get_path(g_file_icon_get_file(G_FILE_ICON(icon)));
             if (file)
                 return file;
         } else if (G_IS_THEMED_ICON(icon)) {
             for (auto name = g_themed_icon_get_names(G_THEMED_ICON(icon)); *name; ++name) {
-                if (auto it = paths.find(*name); it != paths.end())
-                    return it->second;
+                if (const auto &path = theme.resolve(*name, 32); !path.empty())
+                    return path;
             }
+            for (auto name = g_themed_icon_get_names(G_THEMED_ICON(icon)); *name; ++name)
+                if (auto path = theme.resolveSymbolicPreferred(*name, 32).path; !path.empty())
+                    return path;
         }
-        return {};
+        return theme.resolve("application-x-executable", 32);
     }
 };
 } // namespace
@@ -149,6 +150,7 @@ void AppIndex::refresh(bool includeTrayIcons) {
         // GIO delivers changes to this thread's context and re-arms the
         // monitor on enumeration. Never rescan icons on the Wayland thread.
         auto *monitor = g_app_info_monitor_get();
+        bool first = true;
         g_signal_connect(monitor, "changed", G_CALLBACK(+[](GAppInfoMonitor *, gpointer flag) {
             *static_cast<bool *>(flag) = true;
         }), &changed);
@@ -164,6 +166,9 @@ void AppIndex::refresh(bool includeTrayIcons) {
                 eventfd_write(fd, 1);
                 break;
             }
+            if (!first)
+                IconResolver::invalidateThemeContent();
+            first = false;
             vector<App> next;
             Icons icons;
             GList *all = g_app_info_get_all();
