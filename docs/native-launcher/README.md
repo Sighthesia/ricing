@@ -1,5 +1,7 @@
 # Afloat Native · 可逆替换候选
 
+[Neon 迁移交接：当前基线、首个任务与隔离复现](../../.specs/native-neon-handoff.md)
+
 当前：[启动器直达原生设置与实拍](preferences/README.md) · [字体并行与冷开长帧](pressure/README.md) · [首开分帧与同口径 GPU 复测](cold/README.md) · [独立历史与原生确认](ownership/README.md) · [应用、命令、图标及快捷键](behavior/README.md) · [搜索框、首屏与剪贴板实拍](parity/README.md) · [可搬移发行包与交接验证](release.md) · [混音器闪光、辉光与轨道反馈实拍](feedback/README.md)。历史：[启动器动效并排实拍、Radeon 与闲置对照](motion/README.md)。[可逆替换、完整进程树和历史换页对照](replacement/README.md)。单屏可用 `scripts/afloat-session --launcher` 或 `--desktop` 交接，实验入口默认仍为 Quick。前版：[托盘与混音器](controls/README.md)、[独立顶栏](shell/README.md)。
 仪器实测：[AMD Radeon 硬件对照](radeon.md)；下方历史记录为软件渲染。
 
