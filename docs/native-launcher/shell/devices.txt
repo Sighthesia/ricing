@@ -1,0 +1,24 @@
+mono_us=25186394726 event=bar_output_added output=winit total=1
+mono_us=25186403428 event=bar_configure output=winit width=1280 height=48 scale=1.000 bottom=0 margin=0
+mono_us=25188752822 event=popup_open type=10 pinned=0 anchor=899
+mono_us=25188759465 event=popup_configure width=1280 height=752 scale=1.000
+mono_us=25189169017 event=brightness_request percent=55
+mono_us=25189431917 event=brightness_request percent=60
+mono_us=25189996196 event=brightness_request percent=76
+mono_us=25189996235 event=brightness_request percent=76
+mono_us=25190679311 event=popup_closing 
+mono_us=25190859408 event=popup_unmapped 
+mono_us=25191418430 event=popup_open type=11 pinned=0 anchor=971
+mono_us=25191426751 event=popup_configure width=1280 height=752 scale=1.000
+mono_us=25191955471 event=popup_open type=12 pinned=0 anchor=1026
+mono_us=25192624936 event=popup_open type=9 pinned=0 anchor=1069
+mono_us=25193358576 event=popup_closing 
+mono_us=25193544140 event=popup_unmapped 
+mono_us=25193790473 event=popup_open type=13 pinned=1 anchor=899
+mono_us=25193821862 event=popup_configure width=1280 height=752 scale=1.000
+mono_us=25194558664 event=popup_closing 
+mono_us=25194608808 event=bar_layout height=48 bottom=0 margin=0 groups=2/1/9
+mono_us=25195595737 event=popup_open type=13 pinned=1 anchor=420
+mono_us=25195605077 event=popup_configure width=1280 height=752 scale=1.000
+mono_us=25196358626 event=popup_closing 
+mono_us=25196363088 event=exit 
