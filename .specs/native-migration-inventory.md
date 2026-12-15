@@ -4,7 +4,7 @@
 
 |目录（含子目录）|QML|JS|qmldir 中 singleton|
 |---|---:|---:|---:|
-|services|50|26|43|
+|services|50|27|43|
 |modules/bar|48|18|0|
 |modules/lazerbar|98|18|5|
 |modules/lock|10|5|0|
@@ -79,7 +79,7 @@
 ### services
 
 - .qml：`AnimatedIconSwitch`、`AnimatedTextSwitch`、`AppThemeService`、`BarDebugState`、`BarLayoutService`、`BarPopupService`、`BarSeamState`、`BatteryService`、`BluetoothService`、`BrightnessService`、`CalendarService`、`ClipboardService`、`ClockPlacementService`、`Color`、`ColorSchemeService`、`ColorService`、`DesktopStandby`、`FluidText`、`FontService`、`IslandService`、`LaunchCountService`、`LauncherService`、`LidService`、`LocationService`、`MediaControlService`、`MediaService`、`Motion`、`NativeBridge`、`NeteaseWebLyricsService`、`NetworkService`、`NiriKeybindService`、`NiriService`、`NiriShortcutService`、`NotificationService`、`RipplePulseService`、`SessionService`、`SettingsService`、`SpectrumService`、`SystemMonitorService`、`TextSize`、`Tr`、`TransientMessageService`、`TrayMenuService`、`VolumeService`、`WallpaperService`、`WeatherService`、`WindowHintService`、`WindowHintTriggerService`
-- .js：`CapsuleMetrics`、`ColorSchemeLogic`、`FullscreenDetect`、`LauncherLogic`、`SessionServiceLogic`、`SettingsSearchEntries`、`SolarCalc`、`WidgetSettingsRegistry`
+- .js：`CapsuleMetrics`、`ColorSchemeLogic`、`FullscreenDetect`、`LauncherLogic`、`NativePreferences`、`SessionServiceLogic`、`SettingsSearchEntries`、`SolarCalc`、`WidgetSettingsRegistry`
 
 ### services/barlayout
 

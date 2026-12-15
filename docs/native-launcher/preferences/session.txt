@@ -1,0 +1,138 @@
+afloat=aff3382a36ff571ac4d0bfdaee0d993c6597887b
+noctalia=e0a4374110154eda3c0d012f70a4e375f0f33a27
+65d6c5d908bdb553b3929c06d6ba04cd0b193788f777855de31043916334ea1d  launcher-aff3382a.tar.zst
+e814b911b4f67ecfc6671de2ea7bf71b489c219131c6d90b37ee4f9ea64c44b9  launcher-aff3382a/afloat-native
+
+[prefs-final]
+mono_us=5508826735 event=preferences_open target=-1 return=0
+mono_us=5508828064 event=panel_configure resize_us=290
+mono_us=5508896444 event=focus entered=1 editable=1
+mono_us=5511030263 event=preferences_hit x=511.0 y=124.0 part=6 id=0 scroll=0.0
+mono_us=5511030321 event=preferences_menu row=0 options=3
+mono_us=5512295836 event=preferences_hit x=280.0 y=448.0 part=6 id=5 scroll=0.0
+mono_us=5513036678 event=preferences_text row=5 commit=0
+mono_us=5513695812 event=preferences_hit x=69.0 y=182.0 part=4 id=2 scroll=0.0
+mono_us=5515312738 event=preferences_hit x=491.0 y=383.0 part=6 id=39 scroll=2474.0
+mono_us=5515312892 event=preferences_adjust revision=3 row=39 index=1
+mono_us=5517077469 event=preferences_hit x=350.0 y=439.0 part=8 id=40 scroll=2474.0
+mono_us=5517444318 event=preferences_adjust revision=4 row=40 index=5
+mono_us=5519093929 event=preferences_hit x=412.0 y=702.0 part=6 id=44 scroll=2474.0
+mono_us=5519093994 event=preferences_menu row=44 options=4
+mono_us=5520124838 event=preferences_adjust revision=5 row=44 index=3
+mono_us=5521679016 event=focus entered=0 editable=0
+mono_us=5522281225 event=unmapped
+mono_us=5522462546 event=panel_configure resize_us=16666
+mono_us=5522495736 event=focus entered=1 editable=1
+mono_us=5524341795 event=preferences_open target=40 return=1
+mono_us=5525860185 event=preferences_adjust revision=6 row=40 index=6
+mono_us=5527245566 event=preferences_adjust revision=7 row=40 index=-1
+mono_us=5529379731 event=preferences_return
+mono_us=5529713935 event=preferences_open target=-1 return=1
+mono_us=5532861303 event=focus entered=0 editable=0
+mono_us=5533464469 event=unmapped
+  INFO qml: [native] mounted launcher v1 1
+  INFO qml: [native] first receipt 1
+  INFO qml: [native] preference applied 39
+  INFO qml: [native] preference applied 40
+  INFO qml: [native] preference applied 44
+  INFO qml: [native] preference applied 40
+  INFO qml: [native] preference applied 40
+notices {'dnd': False, 'maxVisible': 3, 'position': 'top-right'} wallpaper ''
+dnd {'dnd': True, 'maxVisible': 3, 'position': 'top-right'} wallpaper ''
+drag {'dnd': True, 'maxVisible': 6, 'position': 'top-right'} wallpaper ''
+selected {'dnd': True, 'maxVisible': 6, 'position': 'bottom-right'} wallpaper ''
+focus {'dnd': True, 'maxVisible': 6, 'position': 'bottom-right'} wallpaper ''
+changed {'dnd': True, 'maxVisible': 7, 'position': 'bottom-right'} wallpaper ''
+reset {'dnd': True, 'maxVisible': 3, 'position': 'bottom-right'} wallpaper ''
+filter {'dnd': True, 'maxVisible': 3, 'position': 'bottom-right'} wallpaper ''
+  no QML errors, no service failures  (549 environment line(s) ignored)
+
+[prefs-time]
+mono_us=5513787860 event=preferences_open target=-1 return=0
+mono_us=5513789506 event=panel_configure resize_us=452
+mono_us=5513850750 event=focus entered=1 editable=1
+mono_us=5517186918 event=preferences_text row=10 commit=1
+mono_us=5519330052 event=preferences_text row=10 commit=0
+mono_us=5522313042 event=preferences_adjust revision=4 row=33 index=9
+mono_us=5522346334 event=panel_configure resize_us=212
+mono_us=5523762472 event=preferences_adjust revision=5 row=33 index=-1
+mono_us=5523795847 event=panel_configure resize_us=45
+mono_us=5525098926 event=focus entered=0 editable=0
+mono_us=5525714273 event=unmapped
+mono_us=5526054722 event=preferences_open target=-1 return=0
+mono_us=5526055664 event=panel_configure resize_us=161
+mono_us=5526061786 event=focus entered=1 editable=1
+mono_us=5529679105 event=focus entered=0 editable=0
+mono_us=5530296465 event=unmapped
+  INFO qml: [native] mounted launcher v1 1
+  INFO qml: [native] first receipt 1
+  INFO qml: [native] text commit accepted
+  INFO qml: [native] preference applied 33
+  INFO qml: [native] preference applied 33
+saved 07:21 48
+discarded 07:21 48
+bar 07:21 49
+default 07:21 48
+readback 07:21 48
+  no QML errors, no service failures  (547 environment line(s) ignored)
+
+[prefs8]
+mono_us=5257032611 event=preferences_open target=-1 return=0
+mono_us=5257034257 event=panel_configure resize_us=277
+mono_us=5257128951 event=focus entered=1 editable=1
+mono_us=5260011383 event=preferences_hit x=80.0 y=715.0 part=3 id=-1 scroll=0.0
+mono_us=5260849398 event=preferences_hit x=32.0 y=715.0 part=3 id=-1 scroll=0.0
+mono_us=5261711976 event=preferences_hit x=400.0 y=177.0 part=6 id=1 scroll=0.0
+mono_us=5261712057 event=preferences_menu row=1 options=2232
+mono_us=5263894643 event=preferences_hit x=69.0 y=182.0 part=4 id=2 scroll=0.0
+mono_us=5264661718 event=preferences_hit x=387.0 y=439.0 part=8 id=40 scroll=2474.0
+mono_us=5266462233 event=preferences_hit x=490.0 y=387.0 part=6 id=39 scroll=2474.0
+mono_us=5266595673 event=preferences_adjust revision=3 row=39 index=1
+mono_us=5268213226 event=preferences_hit x=1014.0 y=662.0 part=1 id=-1 scroll=2474.0
+mono_us=5268245997 event=focus entered=0 editable=0
+mono_us=5268481030 event=unmapped
+mono_us=5273007030 event=preferences_open target=-1 return=0
+mono_us=5273008267 event=panel_configure resize_us=200
+mono_us=5273074203 event=focus entered=1 editable=1
+mono_us=5275496582 event=focus entered=0 editable=0
+mono_us=5275714851 event=unmapped
+  INFO qml: [native] mounted launcher v1 1
+  INFO qml: [native] first receipt 1
+  INFO qml: [native] preference applied 39
+  INFO qml: [native] Quick restored 0 0
+  INFO qml: [native] mounted launcher v1 2
+  INFO qml: [native] first receipt 2
+  no QML errors, no service failures  (547 environment line(s) ignored)
+
+[prefs-compat]
+  INFO qml: [native] mounted launcher v1 1
+  INFO qml: [native] first receipt 1
+  no QML errors, no service failures  (549 environment line(s) ignored)
+
+[qnotice]
+  no QML errors, no service failures  (549 environment line(s) ignored)
+
+[prefs-perf2]
+mono_us=5442239791 event=preferences_open target=-1 return=0
+mono_us=5442245860 event=panel_configure resize_us=236
+mono_us=5442328903 event=focus entered=1 editable=1
+mono_us=5444757708 event=focus entered=0 editable=0
+mono_us=5445362522 event=unmapped
+mono_us=5457009563 event=preferences_open target=-1 return=0
+mono_us=5457013077 event=panel_configure resize_us=250
+mono_us=5457029724 event=focus entered=1 editable=1
+mono_us=5459516423 event=focus entered=0 editable=0
+mono_us=5460130636 event=unmapped
+mono_us=5462131266 event=preferences_open target=-1 return=0
+mono_us=5462161806 event=panel_configure resize_us=16999
+mono_us=5462178183 event=focus entered=1 editable=1
+mono_us=5464632505 event=focus entered=0 editable=0
+mono_us=5465263733 event=unmapped
+mono_us=5476739118 event=preferences_open target=-1 return=0
+mono_us=5476740132 event=panel_configure resize_us=215
+mono_us=5476746155 event=focus entered=1 editable=1
+mono_us=5479262736 event=focus entered=0 editable=0
+mono_us=5479864908 event=unmapped
+  INFO qml: [native] mounted launcher v1 1
+  INFO qml: [native] first receipt 1
+  no QML errors, no service failures  (549 environment line(s) ignored)
