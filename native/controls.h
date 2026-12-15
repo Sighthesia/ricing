@@ -1,5 +1,6 @@
 #pragma once
 #include "audio.h"
+#include "device_state.h"
 #include "feedback.h"
 #include <optional>
 #include "media.h"
@@ -9,9 +10,26 @@
 #include <poll.h>
 
 struct Control {
-    enum Type { None, Volume, Item, Drawer, System, Calendar, Center, Music, Settings, Bluetooth } type = None;
+    enum Type {
+        None,
+        Volume,
+        Item,
+        Drawer,
+        System,
+        Calendar,
+        Center,
+        Music,
+        Settings,
+        Bluetooth,
+        Brightness,
+        Battery,
+        Network,
+        Context
+    } type = None;
     std::string key;
     unsigned instance = 0;
+    int section = -1;
+    int index = -1;
     bool operator==(const Control &) const = default;
 };
 
@@ -46,6 +64,7 @@ class Controls {
     std::unique_ptr<Audio> audio;
     std::unique_ptr<Tray> tray;
     Status status;
+    DeviceState devices;
     std::optional<lazer::Look> hostLook;
     bool light = false;
     int bluetoothState = 0, bluetoothSignal = 0, bluetoothCharge = -1;
@@ -53,6 +72,8 @@ class Controls {
     bool suppressed = false;
     Controls(WaylandConnection &, RenderContext &, const BarSettings &, AppIndex &);
     ~Controls();
+    bool updateDevices(std::string_view);
+    void setBrightnessPercent(int pct);
     const Audio::Device *sink() const;
     const Tray::Item *item(const std::string &key) const;
     void hover(Control, float x, wl_output *output = nullptr);

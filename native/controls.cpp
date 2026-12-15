@@ -35,7 +35,18 @@ struct Action {
         Mark,
         Track,
         Transport,
-        Seek
+        Seek,
+        BrightnessSet,
+        LidToggle,
+        WifiToggle,
+        WifiScan,
+        WifiConnect,
+        WifiDisconnect,
+        BtToggle,
+        BtScan,
+        BtDevice,
+        OpenSidebar,
+        ContextAction
     } type;
     int id = 0;
     Audio::Kind kind = Audio::Output;
@@ -54,6 +65,41 @@ struct Region {
     SliderTick slider{};
 };
 string percent(int n) { return n < 0 ? "—" : to_string(n) + "%"; }
+string encodeToken(string_view text) {
+    static constexpr char hexDigits[] = "0123456789ABCDEF";
+    string out;
+    out.reserve(text.size());
+    for (unsigned char c : text) {
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' ||
+            c == '.' || c == '~') {
+            out.push_back(char(c));
+        } else {
+            out.push_back('%');
+            out.push_back(hexDigits[c >> 4]);
+            out.push_back(hexDigits[c & 0xF]);
+        }
+    }
+    return out;
+}
+string formatDuration(int seconds) {
+    if (seconds <= 0)
+        return "—";
+    int mins = (seconds + 30) / 60;
+    int h = mins / 60, m = mins % 60;
+    if (h > 0)
+        return to_string(h) + "h " + to_string(m) + "m";
+    return to_string(max(1, m)) + "m";
+}
+string formatWatts(double w) {
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%.1f W", w);
+    return buf;
+}
+void sendHost(string_view line) {
+    fwrite(line.data(), 1, line.size(), stdout);
+    fputc('\n', stdout);
+    fflush(stdout);
+}
 string soundGlyph(bool muted, int volume) {
     if (muted || !volume)
         return "volume-3";
@@ -348,6 +394,300 @@ class Flyout final : public Surface {
             y += 38;
         }
     }
+    void brightnessPanel(Renderer &r) {
+        const auto &b = host.devices.brightness;
+        const int pct = b.known && b.percent >= 0 ? b.percent : host.status.brightness;
+        const bool avail = b.known ? b.available : pct >= 0;
+        const float w = 280;
+        const float cardH = avail ? 72.f : 56.f;
+        rootPanel(w, 48 + 12 + cardH + 12);
+        header(*face, r, "屏幕亮度", "sun", w);
+        Color cardBg = host.light ? hex("#E8E5EE") : hex("#2A2635");
+        place(*box(*face, cardBg, 6), 12, 60, w - 24, cardH);
+        if (!avail) {
+            line(*face, r, "未检测到背光设备", 24, 88, w - 48, 13, FontWeight::Normal, true);
+            return;
+        }
+        const int shown = clamp(pct, 1, 100);
+        line(*face, r, b.device.empty() ? "亮度" : b.device, 24, 78, w - 104, 13, FontWeight::SemiBold);
+        line(*face, r, percent(shown), w - 66, 78, 46, 13, FontWeight::SemiBold);
+        float length = w - 48, level = length * clamp(shown / 100.f, 0.f, 1.f);
+        action(*face, {24, 96, length, 26}, {Action::BrightnessSet});
+        auto track = child<Node>(*face);
+        place(*track, 24, 96, length, 26);
+        track->setTransformOrigin(length / 2, 13);
+        place(*box(*track, withAlpha(secondary, .24f), 2), 0, 11, length, 4);
+        auto fill = box(*track, accent, 2);
+        place(*fill, 0, 11, level, 4);
+        place(*box(*track, inkColor, 5), level - 5, 8, 10, 10);
+        regions.back().slider = {track, fill, shown};
+    }
+    void batteryPanel(Renderer &r) {
+        const auto &b = host.devices.battery;
+        const bool useHost = b.known && b.available;
+        const bool avail = useHost || host.status.battery >= 0;
+        const bool ready = useHost ? b.ready : host.status.battery >= 0;
+        const int pct = useHost ? b.percent : host.status.battery;
+        const bool charging = useHost ? b.charging : host.status.charging;
+        const bool full = useHost && b.full;
+        const bool plugged = useHost && b.pluggedIn;
+        const bool warn = useHost ? (b.low || b.critical) : (pct >= 0 && pct <= 20 && !charging);
+        const Color amber = hex("#FFB04F"), pink = hex("#FF6680");
+        const Color stateColor = (charging || plugged) ? amber : warn ? pink : accent;
+        const string stateText = !avail      ? "无电池"
+                                 : !ready    ? "读取中"
+                                 : charging  ? "充电中"
+                                 : full      ? "已充满"
+                                 : plugged   ? "已接电源"
+                                 : b.critical ? "电量极低"
+                                 : b.low     ? "电量低"
+                                             : "使用电池";
+        const bool showRate = avail && ready && !(full && b.rateW <= 0.05) && b.rateW > 0.05;
+        const bool showTime = avail && ready && !full && b.timeSec > 0;
+        float cardH = 68.f + (showRate ? 20.f : 0.f) + (showTime ? 20.f : 0.f) + ((showRate || showTime) ? 12.f : 0.f);
+        float lidH = 40.f;
+        float footerH = host.config.managed ? 34.f : 0.f;
+        float totalH = 48 + 12 + cardH + 8 + lidH + (footerH > 0 ? 8 + footerH : 0) + 12;
+        const float w = 280;
+        rootPanel(w, totalH);
+        header(*face, r, "电池", charging ? "battery-charging" : "battery-3", w);
+        Color cardBg = host.light ? hex("#E8E5EE") : hex("#2A2635");
+        float y = 60;
+        place(*box(*face, cardBg, 6), 12, y, w - 24, cardH);
+        auto pctLabel = label(*face, ready && pct >= 0 ? to_string(pct) + "%" : "—", 22,
+                              (charging || plugged) ? amber : warn ? pink : inkColor, FontWeight::Bold);
+        pctLabel->setFontFamily("monospace");
+        alignText(r, *pctLabel, 24, y + 24);
+        line(*face, r, stateText, w - 96, y + 24, 72, 12, FontWeight::SemiBold, !(charging || plugged || warn));
+        place(*box(*face, withAlpha(secondary, .24f), 3), 24, y + 48, w - 48, 6);
+        float fillW = ready && pct >= 0 ? (w - 48) * clamp(pct / 100.f, 0.f, 1.f) : 0.f;
+        if (fillW > 0)
+            place(*box(*face, stateColor, 3), 24, y + 48, fillW, 6);
+        float ty = y + 66;
+        if (showRate || showTime) {
+            place(*box(*face, withAlpha(secondary, .2f)), 24, ty - 4, w - 48, 1);
+            if (showRate) {
+                line(*face, r, charging ? "充电功率" : "放电功率", 24, ty + 10, 120, 11, FontWeight::Normal, true);
+                line(*face, r, formatWatts(b.rateW), w - 88, ty + 10, 64, 11, FontWeight::SemiBold);
+                ty += 20;
+            }
+            if (showTime) {
+                line(*face, r, charging ? "预计充满" : "预计剩余", 24, ty + 10, 120, 11, FontWeight::Normal, true);
+                line(*face, r, formatDuration(b.timeSec), w - 88, ty + 10, 64, 11, FontWeight::SemiBold);
+            }
+        }
+        y += cardH + 8;
+        place(*box(*face, cardBg, 6), 12, y, w - 24, lidH);
+        if (b.lidAvailable) {
+            action(*face, {12, y, w - 24, lidH}, {Action::LidToggle});
+            line(*face, r, "合盖关屏不休眠", 24, y + 20, w - 96, 13, FontWeight::Normal);
+            place(*box(*face, b.lidEnabled ? accent : withAlpha(secondary, .32f), 9), w - 54, y + 11, 32, 18);
+            place(*box(*face, ink, 7), b.lidEnabled ? w - 38 : w - 52, y + 13, 14, 14);
+        } else {
+            line(*face, r, "合盖策略不可用", 24, y + 20, w - 48, 12, FontWeight::Normal, true);
+        }
+        if (host.config.managed) {
+            y += lidH + 8;
+            place(*box(*face, withAlpha(inkColor, .05f), 4), 12, y, w - 24, footerH);
+            action(*face, {12, y, w - 24, footerH}, {Action::OpenSidebar, 0, Audio::Output, 0, "battery"});
+            alignText(r, *label(*face, "打开电源面板", 12, inkColor, FontWeight::SemiBold), w / 2, y + footerH / 2, true);
+        }
+    }
+    void networkPanel(Renderer &r) {
+        const auto &n = host.devices.network;
+        const bool wired = n.known ? n.ethernetConnected : host.status.network == "ethernet";
+        const bool wifiOn = n.known ? n.wifiEnabled : host.status.network == "wifi";
+        const bool wifiUp = n.known ? n.wifiConnected : host.status.network == "wifi";
+        const float w = 304;
+        const size_t listCount = wifiOn ? n.networks.size() : 0;
+        const float linkH = 54.f;
+        const float ctrlH = 38.f;
+        const float listH = listCount ? float(listCount) * 38.f + 4.f : 34.f;
+        const float footerH = host.config.managed ? 34.f : 0.f;
+        const float totalBody = 12 + linkH + 8 + ctrlH + 8 + listH + (footerH > 0 ? 8 + footerH : 0) + 12;
+        rootPanel(w, min(48 + totalBody, 460.f));
+        header(*face, r, "网络", wired ? "ethernet" : (wifiOn ? "wifi" : "wifi-off"), w);
+        auto &body = pane(*face, w, mainRect.h, 48, totalBody, 0);
+        Color cardBg = host.light ? hex("#E8E5EE") : hex("#2A2635");
+        float y = 12;
+        place(*box(body, cardBg, 6), 12, y, w - 24, linkH);
+        string linkTitle = wired          ? (n.ethernetName.empty() ? "有线已连接" : n.ethernetName)
+                           : n.connecting ? ("正在连接 " + n.connectingTo)
+                           : wifiUp       ? (n.activeSsid.empty() ? "Wi-Fi 已连接" : n.activeSsid)
+                           : wifiOn       ? "未连接网络"
+                                          : "Wi-Fi 已关闭";
+        string linkSub = !n.ip.empty() ? n.ip
+                         : wired       ? "以太网链路就绪"
+                         : wifiUp      ? ("信号 " + to_string(n.signal) + "%")
+                                       : (n.wifiAvailable ? "点击下方网络以连接" : "未检测到无线网卡");
+        line(body, r, linkTitle, 24, y + 18, w - 48, 14, FontWeight::SemiBold);
+        line(body, r, linkSub, 24, y + 38, w - 48, 11, FontWeight::Normal, true);
+        y += linkH + 8;
+
+        place(*box(body, cardBg, 6), 12, y, w - 84, ctrlH);
+        if (n.wifiAvailable || !n.known)
+            action(body, {12, y, w - 84, ctrlH}, {Action::WifiToggle});
+        line(body, r, "Wi-Fi", 24, y + 19, 100, 13, FontWeight::SemiBold, !(n.wifiAvailable || !n.known));
+        place(*box(body, wifiOn ? accent : withAlpha(secondary, .32f), 9), w - 114, y + 10, 32, 18);
+        place(*box(body, ink, 7), wifiOn ? w - 98 : w - 112, y + 12, 14, 14);
+
+        place(*box(body, cardBg, 6), w - 66, y, 54, ctrlH);
+        if (wifiOn && host.config.managed)
+            action(body, {w - 66, y, 54, ctrlH}, {Action::WifiScan});
+        alignText(r, *label(body, n.scanning ? "…" : "扫描", 12, wifiOn ? inkColor : secondary, FontWeight::SemiBold),
+                  w - 39, y + 19, true);
+        y += ctrlH + 8;
+
+        if (!wifiOn) {
+            line(body, r, "开启 Wi-Fi 以查看附近网络", 24, y + 16, w - 48, 12, FontWeight::Normal, true);
+            y += 34;
+        } else if (n.networks.empty()) {
+            line(body, r, n.scanning ? "正在扫描网络…" : "暂无可用无线网络", 24, y + 16, w - 48, 12, FontWeight::Normal,
+                 true);
+            y += 34;
+        } else {
+            for (const auto &net : n.networks) {
+                place(*box(body, net.connected ? selectedFill : withAlpha(inkColor, .04f), 4), 12, y, w - 24, 34);
+                action(body, {12, y, w - 24, 34},
+                       {net.connected ? Action::WifiDisconnect : Action::WifiConnect, 0, Audio::Output, 0, net.ssid});
+                line(body, r, net.ssid, 24, y + 17, w - 116, 13, net.connected ? FontWeight::SemiBold : FontWeight::Normal);
+                line(body, r, to_string(net.signal) + "%", w - 82, y + 17, 42, 11, FontWeight::Normal, true);
+                if (net.connected)
+                    glyph(body, r, "check", w - 26, y + 17, 15, accent);
+                y += 38;
+            }
+            y += 4;
+        }
+        if (host.config.managed) {
+            y += 8;
+            place(*box(body, withAlpha(inkColor, .05f), 4), 12, y, w - 24, footerH);
+            action(body, {12, y, w - 24, footerH}, {Action::OpenSidebar, 0, Audio::Output, 0, "network"});
+            alignText(r, *label(body, "打开网络面板", 12, inkColor, FontWeight::SemiBold), w / 2, y + footerH / 2, true);
+        }
+    }
+    void bluetoothPanel(Renderer &r) {
+        const auto &bt = host.devices.bluetooth;
+        const bool avail = bt.known ? bt.available : host.bluetoothState > 0;
+        const bool on = bt.known ? bt.enabled : host.bluetoothState == 2;
+        const float w = 304;
+        const size_t count = on ? bt.devices.size() : 0;
+        const float ctrlH = 40.f;
+        const float listH = count ? float(count) * 40.f + 4.f : 36.f;
+        const float footerH = host.config.managed ? 34.f : 0.f;
+        const float totalBody = 12 + ctrlH + 8 + listH + (footerH > 0 ? 8 + footerH : 0) + 12;
+        rootPanel(w, min(48 + totalBody, 440.f));
+        header(*face, r, "蓝牙", "bluetooth", w);
+        auto &body = pane(*face, w, mainRect.h, 48, totalBody, 0);
+        Color cardBg = host.light ? hex("#E8E5EE") : hex("#2A2635");
+        float y = 12;
+
+        place(*box(body, cardBg, 6), 12, y, w - 84, ctrlH);
+        if (avail)
+            action(body, {12, y, w - 84, ctrlH}, {Action::BtToggle});
+        line(body, r, avail ? (on ? "蓝牙已开启" : "蓝牙已关闭") : "无蓝牙适配器", 24, y + 20, w - 138, 13,
+             FontWeight::SemiBold, !avail);
+        if (avail) {
+            place(*box(body, on ? accent : withAlpha(secondary, .32f), 9), w - 114, y + 11, 32, 18);
+            place(*box(body, ink, 7), on ? w - 98 : w - 112, y + 13, 14, 14);
+        }
+        place(*box(body, cardBg, 6), w - 66, y, 54, ctrlH);
+        if (avail && on && host.config.managed)
+            action(body, {w - 66, y, 54, ctrlH}, {Action::BtScan});
+        alignText(r, *label(body, bt.scanning ? "…" : "扫描", 12, avail && on ? inkColor : secondary, FontWeight::SemiBold),
+                  w - 39, y + 20, true);
+        y += ctrlH + 8;
+
+        if (!avail) {
+            line(body, r, "未检测到蓝牙硬件或服务", 24, y + 18, w - 48, 12, FontWeight::Normal, true);
+            y += 36;
+        } else if (!on) {
+            line(body, r, "开启蓝牙以连接设备", 24, y + 18, w - 48, 12, FontWeight::Normal, true);
+            y += 36;
+        } else if (bt.devices.empty()) {
+            line(body, r, bt.scanning ? "正在搜索蓝牙设备…" : "暂无已配对或附近设备", 24, y + 18, w - 48, 12,
+                 FontWeight::Normal, true);
+            y += 36;
+        } else {
+            for (const auto &dev : bt.devices) {
+                place(*box(body, dev.connected ? selectedFill : withAlpha(inkColor, .04f), 4), 12, y, w - 24, 36);
+                action(body, {12, y, w - 24, 36}, {Action::BtDevice, 0, Audio::Output, 0, dev.address});
+                line(body, r, dev.name.empty() ? dev.address : dev.name, 24, y + 18, w - 116, 13,
+                     dev.connected ? FontWeight::SemiBold : FontWeight::Normal);
+                string meta = dev.busy ? "处理中" : dev.battery >= 0 ? percent(dev.battery) : dev.paired ? "已配对" : "";
+                if (!meta.empty())
+                    line(body, r, meta, w - 84, y + 18, 44, 11, FontWeight::Normal, true);
+                if (dev.connected)
+                    glyph(body, r, "check", w - 26, y + 18, 15, accent);
+                y += 40;
+            }
+            y += 4;
+        }
+        if (host.config.managed) {
+            y += 8;
+            place(*box(body, withAlpha(inkColor, .05f), 4), 12, y, w - 24, footerH);
+            action(body, {12, y, w - 24, footerH}, {Action::OpenSidebar, 0, Audio::Output, 0, "bluetooth"});
+            alignText(r, *label(body, "打开蓝牙面板", 12, inkColor, FontWeight::SemiBold), w / 2, y + footerH / 2, true);
+        }
+    }
+    void contextPanel(Renderer &r) {
+        const bool hasWidget = !owner.key.empty() && owner.section >= 0 && owner.index >= 0;
+        struct ItemRow {
+            string id, text, icon;
+            int block;
+        };
+        vector<ItemRow> rows;
+        rows.push_back({"layout-mode", "布局编辑模式", "layout-grid", 0});
+        if (hasWidget) {
+            rows.push_back({"move-left", "向左移动", "chevron-left", 0});
+            rows.push_back({"move-right", "向右移动", "chevron-right", 0});
+            rows.push_back({"move-section", "移至下一分区", "arrows-exchange", 0});
+            rows.push_back({"remove", "移除组件", "trash", 1});
+        }
+        rows.push_back({"shell-settings", "壳层设置", "settings", 2});
+        float h = 12;
+        int prevBlock = -1;
+        for (const auto &row : rows) {
+            if (prevBlock >= 0 && row.block != prevBlock)
+                h += 9;
+            h += 34;
+            prevBlock = row.block;
+        }
+        const float w = 236;
+        rootPanel(w, 48 + h);
+        auto widgetTitle = [](string_view id) -> string {
+            if (id == "brightness") return "屏幕亮度";
+            if (id == "volume") return "音量";
+            if (id == "battery") return "电池";
+            if (id == "network") return "网络";
+            if (id == "bluetooth") return "蓝牙";
+            if (id == "clock") return "时钟";
+            if (id == "notifications") return "通知";
+            if (id == "settings") return "设置";
+            if (id == "launcher") return "启动器";
+            if (id == "workspaces") return "工作区";
+            if (id == "active-window") return "当前窗口";
+            if (id == "media") return "媒体";
+            if (id == "tray") return "托盘";
+            if (id == "system-monitor") return "系统监控";
+            if (id == "divider") return "分隔线";
+            return string(id);
+        };
+        header(*face, r, hasWidget ? widgetTitle(owner.key) : "顶栏", "settings", w);
+        auto &body = pane(*face, w, mainRect.h, 48, h, 0);
+        float y = 6;
+        prevBlock = -1;
+        for (const auto &row : rows) {
+            if (prevBlock >= 0 && row.block != prevBlock) {
+                place(*box(body, withAlpha(secondary, .23f)), 16, y + 4, w - 32, 1);
+                y += 9;
+            }
+            action(body, {6, y, w - 12, 34}, {Action::ContextAction, owner.section, Audio::Output, uint32_t(max(0, owner.index)), row.id});
+            glyph(body, r, row.icon, 24, y + 17, 16, row.id == "remove" ? hex("#FF6680") : secondary);
+            line(body, r, row.text, 44, y + 17, w - 58, 13, FontWeight::Normal);
+            y += 34;
+            prevBlock = row.block;
+        }
+    }
     void notificationCenter(Renderer &r) {
         auto &server = *host.notices;
         float total = 12;
@@ -577,6 +917,21 @@ class Flyout final : public Surface {
         case Control::System:
             systemPanel(r);
             break;
+        case Control::Brightness:
+            brightnessPanel(r);
+            break;
+        case Control::Battery:
+            batteryPanel(r);
+            break;
+        case Control::Network:
+            networkPanel(r);
+            break;
+        case Control::Bluetooth:
+            bluetoothPanel(r);
+            break;
+        case Control::Context:
+            contextPanel(r);
+            break;
         default:
             break;
         }
@@ -682,6 +1037,11 @@ class Flyout final : public Surface {
     }
     void adjust(const Region &h) {
         auto &a = h.action;
+        if (a.type == Action::BrightnessSet) {
+            int pct = clamp<int>(lround(unit((px - h.rect.x) / h.rect.w) * 100), 1, 100);
+            host.setBrightnessPercent(pct);
+            return;
+        }
         if (a.type == Action::Seek) {
             if (auto p = host.player(); p && p->key == a.key && p->length > 0)
                 host.media->seek(llround(unit((px - h.rect.x) / h.rect.w) * p->length));
@@ -748,10 +1108,62 @@ class Flyout final : public Surface {
             refresh();
             break;
         case Action::Volume:
+        case Action::BrightnessSet:
+            break;
+        case Action::LidToggle:
+            if (host.config.managed)
+                sendHost("lid-toggle");
+            break;
+        case Action::WifiToggle:
+            if (host.config.managed)
+                sendHost("wifi-toggle");
+            break;
+        case Action::WifiScan:
+            if (host.config.managed)
+                sendHost("wifi-scan");
+            break;
+        case Action::WifiConnect:
+            if (host.config.managed && !a.key.empty())
+                sendHost("wifi-connect:" + encodeToken(a.key));
+            break;
+        case Action::WifiDisconnect:
+            if (host.config.managed && !a.key.empty())
+                sendHost("wifi-disconnect:" + encodeToken(a.key));
+            break;
+        case Action::BtToggle:
+            if (host.config.managed)
+                sendHost("bt-toggle");
+            break;
+        case Action::BtScan:
+            if (host.config.managed)
+                sendHost("bt-scan");
+            break;
+        case Action::BtDevice:
+            if (host.config.managed && !a.key.empty())
+                sendHost("bt-device:" + encodeToken(a.key));
+            break;
+        case Action::OpenSidebar:
+            if (host.config.managed && !a.key.empty()) {
+                host.dismiss();
+                sendHost("sidebar:" + a.key);
+            }
+            break;
+        case Action::ContextAction:
+            if (host.config.managed && !a.key.empty()) {
+                host.dismiss();
+                sendHost("bar-context:" + a.key + ":" + to_string(a.id) + ":" + to_string(a.device));
+            }
             break;
         }
     }
     void step(Action a, int direction) {
+        if (a.type == Action::BrightnessSet) {
+            const auto &b = host.devices.brightness;
+            int cur = b.known && b.percent >= 0 ? b.percent : host.status.brightness;
+            if (cur >= 0)
+                host.setBrightnessPercent(clamp(cur + direction * b.step, 1, 100));
+            return;
+        }
         if (auto d = device(*host.audio, a.kind, a.device); d && d->volumeWritable)
             host.audio->setVolume(a.kind, a.device, clamp(d->volume + direction * host.config.volumeStep, 0, 150));
     }
@@ -894,7 +1306,8 @@ class Flyout final : public Surface {
             if (e.sym == XKB_KEY_Return || e.sym == XKB_KEY_KP_Enter || e.sym == XKB_KEY_space ||
                 (e.sym == XKB_KEY_Right && h.action.type == Action::Submenu))
                 invoke(h.action, h.column);
-            else if (h.action.type == Action::Volume && (e.sym == XKB_KEY_plus || e.sym == XKB_KEY_minus))
+            else if ((h.action.type == Action::Volume || h.action.type == Action::BrightnessSet) &&
+                     (e.sym == XKB_KEY_plus || e.sym == XKB_KEY_minus))
                 step(h.action, e.sym == XKB_KEY_plus ? 1 : -1);
         }
     }
@@ -931,7 +1344,8 @@ class Flyout final : public Surface {
                     setPin(true);
                 if (h) {
                     pressed = h->action;
-                    if (h->action.type == Action::Volume || h->action.type == Action::Seek) {
+                    if (h->action.type == Action::Volume || h->action.type == Action::Seek ||
+                        h->action.type == Action::BrightnessSet) {
                         drag = *h;
                         adjust(*h);
                     }
@@ -951,7 +1365,7 @@ class Flyout final : public Surface {
             if (!delta || (e.time && e.time == lastWheel))
                 return;
             lastWheel = e.time;
-            if (h && h->action.type == Action::Volume)
+            if (h && (h->action.type == Action::Volume || h->action.type == Action::BrightnessSet))
                 step(h->action, delta > 0 ? -1 : 1);
             else if (owner.type == Control::Calendar)
                 invoke({delta > 0 ? Action::Next : Action::Prev}, 0);
@@ -1052,10 +1466,32 @@ void Controls::show(Control c, float x, bool pin, wl_output *output) {
     }
     flyout->show(std::move(c), x, pin);
 }
+bool Controls::updateDevices(string_view body) {
+    if (!devices.parse(body))
+        return false;
+    if (flyout && !flyout->closing) {
+        auto t = flyout->owner.type;
+        if (t == Control::Brightness || t == Control::Battery || t == Control::Network || t == Control::Bluetooth)
+            flyout->refresh();
+    }
+    return true;
+}
+void Controls::setBrightnessPercent(int pct) {
+    pct = clamp(pct, 1, 100);
+    if (devices.brightness.known)
+        devices.brightness.percent = pct;
+    else
+        status.brightness = pct;
+    if (config.managed) {
+        sendHost("brightness-set:" + to_string(pct));
+        trace("brightness_request", "percent=%d", pct);
+    }
+    refresh(Control::Brightness);
+}
 void Controls::hover(Control c, float x, wl_output *output) {
     if (suppressed)
         return;
-    if (c.type == Control::Bluetooth || c.type == Control::Settings || (config.managed && c.type == Control::Center))
+    if (c.type == Control::Settings || c.type == Control::Context || (config.managed && c.type == Control::Center))
         c = {};
     if (c.type == Control::Item) {
         auto p = item(c.key);
@@ -1085,14 +1521,34 @@ void Controls::inside(bool entered) {
 }
 void Controls::click(Control c, float x, uint32_t button, wl_output *output) {
     deadline = 0;
+    if (c.type == Control::Context) {
+        show(c, x, true, output);
+        return;
+    }
     if (c.type == Control::Bluetooth) {
-        if (!config.managed || (button != BTN_LEFT && !(button == BTN_MIDDLE && bluetoothState)))
+        if (!config.managed || (button != BTN_LEFT && !(button == BTN_MIDDLE && (bluetoothState || devices.bluetooth.available))))
             return;
         dismiss();
         puts(button == BTN_LEFT ? "bluetooth" : "bt-toggle");
         fflush(stdout);
         trace("bluetooth_request", "toggle=%d", button == BTN_MIDDLE);
         return;
+    }
+    if (c.type == Control::Battery && config.managed && button == BTN_LEFT) {
+        dismiss();
+        sendHost("sidebar:battery");
+        return;
+    }
+    if (c.type == Control::Network && config.managed) {
+        if (button == BTN_LEFT) {
+            dismiss();
+            sendHost("sidebar:network");
+            return;
+        }
+        if (button == BTN_MIDDLE) {
+            sendHost("wifi-toggle");
+            return;
+        }
     }
     if (config.managed && (c.type == Control::Settings || c.type == Control::Center)) {
         dismiss();
@@ -1142,6 +1598,11 @@ void Controls::wheel(Control c, const PointerEvent &e) {
     if (c.type == Control::Volume) {
         if (auto d = sink(); d && d->volumeWritable)
             audio->setVolume(d->kind, d->id, clamp(d->volume + direction * config.volumeStep, 0, 150));
+    } else if (c.type == Control::Brightness) {
+        const auto &b = devices.brightness;
+        int cur = b.known && b.percent >= 0 ? b.percent : status.brightness;
+        if (cur >= 0)
+            setBrightnessPercent(clamp(cur + direction * b.step, 1, 100));
     } else if (c.type == Control::Item)
         tray->scroll(c.key, e.axisValue120 ? -e.axisValue120 : direction * 120);
 }

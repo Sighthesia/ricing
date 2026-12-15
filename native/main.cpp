@@ -465,6 +465,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             if (barHost) {
                 puts("bar-layout:1");
                 puts("bar-fullscreen:1");
+                puts("bar-devices:1");
             }
             if (barHost && barHost->hasBluetooth())
                 puts("bluetooth:1");
@@ -642,6 +643,11 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                     fullscreenAutoHide = data["enabled"].get<bool>();
                     outputFullscreen = std::move(next);
                     applyBarFullscreen();
+                } else if (barHost && cmd.starts_with("bar-devices:")) {
+                    if (!barHost->controls.updateDevices(string_view(cmd).substr(12)))
+                        return false;
+                    for (auto &b : bars)
+                        b->invalidate();
                 } else if (barHost && cmd.starts_with("bt:")) {
                     if (!barHost->updateBluetooth(cmd.substr(3)))
                         return false;

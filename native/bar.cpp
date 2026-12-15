@@ -29,6 +29,13 @@ struct Slot {
     string key;
     float width;
     unsigned instance;
+    int section = -1;
+    int index = -1;
+};
+struct SlotBounds {
+    string key;
+    int section, index;
+    float x, width;
 };
 using Group = vector<Slot>;
 float spanWidth(const Group &group) {
@@ -81,6 +88,7 @@ class BarScene {
     long long flashStart = 0, wheel = 0;
     float pointerX = -1;
     vector<Hit> hits;
+    vector<SlotBounds> slotBounds;
     vector<const Niri::Workspace *> spaces;
     unordered_map<string, const App *> apps;
     vector<function<void(Renderer &)>> updates;
@@ -218,6 +226,24 @@ class BarScene {
             return "battery-charging";
         return "battery-" + to_string(clamp((s.battery + 12) / 25, 0, 4));
     }
+    int brightnessPercent() const {
+        const auto &b = host.controls.devices.brightness;
+        return b.known && b.percent >= 0 ? b.percent : status.brightness;
+    }
+    int batteryPercent() const {
+        const auto &b = host.controls.devices.battery;
+        return b.known && b.ready ? b.percent : status.battery;
+    }
+    bool batteryCharging() const {
+        const auto &b = host.controls.devices.battery;
+        return b.known ? b.charging : status.charging;
+    }
+    string networkGlyph() const {
+        const auto &n = host.controls.devices.network;
+        if (n.known)
+            return n.ethernetConnected ? "ethernet" : n.wifiConnected ? "wifi" : "wifi-off";
+        return status.network;
+    }
     float ideal(const string &id) const {
         if (id == "settings" && config.managed)
             return 36;
@@ -243,11 +269,11 @@ class BarScene {
             return config.seconds ? 92 : 80;
         if (id == "system-monitor")
             return 91;
-        if (id == "brightness" && status.brightness >= 0)
+        if (id == "brightness" && (brightnessPercent() >= 0 || host.controls.devices.brightness.known))
             return 66;
-        if (id == "battery" && status.battery >= 0)
+        if (id == "battery" && (batteryPercent() >= 0 || host.controls.devices.battery.known))
             return 66;
-        if (id == "network" && !status.network.empty())
+        if (id == "network" && !networkGlyph().empty())
             return 32;
         return 0;
     }
@@ -255,8 +281,16 @@ class BarScene {
     void draw(Renderer &r, const Slot &slot, float x) {
         auto &id = slot.key;
         float w = slot.width;
-        if (id == "clock" || id == "brightness" || id == "battery" || id == "network" || id == "system-monitor")
-            button({Target::Popup, 0, {id == "clock" ? Control::Calendar : Control::System, id}}, x, w);
+        if (id == "clock")
+            button({Target::Popup, 0, {Control::Calendar, id}}, x, w);
+        else if (id == "brightness")
+            button({Target::Popup, 0, {Control::Brightness, id}}, x, w);
+        else if (id == "battery")
+            button({Target::Popup, 0, {Control::Battery, id}}, x, w);
+        else if (id == "network")
+            button({Target::Popup, 0, {Control::Network, id}}, x, w);
+        else if (id == "system-monitor")
+            button({Target::Popup, 0, {Control::System, id}}, x, w);
         if (id == "settings") {
             button({Target::Popup, 0, {Control::Settings}}, x, w);
             svg(*content, r, "settings.svg", 21, text)->setPosition(x + 7, mid - 11);
@@ -371,16 +405,20 @@ class BarScene {
                 alignText(r, *bottom, x + w / 2, mid + 9, true);
             });
         } else if (id == "network") {
-            if (status.network == "ethernet")
+            auto net = networkGlyph();
+            if (net == "ethernet")
                 svg(*content, r, "ethernet.svg", 20, text)->setPosition(x + 6, mid - 10);
-            else
-                glyph(r, status.network, x + 16);
+            else if (!net.empty())
+                glyph(r, net, x + 16);
         } else if (id == "brightness" || id == "battery") {
             bool sun = id == "brightness";
-            glyph(r, sun ? "sun" : batteryGlyph(status), x + 13);
+            Status effective = status;
+            effective.battery = batteryPercent();
+            effective.charging = batteryCharging();
+            glyph(r, sun ? "sun" : batteryGlyph(effective), x + 13);
             auto l = label(*content, "", 13, text, FontWeight::SemiBold);
             updates.emplace_back([=, this](Renderer &r) {
-                l->setText(percent(sun ? status.brightness : status.battery));
+                l->setText(percent(sun ? brightnessPercent() : batteryPercent()));
                 alignText(r, *l, x + 27, mid);
             });
         }
@@ -390,6 +428,7 @@ class BarScene {
         dirty = false;
         auto previous = std::move(hits);
         hits.clear();
+        slotBounds.clear();
         updates.clear();
         spaces.clear();
         activeFill = underline = nullptr;
@@ -436,12 +475,14 @@ class BarScene {
         unordered_map<string, unsigned> occurrences;
         for (int i = 0; i < 3; ++i) {
             auto &g = groups[i];
+            int idx = 0;
             for (auto &key : config.sections[i]) {
+                int currentIdx = idx++;
                 auto occurrence = occurrences[key]++;
                 float width = ideal(key);
                 if (!width || (key == "divider" && !g.empty() && g.back().key == key))
                     continue;
-                g.push_back({key, width, occurrence});
+                g.push_back({key, width, occurrence, i, currentIdx});
             }
         }
         fit(groups[1], max(40.f, w * .48f), true);
@@ -454,6 +495,7 @@ class BarScene {
             float x = start[i];
             for (auto &slot : groups[i]) {
                 instance = slot.instance;
+                slotBounds.push_back({slot.key, slot.section, slot.index, x, slot.width});
                 draw(r, slot, x);
                 x += slot.width + 6;
             }
@@ -604,7 +646,22 @@ class BarScene {
             host.controls.hover(t.control, anchor, bar.targetOutput());
         if (e.type == P::Axis && e.axis == WL_POINTER_AXIS_VERTICAL_SCROLL && t.kind == Target::Popup)
             host.controls.wheel(t.control, e);
-        if (e.type == P::Button && (e.button == BTN_LEFT || t.kind == Target::Popup)) {
+        if (e.type == P::Button && e.button == BTN_RIGHT && config.managed &&
+            !(t.kind == Target::Popup && t.control.type == Control::Item)) {
+            if (!e.pressed && !host.controls.suppressed) {
+                Control ctx{Control::Context};
+                for (const auto &sb : slotBounds) {
+                    if (pointerX >= sb.x && pointerX < sb.x + sb.width) {
+                        ctx.key = sb.key;
+                        ctx.section = sb.section;
+                        ctx.index = sb.index;
+                        break;
+                    }
+                }
+                host.controls.click(ctx, pointerX, BTN_RIGHT, bar.targetOutput());
+            }
+            pressed = {};
+        } else if (e.type == P::Button && (e.button == BTN_LEFT || t.kind == Target::Popup)) {
             if (e.pressed)
                 pressed = t;
             else {

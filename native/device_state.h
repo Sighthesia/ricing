@@ -1,0 +1,174 @@
+#pragma once
+
+#include <algorithm>
+#include <nlohmann/json.hpp>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// Host-published read-only device snapshots for managed bar popups.
+// Never carries Wi-Fi passwords or credentials; Quick services remain the sole writers.
+struct DeviceState {
+    struct Brightness {
+        bool known = false;
+        bool available = false;
+        int percent = -1;
+        int step = 5;
+        std::string device;
+    } brightness;
+
+    struct Battery {
+        bool known = false;
+        bool available = false;
+        bool ready = false;
+        bool charging = false;
+        bool full = false;
+        bool pluggedIn = false;
+        bool low = false;
+        bool critical = false;
+        int percent = -1;
+        double rateW = 0.0;
+        int timeSec = 0;
+        bool lidAvailable = false;
+        bool lidEnabled = false;
+    } battery;
+
+    struct WifiEntry {
+        std::string ssid;
+        int signal = 0;
+        bool connected = false;
+        bool secured = false;
+        bool saved = false;
+    };
+
+    struct Network {
+        bool known = false;
+        bool wifiAvailable = false;
+        bool wifiEnabled = false;
+        bool wifiConnected = false;
+        bool ethernetAvailable = false;
+        bool ethernetConnected = false;
+        bool connecting = false;
+        bool scanning = false;
+        int signal = 0;
+        std::string ethernetName;
+        std::string activeSsid;
+        std::string connectingTo;
+        std::string ip;
+        std::vector<WifiEntry> networks;
+    } network;
+
+    struct BtDevice {
+        std::string address;
+        std::string name;
+        bool connected = false;
+        bool paired = false;
+        bool busy = false;
+        int battery = -1;
+    };
+
+    struct Bluetooth {
+        bool known = false;
+        bool available = false;
+        bool enabled = false;
+        bool scanning = false;
+        std::vector<BtDevice> devices;
+    } bluetooth;
+
+    bool parse(std::string_view body) {
+        auto data = nlohmann::json::parse(body, nullptr, false);
+        if (!data.is_object())
+            return false;
+        DeviceState next;
+        auto boolOf = [](const nlohmann::json &obj, const char *k, bool fb = false) {
+            auto it = obj.find(k);
+            return it != obj.end() && it->is_boolean() ? it->get<bool>() : fb;
+        };
+        auto intOf = [](const nlohmann::json &obj, const char *k, int fb = 0) {
+            auto it = obj.find(k);
+            return it != obj.end() && it->is_number() ? int(it->get<double>()) : fb;
+        };
+        auto doubleOf = [](const nlohmann::json &obj, const char *k, double fb = 0.0) {
+            auto it = obj.find(k);
+            return it != obj.end() && it->is_number() ? it->get<double>() : fb;
+        };
+        auto strOf = [](const nlohmann::json &obj, const char *k) -> std::string {
+            auto it = obj.find(k);
+            return it != obj.end() && it->is_string() ? it->get<std::string>() : std::string{};
+        };
+
+        if (auto it = data.find("brightness"); it != data.end() && it->is_object()) {
+            auto &b = next.brightness;
+            b.known = true;
+            b.available = boolOf(*it, "available");
+            b.percent = std::clamp(intOf(*it, "percent", -1), -1, 100);
+            b.step = std::clamp(intOf(*it, "step", 5), 1, 25);
+            b.device = strOf(*it, "device");
+        }
+        if (auto it = data.find("battery"); it != data.end() && it->is_object()) {
+            auto &b = next.battery;
+            b.known = true;
+            b.available = boolOf(*it, "available");
+            b.ready = boolOf(*it, "ready");
+            b.charging = boolOf(*it, "charging");
+            b.full = boolOf(*it, "full");
+            b.pluggedIn = boolOf(*it, "pluggedIn");
+            b.low = boolOf(*it, "low");
+            b.critical = boolOf(*it, "critical");
+            b.percent = std::clamp(intOf(*it, "percent", -1), -1, 100);
+            b.rateW = std::max(0.0, doubleOf(*it, "rateW", 0.0));
+            b.timeSec = std::max(0, intOf(*it, "timeSec", 0));
+            b.lidAvailable = boolOf(*it, "lidAvailable");
+            b.lidEnabled = boolOf(*it, "lidEnabled");
+        }
+        if (auto it = data.find("network"); it != data.end() && it->is_object()) {
+            auto &n = next.network;
+            n.known = true;
+            n.wifiAvailable = boolOf(*it, "wifiAvailable");
+            n.wifiEnabled = boolOf(*it, "wifiEnabled");
+            n.wifiConnected = boolOf(*it, "wifiConnected");
+            n.ethernetAvailable = boolOf(*it, "ethernetAvailable");
+            n.ethernetConnected = boolOf(*it, "ethernetConnected");
+            n.connecting = boolOf(*it, "connecting");
+            n.scanning = boolOf(*it, "scanning");
+            n.signal = std::clamp(intOf(*it, "signal", 0), 0, 100);
+            n.ethernetName = strOf(*it, "ethernetName");
+            n.activeSsid = strOf(*it, "activeSsid");
+            n.connectingTo = strOf(*it, "connectingTo");
+            n.ip = strOf(*it, "ip");
+            if (auto list = it->find("networks"); list != it->end() && list->is_array()) {
+                for (const auto &entry : *list) {
+                    if (!entry.is_object() || n.networks.size() >= 12)
+                        break;
+                    auto ssid = strOf(entry, "ssid");
+                    if (ssid.empty())
+                        continue;
+                    n.networks.push_back({std::move(ssid), std::clamp(intOf(entry, "signal", 0), 0, 100),
+                                          boolOf(entry, "connected"), boolOf(entry, "secured"),
+                                          boolOf(entry, "saved")});
+                }
+            }
+        }
+        if (auto it = data.find("bluetooth"); it != data.end() && it->is_object()) {
+            auto &bt = next.bluetooth;
+            bt.known = true;
+            bt.available = boolOf(*it, "available");
+            bt.enabled = boolOf(*it, "enabled");
+            bt.scanning = boolOf(*it, "scanning");
+            if (auto list = it->find("devices"); list != it->end() && list->is_array()) {
+                for (const auto &entry : *list) {
+                    if (!entry.is_object() || bt.devices.size() >= 12)
+                        break;
+                    auto addr = strOf(entry, "address");
+                    if (addr.empty())
+                        continue;
+                    bt.devices.push_back({std::move(addr), strOf(entry, "name"), boolOf(entry, "connected"),
+                                          boolOf(entry, "paired"), boolOf(entry, "busy"),
+                                          std::clamp(intOf(entry, "battery", -1), -1, 100)});
+                }
+            }
+        }
+        *this = std::move(next);
+        return true;
+    }
+};

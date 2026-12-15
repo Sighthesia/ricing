@@ -106,6 +106,7 @@ Singleton {
     // snapshots when settings and layout bindings change in the same turn.
     property bool barLayoutRequested: false
     property bool barFullscreenRequested: false
+    property bool barDevicesRequested: false
     property var hostPinnedOutputs: ({})
     function setHostPinned(screenName, pinned) {
         const name = screenName == null ? "" : String(screenName)
@@ -158,6 +159,157 @@ Singleton {
         }
         send(line)
     }
+
+    // Coalesced read-only device snapshot for managed bar popups (no secrets).
+    readonly property string barDevices: {
+        if (!active || !desktop || !barDevicesRequested || !Services.SettingsService.settingsReady)
+            return ""
+        const br = Services.BrightnessService
+        const bat = Services.BatteryService
+        const lid = Services.LidService
+        const net = Services.NetworkService
+        const bt = Services.BluetoothService
+        const step = Math.max(1, Math.min(25, Math.round((Number(Services.SettingsService.controls.brightnessStep) || 0.05) * 100)))
+        const wifiList = []
+        let activeSsid = ""
+        let wifiSignal = 0
+        if (net && net.networks) {
+            const values = Object.values(net.networks)
+            values.sort((a, b) => ((b && b.connected ? 1 : 0) - (a && a.connected ? 1 : 0))
+                || ((Number(b && b.signal) || 0) - (Number(a && a.signal) || 0)))
+            for (let i = 0; i < values.length; i++) {
+                const w = values[i]
+                if (!w || !w.ssid)
+                    continue
+                if (w.connected && !activeSsid) {
+                    activeSsid = String(w.ssid)
+                    wifiSignal = Math.round(Number(w.signal) || 0)
+                }
+                if (wifiList.length < 12) {
+                    wifiList.push({
+                        ssid: String(w.ssid),
+                        signal: Math.round(Number(w.signal) || 0),
+                        connected: w.connected === true,
+                        secured: w.secured === true || !!w.security,
+                        saved: w.existing === true || w.saved === true
+                    })
+                }
+            }
+        }
+        const btDevices = []
+        if (bt && bt.devices && bt.devices.values) {
+            const raw = Array.from(bt.devices.values).filter(d => d && (d.connected || d.paired || d.name))
+            raw.sort((a, b) => ((b.connected ? 1 : 0) - (a.connected ? 1 : 0))
+                || ((b.paired ? 1 : 0) - (a.paired ? 1 : 0)))
+            for (let i = 0; i < raw.length && btDevices.length < 12; i++) {
+                const d = raw[i]
+                const addr = String(d.address || "")
+                if (!addr)
+                    continue
+                const pct = bt.deviceBatteryPercent ? bt.deviceBatteryPercent(d) : -1
+                btDevices.push({
+                    address: addr,
+                    name: String(d.name || d.deviceName || addr),
+                    connected: d.connected === true,
+                    paired: d.paired === true,
+                    busy: bt.isDeviceBusy ? bt.isDeviceBusy(d) === true : false,
+                    battery: pct !== null && pct !== undefined && isFinite(Number(pct)) ? Math.round(Number(pct)) : -1
+                })
+            }
+        }
+        const linkIp = net && net.linkDetails && net.linkDetails.ip ? String(net.linkDetails.ip) : ""
+        return JSON.stringify({
+            brightness: {
+                available: !!(br && (br.deviceLabel !== "" || br.brightness >= 0)),
+                percent: br ? Math.round(Math.max(0, Math.min(1, Number(br.brightness) || 0)) * 100) : -1,
+                step: step,
+                device: br ? String(br.deviceLabel || "") : ""
+            },
+            battery: {
+                available: !!(bat && bat.available),
+                ready: !!(bat && bat.ready),
+                percent: bat && bat.ready ? Math.round(Number(bat.percentage) || 0) : -1,
+                charging: !!(bat && bat.charging),
+                full: !!(bat && bat.full),
+                pluggedIn: !!(bat && bat.pluggedIn),
+                low: !!(bat && bat.low),
+                critical: !!(bat && bat.critical),
+                rateW: bat && bat.ready ? Number(bat.charging ? bat.chargeRate : bat.dischargeRate) || 0 : 0,
+                timeSec: bat && bat.ready ? Math.round(Number(bat.charging ? bat.timeToFull : bat.timeToEmpty) || 0) : 0,
+                lidAvailable: !!(lid && lid.available),
+                lidEnabled: !!(lid && lid.enabled)
+            },
+            network: {
+                wifiAvailable: !!(net && net.wifiAvailable),
+                wifiEnabled: !!(net && net.wifiEnabled),
+                wifiConnected: !!(net && net.wifiConnected),
+                ethernetAvailable: !!(net && net.ethernetAvailable),
+                ethernetConnected: !!(net && net.ethernetConnected),
+                connecting: !!(net && net.connecting),
+                scanning: !!(net && net.scanningActive),
+                signal: wifiSignal,
+                ethernetName: net ? String(net.activeEthernetConnection || "") : "",
+                activeSsid: activeSsid,
+                connectingTo: net ? String(net.connectingTo || "") : "",
+                ip: linkIp,
+                networks: wifiList
+            },
+            bluetooth: {
+                available: !!(bt && bt.bluetoothAvailable),
+                enabled: !!(bt && bt.enabled),
+                scanning: !!(bt && bt.scanningActive),
+                devices: btDevices
+            }
+        })
+    }
+    onBarDevicesChanged: Qt.callLater(publishBarDevices)
+    function publishBarDevices() {
+        if (!barDevices)
+            return
+        const line = "bar-devices:" + barDevices
+        if (line.length > 65536) {
+            console.warn("[native] oversized bar devices snapshot ignored")
+            return
+        }
+        send(line)
+    }
+    function handleBarContextAction(spec) {
+        const parts = spec.split(":")
+        if (parts.length !== 3)
+            return
+        const action = parts[0]
+        const sectionIdx = Number(parts[1])
+        const widgetIdx = Number(parts[2])
+        if (action === "layout-mode") {
+            Services.BarLayoutService.toggleSettingsMode()
+            return
+        }
+        if (action === "shell-settings") {
+            root.hostRequest("settings")
+            return
+        }
+        const names = ["left", "center", "right"]
+        if (!Number.isInteger(sectionIdx) || sectionIdx < 0 || sectionIdx >= names.length)
+            return
+        const secName = names[sectionIdx]
+        const list = Services.BarLayoutService.sectionWidgets(secName)
+        if (!Number.isInteger(widgetIdx) || widgetIdx < 0 || widgetIdx >= list.length)
+            return
+        const entry = list[widgetIdx]
+        if (!entry || !entry.instanceKey)
+            return
+        if (action === "remove") {
+            Services.BarLayoutService.removeWidget(entry.instanceKey)
+        } else if (action === "move-left" && widgetIdx > 0) {
+            Services.BarLayoutService.moveWidget(entry.instanceKey, secName, widgetIdx - 1)
+        } else if (action === "move-right" && widgetIdx + 1 < list.length) {
+            Services.BarLayoutService.moveWidget(entry.instanceKey, secName, widgetIdx + 1)
+        } else if (action === "move-section") {
+            const nextSec = names[(sectionIdx + 1) % names.length]
+            const nextList = Services.BarLayoutService.sectionWidgets(nextSec)
+            Services.BarLayoutService.moveWidget(entry.instanceKey, nextSec, nextList.length)
+        }
+    }
     readonly property string barLayout: {
         if (!active || !desktop || !barLayoutRequested || !Services.SettingsService.settingsReady
                 || !Services.BarLayoutService.layoutReady)
@@ -202,6 +354,7 @@ Singleton {
             multiOutputCapable = false
             barLayoutRequested = false
             barFullscreenRequested = false
+            barDevicesRequested = false
             preferencesRequested = false
             fontsRequested = false
             publishedPreferences = null
@@ -423,6 +576,11 @@ Singleton {
                         root.barFullscreenRequested = true
                         console.info("[native] bar fullscreen subscribed", root.generation)
                     }
+                } else if (root.mounted && root.desktop && line === "bar-devices:1") {
+                    if (!root.barDevicesRequested) {
+                        root.barDevicesRequested = true
+                        console.info("[native] bar devices subscribed", root.generation)
+                    }
                 } else if (root.mounted && line === "bluetooth:1") {
                     // One subscription per mount. A reconnect gets nothing
                     // replayed until the new child asks again.
@@ -463,7 +621,53 @@ Singleton {
                     Services.LauncherService.railExpanded = line === "rail:1"
                 } else if (root.active && line.startsWith("launched:")) {
                     Services.LaunchCountService.recordLaunch(decodeURIComponent(line.slice(9)))
-                } else if (root.active && root.barActive && root.bluetoothRequested
+                } else if (root.active && root.barActive && root.barDevicesRequested
+                           && line.startsWith("brightness-set:")) {
+                    const pct = Number(line.slice(15))
+                    if (Number.isInteger(pct) && pct >= 1 && pct <= 100)
+                        Services.BrightnessService.setBrightness(pct / 100)
+                } else if (root.active && root.barActive && root.barDevicesRequested && line === "lid-toggle") {
+                    if (Services.LidService.available)
+                        Services.LidService.setEnabled(!Services.LidService.enabled)
+                } else if (root.active && root.barActive && root.barDevicesRequested && line === "wifi-toggle") {
+                    Services.NetworkService.setWifiEnabled(!Services.NetworkService.wifiEnabled)
+                } else if (root.active && root.barActive && root.barDevicesRequested && line === "wifi-scan") {
+                    Services.NetworkService.scan()
+                } else if (root.active && root.barActive && root.barDevicesRequested && line.startsWith("wifi-connect:")) {
+                    try {
+                        const ssid = decodeURIComponent(line.slice(13))
+                        if (ssid)
+                            Services.NetworkService.connect(ssid, "", false, "")
+                    } catch (e) {}
+                } else if (root.active && root.barActive && root.barDevicesRequested && line.startsWith("wifi-disconnect:")) {
+                    try {
+                        const ssid = decodeURIComponent(line.slice(16))
+                        if (ssid)
+                            Services.NetworkService.disconnect(ssid)
+                    } catch (e) {}
+                } else if (root.active && root.barActive && root.barDevicesRequested && line === "bt-scan") {
+                    if (Services.BluetoothService.enabled)
+                        Services.BluetoothService.startScan()
+                } else if (root.active && root.barActive && root.barDevicesRequested && line.startsWith("bt-device:")) {
+                    try {
+                        const addr = decodeURIComponent(line.slice(10))
+                        const devs = Services.BluetoothService.devices && Services.BluetoothService.devices.values
+                            ? Array.from(Services.BluetoothService.devices.values) : []
+                        const target = devs.find(d => d && String(d.address || "") === addr)
+                        if (target) {
+                            if (target.connected)
+                                Services.BluetoothService.disconnectDevice(target)
+                            else
+                                Services.BluetoothService.connectDeviceWithTrust(target)
+                        }
+                    } catch (e) {}
+                } else if (root.active && root.barActive && root.barDevicesRequested && line.startsWith("sidebar:")) {
+                    const page = line.slice(8)
+                    if (["notifications", "bluetooth", "network", "battery"].indexOf(page) >= 0)
+                        root.hostRequest("sidebar:" + page)
+                } else if (root.active && root.barActive && root.barDevicesRequested && line.startsWith("bar-context:")) {
+                    root.handleBarContextAction(line.slice(12))
+                } else if (root.active && root.barActive && (root.bluetoothRequested || root.barDevicesRequested)
                            && (line === "bluetooth" || line === "bt-toggle")) {
                     if (line === "bluetooth" || Services.BluetoothService.bluetoothAvailable)
                         root.hostRequest(line)

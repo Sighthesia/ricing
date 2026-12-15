@@ -178,6 +178,8 @@ ShellRoot {
             } else if (action === "bluetooth") {
                 // The native bar owns only the badge; the panel itself is Quick's.
                 LazerBar.NotificationCenterBridge.requestOpen("", null, "bluetooth")
+            } else if (action.startsWith("sidebar:")) {
+                LazerBar.NotificationCenterBridge.requestOpen("", null, action.slice(8))
             } else if (action === "bt-toggle") {
                 Services.BluetoothService.setBluetoothEnabled(!Services.BluetoothService.enabled)
             } else if (action === "dnd") {
