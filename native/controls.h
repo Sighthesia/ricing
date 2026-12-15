@@ -24,6 +24,7 @@ class Controls {
     RenderContext &context;
     std::unique_ptr<Flyout> flyout;
     Control hovered;
+    wl_output *hoverOutput = nullptr;
     float anchor = 0;
     long long deadline = 0;
     uint64_t audioRevision = 0, trayRevision = 0, itemsRevision = 0;
@@ -32,7 +33,7 @@ class Controls {
     uint64_t mediaRevision = 0, noticeRevision = 0;
     bool holding = false;
     std::string displayedTrack;
-    void show(Control, float x, bool pin);
+    void show(Control, float x, bool pin, wl_output *output = nullptr);
 
   public:
     const BarSettings &config;
@@ -41,7 +42,7 @@ class Controls {
     std::unique_ptr<Media> media;
     std::unique_ptr<ToastStack> toasts;
     const Media::Player *player() const;
-    void command(std::string_view);
+    void command(std::string_view, wl_output *output = nullptr);
     std::unique_ptr<Audio> audio;
     std::unique_ptr<Tray> tray;
     Status status;
@@ -54,10 +55,11 @@ class Controls {
     ~Controls();
     const Audio::Device *sink() const;
     const Tray::Item *item(const std::string &key) const;
-    void hover(Control, float x);
-    void click(Control, float x, uint32_t button);
+    void hover(Control, float x, wl_output *output = nullptr);
+    void click(Control, float x, uint32_t button, wl_output *output = nullptr);
     void wheel(Control, const PointerEvent &);
     void dismiss(bool immediate = false);
+    void outputRemoved(wl_output *output);
     void inside(bool entered);
     void pointer(const PointerEvent &);
     void keyboard(const KeyboardEvent &);
@@ -66,6 +68,7 @@ class Controls {
     bool tick();
     int timeoutMs() const;
     bool isOpen() const { return bool(flyout); }
+    bool isOpenOn(wl_output *output) const;
     void syncSources();
     void refresh(Control::Type type = Control::None);
 };

@@ -5,11 +5,32 @@
 #include "panel.h"
 #include <functional>
 
+// Shared bar configuration, telemetry thread and single-instance device controls
+// owned once per process and referenced by every per-output Bar surface.
+class BarHost {
+    long long nextSample = 0;
+
+  public:
+    BarSettings settings;
+    StatusSource source{settings};
+    Controls controls;
+    Status latestStatus;
+
+    BarHost(WaylandConnection &, RenderContext &, AppIndex &, bool managed);
+    bool hasBluetooth() const;
+    bool updateBluetooth(std::string_view);
+    bool reconfigure(std::string_view body, bool &moved, bool &sectionsChanged);
+    bool tick();
+    int timeoutMs() const;
+    int topInset() const { return settings.bottom ? 0 : settings.height + settings.margin; }
+    int bottomInset() const { return settings.bottom ? settings.height + settings.margin : 0; }
+};
+
 class BarScene;
 class Bar final : public Surface {
     zwlr_layer_surface_v1 *role = nullptr;
-    BarSettings settings;
-    StatusSource source{settings};
+    BarHost &host;
+    wl_output *targetOutput_ = nullptr;
     std::string output_;
     bool hostPinned = false, panelPinned = false;
     struct RegionKey {
@@ -20,12 +41,10 @@ class Bar final : public Surface {
     std::function<void()> onOutput;
 
   public:
-    Controls controls;
     FullscreenReveal reveal;
 
   private:
     std::unique_ptr<BarScene> scene;
-    long long nextSample = 0;
     void applyGeometry();
     void onFrameCallbackDone() override;
     void syncInputRegion(bool force = false);
@@ -34,26 +53,27 @@ class Bar final : public Surface {
     void logReveal(const char *reason) const;
 
   public:
-    Bar(WaylandConnection &, RenderContext &, Niri &, AppIndex &, bool managed);
+    Bar(WaylandConnection &, RenderContext &, Niri &, AppIndex &, BarHost &, wl_output *targetOutput = nullptr,
+        std::string outputName = {});
+    BarHost &sharedHost() { return host; }
+    const BarHost &sharedHost() const { return host; }
+    wl_output *targetOutput() const { return targetOutput_; }
     bool reduceMotion() const;
     const std::string &outputName() const { return output_; }
+    void setOutputName(std::string name);
     void setOutputChangedHandler(std::function<void()> cb) { onOutput = std::move(cb); }
     void setFullscreenState(bool enabled, bool fullscreen, bool pinnedByHost);
     void setLocalOverlayState(bool panelOpen, bool coverActive);
     void onPointerEnter(float distance);
     void onPointerMove(float distance);
     void onPointerLeave();
+    void onLayoutChanged(bool moved);
     bool revealed() const { return reveal.revealed; }
-    bool hasBluetooth() const;
-    bool updateBluetooth(std::string_view);
-    bool reconfigure(std::string_view);
     void invalidate();
     ~Bar() override;
     bool initialize() override;
     void pointer(const PointerEvent &);
     void tick();
     int timeoutMs() const;
-    int topInset() const { return settings.bottom ? 0 : settings.height + settings.margin; }
-    int bottomInset() const { return settings.bottom ? settings.height + settings.margin : 0; }
     bool toggle = false, presented = false, finished = false;
 };

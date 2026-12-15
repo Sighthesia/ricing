@@ -70,6 +70,7 @@ const Audio::Device *device(const Audio &audio, Audio::Kind kind, uint32_t id) {
 class Flyout final : public Surface {
     Controls &host;
     zwlr_layer_surface_v1 *role = nullptr;
+    wl_output *output = nullptr;
     Node root;
     Node *face = nullptr, *sub = nullptr;
     Color paper, inkColor, secondary;
@@ -758,7 +759,9 @@ class Flyout final : public Surface {
   public:
     Control owner;
     bool pinned = false, closing = false, finished = false;
-    Flyout(Controls &c, WaylandConnection &w, RenderContext &context) : Surface(w), host(c) {
+    wl_output *targetOutput() const { return output; }
+    Flyout(Controls &c, WaylandConnection &w, RenderContext &context, wl_output *target = nullptr)
+        : Surface(w), host(c), output(target) {
         setRenderContext(&context);
         setSceneRoot(&root);
         setHoldFirstFrameForPendingContent(false);
@@ -778,7 +781,7 @@ class Flyout final : public Surface {
     bool initialize() override {
         if (!createWlSurface())
             return false;
-        role = zwlr_layer_shell_v1_get_layer_surface(m_connection.extension<LayerShell>().shell, m_surface, nullptr,
+        role = zwlr_layer_shell_v1_get_layer_surface(m_connection.extension<LayerShell>().shell, m_surface, output,
                                                      ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "afloat-native-controls");
         if (!role)
             return false;
@@ -988,13 +991,13 @@ const Media::Player *Controls::player() const {
     auto it = ranges::find(media->players, media->selected, &Media::Player::key);
     return it == media->players.end() ? nullptr : &*it;
 }
-void Controls::command(string_view cmd) {
+void Controls::command(string_view cmd, wl_output *output) {
     if (cmd == "notifications")
-        click({Control::Center}, 100000, BTN_LEFT);
+        click({Control::Center}, 100000, BTN_LEFT, output);
     else if (cmd == "dnd")
         notices->setDnd(!notices->dnd);
     else if (cmd == "media")
-        click({Control::Music}, 0, BTN_LEFT);
+        click({Control::Music}, 0, BTN_LEFT, output);
     else if (cmd == "playPause")
         media->playPause();
     else if (cmd == "previous")
@@ -1002,7 +1005,7 @@ void Controls::command(string_view cmd) {
     else if (cmd == "next")
         media->next();
     else if (cmd == "volume")
-        click({Control::Volume}, 100000, BTN_LEFT);
+        click({Control::Volume}, 100000, BTN_LEFT, output);
     else if (audio) {
         if (cmd == "toggleSourceMute") {
             for (auto &d : audio->devices)
@@ -1031,14 +1034,16 @@ const Tray::Item *Controls::item(const string &key) const {
                 return &i;
     return nullptr;
 }
-void Controls::show(Control c, float x, bool pin) {
+void Controls::show(Control c, float x, bool pin, wl_output *output) {
     deadline = 0;
     if (c.type == Control::Volume && !audio)
         audio = make_unique<Audio>();
     if (c.type == Control::None || (c.type == Control::Item && !item(c.key)))
         return;
-    if (!flyout || flyout->finished) {
-        flyout = make_unique<Flyout>(*this, wayland, context);
+    if (flyout && (flyout->finished || (output && flyout->targetOutput() != output)))
+        flyout.reset();
+    if (!flyout) {
+        flyout = make_unique<Flyout>(*this, wayland, context, output);
         if (!flyout->initialize()) {
             trace("popup_unavailable");
             flyout.reset();
@@ -1047,7 +1052,7 @@ void Controls::show(Control c, float x, bool pin) {
     }
     flyout->show(std::move(c), x, pin);
 }
-void Controls::hover(Control c, float x) {
+void Controls::hover(Control c, float x, wl_output *output) {
     if (suppressed)
         return;
     if (c.type == Control::Bluetooth || c.type == Control::Settings || (config.managed && c.type == Control::Center))
@@ -1057,17 +1062,18 @@ void Controls::hover(Control c, float x) {
         if (!p || !p->hasMenu)
             c = {};
     }
-    if (hovered == c) {
+    if (hovered == c && hoverOutput == output) {
         anchor = x;
         return;
     }
     hovered = c;
+    hoverOutput = output;
     anchor = x;
     if (flyout && flyout->pinned)
         return;
     if (c.type == Control::None)
         inside(false);
-    else if (flyout && flyout->owner == c && !flyout->closing)
+    else if (flyout && flyout->owner == c && flyout->targetOutput() == output && !flyout->closing)
         deadline = 0;
     else
         deadline = micros() + (flyout ? 100000 : 240000);
@@ -1077,7 +1083,7 @@ void Controls::inside(bool entered) {
     if (!entered && flyout && !flyout->pinned && !flyout->closing && hovered.type == Control::None)
         deadline = micros() + 160000;
 }
-void Controls::click(Control c, float x, uint32_t button) {
+void Controls::click(Control c, float x, uint32_t button, wl_output *output) {
     deadline = 0;
     if (c.type == Control::Bluetooth) {
         if (!config.managed || (button != BTN_LEFT && !(button == BTN_MIDDLE && bluetoothState)))
@@ -1121,11 +1127,11 @@ void Controls::click(Control c, float x, uint32_t button) {
             return;
         }
     }
-    if (flyout && flyout->owner == c && flyout->pinned) {
+    if (flyout && flyout->owner == c && flyout->pinned && (!output || flyout->targetOutput() == output)) {
         dismiss();
         return;
     }
-    show(c, x, true);
+    show(c, x, true, output);
 }
 void Controls::wheel(Control c, const PointerEvent &e) {
     auto delta = e.axisValue120 ? e.axisValue120 : e.axisValue;
@@ -1141,13 +1147,33 @@ void Controls::wheel(Control c, const PointerEvent &e) {
 }
 void Controls::dismiss(bool immediate) {
     deadline = 0;
-    if (immediate)
+    if (immediate) {
         hovered = {};
+        hoverOutput = nullptr;
+    }
     if (flyout) {
         flyout->hide();
         if (immediate)
             flyout.reset();
     }
+}
+void Controls::outputRemoved(wl_output *output) {
+    if (!output)
+        return;
+    if (hoverOutput == output) {
+        hoverOutput = nullptr;
+        hovered = {};
+        deadline = 0;
+    }
+    if (flyout && flyout->targetOutput() == output) {
+        flyout.reset();
+        trace("popup_unmapped", "reason=output_removed");
+    }
+    if (toasts && toasts->targetOutput() == output)
+        toasts.reset();
+}
+bool Controls::isOpenOn(wl_output *output) const {
+    return flyout && (!output || !flyout->targetOutput() || flyout->targetOutput() == output);
 }
 void Controls::pointer(const PointerEvent &e) {
     if (toasts && e.surface == toasts->wlSurface())
@@ -1215,7 +1241,8 @@ bool Controls::tick() {
         toasts.reset();
     if (!suppressed && !flyout && !notices->dnd && !toasts &&
         ranges::any_of(notices->history, &Notices::Entry::popup)) {
-        toasts = make_unique<ToastStack>(*this, wayland, context);
+        wl_output *primary = wayland.outputs().empty() ? nullptr : wayland.outputs().front().output;
+        toasts = make_unique<ToastStack>(*this, wayland, context, primary);
         if (!toasts->initialize())
             toasts.reset();
     } else if (toasts && updated)
@@ -1251,7 +1278,7 @@ bool Controls::tick() {
         if (hovered.type == Control::None || suppressed)
             dismiss();
         else
-            show(hovered, anchor, false);
+            show(hovered, anchor, false, hoverOutput);
     }
     if (flyout)
         flyout->tick();

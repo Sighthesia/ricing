@@ -36,7 +36,9 @@ struct Look;
 }
 class Panel final : public Surface {
   public:
-    Panel(WaylandConnection &, RenderContext &, TextInputService &, AppIndex &, Sources &, const lazer::Look &);
+    Panel(WaylandConnection &, RenderContext &, TextInputService &, AppIndex &, Sources &, const lazer::Look &,
+          wl_output *targetOutput = nullptr);
+    wl_output *targetOutput() const { return output; }
     void selectMode(Sources::Mode);
     void openPreferences();
     void preferencesChanged();
@@ -70,6 +72,7 @@ class Panel final : public Surface {
     const long long sceneStart = micros();
     long long beforePresent = 0;
     zwlr_layer_surface_v1 *role = nullptr;
+    wl_output *output = nullptr;
     std::unique_ptr<Scene> scene;
 };
 

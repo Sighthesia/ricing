@@ -68,6 +68,7 @@ string percent(int value) { return value < 0 ? "—" : to_string(value) + "%"; }
 
 class BarScene {
     Bar &bar;
+    BarHost &host;
     const BarSettings &config;
     AppIndex &index;
     Color text, sub;
@@ -221,15 +222,15 @@ class BarScene {
         if (id == "settings" && config.managed)
             return 36;
         if (id == "bluetooth" && config.managed)
-            return round(config.height * .5f) + 18 + (bar.controls.bluetoothCharge >= 0 ? 56 : 0);
+            return round(config.height * .5f) + 18 + (host.controls.bluetoothCharge >= 0 ? 56 : 0);
         if (id == "notifications")
             return 38;
-        if (id == "media" && bar.controls.player())
+        if (id == "media" && host.controls.player())
             return 144;
         if (id == "volume")
             return 42;
-        if (id == "tray" && bar.controls.tray)
-            return min<size_t>(bar.controls.tray->items.size(), 5) * 32;
+        if (id == "tray" && host.controls.tray)
+            return min<size_t>(host.controls.tray->items.size(), 5) * 32;
         if (id == "workspaces")
             return workspaceWidth();
         if (id == "active-window")
@@ -261,7 +262,7 @@ class BarScene {
             svg(*content, r, "settings.svg", 21, text)->setPosition(x + 7, mid - 11);
         } else if (id == "bluetooth") {
             // Bluetooth.qml: adapter glyph, signal, optional device charge.
-            const auto &c = bar.controls;
+            const auto &c = host.controls;
             button({Target::Popup, 0, {Control::Bluetooth}}, x, w);
             float size = round(config.height * .5f);
             auto icon = svg(*content, r, "../../bar/icons/bluetooth.svg", size, text);
@@ -282,15 +283,15 @@ class BarScene {
                 alignText(r, *value, x + size + 25, mid);
             }
         } else if (id == "notifications") {
-            auto &n = *bar.controls.notices;
+            auto &n = *host.controls.notices;
             button({Target::Popup, 0, {Control::Center}}, x, w);
-            bool quiet = config.managed ? bar.controls.remoteDnd : n.dnd;
+            bool quiet = config.managed ? host.controls.remoteDnd : n.dnd;
             svg(*content, r, quiet ? "bell-off.svg" : "bell.svg", 21, config.managed || n.connected ? text : sub)
                 ->setPosition(x + 7, mid - 11);
-            if (config.managed ? bar.controls.remoteUnread : ranges::any_of(n.history, &Notices::Entry::unread))
+            if (config.managed ? host.controls.remoteUnread : ranges::any_of(n.history, &Notices::Entry::unread))
                 place(*box(*content, accent, 4), x + 25, mid - 12, 8, 8);
         } else if (id == "media") {
-            auto p = bar.controls.player();
+            auto p = host.controls.player();
             if (!p)
                 return;
             button({Target::Popup, 0, {Control::Music}}, x, w);
@@ -299,7 +300,7 @@ class BarScene {
             track->setMaxWidth(max(1.f, w - 32));
             alignText(r, *track, x + 29, mid);
         } else if (id == "volume") {
-            auto d = bar.controls.sink();
+            auto d = host.controls.sink();
             button({Target::Popup, 0, {Control::Volume}}, x, w);
             svg(*content, r, d && !d->muted ? "../../bar/icons/volume.svg" : "../../bar/icons/volume-muted.svg", 23,
                 d ? text : sub)
@@ -308,7 +309,7 @@ class BarScene {
             float level = d && !d->muted ? 20 * unit(d->volume / 100.f) : 0;
             place(*box(*content, accent), x + 32, mid + 10 - level, 3, level);
         } else if (id == "tray") {
-            auto &items = bar.controls.tray->items;
+            auto &items = host.controls.tray->items;
             size_t slots = w / 32;
             if (items.size() > slots) {
                 button({Target::Popup, 0, {Control::Drawer}}, x, 32);
@@ -410,14 +411,27 @@ class BarScene {
               min(float(FullscreenReveal::stripHeight), h));
         edgeHint->setOpacity(bar.reveal.hintOpacity);
         auto focused = ranges::find(niri.workspaces, true, &Niri::Workspace::focused);
+        const auto &outName = bar.outputName();
+        const bool matchOutput = !outName.empty() && ranges::any_of(niri.workspaces, [&](const auto &ws) {
+            return ws.output == outName;
+        });
+        auto activeWs = niri.workspaces.end();
+        for (auto it = niri.workspaces.begin(); it != niri.workspaces.end(); ++it) {
+            if (matchOutput ? (it->output == outName)
+                            : (focused == niri.workspaces.end() || focused->output == it->output)) {
+                spaces.push_back(&*it);
+                if (it->active)
+                    activeWs = it;
+            }
+        }
         // An exclusive layer takes keyboard focus, not the desktop window's place.
         auto win = ranges::find(niri.windows, true, &Niri::Window::focused);
-        activeWindow = win != niri.windows.end()          ? win->id
-                       : focused != niri.workspaces.end() ? focused->activeWindow
-                                                          : 0;
-        for (auto &ws : niri.workspaces)
-            if (focused == niri.workspaces.end() || focused->output == ws.output)
-                spaces.push_back(&ws);
+        const bool winOnThisOutput =
+            win != niri.windows.end() && activeWs != niri.workspaces.end() && win->workspace == activeWs->id;
+        activeWindow = winOnThisOutput                ? win->id
+                       : activeWs != niri.workspaces.end() ? activeWs->activeWindow
+                       : win != niri.windows.end() && !matchOutput ? win->id
+                                                                   : 0;
         Group groups[3];
         unordered_map<string, unsigned> occurrences;
         for (int i = 0; i < 3; ++i) {
@@ -463,9 +477,9 @@ class BarScene {
     Node root;
     Niri &niri;
     bool dirty = true, moving = false;
-    BarScene(Bar &owner, const BarSettings &cfg, Niri &n, AppIndex &idx)
-        : bar(owner), config(cfg), index(idx), text(cfg.light ? railInk : ink), sub(cfg.light ? hex("#625D70") : muted),
-          niri(n) {}
+    BarScene(Bar &owner, BarHost &shared, Niri &n, AppIndex &idx)
+        : bar(owner), host(shared), config(shared.settings), index(idx),
+          text(shared.settings.light ? railInk : ink), sub(shared.settings.light ? hex("#625D70") : muted), niri(n) {}
 
     void forgetTargets() {
         hits.clear();
@@ -498,9 +512,9 @@ class BarScene {
         dirty |= (status.battery < 0) != (next.battery < 0) || batteryGlyph(status) != batteryGlyph(next) ||
                  (status.brightness < 0) != (next.brightness < 0) || status.network != next.network;
         status = std::move(next);
-        bar.controls.status = status;
-        bar.controls.light = light;
-        bar.controls.refresh(themeOrDay ? Control::None : Control::System);
+        host.controls.status = status;
+        host.controls.light = light;
+        host.controls.refresh(themeOrDay ? Control::None : Control::System);
         bar.requestUpdate();
     }
 
@@ -510,7 +524,7 @@ class BarScene {
         revision = niri.revision;
         if (indexed != index.revision) {
             apps.clear();
-            bar.controls.refresh(Control::Item);
+            host.controls.refresh(Control::Item);
         }
         indexed = index.revision;
         if (indexed && apps.empty())
@@ -574,7 +588,7 @@ class BarScene {
             pointerX = -1;
             pressed = {};
             if (e.type == P::Enter || e.type == P::Motion || e.type == P::Leave)
-                bar.controls.hover({}, 0);
+                host.controls.hover({}, 0, bar.targetOutput());
             bar.requestUpdate();
             return;
         }
@@ -587,15 +601,15 @@ class BarScene {
             if (h.target == t)
                 anchor = h.x + h.width / 2;
         if (e.type == P::Enter || e.type == P::Motion || e.type == P::Leave)
-            bar.controls.hover(t.control, anchor);
+            host.controls.hover(t.control, anchor, bar.targetOutput());
         if (e.type == P::Axis && e.axis == WL_POINTER_AXIS_VERTICAL_SCROLL && t.kind == Target::Popup)
-            bar.controls.wheel(t.control, e);
+            host.controls.wheel(t.control, e);
         if (e.type == P::Button && (e.button == BTN_LEFT || t.kind == Target::Popup)) {
             if (e.pressed)
                 pressed = t;
             else {
-                if (pressed == t && !bar.controls.suppressed)
-                    bar.controls.click(t.control, anchor, e.button);
+                if (pressed == t && !host.controls.suppressed)
+                    host.controls.click(t.control, anchor, e.button, bar.targetOutput());
                 if (pressed == t && t.kind != Target::None) {
                     flash = t;
                     flashStart = micros();
@@ -626,13 +640,16 @@ class BarScene {
     }
 };
 
-bool Bar::hasBluetooth() const {
+BarHost::BarHost(WaylandConnection &w, RenderContext &r, AppIndex &apps, bool managed)
+    : settings(BarSettings::load(managed)), controls(w, r, settings, apps) {}
+
+bool BarHost::hasBluetooth() const {
     return settings.managed && ranges::any_of(settings.sections, [](const auto &items) {
         return ranges::find(items, "bluetooth") != items.end();
     });
 }
 
-bool Bar::updateBluetooth(string_view data) {
+bool BarHost::updateBluetooth(string_view data) {
     int state, signal, charge;
     auto number = [&](int &value, bool last = false) {
         auto end = data.data() + data.size();
@@ -650,12 +667,62 @@ bool Bar::updateBluetooth(string_view data) {
     controls.bluetoothSignal = state == 2 ? signal : 0;
     controls.bluetoothCharge = state == 2 ? charge : -1;
     trace("bluetooth_state", "state=%d signal=%d charge=%d", state, signal, charge);
-    invalidate();
     return true;
 }
 
+bool BarHost::reconfigure(string_view body, bool &moved, bool &sectionsChanged) {
+    const bool bluetooth = hasBluetooth();
+    const auto oldHeight = settings.height, oldMargin = settings.margin;
+    const bool oldBottom = settings.bottom;
+    const auto oldSections = settings.sections;
+    if (!settings.applyLayout(body))
+        return false;
+    moved = oldHeight != settings.height || oldBottom != settings.bottom || oldMargin != settings.margin;
+    sectionsChanged = oldSections != settings.sections;
+    if (!moved && !sectionsChanged)
+        return true;
+    controls.dismiss(true);
+    if (sectionsChanged) {
+        controls.syncSources();
+        source.configure(settings);
+        if (bluetooth != hasBluetooth()) {
+            controls.bluetoothState = controls.bluetoothSignal = 0;
+            controls.bluetoothCharge = -1;
+            puts(hasBluetooth() ? "bluetooth:1" : "bluetooth:0");
+            fflush(stdout);
+        }
+    }
+    trace("bar_layout", "height=%d bottom=%d margin=%d groups=%zu/%zu/%zu", settings.height, settings.bottom,
+          settings.margin, settings.sections[0].size(), settings.sections[1].size(), settings.sections[2].size());
+    return true;
+}
+
+bool BarHost::tick() {
+    if (micros() >= nextSample) {
+        latestStatus = source.read();
+        nextSample = micros() + 1000000 - g_get_real_time() % 1000000;
+    }
+    return controls.tick();
+}
+
+int BarHost::timeoutMs() const {
+    int t = max(0LL, (nextSample - micros() + 999) / 1000), p = controls.timeoutMs();
+    return p < 0 ? t : min(t, p);
+}
+
 bool Bar::reduceMotion() const {
-    return controls.hostLook ? controls.hostLook->reduce : reducedMotion();
+    return host.controls.hostLook ? host.controls.hostLook->reduce : reducedMotion();
+}
+
+void Bar::setOutputName(string name) {
+    if (name.empty() || output_ == name)
+        return;
+    output_ = std::move(name);
+    trace("bar_output", "name=%s", output_.c_str());
+    scene->dirty = true;
+    if (onOutput)
+        onOutput();
+    requestUpdate();
 }
 
 void Bar::logReveal(const char *reason) const {
@@ -668,7 +735,7 @@ void Bar::logReveal(const char *reason) const {
 void Bar::syncInputRegion(bool force) {
     if (!m_surface || width() == 0 || height() == 0)
         return;
-    const RegionKey next{width(), height(), settings.bottom, reveal.claimsFullRegion(), reveal.owned, true};
+    const RegionKey next{width(), height(), host.settings.bottom, reveal.claimsFullRegion(), reveal.owned, true};
     if (!force && inputRegion == next)
         return;
     inputRegion = next;
@@ -689,7 +756,8 @@ void Bar::syncInputRegion(bool force) {
 
 void Bar::handleCollapse(bool collapsed, const char *reason) {
     if (collapsed) {
-        controls.dismiss(true);
+        if (host.controls.isOpenOn(targetOutput_))
+            host.controls.dismiss(true);
         scene->clearPointer();
     }
     syncInputRegion();
@@ -698,7 +766,7 @@ void Bar::handleCollapse(bool collapsed, const char *reason) {
 }
 
 void Bar::syncPinned() {
-    const bool next = hostPinned || panelPinned || controls.isOpen();
+    const bool next = hostPinned || panelPinned || host.controls.isOpenOn(targetOutput_);
     if (next == reveal.pinned)
         return;
     const bool collapsed = reveal.setPinned(next, reduceMotion());
@@ -719,7 +787,7 @@ void Bar::setFullscreenState(bool enabled, bool fullscreen, bool pinnedByHost) {
     }
     if (hostPinned != pinnedByHost) {
         hostPinned = pinnedByHost;
-        const bool nextPin = hostPinned || panelPinned || controls.isOpen();
+        const bool nextPin = hostPinned || panelPinned || host.controls.isOpenOn(targetOutput_);
         if (nextPin != reveal.pinned) {
             collapsed |= reveal.setPinned(nextPin, reduce);
             changed = true;
@@ -740,7 +808,7 @@ void Bar::setLocalOverlayState(bool panelOpen, bool coverActive) {
     const bool nextPanelPin = panelOpen && !coverActive;
     if (panelPinned != nextPanelPin) {
         panelPinned = nextPanelPin;
-        const bool nextPin = hostPinned || panelPinned || controls.isOpen();
+        const bool nextPin = hostPinned || panelPinned || host.controls.isOpenOn(targetOutput_);
         if (nextPin != reveal.pinned) {
             collapsed |= reveal.setPinned(nextPin, reduce);
             changed = true;
@@ -772,7 +840,8 @@ void Bar::onPointerLeave() {
     const bool wasRevealed = reveal.revealed;
     const bool collapsed = reveal.pointerLeave(reduceMotion());
     if (collapsed) {
-        controls.dismiss(true);
+        if (host.controls.isOpenOn(targetOutput_))
+            host.controls.dismiss(true);
         scene->clearPointer();
     }
     syncInputRegion();
@@ -780,40 +849,56 @@ void Bar::onPointerLeave() {
         logReveal("leave");
 }
 
+void Bar::onLayoutChanged(bool moved) {
+    scene->forgetTargets();
+    if (moved) {
+        reveal.forgetPointer();
+        applyGeometry();
+        syncInputRegion(true);
+        if (m_surface)
+            wl_surface_commit(m_surface);
+    }
+    syncPinned();
+    invalidate();
+}
+
 void Bar::invalidate() {
     scene->dirty = true;
     requestUpdate();
 }
-Bar::Bar(WaylandConnection &w, RenderContext &r, Niri &state, AppIndex &apps, bool managed)
-    : Surface(w), settings(BarSettings::load(managed)), controls(w, r, settings, apps),
-      scene(make_unique<BarScene>(*this, settings, state, apps)) {
-    reveal.enabled = settings.autoHideFullscreen;
-    if (w.outputs().size() == 1 && !w.outputs().front().connectorName.empty())
+Bar::Bar(WaylandConnection &w, RenderContext &r, Niri &state, AppIndex &apps, BarHost &shared, wl_output *targetOutput,
+         string outputName)
+    : Surface(w), host(shared), targetOutput_(targetOutput), output_(std::move(outputName)),
+      scene(make_unique<BarScene>(*this, shared, state, apps)) {
+    reveal.enabled = host.settings.autoHideFullscreen;
+    if (output_.empty() && targetOutput_) {
+        if (const auto *out = w.findOutputByWl(targetOutput_); out && !out->connectorName.empty())
+            output_ = out->connectorName;
+    }
+    if (output_.empty() && w.outputs().size() == 1 && !w.outputs().front().connectorName.empty())
         output_ = w.outputs().front().connectorName;
     setRenderContext(&r);
     setSceneRoot(&scene->root);
     setHoldFirstFrameForPendingContent(false);
     setPrepareFrameCallback([this](bool, bool) { scene->prepare(renderTarget().renderer()); });
     setConfigureCallback([this](uint32_t w, uint32_t h) {
-        trace("bar_configure", "width=%u height=%u scale=%.3f bottom=%d margin=%d", w, h, effectiveBufferScale(),
-              settings.bottom, settings.margin);
+        trace("bar_configure", "output=%s width=%u height=%u scale=%.3f bottom=%d margin=%d", output_.c_str(), w, h,
+              effectiveBufferScale(), host.settings.bottom, host.settings.margin);
         scene->dirty = true;
         syncInputRegion(true);
         requestUpdate();
     });
-    setScaleChangedCallback([this](float) {
+    setScaleChangedCallback([this](float scale) {
+        trace("bar_scale", "output=%s scale=%.3f", output_.c_str(), scale);
         scene->dirty = true;
         requestUpdate();
     });
     setOutputChangedCallback([this](wl_output *out) {
+        if (targetOutput_ && out != targetOutput_)
+            return;
         for (const auto &entry : m_connection.outputs()) {
             if (entry.output == out && !entry.connectorName.empty()) {
-                if (output_ != entry.connectorName) {
-                    output_ = entry.connectorName;
-                    trace("bar_output", "name=%s", output_.c_str());
-                    if (onOutput)
-                        onOutput();
-                }
+                setOutputName(entry.connectorName);
                 break;
             }
         }
@@ -822,7 +907,7 @@ Bar::Bar(WaylandConnection &w, RenderContext &r, Niri &state, AppIndex &apps, bo
 bool Bar::initialize() {
     if (!createWlSurface())
         return false;
-    role = zwlr_layer_shell_v1_get_layer_surface(m_connection.extension<LayerShell>().shell, m_surface, nullptr,
+    role = zwlr_layer_shell_v1_get_layer_surface(m_connection.extension<LayerShell>().shell, m_surface, targetOutput_,
                                                  ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "afloat-native-bar");
     if (!role)
         return false;
@@ -839,6 +924,9 @@ bool Bar::initialize() {
     return true;
 }
 void Bar::applyGeometry() {
+    if (!role)
+        return;
+    const auto &settings = host.settings;
     zwlr_layer_surface_v1_set_size(role, 0, settings.height);
     zwlr_layer_surface_v1_set_anchor(
         role, ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT |
@@ -847,40 +935,6 @@ void Bar::applyGeometry() {
     zwlr_layer_surface_v1_set_exclusive_zone(role, settings.height);
     int m = settings.margin;
     zwlr_layer_surface_v1_set_margin(role, settings.bottom ? 0 : m, m, settings.bottom ? m : 0, m);
-}
-bool Bar::reconfigure(string_view body) {
-    const bool bluetooth = hasBluetooth();
-    const auto oldHeight = settings.height, oldMargin = settings.margin;
-    const bool oldBottom = settings.bottom;
-    const auto oldSections = settings.sections;
-    if (!settings.applyLayout(body))
-        return false;
-    const bool moved = oldHeight != settings.height || oldBottom != settings.bottom || oldMargin != settings.margin;
-    if (!moved && oldSections == settings.sections)
-        return true;
-    controls.dismiss(true);
-    scene->forgetTargets();
-    if (oldSections != settings.sections) {
-        controls.syncSources();
-        source.configure(settings);
-        if (bluetooth != hasBluetooth()) {
-            controls.bluetoothState = controls.bluetoothSignal = 0;
-            controls.bluetoothCharge = -1;
-            puts(hasBluetooth() ? "bluetooth:1" : "bluetooth:0");
-            fflush(stdout);
-        }
-    }
-    if (moved) {
-        reveal.forgetPointer();
-        applyGeometry();
-        syncInputRegion(true);
-        wl_surface_commit(m_surface);
-    }
-    syncPinned();
-    trace("bar_layout", "height=%d bottom=%d margin=%d groups=%zu/%zu/%zu", settings.height, settings.bottom,
-          settings.margin, settings.sections[0].size(), settings.sections[1].size(), settings.sections[2].size());
-    invalidate();
-    return true;
 }
 Bar::~Bar() {
     setSceneRoot(nullptr);
@@ -893,30 +947,19 @@ Bar::~Bar() {
 void Bar::onFrameCallbackDone() {
     if (!presented) {
         presented = true;
-        trace("bar_frame_callback");
+        trace("bar_frame_callback", "output=%s", output_.c_str());
     }
     if (scene->moving)
         requestUpdate();
 }
 void Bar::pointer(const PointerEvent &e) { scene->pointer(e); }
 void Bar::tick() {
-    if (micros() >= nextSample) {
-        scene->sample(source.read());
-        nextSample = micros() + 1000000 - g_get_real_time() % 1000000;
-    }
-    if (controls.tick()) {
-        scene->dirty = true;
-        requestUpdate();
-    }
+    scene->sample(host.latestStatus);
     syncPinned();
     if (reveal.tickIdle(micros(), reduceMotion()))
         handleCollapse(true, "idle");
     scene->sync();
 }
 int Bar::timeoutMs() const {
-    int t = max(0LL, (nextSample - micros() + 999) / 1000);
-    for (int limit : {controls.timeoutMs(), reveal.timeoutMs(micros())})
-        if (limit >= 0 && limit < t)
-            t = limit;
-    return t;
+    return reveal.timeoutMs(micros());
 }

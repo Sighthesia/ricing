@@ -20,12 +20,14 @@ class ToastStack final : public Surface {
     struct Impl;
     std::unique_ptr<Impl> scene;
     zwlr_layer_surface_v1 *role = nullptr;
+    wl_output *output = nullptr;
     void onFrameCallbackDone() override;
 
   public:
     bool finished = false;
-    ToastStack(Controls &, WaylandConnection &, RenderContext &);
+    ToastStack(Controls &, WaylandConnection &, RenderContext &, wl_output *targetOutput = nullptr);
     ~ToastStack() override;
+    wl_output *targetOutput() const { return output; }
     bool initialize() override;
     void refresh();
     void pointer(const PointerEvent &);

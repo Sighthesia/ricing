@@ -1524,8 +1524,8 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
 };
 
 Panel::Panel(WaylandConnection &w, RenderContext &context, TextInputService &ime, AppIndex &apps, Sources &sources,
-             const lazer::Look &look)
-    : Surface(w), scene(make_unique<Scene>(*this, ime, apps, sources, look)) {
+             const lazer::Look &look, wl_output *targetOutput)
+    : Surface(w), output(targetOutput), scene(make_unique<Scene>(*this, ime, apps, sources, look)) {
     setRenderContext(&context);
     // These replace Surface's crop hooks: preserve both its viewport crop
     // and failure cleanup, including on fractionally scaled outputs.
@@ -1562,7 +1562,7 @@ bool Panel::initialize() {
     if (!createWlSurface())
         return false;
     const auto roleStart = micros();
-    role = zwlr_layer_shell_v1_get_layer_surface(m_connection.extension<LayerShell>().shell, m_surface, nullptr,
+    role = zwlr_layer_shell_v1_get_layer_surface(m_connection.extension<LayerShell>().shell, m_surface, output,
                                                  ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "afloat-native");
     if (!role)
         return false;

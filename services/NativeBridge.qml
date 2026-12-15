@@ -37,10 +37,20 @@ Singleton {
     property bool receipts: false
     property bool bluetoothCapable: false
     property bool bluetoothRequested: false
+    property bool multiOutputCapable: false
     property int sent: 0
     property int acknowledged: 0
     property string bell: ""
-    readonly property bool preferred: enabled && configured && Quickshell.screens.length === 1
+    // Multi-output handoff stays guarded behind explicit capability negotiation:
+    // legacy children without `multi-output` are refused before yielding so
+    // Quick retains every screen's bar.
+    readonly property bool screenCountSupported: Quickshell.screens.length === 1
+        || (Quickshell.screens.length > 1 && (!yielded || multiOutputCapable))
+    onScreenCountSupportedChanged: {
+        if (!screenCountSupported && yielded && !multiOutputCapable)
+            enabled = false
+    }
+    readonly property bool preferred: enabled && configured && screenCountSupported
     readonly property bool wanted: preferred && allowed
     readonly property bool barActive: desktop && yielded && child.running
     readonly property bool active: wanted && mounted && child.running && !stopping
@@ -189,6 +199,7 @@ Singleton {
             commandCatalogRequested = false
             bluetoothCapable = false
             bluetoothRequested = false
+            multiOutputCapable = false
             barLayoutRequested = false
             barFullscreenRequested = false
             preferencesRequested = false
@@ -358,18 +369,33 @@ Singleton {
                 if (!root.wanted || root.stopping)
                     return
                 if (line.startsWith("hello:")) {
-                    // The bluetooth suffix is additive: the receipt contract is
-                    // unchanged, and the child only declares that it can draw the
-                    // bar's link. A child without it keeps the old handshake.
-                    const withBluetooth = line === "hello:1:ordered-receipts:bluetooth"
-                    if ((line !== "hello:1:ordered-receipts" && !withBluetooth) || root.yielded) {
+                    // Capabilities after `hello:1:ordered-receipts` are additive.
+                    // A child without `multi-output` must never yield Quick on
+                    // multi-screen desktops.
+                    const parts = line.split(":")
+                    const validHeader = parts.length >= 3 && parts[1] === "1" && parts[2] === "ordered-receipts"
+                    const extras = parts.slice(3)
+                    const knownExtras = extras.every(cap => cap === "bluetooth" || cap === "multi-output")
+                    if (!validHeader || !knownExtras || root.yielded) {
                         console.warn("[native] incompatible bridge; keeping Quick")
                         root.enabled = false
                         return
                     }
+                    const supportsMulti = extras.indexOf("multi-output") >= 0
+                    if (Quickshell.screens.length > 1 && !supportsMulti) {
+                        console.warn("[native] child lacks multi-output support; keeping Quick")
+                        root.enabled = false
+                        return
+                    }
                     root.receipts = true
-                    root.bluetoothCapable = withBluetooth
+                    root.bluetoothCapable = extras.indexOf("bluetooth") >= 0
+                    root.multiOutputCapable = supportsMulti
                 } else if (line === "ready") {
+                    if (Quickshell.screens.length > 1 && !root.multiOutputCapable) {
+                        console.warn("[native] legacy child lacks multi-output support; keeping Quick")
+                        root.enabled = false
+                        return
+                    }
                     root.yielded = true
                     const current = root.generation
                     Qt.callLater(() => {

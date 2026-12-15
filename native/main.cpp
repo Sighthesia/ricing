@@ -195,7 +195,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
 
     Niri niri;
     Sources sources;
-    unique_ptr<Bar> bar;
+    unique_ptr<BarHost> barHost;
+    vector<unique_ptr<Bar>> bars;
     unique_ptr<Panel> panel;
     Panel::ReturnState interrupted;
     struct OutputFullscreen {
@@ -204,27 +205,121 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     };
     bool fullscreenAutoHide = true;
     unordered_map<string, OutputFullscreen> outputFullscreen;
-    auto applyBarFullscreen = [&] {
-        if (!bar)
-            return;
-        const auto &name = bar->outputName();
+    auto applyFullscreenToBar = [&](Bar &target) {
+        const auto &name = target.outputName();
         OutputFullscreen state{};
         if (!name.empty()) {
             if (auto it = outputFullscreen.find(name); it != outputFullscreen.end())
                 state = it->second;
         }
-        bar->setFullscreenState(fullscreenAutoHide, state.fullscreen, state.pinned);
+        target.setFullscreenState(fullscreenAutoHide, state.fullscreen, state.pinned);
     };
-    if (shell) {
-        bar = make_unique<Bar>(wayland, renderer, niri, index, managed);
-        bar->setOutputChangedHandler(applyBarFullscreen);
-    }
+    auto applyBarFullscreen = [&] {
+        for (auto &b : bars)
+            applyFullscreenToBar(*b);
+    };
+    auto hasOutput = [&](wl_output *out) {
+        if (!out)
+            return false;
+        return ranges::any_of(wayland.outputs(), [out](const WaylandOutput &o) { return o.output == out; });
+    };
+    auto resolveTargetOutput = [&](wl_output *preferred = nullptr) -> wl_output * {
+        if (preferred && hasOutput(preferred))
+            return preferred;
+        if (auto focused = ranges::find(niri.workspaces, true, &Niri::Workspace::focused);
+            focused != niri.workspaces.end() && !focused->output.empty()) {
+            for (const auto &o : wayland.outputs())
+                if (o.output && o.connectorName == focused->output)
+                    return o.output;
+        }
+        if (auto *last = wayland.lastPointerOutput(); last && hasOutput(last))
+            return last;
+        for (const auto &o : wayland.outputs())
+            if (o.output)
+                return o.output;
+        return nullptr;
+    };
+    auto syncPanelPin = [&] {
+        const bool panelActive = panel && !panel->finished;
+        const bool cover = panelActive && panel->coverActive();
+        wl_output *panelOut = panelActive ? panel->targetOutput() : nullptr;
+        for (auto &b : bars) {
+            const bool onThis = panelActive && (!panelOut || !b->targetOutput() || panelOut == b->targetOutput());
+            b->setLocalOverlayState(onThis, onThis && cover);
+        }
+    };
+    bool barsStarted = false;
+    bool outputsDirty = true;
+    auto syncOutputs = [&] {
+        outputsDirty = false;
+        if (!barHost || !barsStarted)
+            return;
+        for (auto it = bars.begin(); it != bars.end();) {
+            if ((*it)->finished) {
+                trace("bar_output_removed", "output=%s reason=closed remaining=%zu", (*it)->outputName().c_str(),
+                      bars.size() - 1);
+                it = bars.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        for (const auto &wo : wayland.outputs()) {
+            if (!wo.output)
+                continue;
+            auto it = ranges::find(bars, wo.output, [](const unique_ptr<Bar> &b) { return b->targetOutput(); });
+            if (it != bars.end()) {
+                (*it)->setOutputName(wo.connectorName);
+                continue;
+            }
+            auto created = make_unique<Bar>(wayland, renderer, niri, index, *barHost, wo.output, wo.connectorName);
+            Bar *raw = created.get();
+            created->setOutputChangedHandler([raw, &applyFullscreenToBar] { applyFullscreenToBar(*raw); });
+            if (!created->initialize()) {
+                trace("bar_output_failed", "output=%s", wo.connectorName.c_str());
+                continue;
+            }
+            applyFullscreenToBar(*created);
+            trace("bar_output_added", "output=%s total=%zu", created->outputName().c_str(), bars.size() + 1);
+            bars.push_back(std::move(created));
+        }
+        syncPanelPin();
+    };
+    if (shell)
+        barHost = make_unique<BarHost>(wayland, renderer, index, managed);
+    wayland.setOutputChangeCallback([&] { outputsDirty = true; });
+    wayland.setOutputLifecycleCallbacks(
+        [&](wl_output *) { outputsDirty = true; },
+        [&](wl_output *out) {
+            if (!out)
+                return;
+            if (barHost)
+                barHost->controls.outputRemoved(out);
+            if (panel && panel->targetOutput() == out) {
+                panel.reset();
+                if (sources.mode != Sources::Apps)
+                    sources.load(Sources::Apps);
+                if (barHost)
+                    barHost->controls.suppressed = false;
+                trace("unmapped", "reason=output_removed");
+            }
+            for (auto it = bars.begin(); it != bars.end();) {
+                if ((*it)->targetOutput() == out) {
+                    trace("bar_output_removed", "output=%s reason=hotplug remaining=%zu", (*it)->outputName().c_str(),
+                          bars.size() - 1);
+                    it = bars.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+            outputsDirty = true;
+        });
     // Quickshell owns the compatibility session. Wait for its bar to yield
     // and exit on EOF even if the parent is terminated without a shutdown.
     if (managed) {
         // Older Quick hosts ignore the optional announcement.
         // A bar that depends on host Bluetooth must not displace an older host.
-        puts(bar && bar->hasBluetooth() ? "hello:1:ordered-receipts:bluetooth" : "hello:1:ordered-receipts");
+        puts(barHost && barHost->hasBluetooth() ? "hello:1:ordered-receipts:bluetooth:multi-output"
+                                                : "hello:1:ordered-receipts:multi-output");
         puts("ready");
         fflush(stdout);
         pollfd ack{STDIN_FILENO, POLLIN, 0};
@@ -239,17 +334,27 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     // Coalesce the first Niri, device and application snapshots. An opening
     // already in flight takes priority over the bar's cold font/shader work.
     const auto barDeadline = micros() + 100000;
+    auto allBarsPresented = [&] {
+        return !bars.empty() && ranges::all_of(bars, [](const unique_ptr<Bar> &b) { return b->presented; });
+    };
     auto barTimeout = [&]() -> int {
-        if (bar->wlSurface())
-            return bar->timeoutMs();
-        if (panel && !panel->settled())
-            return -1;
-        return max(0LL, (barDeadline - micros() + 999) / 1000);
+        if (!barsStarted) {
+            if (panel && !panel->settled())
+                return -1;
+            return max(0LL, (barDeadline - micros() + 999) / 1000);
+        }
+        int t = barHost->timeoutMs();
+        for (const auto &b : bars) {
+            int limit = b->timeoutMs();
+            if (limit >= 0 && (t < 0 || limit < t))
+                t = limit;
+        }
+        return t;
     };
     launcher::TextPrimer primer;
     const bool profile = getenv("AFLOAT_PERF_TRACE") != nullptr;
     int tracePolls = 0;
-    auto launch = [&](string_view cmd) {
+    auto launch = [&](string_view cmd, wl_output *preferredOutput = nullptr) {
         // A new open or an explicit hide supersedes any pending return.
         interrupted = {};
         bool show = cmd != "close" && (cmd != "toggle" || !(panel && panel->open));
@@ -260,17 +365,18 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 fflush(stdout);
             }
             prewarm = false;
-            if (bar) {
-                bar->controls.dismiss(true);
-                bar->controls.suppressed = true;
+            if (barHost) {
+                barHost->controls.dismiss(true);
+                barHost->controls.suppressed = true;
             }
         }
         if (show && !index.loaded)
             index.refresh(shell);
         if (show && !panel) {
-            panel = make_unique<Panel>(wayland, renderer, ime, index, sources, look);
-            if (bar)
-                panel->setInsets(bar->topInset(), bar->bottomInset());
+            panel = make_unique<Panel>(wayland, renderer, ime, index, sources, look,
+                                       resolveTargetOutput(preferredOutput));
+            if (barHost)
+                panel->setInsets(barHost->topInset(), barHost->bottomInset());
             else if (managed)
                 panel->setInsets(max(0, hostReservation), max(0, -hostReservation));
             if (!panel->initialize())
@@ -282,26 +388,31 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                                                        : Sources::Apps);
         if (panel)
             panel->setOpen(show);
-        if (bar)
-            bar->setLocalOverlayState(panel && !panel->finished, panel && panel->coverActive());
+        syncPanelPin();
     };
     wayland.setKeyboardEventCallback([&](auto &event) {
         if (panel && panel->open)
             panel->keyboard(event);
-        else if (bar)
-            bar->controls.keyboard(event);
+        else if (barHost)
+            barHost->controls.keyboard(event);
     });
     wayland.setKeyboardFocusCallback([&](wl_surface *s, bool entered) {
         if (panel && panel->wlSurface() == s)
             panel->focus(entered);
     });
     wayland.setPointerEventCallback([&](auto &e) {
-        if (bar && e.surface && e.surface == bar->wlSurface())
-            bar->pointer(e);
-        else if (panel && panel->open && e.surface == panel->wlSurface())
+        if (e.surface) {
+            for (auto &b : bars) {
+                if (e.surface == b->wlSurface()) {
+                    b->pointer(e);
+                    return;
+                }
+            }
+        }
+        if (panel && panel->open && e.surface == panel->wlSurface())
             panel->pointer(e);
-        else if (bar)
-            bar->controls.pointer(e);
+        else if (barHost)
+            barHost->controls.pointer(e);
     });
     auto &timers = TimerManager::instance();
     bool done = false;
@@ -312,35 +423,50 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             fn();
         timers.tick();
         wayland.repeatTick();
-        if (bar) {
-            if (bar->finished)
-                break;
-            if (exchange(bar->toggle, false))
-                launch("toggle");
-            niri.tick();
-            if (!bar->wlSurface() && barTimeout() == 0) {
-                pollfd pending{ipc->fd, POLLIN, 0};
-                if (poll(&pending, 1, 0) == 0 && !bar->initialize())
-                    throw runtime_error("bar layer surface creation");
+        if (barHost) {
+            wl_output *toggleOutput = nullptr;
+            bool toggled = false;
+            for (auto &b : bars) {
+                if (exchange(b->toggle, false)) {
+                    toggled = true;
+                    toggleOutput = b->targetOutput();
+                }
             }
-            if (bar->wlSurface()) {
-                bar->setLocalOverlayState(panel && !panel->finished, panel && panel->coverActive());
-                bar->tick();
+            if (toggled)
+                launch("toggle", toggleOutput);
+            niri.tick();
+            if (!barsStarted && barTimeout() == 0) {
+                pollfd pending{ipc->fd, POLLIN, 0};
+                if (poll(&pending, 1, 0) == 0) {
+                    barsStarted = true;
+                    outputsDirty = true;
+                }
+            }
+            if (outputsDirty || ranges::any_of(bars, [](const unique_ptr<Bar> &b) { return b->finished; }))
+                syncOutputs();
+            if (barsStarted) {
+                if (barHost->tick()) {
+                    for (auto &b : bars)
+                        b->invalidate();
+                }
+                syncPanelPin();
+                for (auto &b : bars)
+                    b->tick();
             }
         }
         Surface::drainPendingFrameWork();
         Surface::drainPendingRenders();
-        if (managed && !reported && (!bar || bar->presented)) {
+        if (managed && !reported && (!barHost || allBarsPresented())) {
             reported = true;
             puts("mounted");
             puts("cover:1");
             puts("catalog:1");
             puts("prefs:1");
-            if (bar) {
+            if (barHost) {
                 puts("bar-layout:1");
                 puts("bar-fullscreen:1");
             }
-            if (bar && bar->hasBluetooth())
+            if (barHost && barHost->hasBluetooth())
                 puts("bluetooth:1");
             fflush(stdout);
         }
@@ -350,8 +476,9 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             panel.reset();
             if (sources.mode != Sources::Apps)
                 sources.load(Sources::Apps);
-            if (bar)
-                bar->controls.suppressed = false;
+            if (barHost)
+                barHost->controls.suppressed = false;
+            syncPanelPin();
             textures.trimUnused(48);
             trace("unmapped");
             if (managed && !request.empty()) {
@@ -373,13 +500,13 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                            {DeferredCall::wakeFd(), POLLIN, 0},     {signals, POLLIN, 0}, {sources.fd, POLLIN, 0}};
         if (managed)
             fds.push_back({STDIN_FILENO, POLLIN, 0});
-        if (bar) {
+        if (barHost) {
             niri.addPoll(fds);
-            bar->controls.addPoll(fds);
+            barHost->controls.addPoll(fds);
         }
         auto texIdx = textures.addPollFds(fds);
         int timeout = timers.pollTimeoutMs();
-        if (bar)
+        if (barHost)
             for (int limit : {barTimeout(), niri.timeoutMs()})
                 if (limit >= 0 && (timeout < 0 || limit < timeout))
                     timeout = limit;
@@ -391,7 +518,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         const bool pending = prewarm && renderer.textPending();
         if (pending && (timeout < 0 || timeout > 16))
             timeout = 16;
-        const bool idlePrime = prewarm && !pending && (!bar || bar->presented);
+        const bool idlePrime = prewarm && !pending && (!barHost || allBarsPresented());
         if (idlePrime || Surface::hasPendingFrameWork() || Surface::hasPendingRenders())
             timeout = 0;
         // Separate time asleep in poll from rendering, dispatch and the
@@ -432,13 +559,13 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                     index.railExpanded = cmd.back() == '1';
                 } else if (cmd.starts_with("inset:")) {
                     hostReservation = clamp<gint64>(g_ascii_strtoll(cmd.c_str() + 6, nullptr, 10), -88, 88);
-                    if (panel && !bar)
+                    if (panel && !barHost)
                         panel->setInsets(max(0, hostReservation), max(0, -hostReservation));
                 } else if (cmd.starts_with("look:")) {
                     look = lazer::Look(string_view(cmd).substr(5));
-                    if (bar) {
-                        bar->controls.hostLook = look;
-                        bar->controls.refresh();
+                    if (barHost) {
+                        barHost->controls.hostLook = look;
+                        barHost->controls.refresh();
                     }
                     auto next = palette;
                     next.primary = look.accent;
@@ -482,21 +609,26 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                         panel->restore(state);
                     }
                 } else if (cmd == "hide") {
-                    if (bar)
-                        bar->controls.dismiss(true);
+                    if (barHost)
+                        barHost->controls.dismiss(true);
                     launch("close");
                 } else if (accepts(launcherCommands, cmd)) {
                     trace("bridge", "command=%s", cmd.c_str());
                     launch(cmd);
-                } else if (bar && cmd.starts_with("bar-layout:")) {
-                    if (!bar->reconfigure(string_view(cmd).substr(11))) {
+                } else if (barHost && cmd.starts_with("bar-layout:")) {
+                    bool moved = false, sectionsChanged = false;
+                    if (!barHost->reconfigure(string_view(cmd).substr(11), moved, sectionsChanged)) {
                         trace("bar_fallback", "reason=unsupported_layout");
                         done = true;
                         return false;
                     }
+                    if (moved || sectionsChanged) {
+                        for (auto &b : bars)
+                            b->onLayoutChanged(moved);
+                    }
                     if (panel)
-                        panel->setInsets(bar->topInset(), bar->bottomInset());
-                } else if (bar && cmd.starts_with("bar-fullscreen:")) {
+                        panel->setInsets(barHost->topInset(), barHost->bottomInset());
+                } else if (barHost && cmd.starts_with("bar-fullscreen:")) {
                     auto data = nlohmann::json::parse(string_view(cmd).substr(15), nullptr, false);
                     if (!data.is_object() || !data["enabled"].is_boolean() || !data["outputs"].is_object())
                         return false;
@@ -510,12 +642,16 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                     fullscreenAutoHide = data["enabled"].get<bool>();
                     outputFullscreen = std::move(next);
                     applyBarFullscreen();
-                } else if (bar && cmd.starts_with("bt:")) {
-                    return bar->updateBluetooth(cmd.substr(3));
-                } else if (bar && cmd.starts_with("bell:")) {
-                    bar->controls.remoteDnd = cmd.contains("dnd");
-                    bar->controls.remoteUnread = cmd.contains("unread");
-                    bar->invalidate();
+                } else if (barHost && cmd.starts_with("bt:")) {
+                    if (!barHost->updateBluetooth(cmd.substr(3)))
+                        return false;
+                    for (auto &b : bars)
+                        b->invalidate();
+                } else if (barHost && cmd.starts_with("bell:")) {
+                    barHost->controls.remoteDnd = cmd.contains("dnd");
+                    barHost->controls.remoteUnread = cmd.contains("unread");
+                    for (auto &b : bars)
+                        b->invalidate();
                 } else {
                     return false;
                 }
@@ -523,14 +659,14 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             });
         }
         if (fds[1].revents) {
-            const auto cmd = ipc->receive(managed, bool(bar), launch);
+            const auto cmd = ipc->receive(managed, bool(barHost), [&](string_view m) { launch(m); });
             if (accepts(launcherCommands, cmd) || accepts(serviceCommands, cmd) || cmd == "quit")
                 trace("ipc", "command=%s", cmd.c_str());
             if (cmd == "quit")
                 done = true;
             else if (accepts(launcherCommands, cmd)) {
                 launch(cmd);
-            } else if (bar && accepts(serviceCommands, cmd)) {
+            } else if (barHost && accepts(serviceCommands, cmd)) {
                 if (cmd == "notifications" || cmd == "volume" || cmd == "media") {
                     if (panel) {
                         panel->setOpen(false);
@@ -538,9 +674,10 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                         if (sources.mode != Sources::Apps)
                             sources.load(Sources::Apps);
                     }
-                    bar->controls.suppressed = false;
+                    barHost->controls.suppressed = false;
+                    syncPanelPin();
                 }
-                bar->controls.command(cmd);
+                barHost->controls.command(cmd, resolveTargetOutput());
             }
         }
         if (fds[5].revents) {
@@ -554,16 +691,16 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             if (panel)
                 panel->indexChanged();
         }
-        if (bar) {
+        if (barHost) {
             niri.dispatch(fds);
-            bar->controls.dispatch(fds);
+            barHost->controls.dispatch(fds);
         }
         textures.dispatch(fds, texIdx);
         // An opening may arrive on either the launcher socket or the
         // managed host pipe. Service both before each bounded warm slice.
         if (idlePrime && !result && !done && !Surface::hasPendingFrameWork() && !Surface::hasPendingRenders()) {
             const auto &outputs = wayland.outputs();
-            const float scale = bar ? bar->effectiveBufferScale() :
+            const float scale = !bars.empty() ? bars.front()->effectiveBufferScale() :
                                 outputs.size() == 1 ? outputs.front().configuredScale() : 1.f;
             try {
                 if (!primer.complete()) {
@@ -582,8 +719,11 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             }
         }
     }
+    wayland.setOutputLifecycleCallbacks({}, {});
+    wayland.setOutputChangeCallback({});
     panel.reset();
-    bar.reset();
+    bars.clear();
+    barHost.reset();
     // Detaching alone would leave the proxy alive after disconnection.
     ime.cleanup();
     wayland.setTextInputService(nullptr);

@@ -269,8 +269,8 @@ struct ToastStack::Impl {
     }
 };
 
-ToastStack::ToastStack(Controls &c, WaylandConnection &w, RenderContext &r)
-    : Surface(w), scene(make_unique<Impl>(c, *this)) {
+ToastStack::ToastStack(Controls &c, WaylandConnection &w, RenderContext &r, wl_output *targetOutput)
+    : Surface(w), scene(make_unique<Impl>(c, *this)), output(targetOutput) {
     setRenderContext(&r);
     setSceneRoot(&scene->root);
     setHoldFirstFrameForPendingContent(false);
@@ -290,7 +290,7 @@ ToastStack::~ToastStack() {
 bool ToastStack::initialize() {
     if (!createWlSurface())
         return false;
-    role = zwlr_layer_shell_v1_get_layer_surface(m_connection.extension<LayerShell>().shell, m_surface, nullptr,
+    role = zwlr_layer_shell_v1_get_layer_surface(m_connection.extension<LayerShell>().shell, m_surface, output,
                                                  ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "afloat-native-notifications");
     if (!role)
         return false;
