@@ -1,0 +1,65 @@
+mono_us=23843350947 event=bar_configure width=1280 height=48 scale=1.000 bottom=0 margin=0
+mono_us=23843350998 event=bar_input_region output=winit full=1 owned=0 bottom=0 w=1280 h=48 rects=1
+mono_us=23848263255 event=bar_input_region output=winit full=0 owned=0 bottom=0 w=1280 h=48 rects=1
+mono_us=23848263335 event=bar_reveal output=winit reason=host enabled=1 fullscreen=1 owned=0 pinned=0 revealed=0 armed=1 hovered=0 progress=1.000
+mono_us=23848706371 event=bar_input_region output=winit full=1 owned=0 bottom=0 w=1280 h=48 rects=1
+mono_us=23848706417 event=bar_reveal output=winit reason=enter enabled=1 fullscreen=1 owned=0 pinned=0 revealed=1 armed=0 hovered=1 progress=0.000
+mono_us=23849410398 event=bar_reveal output=winit reason=move enabled=1 fullscreen=1 owned=0 pinned=0 revealed=1 armed=1 hovered=1 progress=1.000
+mono_us=23850119751 event=bar_input_region output=winit full=0 owned=0 bottom=0 w=1280 h=48 rects=1
+mono_us=23850119795 event=bar_reveal output=winit reason=leave enabled=1 fullscreen=1 owned=0 pinned=0 revealed=0 armed=1 hovered=0 progress=1.000
+mono_us=23850758785 event=bar_input_region output=winit full=1 owned=0 bottom=0 w=1280 h=48 rects=1
+mono_us=23850758834 event=bar_reveal output=winit reason=enter enabled=1 fullscreen=1 owned=0 pinned=0 revealed=1 armed=0 hovered=1 progress=0.000
+mono_us=23851320433 event=bar_reveal output=winit reason=move enabled=1 fullscreen=1 owned=0 pinned=0 revealed=1 armed=1 hovered=1 progress=1.000
+mono_us=23851560846 event=popup_open type=5 pinned=0 anchor=1222
+mono_us=23851560922 event=bar_reveal output=winit reason=pin enabled=1 fullscreen=1 owned=0 pinned=1 revealed=1 armed=1 hovered=1 progress=1.000
+mono_us=23852841772 event=popup_closing 
+mono_us=23853024883 event=popup_unmapped 
+mono_us=23853024942 event=bar_reveal output=winit reason=unpin enabled=1 fullscreen=1 owned=0 pinned=0 revealed=1 armed=1 hovered=0 progress=1.000
+mono_us=23853226062 event=bar_input_region output=winit full=0 owned=0 bottom=0 w=1280 h=48 rects=1
+mono_us=23853226100 event=bar_reveal output=winit reason=idle enabled=1 fullscreen=1 owned=0 pinned=0 revealed=0 armed=1 hovered=0 progress=1.000
+mono_us=23853709544 event=bridge command=toggle
+mono_us=23853710588 event=opening input=1
+mono_us=23853710604 event=bar_input_region output=winit full=1 owned=0 bottom=0 w=1280 h=48 rects=1
+mono_us=23853710614 event=bar_reveal output=winit reason=panel_open enabled=1 fullscreen=1 owned=0 pinned=1 revealed=1 armed=1 hovered=0 progress=0.000
+mono_us=23854578673 event=bridge command=toggle
+mono_us=23854578725 event=closing input=0
+mono_us=23855083896 event=unmapped 
+mono_us=23855090520 event=bar_reveal output=winit reason=panel_close enabled=1 fullscreen=1 owned=0 pinned=0 revealed=1 armed=1 hovered=0 progress=1.000
+mono_us=23855291770 event=bar_input_region output=winit full=0 owned=0 bottom=0 w=1280 h=48 rects=1
+mono_us=23855291814 event=bar_reveal output=winit reason=idle enabled=1 fullscreen=1 owned=0 pinned=0 revealed=0 armed=1 hovered=0 progress=1.000
+mono_us=23855748164 event=bar_input_region output=winit full=1 owned=0 bottom=0 w=1280 h=48 rects=1
+mono_us=23855748195 event=bar_reveal output=winit reason=host enabled=1 fullscreen=1 owned=0 pinned=1 revealed=1 armed=1 hovered=0 progress=0.000
+mono_us=23856629252 event=bar_reveal output=winit reason=host enabled=1 fullscreen=1 owned=0 pinned=0 revealed=1 armed=1 hovered=0 progress=1.000
+mono_us=23856829707 event=bar_input_region output=winit full=0 owned=0 bottom=0 w=1280 h=48 rects=1
+mono_us=23856829753 event=bar_reveal output=winit reason=idle enabled=1 fullscreen=1 owned=0 pinned=0 revealed=0 armed=1 hovered=0 progress=1.000
+mono_us=23857711338 event=bar_input_region output=winit full=1 owned=0 bottom=0 w=1280 h=48 rects=1
+mono_us=23857711378 event=bar_reveal output=winit reason=host enabled=1 fullscreen=0 owned=0 pinned=0 revealed=1 armed=1 hovered=0 progress=0.000
+mono_us=23858381095 event=bar_input_region output=winit full=0 owned=0 bottom=0 w=1280 h=48 rects=1
+mono_us=23858381132 event=bar_reveal output=winit reason=host enabled=1 fullscreen=1 owned=0 pinned=0 revealed=0 armed=1 hovered=0 progress=1.000
+mono_us=23859139074 event=bar_input_region output=winit full=1 owned=0 bottom=0 w=1280 h=48 rects=1
+mono_us=23859139105 event=bar_reveal output=winit reason=host enabled=1 fullscreen=0 owned=0 pinned=0 revealed=1 armed=1 hovered=0 progress=0.000
+mono_us=23860502707 event=bar_input_region output=winit full=0 owned=0 bottom=0 w=1280 h=48 rects=1
+mono_us=23860502753 event=bar_reveal output=winit reason=host enabled=1 fullscreen=1 owned=0 pinned=0 revealed=0 armed=0 hovered=1 progress=1.000
+mono_us=23862058662 event=bar_input_region output=winit full=1 owned=0 bottom=0 w=1280 h=48 rects=1
+mono_us=23862058698 event=bar_reveal output=winit reason=enter enabled=1 fullscreen=1 owned=0 pinned=0 revealed=1 armed=0 hovered=1 progress=0.000
+mono_us=23862714966 event=bar_input_region output=winit full=0 owned=0 bottom=0 w=1280 h=48 rects=1
+mono_us=23862714997 event=bar_reveal output=winit reason=leave enabled=1 fullscreen=1 owned=0 pinned=0 revealed=0 armed=1 hovered=0 progress=1.000
+mono_us=23863208222 event=bar_input_region output=winit full=1 owned=0 bottom=0 w=1280 h=48 rects=1
+mono_us=23863208254 event=bar_reveal output=winit reason=host enabled=0 fullscreen=1 owned=0 pinned=0 revealed=1 armed=1 hovered=0 progress=0.000
+mono_us=23864074363 event=bar_input_region output=winit full=0 owned=0 bottom=0 w=1280 h=48 rects=1
+mono_us=23864074394 event=bar_reveal output=winit reason=host enabled=1 fullscreen=1 owned=0 pinned=0 revealed=0 armed=1 hovered=0 progress=1.000
+mono_us=23865033044 event=bar_input_region output=winit full=0 owned=0 bottom=1 w=1280 h=48 rects=1
+mono_us=23865033073 event=bar_layout height=54 bottom=1 margin=4 groups=3/1/6
+mono_us=23865050070 event=bar_configure width=1272 height=54 scale=1.000 bottom=1 margin=4
+mono_us=23865050132 event=bar_input_region output=winit full=0 owned=0 bottom=1 w=1272 h=54 rects=1
+mono_us=23866274261 event=bar_input_region output=winit full=1 owned=0 bottom=1 w=1272 h=54 rects=1
+mono_us=23866274310 event=bar_reveal output=winit reason=enter enabled=1 fullscreen=1 owned=0 pinned=0 revealed=1 armed=0 hovered=1 progress=0.000
+mono_us=23866848257 event=bar_input_region output=winit full=0 owned=0 bottom=1 w=1272 h=54 rects=1
+mono_us=23866848289 event=bar_reveal output=winit reason=leave enabled=1 fullscreen=1 owned=0 pinned=0 revealed=0 armed=1 hovered=0 progress=1.000
+mono_us=23867525661 event=bar_input_region output=winit full=0 owned=0 bottom=0 w=1272 h=54 rects=1
+mono_us=23867525694 event=bar_layout height=48 bottom=0 margin=0 groups=3/1/6
+mono_us=23867546120 event=bar_configure width=1280 height=48 scale=1.000 bottom=0 margin=0
+mono_us=23867546155 event=bar_input_region output=winit full=0 owned=0 bottom=0 w=1280 h=48 rects=1
+mono_us=23868212359 event=bar_input_region output=winit full=1 owned=0 bottom=0 w=1280 h=48 rects=1
+mono_us=23868212403 event=bar_reveal output=winit reason=host enabled=1 fullscreen=0 owned=0 pinned=0 revealed=1 armed=1 hovered=0 progress=0.000
+mono_us=23869003242 event=exit 
