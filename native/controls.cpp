@@ -1478,6 +1478,9 @@ class Flyout final : public Surface {
 Controls::Controls(WaylandConnection &w, RenderContext &r, const BarSettings &settings, AppIndex &apps)
     : wayland(w), context(r), config(settings), index(apps) {
     notices = make_unique<Notices>(config.notifications);
+    if (config.managed) {
+        notices->onHostIntent = [](string line) { sendHost(line); };
+    }
     media = make_unique<Media>();
     syncSources();
 }
@@ -1593,6 +1596,15 @@ bool Controls::updateWindowHint(string_view body, wl_output *output, float cente
     trace("window_hint", "held=1 ws=%d windows=%zu", hint.workspaceIndex, hint.windows.size());
     return true;
 }
+bool Controls::updateNotices(string_view body, string &outPosition) {
+    if (!notices->applyRemoteSnapshot(body, outPosition))
+        return false;
+    remoteNotices = true;
+    remoteDnd = notices->dnd;
+    remoteUnread = ranges::any_of(notices->history, &Notices::Entry::unread);
+    return true;
+}
+void Controls::resetToasts() { toasts.reset(); }
 void Controls::setBrightnessPercent(int pct) {
     pct = clamp(pct, 1, 100);
     if (devices.brightness.known)
@@ -1671,7 +1683,7 @@ void Controls::click(Control c, float x, uint32_t button, wl_output *output) {
             return;
         }
     }
-    if (config.managed && (c.type == Control::Settings || c.type == Control::Center)) {
+    if (config.managed && (c.type == Control::Settings || (c.type == Control::Center && !remoteNotices))) {
         dismiss();
         puts(c.type == Control::Settings ? "settings" : button == BTN_LEFT ? "notifications" : "dnd");
         fflush(stdout);

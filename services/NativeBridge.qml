@@ -109,6 +109,8 @@ Singleton {
     property bool barFullscreenRequested: false
     property bool barDevicesRequested: false
     property bool barHintRequested: false
+    property bool barNoticesRequested: false
+    property bool _noticeHoldActive: false
     property var hostPinnedOutputs: ({})
     function setHostPinned(screenName, pinned) {
         const name = screenName == null ? "" : String(screenName)
@@ -331,6 +333,164 @@ Singleton {
         }
         send(line)
     }
+
+    // Coalesced read-only notification snapshot (active toasts + history) for
+    // Native ToastStack & Notification Center while Quick keeps D-Bus ownership.
+    readonly property string barNotices: {
+        if (!active || !desktop || !barNoticesRequested)
+            return ""
+        const svc = Services.NotificationService
+        const _rev = svc.historyRevision
+        const _pCount = svc.popupList ? svc.popupList.count : 0
+        const _hCount = svc.historyList ? svc.historyList.count : 0
+        const _unread = svc.unreadCount
+        const dnd = svc.dndEnabled === true
+        const pos = String(svc.notificationPosition || "top-right")
+        const popupMap = ({})
+        for (let i = 0; i < _pCount; i++) {
+            const p = svc.popupList.get(i)
+            if (!p)
+                continue
+            const key = String(p.notifId)
+            let acts = []
+            if (p.actionsJson) {
+                try {
+                    const parsed = JSON.parse(String(p.actionsJson))
+                    if (Array.isArray(parsed)) {
+                        for (let j = 0; j < parsed.length && acts.length < 6; j++) {
+                            const a = parsed[j]
+                            if (a && a.identifier && a.text)
+                                acts.push({ id: String(a.identifier), label: String(a.text) })
+                        }
+                    }
+                } catch (e) {}
+            }
+            popupMap[key] = {
+                key: key,
+                app: String(p.appName || ""),
+                summary: String(p.summary || ""),
+                body: String(p.body || ""),
+                icon: String(p.icon || ""),
+                urgency: Number(p.urgency || 1),
+                timestamp: Number(p.timestamp || 0),
+                actions: acts
+            }
+        }
+        const items = []
+        const seen = ({})
+        const limit = Math.min(_hCount, 40)
+        for (let i = 0; i < limit; i++) {
+            const h = svc.historyList.get(i)
+            if (!h)
+                continue
+            const key = String(h.notifId)
+            seen[key] = true
+            const live = popupMap[key] || null
+            let acts = live ? live.actions : []
+            if (!acts.length && h.actionsText) {
+                try {
+                    const parsed = JSON.parse(String(h.actionsText))
+                    if (Array.isArray(parsed)) {
+                        for (let j = 0; j < parsed.length && acts.length < 6; j++) {
+                            const a = parsed[j]
+                            if (a && a.identifier && a.text)
+                                acts.push({ id: String(a.identifier), label: String(a.text) })
+                        }
+                    }
+                } catch (e) {}
+            }
+            items.push({
+                key: key,
+                app: String(h.appName || ""),
+                summary: String(h.summary || ""),
+                body: String(h.body || ""),
+                icon: String(h.icon || ""),
+                urgency: Number(h.urgency || 1),
+                unread: h.read !== true,
+                sticky: h.sticky === true,
+                popup: live !== null,
+                timestamp: Number(h.timestamp || 0),
+                actions: acts
+            })
+        }
+        for (const key in popupMap) {
+            if (seen[key] || items.length >= 48)
+                continue
+            const live = popupMap[key]
+            items.push({
+                key: live.key,
+                app: live.app,
+                summary: live.summary,
+                body: live.body,
+                icon: live.icon,
+                urgency: live.urgency,
+                unread: true,
+                sticky: false,
+                popup: true,
+                timestamp: live.timestamp,
+                actions: live.actions
+            })
+        }
+        return JSON.stringify({ dnd: dnd, position: pos, items: items })
+    }
+    onBarNoticesChanged: Qt.callLater(publishBarNotices)
+    function publishBarNotices() {
+        if (!barNotices)
+            return
+        const line = "bar-notices:" + barNotices
+        if (line.length > 65536) {
+            console.warn("[native] oversized bar notices snapshot ignored")
+            return
+        }
+        send(line)
+    }
+    function setNoticeHold(held) {
+        const next = held === true
+        if (next === _noticeHoldActive)
+            return
+        _noticeHoldActive = next
+        if (next)
+            Services.NotificationService.holdPopups()
+        else
+            Services.NotificationService.releasePopups()
+    }
+    property Connections _noticeExpiryBridge: Connections {
+        target: Services.NotificationService
+        function onPopupCloseRequested(notifId) {
+            if (root.barActive && root.barNoticesRequested)
+                Services.NotificationService.dismissPopup(notifId)
+        }
+    }
+    function handleNoticeIntent(line) {
+        const svc = Services.NotificationService
+        if (line === "notice-mark-read") {
+            svc.markAllRead()
+        } else if (line === "notice-clear") {
+            svc.clearHistory()
+        } else if (line === "notice-dnd:0" || line === "notice-dnd:1") {
+            Services.SettingsService.notifications.dnd = line.endsWith("1")
+            Services.SettingsService.save()
+        } else if (line === "notice-hold:0" || line === "notice-hold:1") {
+            root.setNoticeHold(line.endsWith("1"))
+        } else if (line.startsWith("notice-dismiss:")) {
+            try { svc.dismissPopup(decodeURIComponent(line.slice(15))) } catch (e) {}
+        } else if (line.startsWith("notice-remove:")) {
+            try { svc.removeHistory(decodeURIComponent(line.slice(14))) } catch (e) {}
+        } else if (line.startsWith("notice-pin:")) {
+            try { svc.toggleSticky(decodeURIComponent(line.slice(11))) } catch (e) {}
+        } else if (line.startsWith("notice-invoke:")) {
+            const rest = line.slice(14)
+            const sep = rest.indexOf(":")
+            if (sep > 0) {
+                try {
+                    const key = decodeURIComponent(rest.slice(0, sep))
+                    const act = decodeURIComponent(rest.slice(sep + 1))
+                    if (!svc.invokePopupAction(key, act))
+                        svc.invokeSyntheticAction(key, act)
+                } catch (e) {}
+            }
+        }
+    }
     function handleBarContextAction(spec) {
         const parts = spec.split(":")
         if (parts.length !== 3)
@@ -444,6 +604,8 @@ Singleton {
             barFullscreenRequested = false
             barDevicesRequested = false
             barHintRequested = false
+            barNoticesRequested = false
+            setNoticeHold(false)
             preferencesRequested = false
             fontsRequested = false
             publishedPreferences = null
@@ -675,6 +837,11 @@ Singleton {
                         root.barHintRequested = true
                         console.info("[native] bar hint subscribed", root.generation)
                     }
+                } else if (root.mounted && root.desktop && line === "bar-notices:1") {
+                    if (!root.barNoticesRequested) {
+                        root.barNoticesRequested = true
+                        console.info("[native] bar notices subscribed", root.generation)
+                    }
                 } else if (root.mounted && line === "bluetooth:1") {
                     // One subscription per mount. A reconnect gets nothing
                     // replayed until the new child asks again.
@@ -761,6 +928,8 @@ Singleton {
                         root.hostRequest("sidebar:" + page)
                 } else if (root.active && root.barActive && root.barDevicesRequested && line.startsWith("bar-context:")) {
                     root.handleBarContextAction(line.slice(12))
+                } else if (root.active && root.barActive && root.barNoticesRequested && line.startsWith("notice-")) {
+                    root.handleNoticeIntent(line)
                 } else if (root.active && root.barActive && (root.bluetoothRequested || root.barDevicesRequested)
                            && (line === "bluetooth" || line === "bt-toggle")) {
                     if (line === "bluetooth" || Services.BluetoothService.bluetoothAvailable)
@@ -777,6 +946,7 @@ Singleton {
             root.yielded = false
             root.mounted = false
             root.stopping = false
+            root.setNoticeHold(false)
             if (unexpected)
                 root.enabled = false
             console.info("[native] Quick restored", code, status)

@@ -71,12 +71,14 @@ class Controls {
     std::optional<lazer::Look> hostLook;
     bool light = false;
     int bluetoothState = 0, bluetoothSignal = 0, bluetoothCharge = -1;
-    bool remoteDnd = false, remoteUnread = false;
+    bool remoteDnd = false, remoteUnread = false, remoteNotices = false;
     bool suppressed = false;
     Controls(WaylandConnection &, RenderContext &, const BarSettings &, AppIndex &);
     ~Controls();
     bool updateDevices(std::string_view);
     bool updateWindowHint(std::string_view, wl_output *output, float centerX);
+    bool updateNotices(std::string_view, std::string &outPosition);
+    void resetToasts();
     void setBrightnessPercent(int pct);
     const Audio::Device *sink() const;
     const Tray::Item *item(const std::string &key) const;

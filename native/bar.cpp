@@ -384,10 +384,11 @@ class BarScene {
         } else if (id == "notifications") {
             auto &n = *host.controls.notices;
             button({Target::Popup, 0, {Control::Center}}, x, w);
-            bool quiet = config.managed ? host.controls.remoteDnd : n.dnd;
+            bool quiet = (config.managed && !host.controls.remoteNotices) ? host.controls.remoteDnd : n.dnd;
             svg(*content, r, quiet ? "bell-off.svg" : "bell.svg", 21, config.managed || n.connected ? text : sub)
                 ->setPosition(x + 7, mid - 11);
-            if (config.managed ? host.controls.remoteUnread : ranges::any_of(n.history, &Notices::Entry::unread))
+            if ((config.managed && !host.controls.remoteNotices) ? host.controls.remoteUnread
+                                                                 : ranges::any_of(n.history, &Notices::Entry::unread))
                 place(*box(*content, accent, 4), x + 25, mid - 12, 8, 8);
         } else if (id == "media") {
             auto p = host.controls.player();

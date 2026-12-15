@@ -1,8 +1,10 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -21,6 +23,7 @@ class Notices {
     };
     struct Entry {
         std::uint32_t id = 0;
+        std::string key;
         std::string app, summary, body, icon;
         int urgency = 1;
         bool unread = true, sticky = false, popup = false;
@@ -35,10 +38,12 @@ class Notices {
     Notices &operator=(const Notices &) = delete;
 
     std::vector<Entry> history;
-    bool connected = false, dnd = false;
+    bool connected = false, dnd = false, remoteMode = false;
     int fd;
     std::uint64_t revision = 0;
+    std::function<void(std::string)> onHostIntent;
 
+    bool applyRemoteSnapshot(std::string_view json, std::string &outPosition);
     void drain();
     void setDnd(bool enabled);
     void suppress(bool enabled);

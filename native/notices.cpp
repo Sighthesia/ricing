@@ -1,7 +1,9 @@
 #include "notices.h"
 
+#include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cerrno>
+#include <cstdio>
 #include <cstring>
 #include <gio/gio.h>
 #include <list>
@@ -568,11 +570,91 @@ Notices::~Notices() {
     close(fd);
 }
 
+static std::string encodeNoticeToken(std::string_view raw) {
+    std::string out;
+    out.reserve(raw.size());
+    for (unsigned char c : raw) {
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' ||
+            c == '.' || c == '~') {
+            out.push_back(char(c));
+        } else {
+            char buf[4];
+            std::snprintf(buf, sizeof(buf), "%%%02X", unsigned(c));
+            out.append(buf);
+        }
+    }
+    return out;
+}
+
+static std::uint32_t hashNoticeKey(std::string_view key) {
+    // Stable FNV-1a 32-bit non-zero ID so ToastStack tracks cards across snapshot updates.
+    std::uint32_t h = 2166136261u;
+    for (unsigned char c : key) {
+        h ^= c;
+        h *= 16777619u;
+    }
+    return h ? h : 1u;
+}
+
+bool Notices::applyRemoteSnapshot(std::string_view body, std::string &outPosition) {
+    auto data = nlohmann::json::parse(body, nullptr, false);
+    if (!data.is_object())
+        return false;
+    remoteMode = true;
+    connected = true;
+    if (data.contains("dnd") && data["dnd"].is_boolean())
+        dnd = data["dnd"].get<bool>();
+    if (data.contains("position") && data["position"].is_string()) {
+        auto pos = data["position"].get<std::string>();
+        if (pos == "top-left" || pos == "top-right" || pos == "bottom-left" || pos == "bottom-right")
+            outPosition = std::move(pos);
+    }
+    std::vector<Entry> next;
+    if (data.contains("items") && data["items"].is_array()) {
+        for (const auto &item : data["items"]) {
+            if (!item.is_object() || next.size() >= 64)
+                break;
+            Entry e;
+            e.key = item.value("key", std::string{});
+            if (e.key.empty())
+                continue;
+            e.id = hashNoticeKey(e.key);
+            e.app = item.value("app", std::string{});
+            e.summary = item.value("summary", std::string{});
+            e.body = item.value("body", std::string{});
+            e.icon = item.value("icon", std::string{});
+            if (e.icon.starts_with("file://"))
+                e.icon.erase(0, 7);
+            e.urgency = std::clamp(item.value("urgency", 1), 0, 2);
+            e.unread = item.value("unread", false);
+            e.sticky = item.value("sticky", false);
+            e.popup = item.value("popup", false);
+            e.timestamp = item.value("timestamp", std::int64_t{0});
+            if (item.contains("actions") && item["actions"].is_array()) {
+                for (const auto &act : item["actions"]) {
+                    if (!act.is_object() || e.actions.size() >= 6)
+                        break;
+                    auto aid = act.value("id", std::string{});
+                    auto alabel = act.value("label", std::string{});
+                    if (!aid.empty() && !alabel.empty())
+                        e.actions.emplace_back(std::move(aid), std::move(alabel));
+                }
+            }
+            next.push_back(std::move(e));
+        }
+    }
+    history = std::move(next);
+    ++revision;
+    return true;
+}
+
 void Notices::drain() {
     eventfd_t count;
     while (eventfd_read(fd, &count) < 0)
         if (errno != EINTR)
             return;
+    if (remoteMode)
+        return;
     std::shared_ptr<const Snapshot> snapshot;
     {
         std::lock_guard lock(worker->mutex);
@@ -586,14 +668,76 @@ void Notices::drain() {
     revision = snapshot->revision;
 }
 
-void Notices::setDnd(bool enabled) { worker->send({Operation::Dnd, 0, enabled}); }
-void Notices::suppress(bool enabled) { worker->send({Operation::Suppress, 0, enabled}); }
-void Notices::dismiss(std::uint32_t id) { worker->send({Operation::Dismiss, id}); }
-void Notices::remove(std::uint32_t id) { worker->send({Operation::Remove, id}); }
+void Notices::setDnd(bool enabled) {
+    if (remoteMode) {
+        if (onHostIntent)
+            onHostIntent(enabled ? "notice-dnd:1" : "notice-dnd:0");
+        return;
+    }
+    worker->send({Operation::Dnd, 0, enabled});
+}
+void Notices::suppress(bool enabled) {
+    if (remoteMode) {
+        if (onHostIntent)
+            onHostIntent(enabled ? "notice-hold:1" : "notice-hold:0");
+        return;
+    }
+    worker->send({Operation::Suppress, 0, enabled});
+}
+void Notices::dismiss(std::uint32_t id) {
+    if (remoteMode) {
+        auto it = std::ranges::find(history, id, &Entry::id);
+        if (it != history.end() && !it->key.empty() && onHostIntent)
+            onHostIntent("notice-dismiss:" + encodeNoticeToken(it->key));
+        return;
+    }
+    worker->send({Operation::Dismiss, id});
+}
+void Notices::remove(std::uint32_t id) {
+    if (remoteMode) {
+        auto it = std::ranges::find(history, id, &Entry::id);
+        if (it != history.end() && !it->key.empty() && onHostIntent)
+            onHostIntent("notice-remove:" + encodeNoticeToken(it->key));
+        return;
+    }
+    worker->send({Operation::Remove, id});
+}
 void Notices::invoke(std::uint32_t id, std::string action) {
+    if (remoteMode) {
+        auto it = std::ranges::find(history, id, &Entry::id);
+        if (it != history.end() && !it->key.empty() && onHostIntent)
+            onHostIntent("notice-invoke:" + encodeNoticeToken(it->key) + ":" + encodeNoticeToken(action));
+        return;
+    }
     worker->send({Operation::Invoke, id, false, std::move(action)});
 }
-void Notices::toggleSticky(std::uint32_t id) { worker->send({Operation::ToggleSticky, id}); }
-void Notices::markRead() { worker->send({Operation::MarkRead}); }
-void Notices::clear() { worker->send({Operation::Clear}); }
-void Notices::hover(std::uint32_t id) { worker->send({Operation::Hover, id}); }
+void Notices::toggleSticky(std::uint32_t id) {
+    if (remoteMode) {
+        auto it = std::ranges::find(history, id, &Entry::id);
+        if (it != history.end() && !it->key.empty() && onHostIntent)
+            onHostIntent("notice-pin:" + encodeNoticeToken(it->key));
+        return;
+    }
+    worker->send({Operation::ToggleSticky, id});
+}
+void Notices::markRead() {
+    if (remoteMode) {
+        if (onHostIntent)
+            onHostIntent("notice-mark-read");
+        return;
+    }
+    worker->send({Operation::MarkRead});
+}
+void Notices::clear() {
+    if (remoteMode) {
+        if (onHostIntent)
+            onHostIntent("notice-clear");
+        return;
+    }
+    worker->send({Operation::Clear});
+}
+void Notices::hover(std::uint32_t id) {
+    if (remoteMode)
+        return;
+    worker->send({Operation::Hover, id});
+}

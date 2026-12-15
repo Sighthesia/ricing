@@ -20,6 +20,7 @@ Variants {
         PanelWindow {
             id: notificationWindow
             screen: screenScope.modelData
+            visible: !(Services.NativeBridge.barActive && Services.NativeBridge.barNoticesRequested)
             color: "transparent"
             WlrLayershell.namespace: "afloat-notifications"
             implicitWidth: notificationStack.implicitWidth + 560
@@ -79,7 +80,7 @@ Variants {
             // surface that actually covers the tray column is afloat-bar, which
             // is on the Overlay layer and so above both.
             function publishClaimedRegion() {
-                if (notificationStack.implicitHeight <= 0) {
+                if (!notificationWindow.visible || notificationStack.implicitHeight <= 0) {
                     PopupInputArbitration.releaseInputRegion()
                     return
                 }

@@ -469,6 +469,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 puts("bar-fullscreen:1");
                 puts("bar-devices:1");
                 puts("bar-hint:1");
+                puts("bar-notices:1");
             }
             if (barHost && barHost->hasBluetooth())
                 puts("bluetooth:1");
@@ -665,6 +666,16 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                     }
                     if (!barHost->controls.updateWindowHint(string_view(cmd).substr(9), out, centerX))
                         return false;
+                } else if (barHost && cmd.starts_with("bar-notices:")) {
+                    string nextPos;
+                    if (!barHost->controls.updateNotices(string_view(cmd).substr(12), nextPos))
+                        return false;
+                    if (!nextPos.empty() && nextPos != barHost->settings.noticePosition) {
+                        barHost->settings.noticePosition = std::move(nextPos);
+                        barHost->controls.resetToasts();
+                    }
+                    for (auto &b : bars)
+                        b->invalidate();
                 } else if (barHost && cmd.starts_with("bt:")) {
                     if (!barHost->updateBluetooth(cmd.substr(3)))
                         return false;
