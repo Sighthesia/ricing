@@ -1,0 +1,28 @@
+mono_us=24607411634 event=bar_output_added output=Virtual-0 total=1
+mono_us=24607411718 event=bar_output_added output=Virtual-1 total=2
+mono_us=24607413042 event=bar_configure output=Virtual-0 width=1024 height=48 scale=1.000 bottom=0 margin=0
+mono_us=24607413059 event=bar_input_region output=Virtual-0 full=1 owned=0 bottom=0 w=1024 h=48 rects=1
+mono_us=24607413186 event=bar_configure output=Virtual-1 width=1024 height=48 scale=1.000 bottom=0 margin=0
+mono_us=24607413200 event=bar_input_region output=Virtual-1 full=1 owned=0 bottom=0 w=1024 h=48 rects=1
+mono_us=24607576904 event=bar_frame_callback output=Virtual-0
+mono_us=24607595645 event=bar_frame_callback output=Virtual-1
+mono_us=24609536193 event=bar_scale output=Virtual-1 scale=1.250
+mono_us=24609536230 event=bar_configure output=Virtual-1 width=819 height=48 scale=1.250 bottom=0 margin=0
+mono_us=24609536248 event=bar_input_region output=Virtual-1 full=1 owned=0 bottom=0 w=819 h=48 rects=1
+mono_us=24610667791 event=bar_scale output=Virtual-1 scale=1.000
+mono_us=24610667839 event=bar_configure output=Virtual-1 width=1024 height=48 scale=1.000 bottom=0 margin=0
+mono_us=24610667862 event=bar_input_region output=Virtual-1 full=1 owned=0 bottom=0 w=1024 h=48 rects=1
+mono_us=24613412901 event=bridge command=toggle
+mono_us=24613414313 event=opening input=1
+mono_us=24613414330 event=bar_reveal output=Virtual-0 reason=panel_open enabled=1 fullscreen=0 owned=0 pinned=1 revealed=1 armed=1 hovered=0 progress=1.000
+mono_us=24614255932 event=bridge command=toggle
+mono_us=24614255974 event=closing input=0
+mono_us=24614771696 event=bar_reveal output=Virtual-0 reason=panel_close enabled=1 fullscreen=0 owned=0 pinned=0 revealed=1 armed=1 hovered=0 progress=1.000
+mono_us=24614771716 event=unmapped 
+mono_us=24615153618 event=bar_output_removed output=Virtual-1 reason=hotplug remaining=1
+mono_us=24616519151 event=bar_output_added output= total=2
+mono_us=24616520387 event=bar_configure output= width=1024 height=48 scale=1.000 bottom=0 margin=0
+mono_us=24616520420 event=bar_input_region output= full=1 owned=0 bottom=0 w=1024 h=48 rects=1
+mono_us=24616520439 event=bar_output name=Virtual-1
+mono_us=24616526448 event=bar_frame_callback output=Virtual-1
+mono_us=24618164959 event=exit 
