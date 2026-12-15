@@ -1,0 +1,120 @@
+afloat=1a72bba6a46b645f05f84fce78fb0d47628eb072
+noctalia=e0a4374110154eda3c0d012f70a4e375f0f33a27
+
+[clocks-before]
+mono_us=20041605750 event=bar_configure width=1280 height=48 scale=1.000 bottom=0 margin=0
+mono_us=20041716344 event=bluetooth_state state=0 signal=0 charge=-1
+mono_us=20053144867 event=panel_configure resize_us=220
+mono_us=20055558750 event=bar_layout height=49 bottom=0 margin=0 groups=1/1/2
+mono_us=20055578762 event=bar_configure width=1280 height=49 scale=1.000 bottom=0 margin=0
+mono_us=20055578850 event=panel_configure resize_us=23
+mono_us=20057091207 event=bar_layout height=49 bottom=1 margin=0 groups=1/1/2
+mono_us=20058469166 event=bar_layout height=49 bottom=1 margin=4 groups=1/1/2
+mono_us=20058496144 event=bar_configure width=1272 height=49 scale=1.000 bottom=1 margin=4
+mono_us=20058496231 event=panel_configure resize_us=25
+mono_us=20060836372 event=bar_layout height=49 bottom=1 margin=4 groups=2/1/2
+mono_us=20060839939 event=tray_state items=1 rows=0
+mono_us=20060840134 event=tray_state items=2 rows=0
+mono_us=20062632317 event=popup_open type=5 pinned=0 anchor=1148
+mono_us=20064244966 event=bar_layout height=49 bottom=1 margin=4 groups=1/1/2
+mono_us=20064247104 event=bluetooth_state state=0 signal=0 charge=-1
+mono_us=20065862226 event=bar_layout height=49 bottom=1 margin=4 groups=1/1/1
+mono_us=20067567759 event=bar_fallback reason=unsupported_layout
+INFO qml: [native] mounted desktop v1 1
+INFO qml: [native] bar layout subscribed 1
+INFO qml: [native] bluetooth subscribed 1
+INFO qml: [native] first receipt 1
+desktop
+INFO qml: [native] preference applied 33
+INFO qml: [native] preference applied 34
+INFO qml: [native] preference applied 35
+INFO qml: [native] bluetooth unsubscribed 1
+INFO qml: [native] bluetooth subscribed 1
+INFO qml: [native] bluetooth unsubscribed 1
+desktop
+WARN qml: [native] rejected revision 33
+INFO qml: [native] Quick restored 0 0
+quick
+no QML errors, no service failures  (523 environment line(s) ignored)
+
+[clocks-after]
+mono_us=20071872665 event=bar_configure width=1280 height=48 scale=1.000 bottom=0 margin=0
+mono_us=20071978770 event=bluetooth_state state=0 signal=0 charge=-1
+mono_us=20083338433 event=panel_configure resize_us=243
+mono_us=20085754829 event=bar_layout height=49 bottom=0 margin=0 groups=1/1/2
+mono_us=20085778733 event=bar_configure width=1280 height=49 scale=1.000 bottom=0 margin=0
+mono_us=20085778808 event=panel_configure resize_us=23
+mono_us=20087289426 event=bar_layout height=49 bottom=1 margin=0 groups=1/1/2
+mono_us=20088655844 event=bar_layout height=49 bottom=1 margin=4 groups=1/1/2
+mono_us=20088679297 event=bar_configure width=1272 height=49 scale=1.000 bottom=1 margin=4
+mono_us=20088679405 event=panel_configure resize_us=25
+mono_us=20090989302 event=bar_layout height=49 bottom=1 margin=4 groups=2/1/2
+mono_us=20090993897 event=tray_state items=1 rows=0
+mono_us=20090994045 event=tray_state items=2 rows=0
+mono_us=20092792979 event=popup_open type=5 pinned=0 anchor=59
+mono_us=20093501859 event=popup_open type=5 pinned=0 anchor=1148
+mono_us=20094387361 event=bar_layout height=49 bottom=1 margin=4 groups=1/1/2
+mono_us=20094387787 event=bluetooth_state state=0 signal=0 charge=-1
+mono_us=20096005060 event=bar_layout height=49 bottom=1 margin=4 groups=1/1/1
+mono_us=20097655563 event=bar_fallback reason=unsupported_layout
+INFO qml: [native] mounted desktop v1 1
+INFO qml: [native] bar layout subscribed 1
+INFO qml: [native] bluetooth subscribed 1
+INFO qml: [native] first receipt 1
+desktop
+INFO qml: [native] preference applied 33
+INFO qml: [native] preference applied 34
+INFO qml: [native] preference applied 35
+INFO qml: [native] bluetooth unsubscribed 1
+INFO qml: [native] bluetooth subscribed 1
+INFO qml: [native] bluetooth unsubscribed 1
+desktop
+WARN qml: [native] rejected revision 33
+INFO qml: [native] Quick restored 0 0
+quick
+no QML errors, no service failures  (523 environment line(s) ignored)
+
+[layout-compat]
+mono_us=20083734278 event=tray_state items=2 rows=0
+mono_us=20083755842 event=bar_configure width=1280 height=48 scale=1.000 bottom=0 margin=0
+INFO qml: [native] mounted desktop v1 1
+INFO qml: [native] first receipt 1
+desktop
+no QML errors, no service failures  (547 environment line(s) ignored)
+
+[layout-packaged]
+mono_us=20116573576 event=bar_configure width=1280 height=48 scale=1.000 bottom=0 margin=0
+mono_us=20116682404 event=bluetooth_state state=0 signal=0 charge=-1
+mono_us=20128195354 event=panel_configure resize_us=301
+mono_us=20130590430 event=bar_layout height=49 bottom=0 margin=0 groups=1/1/2
+mono_us=20130612310 event=bar_configure width=1280 height=49 scale=1.000 bottom=0 margin=0
+mono_us=20130612382 event=panel_configure resize_us=24
+mono_us=20132139619 event=bar_layout height=49 bottom=1 margin=0 groups=1/1/2
+mono_us=20133501821 event=bar_layout height=49 bottom=1 margin=4 groups=1/1/2
+mono_us=20133529425 event=bar_configure width=1272 height=49 scale=1.000 bottom=1 margin=4
+mono_us=20133529492 event=panel_configure resize_us=20
+mono_us=20135851571 event=bar_layout height=49 bottom=1 margin=4 groups=2/1/2
+mono_us=20135854908 event=tray_state items=1 rows=0
+mono_us=20135855212 event=tray_state items=2 rows=0
+mono_us=20137654574 event=popup_open type=5 pinned=0 anchor=59
+mono_us=20138359083 event=popup_open type=5 pinned=0 anchor=1148
+mono_us=20139239886 event=bar_layout height=49 bottom=1 margin=4 groups=1/1/2
+mono_us=20139240362 event=bluetooth_state state=0 signal=0 charge=-1
+mono_us=20140862588 event=bar_layout height=49 bottom=1 margin=4 groups=1/1/1
+mono_us=20142538452 event=bar_fallback reason=unsupported_layout
+INFO qml: [native] mounted desktop v1 1
+INFO qml: [native] bar layout subscribed 1
+INFO qml: [native] bluetooth subscribed 1
+INFO qml: [native] first receipt 1
+desktop
+INFO qml: [native] preference applied 33
+INFO qml: [native] preference applied 34
+INFO qml: [native] preference applied 35
+INFO qml: [native] bluetooth unsubscribed 1
+INFO qml: [native] bluetooth subscribed 1
+INFO qml: [native] bluetooth unsubscribed 1
+desktop
+WARN qml: [native] rejected revision 33
+INFO qml: [native] Quick restored 0 0
+quick
+no QML errors, no service failures  (523 environment line(s) ignored)

@@ -77,6 +77,8 @@ Niri 登录入口 ── 会话入口（选择已发布版本、互斥、恢复�
 
 ### M3 · 顶栏、窗口与多屏框架
 
+已验证[托管顶栏的动态布局、蓝牙与重复实例锚点](../docs/native-launcher/shell/README.md)，尚未达到整栏默认切换条件。
+
 以 modules/bar/TopBar.qml、BarContent、ShippedWidgets、BarLayoutService 和 WindowHint 系列为准。先完成布局和输出生命周期，再接真实数据；不能因为 Native 已有顶栏就直接打开 --desktop。
 
 - [ ] AC-06 覆盖 14 个已发货 ID，补蓝牙，不用 system-monitor 顶替。左右中三区、上/下、尺寸、分隔、溢出、重复实例、自动隐藏、全屏、动态隐藏、工作区轮换与活动窗口按配置热改。未知组件必须保留配置；不支持时仍由 Quick 承担整条栏。
