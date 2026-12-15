@@ -561,7 +561,7 @@ Variants {
                 || settingsOverlay.interactive
                 || settingsOverlay.openPending
                 || notificationCenterOverlay.interactive
-                || screenScope.windowHintHeld
+                || (screenScope.windowHintHeld && !(Services.NativeBridge.barActive && Services.NativeBridge.barHintRequested))
         readonly property bool windowHintHeld: Services.WindowHintService.hintHeld
 
         // Hold-key window hint, presented as a bar popup. The service owns the
@@ -673,6 +673,8 @@ Variants {
         }
 
         function openWindowHint() {
+            if (Services.NativeBridge.barActive && Services.NativeBridge.barHintRequested)
+                return
             if (!Services.WindowHintService.hintHeld || hintHold.running || hintPresented
                     || launcherSurface.host.phase === "opening" || launcherSurface.host.phase === "closing")
                 return

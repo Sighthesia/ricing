@@ -46,7 +46,8 @@ struct Action {
         BtScan,
         BtDevice,
         OpenSidebar,
-        ContextAction
+        ContextAction,
+        FocusWindow
     } type;
     int id = 0;
     Audio::Kind kind = Audio::Output;
@@ -688,6 +689,79 @@ class Flyout final : public Surface {
             prevBlock = row.block;
         }
     }
+    void hintPanel(Renderer &r) {
+        const auto &h = host.hint;
+        const size_t count = h.windows.size();
+        const float cardW = 164.f, cardH = 62.f, gap = 8.f;
+        const size_t cols = count ? min<size_t>(count, 4) : 1;
+        const size_t rows = count ? (count + cols - 1) / cols : 1;
+        const float w = min(float(width()) - 24.f, max(320.f, float(cols) * cardW + float(cols - 1) * gap + 24.f));
+        const float headerH = h.summary.empty() ? 48.f : 56.f;
+        const float bodyH = count ? (float(rows) * cardH + float(rows - 1) * gap + 24.f) : 58.f;
+        rootPanel(w, min(headerH + bodyH, 360.f));
+
+        // Shared osu!lazer header rail: 4px accent bar, keyboard glyph, title + key sequence.
+        place(*box(*face, accent), 0, 0, 4, headerH);
+        svg(*face, r, "keyboard.svg", 20, accent)->setPosition(16, round(headerH / 2 - 10));
+        const float badgeReserve = (h.prevCount > 0 || h.nextCount > 0) ? 92.f : 16.f;
+        const string titleText = h.title.empty() ? "概览" : h.title;
+        if (h.summary.empty()) {
+            line(*face, r, titleText, 46, headerH / 2, w - 46 - badgeReserve, 15, FontWeight::Bold);
+        } else {
+            line(*face, r, titleText, 46, 20, w - 46 - badgeReserve, 15, FontWeight::Bold);
+            auto seq = label(*face, h.summary, 11, secondary, FontWeight::SemiBold);
+            seq->setFontFamily("monospace");
+            seq->setMaxWidth(max(1.f, w - 46 - badgeReserve));
+            alignText(r, *seq, 46, 40);
+        }
+        if (h.prevCount > 0 || h.nextCount > 0) {
+            string adj;
+            if (h.prevCount > 0)
+                adj += "←" + to_string(h.prevCount);
+            if (h.nextCount > 0) {
+                if (!adj.empty())
+                    adj += "  ";
+                adj += to_string(h.nextCount) + "→";
+            }
+            auto badge = label(*face, adj, 11, secondary, FontWeight::SemiBold);
+            badge->setFontFamily("monospace");
+            alignText(r, *badge, w - 46, headerH / 2, true);
+        }
+        place(*box(*face, withAlpha(secondary, .18f)), 12, headerH - 1, w - 24, 1);
+
+        auto &body = pane(*face, w, mainRect.h, headerH, bodyH, 0);
+        Color cardBg = host.light ? hex("#E8E5EE") : hex("#2A2635");
+        if (!count) {
+            alignText(r, *label(body, "当前工作区无窗口", 13, secondary), w / 2, 29, true);
+            return;
+        }
+        const float actualCardW = (w - 24.f - float(cols - 1) * gap) / float(cols);
+        for (size_t i = 0; i < count; ++i) {
+            const auto &win = h.windows[i];
+            const size_t col = i % cols, row = i / cols;
+            const float cx = 12.f + float(col) * (actualCardW + gap);
+            const float cy = 12.f + float(row) * (cardH + gap);
+            place(*box(body, win.focused ? selectedFill : cardBg, 6), cx, cy, actualCardW, cardH);
+            if (win.focused)
+                place(*box(body, accent), cx, cy + cardH - 3, actualCardW, 3);
+            if (win.id)
+                action(body, {cx, cy, actualCardW, cardH}, {Action::FocusWindow, 0, Audio::Output, uint32_t(win.id), to_string(win.id)});
+            string iconPath = host.index.iconPath(win.appId);
+            if (iconPath.empty() && !win.icon.empty())
+                iconPath = win.icon;
+            if (!iconPath.empty()) {
+                auto img = child<Image>(body);
+                place(*img, cx + 10, cy + 17, 26, 26);
+                img->setSourceFile(r, iconPath);
+            } else {
+                svg(body, r, "window.svg", 22, secondary)->setPosition(cx + 12, cy + 19);
+            }
+            const string mainTitle = win.title.empty() ? (win.appId.empty() ? "窗口" : win.appId) : win.title;
+            line(body, r, mainTitle, cx + 44, cy + 22, actualCardW - 54, 13, FontWeight::SemiBold);
+            if (!win.appId.empty())
+                line(body, r, win.appId, cx + 44, cy + 42, actualCardW - 54, 11, FontWeight::Normal, true);
+        }
+    }
     void notificationCenter(Renderer &r) {
         auto &server = *host.notices;
         float total = 12;
@@ -932,6 +1006,9 @@ class Flyout final : public Surface {
         case Control::Context:
             contextPanel(r);
             break;
+        case Control::Hint:
+            hintPanel(r);
+            break;
         default:
             break;
         }
@@ -1154,6 +1231,14 @@ class Flyout final : public Surface {
                 sendHost("bar-context:" + a.key + ":" + to_string(a.id) + ":" + to_string(a.device));
             }
             break;
+        case Action::FocusWindow:
+            if (host.onFocusWindow && !a.key.empty()) {
+                try {
+                    host.onFocusWindow(stoull(a.key));
+                } catch (...) {
+                }
+            }
+            break;
         }
     }
     void step(Action a, int direction) {
@@ -1340,7 +1425,7 @@ class Flyout final : public Surface {
             if (e.button != BTN_LEFT)
                 return;
             if (e.pressed) {
-                if (!pinned)
+                if (!pinned && owner.type != Control::Hint)
                     setPin(true);
                 if (h) {
                     pressed = h->action;
@@ -1476,6 +1561,29 @@ bool Controls::updateDevices(string_view body) {
     }
     return true;
 }
+bool Controls::updateWindowHint(string_view body, wl_output *output, float centerX) {
+    WindowHintState next;
+    if (!next.parse(body))
+        return false;
+    hint = std::move(next);
+    if (!hint.held) {
+        if (flyout && flyout->owner.type == Control::Hint)
+            dismiss(false);
+        trace("window_hint", "held=0");
+        return true;
+    }
+    if (suppressed)
+        return true;
+    deadline = 0;
+    if (flyout && !flyout->closing && flyout->owner.type == Control::Hint &&
+        (!output || flyout->targetOutput() == output)) {
+        flyout->refresh();
+    } else {
+        show({Control::Hint}, centerX, false, output);
+    }
+    trace("window_hint", "held=1 ws=%d windows=%zu", hint.workspaceIndex, hint.windows.size());
+    return true;
+}
 void Controls::setBrightnessPercent(int pct) {
     pct = clamp(pct, 1, 100);
     if (devices.brightness.known)
@@ -1491,7 +1599,10 @@ void Controls::setBrightnessPercent(int pct) {
 void Controls::hover(Control c, float x, wl_output *output) {
     if (suppressed)
         return;
-    if (c.type == Control::Settings || c.type == Control::Context || (config.managed && c.type == Control::Center))
+    if (flyout && !flyout->closing && flyout->owner.type == Control::Hint && hint.held)
+        return;
+    if (c.type == Control::Settings || c.type == Control::Context || c.type == Control::Hint ||
+        (config.managed && c.type == Control::Center))
         c = {};
     if (c.type == Control::Item) {
         auto p = item(c.key);
@@ -1516,7 +1627,8 @@ void Controls::hover(Control c, float x, wl_output *output) {
 }
 void Controls::inside(bool entered) {
     deadline = 0;
-    if (!entered && flyout && !flyout->pinned && !flyout->closing && hovered.type == Control::None)
+    if (!entered && flyout && !flyout->pinned && !flyout->closing && hovered.type == Control::None &&
+        !(flyout->owner.type == Control::Hint && hint.held))
         deadline = micros() + 160000;
 }
 void Controls::click(Control c, float x, uint32_t button, wl_output *output) {

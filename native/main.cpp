@@ -284,8 +284,10 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         }
         syncPanelPin();
     };
-    if (shell)
+    if (shell) {
         barHost = make_unique<BarHost>(wayland, renderer, index, managed);
+        barHost->controls.onFocusWindow = [&](uint64_t id) { niri.focusWindow(id); };
+    }
     wayland.setOutputChangeCallback([&] { outputsDirty = true; });
     wayland.setOutputLifecycleCallbacks(
         [&](wl_output *) { outputsDirty = true; },
@@ -466,6 +468,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 puts("bar-layout:1");
                 puts("bar-fullscreen:1");
                 puts("bar-devices:1");
+                puts("bar-hint:1");
             }
             if (barHost && barHost->hasBluetooth())
                 puts("bluetooth:1");
@@ -648,6 +651,17 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                         return false;
                     for (auto &b : bars)
                         b->invalidate();
+                } else if (barHost && cmd.starts_with("bar-hint:")) {
+                    wl_output *out = resolveTargetOutput();
+                    float centerX = 640.f;
+                    for (const auto &b : bars) {
+                        if (b->targetOutput() == out && b->width() > 0) {
+                            centerX = b->width() / 2.f;
+                            break;
+                        }
+                    }
+                    if (!barHost->controls.updateWindowHint(string_view(cmd).substr(9), out, centerX))
+                        return false;
                 } else if (barHost && cmd.starts_with("bt:")) {
                     if (!barHost->updateBluetooth(cmd.substr(3)))
                         return false;

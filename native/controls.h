@@ -24,7 +24,8 @@ struct Control {
         Brightness,
         Battery,
         Network,
-        Context
+        Context,
+        Hint
     } type = None;
     std::string key;
     unsigned instance = 0;
@@ -65,6 +66,8 @@ class Controls {
     std::unique_ptr<Tray> tray;
     Status status;
     DeviceState devices;
+    WindowHintState hint;
+    std::function<void(uint64_t)> onFocusWindow;
     std::optional<lazer::Look> hostLook;
     bool light = false;
     int bluetoothState = 0, bluetoothSignal = 0, bluetoothCharge = -1;
@@ -73,6 +76,7 @@ class Controls {
     Controls(WaylandConnection &, RenderContext &, const BarSettings &, AppIndex &);
     ~Controls();
     bool updateDevices(std::string_view);
+    bool updateWindowHint(std::string_view, wl_output *output, float centerX);
     void setBrightnessPercent(int pct);
     const Audio::Device *sink() const;
     const Tray::Item *item(const std::string &key) const;

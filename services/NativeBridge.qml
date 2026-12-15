@@ -4,6 +4,7 @@ import Quickshell
 import Quickshell.Io
 import "./" as Services
 import "NativePreferences.js" as Preferences
+import "../modules/bar/HintTitle.js" as HintTitle
 
 // The existing shell owns the session. The optional child owns at most one
 // display and cannot acquire the notification name or the session lock.
@@ -107,6 +108,7 @@ Singleton {
     property bool barLayoutRequested: false
     property bool barFullscreenRequested: false
     property bool barDevicesRequested: false
+    property bool barHintRequested: false
     property var hostPinnedOutputs: ({})
     function setHostPinned(screenName, pinned) {
         const name = screenName == null ? "" : String(screenName)
@@ -273,6 +275,62 @@ Singleton {
         }
         send(line)
     }
+
+    // Coalesced hold-Super window hint snapshot for Native Flyout.
+    readonly property string barHint: {
+        if (!active || !desktop || !barHintRequested)
+            return ""
+        const held = Services.WindowHintService.hintHeld === true
+        if (!held)
+            return JSON.stringify({ held: false })
+        const hint = Services.WindowHintService.activeHint || ({})
+        const title = HintTitle.title(
+            hint.bindLabel,
+            hint.bindIsNavigational === true,
+            hint.workspaceIndex,
+            function(key, args) { return Services.Tr.q(key, args) },
+            {
+                overview: "hint.overview",
+                overviewIndexed: "hint.overviewIndexed",
+                actionIndexed: "hint.actionIndexed",
+                workspaceLabel: "hint.workspaceLabel"
+            })
+        const wins = []
+        const src = hint.windows || []
+        for (let i = 0; i < src.length && wins.length < 12; i++) {
+            const w = src[i]
+            if (!w)
+                continue
+            wins.push({
+                id: String(w.windowId || ""),
+                title: String(w.title || ""),
+                appId: String(w.appId || ""),
+                icon: String(w.icon || ""),
+                focused: w.isFocused === true
+            })
+        }
+        return JSON.stringify({
+            held: true,
+            workspaceIndex: Number(hint.workspaceIndex || -1),
+            bindToken: Number(hint.bindToken || 0),
+            title: String(title || ""),
+            summary: String(hint.bindSequence || ""),
+            prevCount: (hint.previousWindows || []).length,
+            nextCount: (hint.nextWindows || []).length,
+            windows: wins
+        })
+    }
+    onBarHintChanged: Qt.callLater(publishBarHint)
+    function publishBarHint() {
+        if (!barHint)
+            return
+        const line = "bar-hint:" + barHint
+        if (line.length > 65536) {
+            console.warn("[native] oversized bar hint snapshot ignored")
+            return
+        }
+        send(line)
+    }
     function handleBarContextAction(spec) {
         const parts = spec.split(":")
         if (parts.length !== 3)
@@ -355,6 +413,7 @@ Singleton {
             barLayoutRequested = false
             barFullscreenRequested = false
             barDevicesRequested = false
+            barHintRequested = false
             preferencesRequested = false
             fontsRequested = false
             publishedPreferences = null
@@ -580,6 +639,11 @@ Singleton {
                     if (!root.barDevicesRequested) {
                         root.barDevicesRequested = true
                         console.info("[native] bar devices subscribed", root.generation)
+                    }
+                } else if (root.mounted && root.desktop && line === "bar-hint:1") {
+                    if (!root.barHintRequested) {
+                        root.barHintRequested = true
+                        console.info("[native] bar hint subscribed", root.generation)
                     }
                 } else if (root.mounted && line === "bluetooth:1") {
                     // One subscription per mount. A reconnect gets nothing

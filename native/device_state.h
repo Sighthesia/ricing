@@ -172,3 +172,67 @@ struct DeviceState {
         return true;
     }
 };
+
+struct WindowHintState {
+    struct Win {
+        uint64_t id = 0;
+        std::string title;
+        std::string appId;
+        std::string icon;
+        bool focused = false;
+    };
+    bool held = false;
+    int workspaceIndex = -1;
+    int bindToken = 0;
+    std::string title;
+    std::string summary;
+    std::vector<Win> windows;
+    int prevCount = 0;
+    int nextCount = 0;
+
+    bool parse(std::string_view body) {
+        auto data = nlohmann::json::parse(body, nullptr, false);
+        if (!data.is_object() || !data["held"].is_boolean())
+            return false;
+        WindowHintState next;
+        next.held = data["held"].get<bool>();
+        auto intOf = [](const nlohmann::json &obj, const char *k, int fb = 0) {
+            auto it = obj.find(k);
+            return it != obj.end() && it->is_number() ? int(it->get<double>()) : fb;
+        };
+        auto strOf = [](const nlohmann::json &obj, const char *k) -> std::string {
+            auto it = obj.find(k);
+            return it != obj.end() && it->is_string() ? it->get<std::string>() : std::string{};
+        };
+        next.workspaceIndex = intOf(data, "workspaceIndex", -1);
+        next.bindToken = intOf(data, "bindToken", 0);
+        next.title = strOf(data, "title");
+        next.summary = strOf(data, "summary");
+        next.prevCount = std::max(0, intOf(data, "prevCount", 0));
+        next.nextCount = std::max(0, intOf(data, "nextCount", 0));
+        if (auto list = data.find("windows"); list != data.end() && list->is_array()) {
+            for (const auto &entry : *list) {
+                if (!entry.is_object() || next.windows.size() >= 12)
+                    break;
+                uint64_t id = 0;
+                if (auto idIt = entry.find("id"); idIt != entry.end()) {
+                    if (idIt->is_number_unsigned())
+                        id = idIt->get<uint64_t>();
+                    else if (idIt->is_number_integer() && idIt->get<int64_t>() > 0)
+                        id = uint64_t(idIt->get<int64_t>());
+                    else if (idIt->is_string()) {
+                        try {
+                            id = std::stoull(idIt->get<std::string>());
+                        } catch (...) {
+                            id = 0;
+                        }
+                    }
+                }
+                bool focused = entry.contains("focused") && entry["focused"].is_boolean() && entry["focused"].get<bool>();
+                next.windows.push_back({id, strOf(entry, "title"), strOf(entry, "appId"), strOf(entry, "icon"), focused});
+            }
+        }
+        *this = std::move(next);
+        return true;
+    }
+};
