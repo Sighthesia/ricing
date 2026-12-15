@@ -1,5 +1,17 @@
 # Afloat Native · 顶栏与启动器
 
+## 托管模式推进记录（M3–M5）
+
+以下工作包均在隔离 Niri / 隔离 KWin 会话实拍验收并通过 `scripts/check-shell.sh --all` 与旧版 `1a72bba6` 兼容回归，未修改日用启动入口：
+
+- [全屏自动隐藏与边缘唤回](fullscreen.md)（`bar-fullscreen:1`、Overlay 层、离散输入区、3px 提示条）
+- [多输出顶栏生命周期与热插拔](multioutput.md)（`multi-output` 能力握手、双输出独立缩放/主屏切换/热插拔清理）
+- [设备弹层与顶栏右键上下文菜单](devices.md)（`bar-devices:1`、亮度/电量/网络/蓝牙弹层与分组右键菜单）
+- [长按 Super 窗口提示弹层](hint.md)（`bar-hint:1`、卡片点击聚焦、全屏态自动固定与收起）
+- [顶栏视觉与配置热同步、溢出标记与托盘子菜单桥](parity.md)（共享屏幕圆角遮罩、组件配置热改、`…` 溢出标记、4px 走廊桥与 `InOutQuad` 退场）
+- [托管通知中心与 ToastStack 交接](notices.md)（`bar-notices:1`、单显示者 Toast 与通知中心交互回写、Quick 无缝回退）
+- [时钟、日历日程、世界时钟与天气弹层](calendar.md)（`bar-calendar:1`、逐秒本地/世界时钟、事件圆点、选日筛选与完成态回写）
+
 ## 托管模式 · 1a72bba6
 
 **可热改顶栏，未达到默认桌面替换条件。** 在配套宿主的单屏托管模式下，Quick 合并高度、边缘、浮动边距和三区启用组件，Native 更新现有 Layer Shell 表面和已展开面板的避让范围。服务按布局增删；[蓝牙](bluetooth.md)仍由宿主控制。旧子程序不订阅，未知组件使托管子程序退出，Quick 接管。
