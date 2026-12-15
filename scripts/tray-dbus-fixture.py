@@ -53,6 +53,7 @@ class StatusItem(dbus.service.Object):
 class Menu(dbus.service.Object):
     def __init__(self, object_path, submenus):
         super().__init__(bus, object_path)
+        self.object_path = object_path
         self.submenus = submenus
         self.revision = 1
 
@@ -62,7 +63,8 @@ class Menu(dbus.service.Object):
                 'IconThemePath': dbus.Array([], signature='s')}
 
     def node_for(self, item_id, label, children=()):
-        attrs = {'label': label}
+        text = label[0] if isinstance(label, (tuple, list)) else str(label)
+        attrs = {'label': text}
         if children:
             attrs['children-display'] = 'submenu'
         return node(item_id, attrs, children)
