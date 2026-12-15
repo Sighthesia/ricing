@@ -16,6 +16,7 @@ struct BarSettings {
     int height = 48, margin = 0, volumeStep = 5;
     float opacity = 1;
     bool bottom = false, light = false, seconds = false, automatic = false;
+    bool autoHideFullscreen = true;
     int sunrise = 390, sunset = 1110;
     bool isLight(int minute) const;
     std::array<std::vector<std::string>, 3> sections;

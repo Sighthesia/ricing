@@ -72,6 +72,7 @@ class BarScene {
     AppIndex &index;
     Color text, sub;
     Node *content = nullptr;
+    Box *edgeHint = nullptr;
     float mid = 0;
     bool reduce = reducedMotion();
     Target pressed, flash;
@@ -393,6 +394,9 @@ class BarScene {
         activeFill = underline = nullptr;
         if (content)
             root.removeChild(content);
+        if (edgeHint)
+            root.removeChild(edgeHint);
+        root.setClipChildren(true);
         content = child<Node>(root);
         float w = bar.width(), h = bar.height();
         mid = round(h / 2);
@@ -401,6 +405,10 @@ class BarScene {
         auto bg = light ? barLight : barDark;
         bg.a = config.opacity;
         place(*box(*content, bg), 0, 0, w, h);
+        edgeHint = box(root, light ? barLight : barDark, 0);
+        place(*edgeHint, 0, config.bottom ? max(0.f, h - float(FullscreenReveal::stripHeight)) : 0.f, w,
+              min(float(FullscreenReveal::stripHeight), h));
+        edgeHint->setOpacity(bar.reveal.hintOpacity);
         auto focused = ranges::find(niri.workspaces, true, &Niri::Workspace::focused);
         // An exclusive layer takes keyboard focus, not the desktop window's place.
         auto win = ranges::find(niri.windows, true, &Niri::Window::focused);
@@ -465,6 +473,11 @@ class BarScene {
         hadActive = hadFocus = false;
     }
 
+    void clearPointer() {
+        pointerX = -1;
+        pressed = {};
+    }
+
     void sample(Status next) {
         auto now = g_get_real_time() / G_USEC_PER_SEC;
         auto stamp = config.seconds ? now : now / 60;
@@ -518,12 +531,17 @@ class BarScene {
     }
     void prepare(Renderer &r) {
         UiPhaseScope scope(UiPhase::Layout);
+        reduce = bar.reduceMotion();
         if (dirty)
             layout(r);
         for (auto &fn : updates)
             fn(r);
-        moving = false;
-        auto selected = hit();
+        moving = bar.reveal.advance(config.opacity, reduce);
+        if (content)
+            content->setPosition(0, round((1.f - bar.reveal.progress) * (config.bottom ? bar.height() : -float(bar.height()))));
+        if (edgeHint)
+            edgeHint->setOpacity(bar.reveal.hintOpacity);
+        auto selected = bar.revealed() ? hit() : Target{};
         for (auto &h : hits) {
             h.level.target(h.target == selected ? 1 : 0);
             moving |= h.level.advance(fast, reduce);
@@ -545,6 +563,21 @@ class BarScene {
     }
     void pointer(const PointerEvent &e) {
         using P = PointerEvent::Type;
+        const float distance = config.bottom ? float(bar.height()) - e.sy : e.sy;
+        if (e.type == P::Enter)
+            bar.onPointerEnter(distance);
+        else if (e.type == P::Motion)
+            bar.onPointerMove(distance);
+        else if (e.type == P::Leave)
+            bar.onPointerLeave();
+        if (!bar.revealed()) {
+            pointerX = -1;
+            pressed = {};
+            if (e.type == P::Enter || e.type == P::Motion || e.type == P::Leave)
+                bar.controls.hover({}, 0);
+            bar.requestUpdate();
+            return;
+        }
         pointerX = e.type == P::Leave ? -1 : e.sx;
         Target t = hit();
         if (e.type == P::Leave)
@@ -621,6 +654,132 @@ bool Bar::updateBluetooth(string_view data) {
     return true;
 }
 
+bool Bar::reduceMotion() const {
+    return controls.hostLook ? controls.hostLook->reduce : reducedMotion();
+}
+
+void Bar::logReveal(const char *reason) const {
+    trace("bar_reveal",
+          "output=%s reason=%s enabled=%d fullscreen=%d owned=%d pinned=%d revealed=%d armed=%d hovered=%d progress=%.3f",
+          output_.c_str(), reason, reveal.enabled, reveal.fullscreen, reveal.owned, reveal.pinned, reveal.revealed,
+          reveal.armed, reveal.hovered, reveal.progress);
+}
+
+void Bar::syncInputRegion(bool force) {
+    if (!m_surface || width() == 0 || height() == 0)
+        return;
+    const RegionKey next{width(), height(), settings.bottom, reveal.claimsFullRegion(), reveal.owned, true};
+    if (!force && inputRegion == next)
+        return;
+    inputRegion = next;
+    vector<InputRect> rects;
+    if (!next.owned) {
+        int w = int(next.width), h = int(next.height);
+        if (next.full) {
+            rects.push_back({0, 0, w, h});
+        } else {
+            int strip = min(FullscreenReveal::stripHeight, h);
+            rects.push_back({0, next.bottom ? max(0, h - strip) : 0, w, strip});
+        }
+    }
+    setInputRegion(rects);
+    trace("bar_input_region", "output=%s full=%d owned=%d bottom=%d w=%u h=%u rects=%zu", output_.c_str(), next.full,
+          next.owned, next.bottom, next.width, next.height, rects.size());
+}
+
+void Bar::handleCollapse(bool collapsed, const char *reason) {
+    if (collapsed) {
+        controls.dismiss(true);
+        scene->clearPointer();
+    }
+    syncInputRegion();
+    logReveal(reason);
+    requestUpdate();
+}
+
+void Bar::syncPinned() {
+    const bool next = hostPinned || panelPinned || controls.isOpen();
+    if (next == reveal.pinned)
+        return;
+    const bool collapsed = reveal.setPinned(next, reduceMotion());
+    handleCollapse(collapsed, next ? "pin" : "unpin");
+}
+
+void Bar::setFullscreenState(bool enabled, bool fullscreen, bool pinnedByHost) {
+    const bool reduce = reduceMotion();
+    bool changed = false;
+    bool collapsed = false;
+    if (reveal.enabled != enabled) {
+        collapsed |= reveal.setEnabled(enabled, reduce);
+        changed = true;
+    }
+    if (reveal.fullscreen != fullscreen) {
+        collapsed |= reveal.setFullscreen(fullscreen, reduce);
+        changed = true;
+    }
+    if (hostPinned != pinnedByHost) {
+        hostPinned = pinnedByHost;
+        const bool nextPin = hostPinned || panelPinned || controls.isOpen();
+        if (nextPin != reveal.pinned) {
+            collapsed |= reveal.setPinned(nextPin, reduce);
+            changed = true;
+        }
+    }
+    if (changed)
+        handleCollapse(collapsed, "host");
+}
+
+void Bar::setLocalOverlayState(bool panelOpen, bool coverActive) {
+    const bool reduce = reduceMotion();
+    bool changed = false;
+    bool collapsed = false;
+    if (reveal.owned != coverActive) {
+        collapsed |= reveal.setStanddown(coverActive, reduce);
+        changed = true;
+    }
+    const bool nextPanelPin = panelOpen && !coverActive;
+    if (panelPinned != nextPanelPin) {
+        panelPinned = nextPanelPin;
+        const bool nextPin = hostPinned || panelPinned || controls.isOpen();
+        if (nextPin != reveal.pinned) {
+            collapsed |= reveal.setPinned(nextPin, reduce);
+            changed = true;
+        }
+    }
+    if (changed)
+        handleCollapse(collapsed, coverActive ? "cover" : nextPanelPin ? "panel_open" : "panel_close");
+}
+
+void Bar::onPointerEnter(float distance) {
+    syncPinned();
+    const bool wasRevealed = reveal.revealed;
+    const bool wasArmed = reveal.armed;
+    reveal.pointerEnter(distance, reduceMotion());
+    syncInputRegion();
+    if (wasRevealed != reveal.revealed || wasArmed != reveal.armed)
+        logReveal("enter");
+}
+
+void Bar::onPointerMove(float distance) {
+    const bool wasArmed = reveal.armed;
+    reveal.pointerMove(distance, reduceMotion());
+    if (wasArmed != reveal.armed)
+        logReveal("move");
+}
+
+void Bar::onPointerLeave() {
+    syncPinned();
+    const bool wasRevealed = reveal.revealed;
+    const bool collapsed = reveal.pointerLeave(reduceMotion());
+    if (collapsed) {
+        controls.dismiss(true);
+        scene->clearPointer();
+    }
+    syncInputRegion();
+    if (wasRevealed != reveal.revealed || collapsed)
+        logReveal("leave");
+}
+
 void Bar::invalidate() {
     scene->dirty = true;
     requestUpdate();
@@ -628,6 +787,9 @@ void Bar::invalidate() {
 Bar::Bar(WaylandConnection &w, RenderContext &r, Niri &state, AppIndex &apps, bool managed)
     : Surface(w), settings(BarSettings::load(managed)), controls(w, r, settings, apps),
       scene(make_unique<BarScene>(*this, settings, state, apps)) {
+    reveal.enabled = settings.autoHideFullscreen;
+    if (w.outputs().size() == 1 && !w.outputs().front().connectorName.empty())
+        output_ = w.outputs().front().connectorName;
     setRenderContext(&r);
     setSceneRoot(&scene->root);
     setHoldFirstFrameForPendingContent(false);
@@ -636,18 +798,32 @@ Bar::Bar(WaylandConnection &w, RenderContext &r, Niri &state, AppIndex &apps, bo
         trace("bar_configure", "width=%u height=%u scale=%.3f bottom=%d margin=%d", w, h, effectiveBufferScale(),
               settings.bottom, settings.margin);
         scene->dirty = true;
+        syncInputRegion(true);
         requestUpdate();
     });
     setScaleChangedCallback([this](float) {
         scene->dirty = true;
         requestUpdate();
     });
+    setOutputChangedCallback([this](wl_output *out) {
+        for (const auto &entry : m_connection.outputs()) {
+            if (entry.output == out && !entry.connectorName.empty()) {
+                if (output_ != entry.connectorName) {
+                    output_ = entry.connectorName;
+                    trace("bar_output", "name=%s", output_.c_str());
+                    if (onOutput)
+                        onOutput();
+                }
+                break;
+            }
+        }
+    });
 }
 bool Bar::initialize() {
     if (!createWlSurface())
         return false;
     role = zwlr_layer_shell_v1_get_layer_surface(m_connection.extension<LayerShell>().shell, m_surface, nullptr,
-                                                 ZWLR_LAYER_SHELL_V1_LAYER_TOP, "afloat-native-bar");
+                                                 ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "afloat-native-bar");
     if (!role)
         return false;
     static const zwlr_layer_surface_v1_listener listener{
@@ -695,9 +871,12 @@ bool Bar::reconfigure(string_view body) {
         }
     }
     if (moved) {
+        reveal.forgetPointer();
         applyGeometry();
+        syncInputRegion(true);
         wl_surface_commit(m_surface);
     }
+    syncPinned();
     trace("bar_layout", "height=%d bottom=%d margin=%d groups=%zu/%zu/%zu", settings.height, settings.bottom,
           settings.margin, settings.sections[0].size(), settings.sections[1].size(), settings.sections[2].size());
     invalidate();
@@ -729,9 +908,15 @@ void Bar::tick() {
         scene->dirty = true;
         requestUpdate();
     }
+    syncPinned();
+    if (reveal.tickIdle(micros(), reduceMotion()))
+        handleCollapse(true, "idle");
     scene->sync();
 }
 int Bar::timeoutMs() const {
-    int t = max(0LL, (nextSample - micros() + 999) / 1000), p = controls.timeoutMs();
-    return p < 0 ? t : min(t, p);
+    int t = max(0LL, (nextSample - micros() + 999) / 1000);
+    for (int limit : {controls.timeoutMs(), reveal.timeoutMs(micros())})
+        if (limit >= 0 && limit < t)
+            t = limit;
+    return t;
 }

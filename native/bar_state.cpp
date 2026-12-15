@@ -119,6 +119,7 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
     const auto appearance = value(settings, "appearance", Json::object());
     out.height = clamp(value(bar, "height", 48), 40, 64);
     out.bottom = value(bar, "position", "top"s) == "bottom";
+    out.autoHideFullscreen = value(bar, "autoHideFullscreen", true);
     if (value(bar, "floating", false))
         out.margin = clamp(value(bar, "floatingMargin", 4), 0, 24);
     auto scheme = value(appearance, "colorScheme", "auto"s);

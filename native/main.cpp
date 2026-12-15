@@ -26,6 +26,7 @@
 #include <sys/file.h>
 #include <fcntl.h>
 #include <array>
+#include <unordered_map>
 #include <unistd.h>
 using namespace std;
 
@@ -197,8 +198,27 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     unique_ptr<Bar> bar;
     unique_ptr<Panel> panel;
     Panel::ReturnState interrupted;
-    if (shell)
+    struct OutputFullscreen {
+        bool fullscreen = false;
+        bool pinned = false;
+    };
+    bool fullscreenAutoHide = true;
+    unordered_map<string, OutputFullscreen> outputFullscreen;
+    auto applyBarFullscreen = [&] {
+        if (!bar)
+            return;
+        const auto &name = bar->outputName();
+        OutputFullscreen state{};
+        if (!name.empty()) {
+            if (auto it = outputFullscreen.find(name); it != outputFullscreen.end())
+                state = it->second;
+        }
+        bar->setFullscreenState(fullscreenAutoHide, state.fullscreen, state.pinned);
+    };
+    if (shell) {
         bar = make_unique<Bar>(wayland, renderer, niri, index, managed);
+        bar->setOutputChangedHandler(applyBarFullscreen);
+    }
     // Quickshell owns the compatibility session. Wait for its bar to yield
     // and exit on EOF even if the parent is terminated without a shutdown.
     if (managed) {
@@ -262,6 +282,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                                                        : Sources::Apps);
         if (panel)
             panel->setOpen(show);
+        if (bar)
+            bar->setLocalOverlayState(panel && !panel->finished, panel && panel->coverActive());
     };
     wayland.setKeyboardEventCallback([&](auto &event) {
         if (panel && panel->open)
@@ -301,8 +323,10 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 if (poll(&pending, 1, 0) == 0 && !bar->initialize())
                     throw runtime_error("bar layer surface creation");
             }
-            if (bar->wlSurface())
+            if (bar->wlSurface()) {
+                bar->setLocalOverlayState(panel && !panel->finished, panel && panel->coverActive());
                 bar->tick();
+            }
         }
         Surface::drainPendingFrameWork();
         Surface::drainPendingRenders();
@@ -312,8 +336,10 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             puts("cover:1");
             puts("catalog:1");
             puts("prefs:1");
-            if (bar)
+            if (bar) {
                 puts("bar-layout:1");
+                puts("bar-fullscreen:1");
+            }
             if (bar && bar->hasBluetooth())
                 puts("bluetooth:1");
             fflush(stdout);
@@ -470,6 +496,20 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                     }
                     if (panel)
                         panel->setInsets(bar->topInset(), bar->bottomInset());
+                } else if (bar && cmd.starts_with("bar-fullscreen:")) {
+                    auto data = nlohmann::json::parse(string_view(cmd).substr(15), nullptr, false);
+                    if (!data.is_object() || !data["enabled"].is_boolean() || !data["outputs"].is_object())
+                        return false;
+                    unordered_map<string, OutputFullscreen> next;
+                    for (const auto &[name, entry] : data["outputs"].items()) {
+                        if (name.empty() || !entry.is_object() || !entry["fullscreen"].is_boolean() ||
+                            !entry["pinned"].is_boolean())
+                            return false;
+                        next.emplace(name, OutputFullscreen{entry["fullscreen"].get<bool>(), entry["pinned"].get<bool>()});
+                    }
+                    fullscreenAutoHide = data["enabled"].get<bool>();
+                    outputFullscreen = std::move(next);
+                    applyBarFullscreen();
                 } else if (bar && cmd.starts_with("bt:")) {
                     return bar->updateBluetooth(cmd.substr(3));
                 } else if (bar && cmd.starts_with("bell:")) {

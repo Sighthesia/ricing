@@ -65,6 +65,7 @@ class Controls {
     void dispatch(const std::vector<pollfd> &);
     bool tick();
     int timeoutMs() const;
+    bool isOpen() const { return bool(flyout); }
     void syncSources();
     void refresh(Control::Type type = Control::None);
 };

@@ -1599,6 +1599,9 @@ void Panel::coverReply(const string &line) {
     scene->cover.reply(line);
     requestUpdate();
 }
+bool Panel::coverActive() const {
+    return scene && scene->cover.active;
+}
 void Panel::setInsets(int top, int bottom) {
     if (insetTop == top && insetBottom == bottom)
         return;

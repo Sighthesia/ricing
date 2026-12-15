@@ -95,6 +95,59 @@ Singleton {
     // Publish only enabled IDs in Quick's normalized order. Drop intermediate
     // snapshots when settings and layout bindings change in the same turn.
     property bool barLayoutRequested: false
+    property bool barFullscreenRequested: false
+    property var hostPinnedOutputs: ({})
+    function setHostPinned(screenName, pinned) {
+        const name = screenName == null ? "" : String(screenName)
+        if (!name)
+            return
+        const value = pinned === true
+        if (!!hostPinnedOutputs[name] === value && Object.prototype.hasOwnProperty.call(hostPinnedOutputs, name))
+            return
+        const next = Object.assign({}, hostPinnedOutputs)
+        next[name] = value
+        hostPinnedOutputs = next
+    }
+    function clearHostPinned(screenName) {
+        const name = screenName == null ? "" : String(screenName)
+        if (!name || !Object.prototype.hasOwnProperty.call(hostPinnedOutputs, name))
+            return
+        const next = Object.assign({}, hostPinnedOutputs)
+        delete next[name]
+        hostPinnedOutputs = next
+    }
+    readonly property string barFullscreen: {
+        if (!active || !desktop || !barFullscreenRequested || !Services.SettingsService.settingsReady)
+            return ""
+        const verdicts = Services.NiriService.fullscreenOutputs || ({})
+        const pinned = root.hostPinnedOutputs || ({})
+        const outputs = ({})
+        for (let i = 0; i < Quickshell.screens.length; i++) {
+            const screen = Quickshell.screens[i]
+            const name = screen ? String(screen.name || "") : ""
+            if (!name)
+                continue
+            outputs[name] = {
+                fullscreen: verdicts[name] === true,
+                pinned: pinned[name] === true
+            }
+        }
+        return JSON.stringify({
+            enabled: Services.SettingsService.bar.autoHideFullscreen === true,
+            outputs: outputs
+        })
+    }
+    onBarFullscreenChanged: Qt.callLater(publishBarFullscreen)
+    function publishBarFullscreen() {
+        if (!barFullscreen)
+            return
+        const line = "bar-fullscreen:" + barFullscreen
+        if (line.length > 65536) {
+            console.warn("[native] oversized bar fullscreen snapshot ignored")
+            return
+        }
+        send(line)
+    }
     readonly property string barLayout: {
         if (!active || !desktop || !barLayoutRequested || !Services.SettingsService.settingsReady
                 || !Services.BarLayoutService.layoutReady)
@@ -137,6 +190,7 @@ Singleton {
             bluetoothCapable = false
             bluetoothRequested = false
             barLayoutRequested = false
+            barFullscreenRequested = false
             preferencesRequested = false
             fontsRequested = false
             publishedPreferences = null
@@ -337,6 +391,11 @@ Singleton {
                         root.barLayoutRequested = true
                         root.bluetoothCapable = true
                         console.info("[native] bar layout subscribed", root.generation)
+                    }
+                } else if (root.mounted && root.desktop && line === "bar-fullscreen:1") {
+                    if (!root.barFullscreenRequested) {
+                        root.barFullscreenRequested = true
+                        console.info("[native] bar fullscreen subscribed", root.generation)
                     }
                 } else if (root.mounted && line === "bluetooth:1") {
                     // One subscription per mount. A reconnect gets nothing

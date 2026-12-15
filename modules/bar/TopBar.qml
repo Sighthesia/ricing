@@ -107,7 +107,10 @@ Variants {
                 : Number(model.height) - margin - strip + slide
         }
         onSeamEdgeYChanged: Services.BarSeamState.publish(screenScope.screenName, screenScope.seamEdgeY)
-        onScreenNameChanged: Services.BarSeamState.publish(screenScope.screenName, screenScope.seamEdgeY)
+        onScreenNameChanged: {
+            Services.BarSeamState.publish(screenScope.screenName, screenScope.seamEdgeY)
+            Services.NativeBridge.setHostPinned(screenScope.screenName, screenScope._pinned)
+        }
         readonly property bool atTop: String(Services.SettingsService.bar.position || "top") !== "bottom"
         // Output identity, for effects that must only answer on their own
         // screen (the bar's glow pulse, for one).
@@ -391,6 +394,7 @@ Variants {
             // alone would leave the desktop layer with no position to paint the
             // seam at.
             Services.BarSeamState.publish(screenScope.screenName, screenScope.seamEdgeY)
+            Services.NativeBridge.setHostPinned(screenScope.screenName, screenScope._pinned)
         }
 
         // Answer the current request with every surface this screen owns. Called
@@ -555,6 +559,7 @@ Variants {
                 || launcherSurface.host.interactive
                 || launcherSurface.confirmActive
                 || settingsOverlay.interactive
+                || settingsOverlay.openPending
                 || notificationCenterOverlay.interactive
                 || screenScope.windowHintHeld
         readonly property bool windowHintHeld: Services.WindowHintService.hintHeld
@@ -819,6 +824,7 @@ Variants {
         Component.onDestruction: {
             Services.BarDebugState.remove(screenName)
             Services.BarSeamState.remove(screenName)
+            Services.NativeBridge.clearHostPinned(screenName)
             screenScope.releaseStandDown()
         }
 
@@ -828,6 +834,7 @@ Variants {
         // that was only visible because of it: the pointer left the surface
         // while the pin held it open, so nothing else will collapse it.
         on_PinnedChanged: {
+            Services.NativeBridge.setHostPinned(screenScope.screenName, _pinned)
             _sendReveal("pinned", _pinned)
             if (!_pinned && screenScope.revealed && screenScope.fullscreenActive
                     && !screenScope._revealState.hovered)

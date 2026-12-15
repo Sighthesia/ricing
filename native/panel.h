@@ -59,6 +59,7 @@ class Panel final : public Surface {
     } returnState;
     void restore(const ReturnState &state);
     bool settled() const;
+    bool coverActive() const;
     bool open = false, finished = false;
     std::string hostRequest;
 
