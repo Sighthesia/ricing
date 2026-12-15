@@ -110,6 +110,7 @@ Singleton {
     property bool barDevicesRequested: false
     property bool barHintRequested: false
     property bool barNoticesRequested: false
+    property bool barCalendarRequested: false
     property bool _noticeHoldActive: false
     property var hostPinnedOutputs: ({})
     function setHostPinned(screenName, pinned) {
@@ -491,6 +492,59 @@ Singleton {
             }
         }
     }
+
+    // Coalesced low-frequency calendar, world clock and weather snapshot.
+    readonly property string barCalendar: {
+        if (!active || !desktop || !barCalendarRequested)
+            return ""
+        const cal = Services.CalendarService
+        const wx = Services.WeatherService
+        const _evRev = cal.eventsRevision
+        const _clRev = cal.clocksRevision
+        const _ttRev = cal.ticktickRevision
+        const rawEvents = cal.allEvents || []
+        const events = []
+        for (let i = 0; i < rawEvents.length && events.length < 120; i++) {
+            const ev = rawEvents[i]
+            if (!ev || !ev.dateKey || !ev.title)
+                continue
+            events.push({
+                id: String(ev.id || ""),
+                date: String(ev.dateKey),
+                title: String(ev.title),
+                time: String(ev.time || ""),
+                done: ev.done === true
+            })
+        }
+        const rawZones = cal.worldClockZones || []
+        const zones = []
+        for (let i = 0; i < rawZones.length && zones.length < 6; i++) {
+            if (rawZones[i])
+                zones.push(String(rawZones[i]))
+        }
+        return JSON.stringify({
+            weather: {
+                available: wx.available === true,
+                stale: wx.isStale === true,
+                temperature: isFinite(Number(wx.temperature)) ? Number(wx.temperature) : 0,
+                condition: String(wx.condition || ""),
+                location: String(wx.location || "")
+            },
+            zones: zones,
+            events: events
+        })
+    }
+    onBarCalendarChanged: Qt.callLater(publishBarCalendar)
+    function publishBarCalendar() {
+        if (!barCalendar)
+            return
+        const line = "bar-calendar:" + barCalendar
+        if (line.length > 65536) {
+            console.warn("[native] oversized bar calendar snapshot ignored")
+            return
+        }
+        send(line)
+    }
     function handleBarContextAction(spec) {
         const parts = spec.split(":")
         if (parts.length !== 3)
@@ -605,6 +659,7 @@ Singleton {
             barDevicesRequested = false
             barHintRequested = false
             barNoticesRequested = false
+            barCalendarRequested = false
             setNoticeHold(false)
             preferencesRequested = false
             fontsRequested = false
@@ -842,6 +897,11 @@ Singleton {
                         root.barNoticesRequested = true
                         console.info("[native] bar notices subscribed", root.generation)
                     }
+                } else if (root.mounted && root.desktop && line === "bar-calendar:1") {
+                    if (!root.barCalendarRequested) {
+                        root.barCalendarRequested = true
+                        console.info("[native] bar calendar subscribed", root.generation)
+                    }
                 } else if (root.mounted && line === "bluetooth:1") {
                     // One subscription per mount. A reconnect gets nothing
                     // replayed until the new child asks again.
@@ -922,10 +982,19 @@ Singleton {
                                 Services.BluetoothService.connectDeviceWithTrust(target)
                         }
                     } catch (e) {}
-                } else if (root.active && root.barActive && root.barDevicesRequested && line.startsWith("sidebar:")) {
+                } else if (root.active && root.barActive && (root.barDevicesRequested || root.barCalendarRequested)
+                           && line.startsWith("sidebar:")) {
                     const page = line.slice(8)
-                    if (["notifications", "bluetooth", "network", "battery"].indexOf(page) >= 0)
+                    if (["notifications", "bluetooth", "network", "battery", "calendar"].indexOf(page) >= 0)
                         root.hostRequest("sidebar:" + page)
+                } else if (root.active && root.barActive && root.barCalendarRequested && line.startsWith("calendar-toggle:")) {
+                    try {
+                        const evId = decodeURIComponent(line.slice(16))
+                        if (evId)
+                            Services.CalendarService.toggleEventDone(evId)
+                    } catch (e) {}
+                } else if (root.active && root.barActive && root.barCalendarRequested && line === "weather-refresh") {
+                    Services.WeatherService.refresh()
                 } else if (root.active && root.barActive && root.barDevicesRequested && line.startsWith("bar-context:")) {
                     root.handleBarContextAction(line.slice(12))
                 } else if (root.active && root.barActive && root.barNoticesRequested && line.startsWith("notice-")) {

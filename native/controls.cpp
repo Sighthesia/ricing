@@ -47,7 +47,10 @@ struct Action {
         BtDevice,
         OpenSidebar,
         ContextAction,
-        FocusWindow
+        FocusWindow,
+        SelectDay,
+        ToggleEvent,
+        WeatherRefresh
     } type;
     int id = 0;
     Audio::Kind kind = Audio::Output;
@@ -132,6 +135,9 @@ class Flyout final : public Surface {
     float maxScroll[2]{};
     float px = -1, py = -1, anchor;
     int monthOffset = 0;
+    string selectedDate;
+    long long clockDue = 0;
+    gint64 lastClockSec = 0;
     bool dirty = true, moving = false, reduce = reducedMotion();
     bool keyboardMode = false, submenuLeft = false, collapsing = false;
     int hoveredParent = -1;
@@ -864,31 +870,188 @@ class Flyout final : public Surface {
     }
     void calendar(Renderer &r) {
         g_autoptr(GDateTime) now = g_date_time_new_now_local();
+        lastClockSec = g_date_time_to_unix(now);
+        clockDue = micros() + 1000000 - (g_get_real_time() % 1000000);
+        auto dateKeyOf = [](int y, int mo, int d) {
+            char buf[16];
+            snprintf(buf, sizeof(buf), "%04d-%02d-%02d", y, mo, d);
+            return string(buf);
+        };
+        const string todayKey = dateKeyOf(g_date_time_get_year(now), g_date_time_get_month(now),
+                                          g_date_time_get_day_of_month(now));
+        if (selectedDate.empty())
+            selectedDate = todayKey;
+
         g_autoptr(GDateTime) month = g_date_time_add_months(now, monthOffset);
         int year = g_date_time_get_year(month), m = g_date_time_get_month(month);
         g_autoptr(GDateTime) start = g_date_time_new_local(year, m, 1, 12, 0, 0);
         int week = g_date_time_get_day_of_week(start) - 1;
-        rootPanel(320, 338);
-        float w = mainRect.w, step = (w - 26) / 7;
-        header(*face, r, to_string(year) + " 年 " + to_string(m) + " 月", "calendar", w);
-        action(*face, {10, 54, 38, 32}, {Action::Prev});
-        action(*face, {w - 48, 54, 38, 32}, {Action::Next});
-        action(*face, {w / 2 - 36, 54, 72, 32}, {Action::Today});
-        glyph(*face, r, "chevron-left", 29, 70, 18, secondary);
-        glyph(*face, r, "chevron-right", w - 29, 70, 18, secondary);
-        alignText(r, *label(*face, "今天", 13, inkColor), w / 2, 70, true);
-        float cx = 13 + step / 2;
+        int daysInMonth = g_date_get_days_in_month(GDateMonth(m), year);
+        int gridRows = (week + daysInMonth + 6) / 7;
+
+        const auto &cal = host.calendar;
+        vector<const CalendarState::Event *> dayEvents;
+        for (const auto &ev : cal.events)
+            if (ev.date == selectedDate)
+                dayEvents.push_back(&ev);
+
+        const float w = 348.f;
+        const float clockCardH = cal.weather.available ? 104.f : 68.f;
+        const float gridCardH = 66.f + float(gridRows) * 34.f + 10.f;
+        const float eventsCardH = dayEvents.empty() ? 58.f : (34.f + float(min<size_t>(dayEvents.size(), 5)) * 34.f + 8.f);
+        const size_t zoneCount = min<size_t>(cal.zones.size(), 3);
+        const float worldCardH = zoneCount ? (30.f + float(zoneCount) * 28.f + 8.f) : 0.f;
+        const float footerH = host.config.managed ? 44.f : 10.f;
+        const float bodyLen = 10.f + clockCardH + 8.f + gridCardH + 8.f + eventsCardH +
+                              (worldCardH > 0 ? 8.f + worldCardH : 0.f) + footerH;
+        rootPanel(w, min(620.f, 48.f + bodyLen));
+        header(*face, r, "时钟与日历", "calendar", w);
+        auto &body = pane(*face, w, mainRect.h, 48, bodyLen, 0);
+        Color cardBg = host.light ? hex("#E8E5EE") : hex("#2A2635");
+        float y = 10.f;
+
+        // Card 1: Live local clock + UTC offset + optional weather strip
+        place(*box(body, cardBg, 6), 12, y, w - 24, clockCardH);
+        g_autofree char *hms = g_date_time_format(now, "%H:%M:%S");
+        auto timeLbl = label(body, hms ? hms : "", 22, inkColor, FontWeight::Bold);
+        timeLbl->setFontFamily("monospace");
+        alignText(r, *timeLbl, 24, y + 22);
+        const gint64 offMin = g_date_time_get_utc_offset(now) / (60LL * G_USEC_PER_SEC);
+        char utcBuf[24];
+        if (offMin % 60 == 0)
+            snprintf(utcBuf, sizeof(utcBuf), "UTC%+lld", (long long)(offMin / 60));
+        else
+            snprintf(utcBuf, sizeof(utcBuf), "UTC%+.1f", double(offMin) / 60.0);
+        auto utcLbl = label(body, utcBuf, 11, accent, FontWeight::Bold);
+        utcLbl->setFontFamily("monospace");
+        utcLbl->measure(r);
+        utcLbl->setPosition(round(w - 24 - utcLbl->width()), round(y + 22 - utcLbl->height() / 2));
+        static constexpr const char *wkNames[] = {"星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"};
+        int dow = clamp(g_date_time_get_day_of_week(now) - 1, 0, 6);
+        line(body, r, todayKey + "  " + wkNames[dow], 24, y + 48, w - 48, 12, FontWeight::Normal, true);
+        if (cal.weather.available) {
+            place(*box(body, withAlpha(secondary, .18f)), 22, y + 66, w - 44, 1);
+            char tempBuf[32];
+            snprintf(tempBuf, sizeof(tempBuf), "%.0f°C", cal.weather.temperature);
+            string wx = string(tempBuf);
+            if (!cal.weather.condition.empty()) {
+                string cond = cal.weather.condition;
+                if (cond == "clear") cond = "晴";
+                else if (cond == "partly-cloudy") cond = "多云";
+                else if (cond == "cloudy") cond = "阴";
+                else if (cond == "rain") cond = "雨";
+                else if (cond == "snow") cond = "雪";
+                else if (cond == "thunderstorm") cond = "雷暴";
+                wx += " · " + cond;
+            }
+            if (!cal.weather.location.empty())
+                wx += " · " + cal.weather.location;
+            glyph(body, r, "sun", 32, y + 85, 16, accent);
+            line(body, r, wx, 46, y + 85, w - 96, 12, FontWeight::SemiBold);
+            if (host.config.managed) {
+                action(body, {w - 46, y + 71, 28, 28}, {Action::WeatherRefresh});
+                glyph(body, r, "refresh", w - 32, y + 85, 15, secondary);
+            }
+        }
+        y += clockCardH + 8.f;
+
+        // Card 2: Interactive month grid with event dots
+        place(*box(body, cardBg, 6), 12, y, w - 24, gridCardH);
+        const float gx0 = 20.f, step = (w - 40.f) / 7.f;
+        action(body, {16, y + 6, 32, 28}, {Action::Prev});
+        action(body, {w - 48, y + 6, 32, 28}, {Action::Next});
+        action(body, {w - 96, y + 6, 44, 28}, {Action::Today});
+        glyph(body, r, "chevron-left", 32, y + 20, 16, secondary);
+        glyph(body, r, "chevron-right", w - 32, y + 20, 16, secondary);
+        alignText(r, *label(body, "今天", 12, accent, FontWeight::SemiBold), w - 74, y + 20, true);
+        line(body, r, to_string(year) + " 年 " + to_string(m) + " 月", 54, y + 20, w - 156, 14, FontWeight::Bold);
+        float cx = gx0 + step / 2;
         for (auto day : {"一", "二", "三", "四", "五", "六", "日"}) {
-            alignText(r, *label(*face, day, 12, secondary), cx, 105, true);
+            alignText(r, *label(body, day, 11, secondary), cx, y + 48, true);
             cx += step;
         }
-        for (int d = 1; d <= g_date_get_days_in_month(GDateMonth(m), year); ++d) {
+        for (int d = 1; d <= daysInMonth; ++d) {
             int a = week + d - 1;
-            float x = 13 + step * (a % 7 + .5f), y = 138 + 35 * (a / 7);
-            bool today = !monthOffset && d == g_date_time_get_day_of_month(now);
-            if (today)
-                place(*box(*face, accent, 4), x - 15, y - 15, 30, 30);
-            alignText(r, *label(*face, to_string(d), 14, today ? ink : inkColor), x, y, true);
+            float x = gx0 + step * (a % 7 + .5f), cy = y + 74.f + 34.f * (a / 7);
+            const string dk = dateKeyOf(year, m, d);
+            const bool isToday = dk == todayKey;
+            const bool isSel = dk == selectedDate;
+            const bool hasEv = ranges::any_of(cal.events, [&](const auto &e) { return e.date == dk; });
+            if (isToday)
+                place(*box(body, accent, 4), x - 16, cy - 15, 32, 30);
+            else if (isSel) {
+                place(*box(body, selectedFill, 4), x - 16, cy - 15, 32, 30);
+                place(*box(body, accent), x - 16, cy + 13, 32, 2);
+            }
+            action(body, {x - 16, cy - 15, 32, 30}, {Action::SelectDay, 0, Audio::Output, 0, dk});
+            alignText(r,
+                      *label(body, to_string(d), 13, isToday ? ink : inkColor,
+                             isToday || isSel ? FontWeight::Bold : FontWeight::Normal),
+                      x, cy - (hasEv ? 2.f : 0.f), true);
+            if (hasEv)
+                place(*box(body, isToday ? ink : accent, 2), x - 2, cy + 9, 4, 4);
+        }
+        y += gridCardH + 8.f;
+
+        // Card 3: Selected day events
+        place(*box(body, cardBg, 6), 12, y, w - 24, eventsCardH);
+        line(body, r, selectedDate + "  日程", 22, y + 17, w - 44, 12, FontWeight::SemiBold, true);
+        if (dayEvents.empty()) {
+            line(body, r, "当日无日程", 22, y + 40, w - 44, 12, FontWeight::Normal, true);
+        } else {
+            float ey = y + 32.f;
+            for (size_t i = 0; i < min<size_t>(dayEvents.size(), 5); ++i) {
+                const auto *ev = dayEvents[i];
+                if (!ev->id.empty() && host.config.managed)
+                    action(body, {16, ey, w - 32, 32}, {Action::ToggleEvent, 0, Audio::Output, 0, ev->id});
+                place(*box(body, ev->done ? accent : withAlpha(secondary, .25f), 3), 24, ey + 9, 14, 14);
+                if (ev->done)
+                    glyph(body, r, "check", 31, ey + 16, 11, ink);
+                string timeTxt = ev->time.empty() ? "全天" : ev->time;
+                auto tm = label(body, timeTxt, 11, secondary, FontWeight::SemiBold);
+                tm->setFontFamily("monospace");
+                alignText(r, *tm, 46, ey + 16);
+                line(body, r, ev->title, 92, ey + 16, w - 114, 13, FontWeight::Normal, ev->done);
+                ey += 34.f;
+            }
+        }
+        y += eventsCardH + 8.f;
+
+        // Card 4: Live World Clocks (computed via GLib GTimeZone)
+        if (zoneCount > 0) {
+            place(*box(body, cardBg, 6), 12, y, w - 24, worldCardH);
+            line(body, r, "世界时钟", 22, y + 15, w - 44, 12, FontWeight::SemiBold, true);
+            float wy = y + 28.f;
+            for (size_t i = 0; i < zoneCount; ++i) {
+                const string &tzName = cal.zones[i];
+                string city = tzName;
+                if (auto slash = city.rfind('/'); slash != string::npos)
+                    city = city.substr(slash + 1);
+                ranges::replace(city, '_', ' ');
+                string formatted = "--:--";
+                if (GTimeZone *tz = g_time_zone_new_identifier(tzName.c_str())) {
+                    if (GDateTime *zt = g_date_time_new_now(tz)) {
+                        g_autofree char *s = g_date_time_format(zt, "%H:%M");
+                        if (s)
+                            formatted = s;
+                        g_date_time_unref(zt);
+                    }
+                    g_time_zone_unref(tz);
+                }
+                line(body, r, city, 24, wy + 13, w - 116, 13, FontWeight::Normal);
+                auto ztLbl = label(body, formatted, 13, inkColor, FontWeight::SemiBold);
+                ztLbl->setFontFamily("monospace");
+                ztLbl->measure(r);
+                ztLbl->setPosition(round(w - 24 - ztLbl->width()), round(wy + 13 - ztLbl->height() / 2));
+                wy += 28.f;
+            }
+            y += worldCardH + 8.f;
+        }
+
+        if (host.config.managed) {
+            action(body, {12, y, w - 24, 34}, {Action::OpenSidebar, 0, Audio::Output, 0, "calendar"});
+            line(body, r, "打开日历侧栏", 22, y + 17, w - 64, 13, FontWeight::SemiBold);
+            glyph(body, r, "chevron-right", w - 28, y + 17, 16, secondary);
         }
     }
 
@@ -1191,7 +1354,23 @@ class Flyout final : public Surface {
         case Action::Today:
             monthOffset =
                 a.type == Action::Today ? 0 : clamp(monthOffset + (a.type == Action::Prev ? -1 : 1), -1200, 1200);
+            if (a.type == Action::Today)
+                selectedDate.clear();
             refresh();
+            break;
+        case Action::SelectDay:
+            if (!a.key.empty()) {
+                selectedDate = a.key;
+                refresh();
+            }
+            break;
+        case Action::ToggleEvent:
+            if (host.config.managed && !a.key.empty())
+                sendHost("calendar-toggle:" + encodeToken(a.key));
+            break;
+        case Action::WeatherRefresh:
+            if (host.config.managed)
+                sendHost("weather-refresh");
             break;
         case Action::Volume:
         case Action::BrightnessSet:
@@ -1322,6 +1501,8 @@ class Flyout final : public Surface {
             highlight.reset();
             keyboardMode = false;
             monthOffset = 0;
+            selectedDate.clear();
+            clockDue = 0;
             hoveredParent = -1;
             submenuDue = 0;
             if (host.tray && (owner.type == Control::Item || c.type == Control::Item))
@@ -1354,12 +1535,23 @@ class Flyout final : public Surface {
         dirty = true;
         requestUpdate();
     }
-    long long due() const { return submenuDue; }
+    long long due() const {
+        long long next = submenuDue;
+        if (!closing && owner.type == Control::Calendar && clockDue && (!next || clockDue < next))
+            next = clockDue;
+        return next;
+    }
     void tick() {
         if (submenuDue && micros() >= submenuDue) {
             submenuDue = 0;
             if (collapsing || hoveredParent != (path.empty() ? -1 : path.back()))
                 branch(hoveredParent, 0);
+        }
+        if (!closing && owner.type == Control::Calendar && clockDue && micros() >= clockDue) {
+            gint64 sec = g_get_real_time() / G_USEC_PER_SEC;
+            clockDue = micros() + 1000000 - (g_get_real_time() % 1000000);
+            if (sec != lastClockSec)
+                refresh();
         }
     }
     void keyboard(const KeyboardEvent &e) {
@@ -1602,6 +1794,12 @@ bool Controls::updateNotices(string_view body, string &outPosition) {
     remoteNotices = true;
     remoteDnd = notices->dnd;
     remoteUnread = ranges::any_of(notices->history, &Notices::Entry::unread);
+    return true;
+}
+bool Controls::updateCalendar(string_view body) {
+    if (!calendar.parse(body))
+        return false;
+    refresh(Control::Calendar);
     return true;
 }
 void Controls::resetToasts() { toasts.reset(); }

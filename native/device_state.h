@@ -236,3 +236,67 @@ struct WindowHintState {
         return true;
     }
 };
+
+struct CalendarState {
+    struct Event {
+        std::string id, date, title, time;
+        bool done = false;
+    };
+    struct Weather {
+        bool available = false, stale = false;
+        float temperature = 0.f;
+        std::string condition, location;
+    };
+    Weather weather;
+    std::vector<std::string> zones;
+    std::vector<Event> events;
+    bool known = false;
+
+    bool parse(std::string_view body) {
+        auto data = nlohmann::json::parse(body, nullptr, false);
+        if (!data.is_object())
+            return false;
+        CalendarState next;
+        next.known = true;
+        auto strOf = [](const nlohmann::json &obj, const char *k) -> std::string {
+            auto it = obj.find(k);
+            return it != obj.end() && it->is_string() ? it->get<std::string>() : std::string{};
+        };
+        auto boolOf = [](const nlohmann::json &obj, const char *k, bool fb = false) {
+            auto it = obj.find(k);
+            return it != obj.end() && it->is_boolean() ? it->get<bool>() : fb;
+        };
+        if (auto w = data.find("weather"); w != data.end() && w->is_object()) {
+            next.weather.available = boolOf(*w, "available");
+            next.weather.stale = boolOf(*w, "stale");
+            if (auto t = w->find("temperature"); t != w->end() && t->is_number())
+                next.weather.temperature = float(t->get<double>());
+            next.weather.condition = strOf(*w, "condition");
+            next.weather.location = strOf(*w, "location");
+        }
+        if (auto z = data.find("zones"); z != data.end() && z->is_array()) {
+            for (const auto &item : *z) {
+                if (next.zones.size() >= 6)
+                    break;
+                if (item.is_string() && !item.get_ref<const std::string &>().empty())
+                    next.zones.push_back(item.get<std::string>());
+            }
+        }
+        if (auto evs = data.find("events"); evs != data.end() && evs->is_array()) {
+            for (const auto &item : *evs) {
+                if (!item.is_object() || next.events.size() >= 120)
+                    break;
+                Event e;
+                e.id = strOf(item, "id");
+                e.date = strOf(item, "date");
+                e.title = strOf(item, "title");
+                e.time = strOf(item, "time");
+                e.done = boolOf(item, "done");
+                if (!e.date.empty() && !e.title.empty())
+                    next.events.push_back(std::move(e));
+            }
+        }
+        *this = std::move(next);
+        return true;
+    }
+};

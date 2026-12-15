@@ -67,6 +67,7 @@ class Controls {
     Status status;
     DeviceState devices;
     WindowHintState hint;
+    CalendarState calendar;
     std::function<void(uint64_t)> onFocusWindow;
     std::optional<lazer::Look> hostLook;
     bool light = false;
@@ -78,6 +79,7 @@ class Controls {
     bool updateDevices(std::string_view);
     bool updateWindowHint(std::string_view, wl_output *output, float centerX);
     bool updateNotices(std::string_view, std::string &outPosition);
+    bool updateCalendar(std::string_view);
     void resetToasts();
     void setBrightnessPercent(int pct);
     const Audio::Device *sink() const;
