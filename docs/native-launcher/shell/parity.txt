@@ -1,0 +1,61 @@
+18:07:26.859 [[32mINF[0m] [[34mseat[0m] keyboard: bound
+18:07:26.859 [[32mINF[0m] [[34mseat[0m] pointer: bound
+18:07:26.859 [[32mINF[0m] [[34mseat[0m] pointer: cursor-shape-v1 available
+18:07:26.859 [[32mINF[0m] [[34mseat[0m] touch: bound
+18:07:26.859 [[32mINF[0m] [[34mwayland[0m] connected compositor=yes shm=yes xdg-shell=yes xdg-output=yes fractional-scale=yes outputs=1
+18:07:26.859 [[32mINF[0m] [[34mwayland[0m] output winit global=43 wl_scale=1 detected_fractional_scale=1.000 logical=1280x800 mode=1280x800 orientation=normal desc="Smithay - Winit - winit"
+18:07:26.859 [[32mINF[0m] [[34mtext-input[0m] text-input-v3 bound
+18:07:26.898 [[32mINF[0m] [[34mgl[0m] requesting robust EGL contexts with graphics reset notification
+18:07:26.918 [[32mINF[0m] [[34mgl[0m] initialized EGL 1.5 with shared root context
+18:07:26.932 [[32mINF[0m] [[34mrender[0m] EGL vendor="Mesa Project" version="1.5" APIs="OpenGL OpenGL_ES "
+18:07:26.932 [[32mINF[0m] [[34mrender[0m] OpenGL ES vendor="Mesa" renderer="llvmpipe (LLVM 23.1.5, 256 bits)" version="OpenGL ES 3.2 Mesa 26.3.1-arch1.3"
+mono_us=27027987799 event=ready renderer="llvmpipe (LLVM 23.1.5, 256 bits)" ime=1
+mono_us=27028086298 event=index count=123 failed=0
+mono_us=27028179061 event=bar_output_added output=winit total=1
+mono_us=27028179103 event=audio_state connected=1 devices=4
+mono_us=27028179116 event=tray_state items=2 rows=0
+mono_us=27028179361 event=bar_state connected=1 workspaces=1 windows=0 focus=0
+mono_us=27028187040 event=bar_configure output=winit width=1280 height=48 scale=1.000 bottom=0 margin=0
+mono_us=27028187074 event=bar_input_region output=winit full=1 owned=0 bottom=0 w=1280 h=48 rects=1
+mono_us=27028553572 event=bar_frame_callback output=winit
+mono_us=27028611084 event=warm_begin scale=1.000
+mono_us=27028657504 event=warm_yield after=layout
+mono_us=27028657784 event=look light=0 reduce=0 glow=1
+mono_us=27028657890 event=bluetooth_state state=0 signal=0 charge=-1
+mono_us=27028659780 event=bar_layout height=48 bottom=0 margin=0 floating=0 corner=16 opacity=0.90 groups=2/1/9
+mono_us=27028659840 event=window_hint held=0
+mono_us=27029665560 event=index count=123 failed=0
+mono_us=27029665782 event=bar_state connected=1 workspaces=1 windows=0 focus=0
+mono_us=27029964836 event=bar_state connected=1 workspaces=2 windows=1 focus=2
+mono_us=27031102391 event=bar_input_region output=winit full=0 owned=0 bottom=0 w=1280 h=48 rects=1
+mono_us=27031102449 event=bar_reveal output=winit reason=host enabled=1 fullscreen=1 owned=0 pinned=0 revealed=0 armed=1 hovered=0 progress=1.000
+mono_us=27031776896 event=bar_input_region output=winit full=1 owned=0 bottom=0 w=1280 h=48 rects=1
+mono_us=27031776944 event=bar_reveal output=winit reason=host enabled=1 fullscreen=0 owned=0 pinned=0 revealed=1 armed=1 hovered=0 progress=0.000
+mono_us=27032340596 event=bar_layout height=48 bottom=1 margin=0 floating=0 corner=20 opacity=0.90 groups=2/1/9
+mono_us=27032340645 event=bar_input_region output=winit full=1 owned=0 bottom=1 w=1280 h=48 rects=1
+mono_us=27033187337 event=bar_layout height=48 bottom=0 margin=6 floating=1 corner=20 opacity=0.90 groups=2/1/9
+mono_us=27033187439 event=bar_input_region output=winit full=1 owned=0 bottom=0 w=1280 h=48 rects=1
+mono_us=27033207703 event=bar_configure output=winit width=1268 height=48 scale=1.000 bottom=0 margin=6
+mono_us=27033207744 event=bar_input_region output=winit full=1 owned=0 bottom=0 w=1268 h=48 rects=1
+mono_us=27034048669 event=bar_layout height=48 bottom=0 margin=0 floating=0 corner=16 opacity=0.65 groups=2/1/9
+mono_us=27034048779 event=bar_input_region output=winit full=1 owned=0 bottom=0 w=1268 h=48 rects=1
+mono_us=27034127123 event=bar_configure output=winit width=1280 height=48 scale=1.000 bottom=0 margin=0
+mono_us=27034127170 event=bar_input_region output=winit full=1 owned=0 bottom=0 w=1280 h=48 rects=1
+mono_us=27035392892 event=bar_layout height=48 bottom=0 margin=0 floating=0 corner=16 opacity=0.92 groups=2/1/9
+mono_us=27036106137 event=bar_scale output=winit scale=1.500
+mono_us=27036106185 event=bar_configure output=winit width=853 height=48 scale=1.500 bottom=0 margin=0
+mono_us=27036106236 event=bar_input_region output=winit full=1 owned=0 bottom=0 w=853 h=48 rects=1
+mono_us=27036980150 event=bar_scale output=winit scale=1.000
+mono_us=27036980190 event=bar_configure output=winit width=1280 height=48 scale=1.000 bottom=0 margin=0
+mono_us=27036980205 event=bar_input_region output=winit full=1 owned=0 bottom=0 w=1280 h=48 rects=1
+mono_us=27038030047 event=popup_open type=2 pinned=0 anchor=764
+mono_us=27038030081 event=bar_reveal output=winit reason=pin enabled=1 fullscreen=0 owned=0 pinned=1 revealed=1 armed=1 hovered=1 progress=1.000
+mono_us=27038031397 event=tray_state items=2 rows=16
+mono_us=27038036391 event=popup_configure width=1280 height=752 scale=1.000
+mono_us=27038554637 event=menu_branch id=3 depth=1
+mono_us=27039906875 event=popup_closing 
+mono_us=27039910670 event=tray_state items=2 rows=0
+mono_us=27040161091 event=popup_unmapped 
+mono_us=27040161127 event=bar_reveal output=winit reason=unpin enabled=1 fullscreen=0 owned=0 pinned=0 revealed=1 armed=1 hovered=0 progress=1.000
+mono_us=27040483557 event=bar_state connected=1 workspaces=2 windows=0 focus=0
+mono_us=27040630764 event=exit 
