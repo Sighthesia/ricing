@@ -2,6 +2,7 @@
 #include "confirmation.h"
 #include "launcher_motion.h"
 #include "launcher_prime.h"
+#include "preferences.h"
 #include "editor_feedback.h"
 #include "clip_preview.h"
 #include "clip_taxonomy.h"
@@ -235,6 +236,9 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
     Confirmation cover;
     float insetHeight = 0, topOffset = 0;
     InputDispatcher dispatch;
+    unique_ptr<PreferencesPage> preferences;
+    bool inPreferences = false;
+    string previousResult;
     Node *viewport = child<Node>(root);
     Box *bands[4]{};
     Box *body = nullptr, *header = nullptr, *rail = nullptr, *query = nullptr, *tabMark = nullptr, *railMark = nullptr,
@@ -408,6 +412,38 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         dispatch.setSceneRoot(nullptr);
     }
 
+    void showPreferences(int target, bool fromLauncher) {
+        if (!index.preferences.revision || !panel.open || cover.active)
+            return;
+        dispatch.pointerLeave();
+        dispatch.setFocus(nullptr);
+        pressed = -1;
+        if (!preferences)
+            preferences = make_unique<PreferencesPage>(root, panel, dispatch, index, *this);
+        previousResult = fromLauncher && size_t(selected) < matches.size() ? matches[selected]->id : "";
+        viewport->setVisible(fromLauncher);
+        inPreferences = true;
+        preferences->show(target, fromLauncher);
+        panel.requestUpdate();
+    }
+
+    void resumeLauncher() {
+        if (!inPreferences)
+            return;
+        preferences->hide();
+        inPreferences = false;
+        viewport->setVisible(true);
+        if (!previousResult.empty()) {
+            auto row = ranges::find(matches, previousResult, &App::id);
+            if (row != matches.end() && row - matches.begin() != selected)
+                navigate(int(row - matches.begin()));
+            previousResult.clear();
+        }
+        dispatch.setFocus(editor->inputArea());
+        chromeDirty = true;
+        panel.requestUpdate();
+    }
+
     void change(bool show) {
         started = micros();
         baseBody = progress;
@@ -518,6 +554,9 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             if (apps()) {
                 for (auto &command : index.commands)
                     consider(command);
+                if (!q.empty() && !category)
+                    for (auto &entry : index.preferences.entries)
+                        consider(entry);
                 ranges::sort(matches, [](auto a, auto b) {
                     const auto left = tie(a->launches, a->lastUsed), right = tie(b->launches, b->lastUsed);
                     return left != right ? left > right : tie(a->sortKey, a->id) < tie(b->sortKey, b->id);
@@ -722,6 +761,10 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             return;
         }
         if (!app.info) {
+            if (app.id.starts_with("pref:")) {
+                showPreferences(stoi(app.id.substr(5)), true);
+                return;
+            }
             // A command only carries a catalog id. The host owns activation,
             // confirmation and the surface that takes focus after unmap.
             if (index.managed && app.id.starts_with("cmd-")) {
@@ -791,6 +834,11 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
     }
 
     void keyboard(const KeyboardEvent &e) {
+        if (inPreferences) {
+            if (panel.open)
+                preferences->key(e);
+            return;
+        }
         if (cover.active) {
             if (e.pressed && !e.repeat) {
                 if (e.sym == XKB_KEY_Escape)
@@ -823,6 +871,11 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             dispatch.setFocus(editor->inputArea());
         }
         if (e.pressed && !editor->composing()) {
+            if (e.modifiers == KeyMod::Ctrl && e.sym == XKB_KEY_comma && index.preferences.revision) {
+                if (!e.repeat)
+                    showPreferences(-1, true);
+                return;
+            }
             if (index.managed && (e.modifiers & KeyMod::Ctrl) && e.sym == XKB_KEY_4) {
                 if (!e.repeat && panel.open) {
                     panel.hostRequest = "classic";
@@ -921,6 +974,11 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         return -1;
     }
     void pointer(const PointerEvent &e) {
+        if (inPreferences) {
+            if (panel.open)
+                preferences->pointer(e);
+            return;
+        }
         if (cover.active) {
             cover.pointer(e, reduce);
             panel.requestUpdate();
@@ -1161,6 +1219,21 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         const auto start = profile || !paintList ? micros() : 0;
         UiPhaseScope scope(UiPhase::Layout);
         auto &r = panel.renderTarget().renderer();
+        if (inPreferences) {
+            root.setSize(panel.width(), panel.height());
+            moving = false;
+            auto state = preferences->draw(r, moving);
+            if (state == PreferencesPage::Back)
+                resumeLauncher();
+            else {
+                settled = !moving;
+                panel.finished = state == PreferencesPage::Closed;
+                panel.requestRedraw();
+                if (profile)
+                    cost.prepare += micros() - start;
+                return;
+            }
+        }
         float age = elapsed(started);
         float width = panel.width() * .85f;
         const bool expanded = insetHeight && panel.height() > insetHeight;
@@ -1416,6 +1489,8 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
     }
 
     void afterSwap() {
+        if (inPreferences)
+            return;
         float y = body->y();
         trace("swap", "open=%d y=%.2f wave=%.4f rows=%zu icons=%zu scroll=%.1f titles=%d", panel.open, y, wave,
               bound, iconsReady, scroll.current, detailedTrace && panel.open ? visibleTitles() : -1);
@@ -1524,6 +1599,17 @@ void Panel::coverReply(const string &line) {
     scene->cover.reply(line);
     requestUpdate();
 }
+void Panel::setInsets(int top, int bottom) {
+    if (insetTop == top && insetBottom == bottom)
+        return;
+    insetTop = top;
+    insetBottom = bottom;
+    if (role && !scene->cover.active) {
+        zwlr_layer_surface_v1_set_margin(role, insetTop, 0, insetBottom, 0);
+        wl_surface_commit(m_surface);
+        requestUpdate();
+    }
+}
 void Panel::fullBleed(bool enabled) {
     m_connection.stopKeyRepeat();
     if (enabled) {
@@ -1587,7 +1673,19 @@ void Panel::sourcesChanged() {
     else if (!scene->apps())
         requestUpdate();
 }
-void Panel::selectMode(Sources::Mode mode) { scene->switchMode(mode); }
+void Panel::openPreferences() { scene->showPreferences(-1, false); }
+bool Panel::editingPreferences() const { return scene->inPreferences; }
+void Panel::preferencesChanged() {
+    if (scene->preferences)
+        scene->preferences->refresh();
+    if (scene->apps() && !scene->editor->value().empty())
+        scene->filter();
+    requestUpdate();
+}
+void Panel::selectMode(Sources::Mode mode) {
+    scene->resumeLauncher();
+    scene->switchMode(mode);
+}
 bool Panel::settled() const { return open && scene->settled; }
 void Panel::render() {
     const auto start = scene->profiling() ? micros() : 0;
@@ -1632,7 +1730,10 @@ void Panel::onFrameCallbackDone() {
 void Panel::focus(bool entered) {
     focused = entered;
     bool editable = entered && open && !scene->cover.active;
-    scene->dispatch.setFocus(editable ? scene->editor->inputArea() : nullptr);
+    if (editable && scene->inPreferences)
+        scene->preferences->focus();
+    else
+        scene->dispatch.setFocus(editable ? scene->editor->inputArea() : nullptr);
     trace("focus", "entered=%d editable=%d", entered, editable);
 }
 void Panel::pointer(const PointerEvent &e) { scene->pointer(e); }

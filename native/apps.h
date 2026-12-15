@@ -34,6 +34,22 @@ class AppIndex {
     void recordLaunch(App &app);
     bool setRanks(const std::string &snapshot);
     bool setCommands(const std::string &snapshot);
+    struct Preference {
+        int group, value, reset;
+        int changedAt = 0;
+        std::string key, title, kind, note, text;
+        std::vector<std::string> labels;
+        bool enabled, changed;
+    };
+    struct Preferences {
+        int revision = 0;
+        std::array<std::string, 3> sections;
+        std::string title, empty, placeholder;
+        std::array<std::array<float, 4>, 9> colors;
+        std::vector<Preference> rows;
+        std::vector<App> entries;
+    } preferences;
+    bool setPreferences(const std::string &snapshot);
     struct CoverStyle {
         std::array<std::string, 9> labels;
         std::array<std::array<float, 4>, 4> colors{};

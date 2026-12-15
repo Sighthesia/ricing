@@ -310,6 +310,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             puts("mounted");
             puts("cover:1");
             puts("catalog:1");
+            puts("prefs:1");
             fflush(stdout);
         }
         if (panel && panel->finished) {
@@ -400,6 +401,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                     index.railExpanded = cmd.back() == '1';
                 } else if (cmd.starts_with("inset:")) {
                     hostReservation = clamp<gint64>(g_ascii_strtoll(cmd.c_str() + 6, nullptr, 10), -88, 88);
+                    if (panel && !bar)
+                        panel->setInsets(max(0, hostReservation), max(0, -hostReservation));
                 } else if (cmd.starts_with("look:")) {
                     look = lazer::Look(string_view(cmd).substr(5));
                     if (bar) {
@@ -424,6 +427,18 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 } else if (cmd.starts_with("armed:") || cmd.starts_with("completed:") || cmd.starts_with("refused:")) {
                     if (panel)
                         panel->coverReply(cmd);
+                } else if (cmd.starts_with("prefs:")) {
+                    if (!index.setPreferences(cmd.substr(6)))
+                        return false;
+                    if (panel)
+                        panel->preferencesChanged();
+                } else if (cmd == "preferences" && index.preferences.revision) {
+                    if (panel && panel->open && panel->editingPreferences()) {
+                        launch("close");
+                    } else {
+                        launch("open");
+                        panel->openPreferences();
+                    }
                 } else if (cmd.starts_with("commands:")) {
                     if (!index.setCommands(cmd.substr(9)))
                         return false;

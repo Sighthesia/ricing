@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import "./" as Services
+import "NativePreferences.js" as Preferences
 
 // The existing shell owns the session. The optional child owns at most one
 // display and cannot acquire the notification name or the session lock.
@@ -81,6 +82,9 @@ Singleton {
             generation++
             coverCapable = false
             commandCatalogRequested = false
+            preferencesRequested = false
+            fontsRequested = false
+            publishedPreferences = null
             receipts = false
             sent = 0
             acknowledged = 0
@@ -125,6 +129,50 @@ Singleton {
     onRanksChanged: {
         if (ranks)
             send("ranks:" + ranks)
+    }
+
+    // Project only the controls the native child can display. Font discovery
+    // waits for the first real settings opening, never the launcher hot path.
+    property bool preferencesRequested: false
+    property bool fontsRequested: false
+    property int preferenceRevision: 0
+    property var preferenceColors: null
+    property var publishedPreferences: null
+    readonly property var preferences: active && preferencesRequested && preferenceColors && Services.SettingsService.settingsReady
+        ? Preferences.project(Services.SettingsService, Services.Tr, fontsRequested ? Services.FontService : ({}), preferenceColors) : null
+    onPreferencesChanged: Qt.callLater(publishPreferences)
+    function publishPreferences() {
+        if (!preferences)
+            return
+        publishedPreferences = preferences
+        const view = JSON.stringify(publishedPreferences, (key, data) => key === "values" ? undefined : data)
+        send("prefs:" + (++preferenceRevision) + ":" + view)
+    }
+    function adjustPreference(line) {
+        const match = /^adjust:([0-9]+):([0-9]+):(-1|[0-9]+)$/.exec(line)
+        if (!match || !preferences || preferences !== publishedPreferences || Number(match[1]) !== preferenceRevision
+                || !Preferences.apply(Services.SettingsService, preferences, Number(match[2]), Number(match[3]))) {
+            console.warn("[native] ignored stale or unavailable preference")
+            Qt.callLater(publishPreferences)
+            return
+        }
+        console.info("[native] preference applied", match[2])
+        Qt.callLater(publishPreferences)
+    }
+    function editPreference(line) {
+        const match = /^edit:([0-9]+):([0-9]+):(.*)$/.exec(line)
+        let ok = false
+        if (match && preferences && preferences === publishedPreferences && Number(match[1]) === preferenceRevision
+                && match[3].length <= 12288) {
+            try {
+                ok = Preferences.commitText(Services.SettingsService, Services.WallpaperService,
+                        Services.LocationService, preferences, Number(match[2]), decodeURIComponent(match[3]))
+            } catch (error) {
+                ok = false
+            }
+        }
+        console.info("[native] text commit", ok ? "accepted" : "rejected")
+        Qt.callLater(publishPreferences)
     }
 
     // Old children do not request a catalog. Keep their control protocol
@@ -237,6 +285,14 @@ Singleton {
                     root.answer(line.slice(10))
                 } else if (root.mounted && line === "catalog:1") {
                     root.commandCatalogRequested = true
+                } else if (root.active && line === "prefs:1") {
+                    root.preferencesRequested = true
+                } else if (root.active && root.preferencesRequested && line === "prefs:fonts") {
+                    root.fontsRequested = true
+                } else if (root.active && root.preferencesRequested && line.startsWith("adjust:")) {
+                    root.adjustPreference(line)
+                } else if (root.active && root.preferencesRequested && line.startsWith("edit:")) {
+                    root.editPreference(line)
                 } else if (root.active && root.commandCatalogRequested && line.startsWith("builtin:")) {
                     Services.LauncherService.activateNativeCommand(line.slice(8))
                 } else if (root.active && (line === "rail:0" || line === "rail:1")) {
@@ -281,6 +337,12 @@ Singleton {
     // Session-local rollback. Nothing here writes settings or login files.
     property IpcHandler ipc: IpcHandler {
         target: "native"
+        function preferences() {
+            if (!root.publishedPreferences || !root.preferences || Services.IslandService.expanded)
+                Services.SettingsService.togglePanel()
+            else
+                root.send("preferences")
+        }
         function stop() { root.enabled = false }
         function start() { root.enabled = root.configured; Qt.callLater(root.reconcile) }
         function status(): string {

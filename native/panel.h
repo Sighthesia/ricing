@@ -38,13 +38,13 @@ class Panel final : public Surface {
   public:
     Panel(WaylandConnection &, RenderContext &, TextInputService &, AppIndex &, Sources &, const lazer::Look &);
     void selectMode(Sources::Mode);
+    void openPreferences();
+    void preferencesChanged();
+    bool editingPreferences() const;
     void sourcesChanged();
     ~Panel() override;
     bool initialize() override;
-    void setInsets(int top, int bottom) {
-        insetTop = top;
-        insetBottom = bottom;
-    }
+    void setInsets(int top, int bottom);
     void setOpen(bool open);
     void coverReply(const std::string &line);
     void fullBleed(bool enabled);

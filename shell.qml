@@ -141,6 +141,20 @@ ShellRoot {
             Services.NativeBridge.send("cover:" + nativeCoverStyle)
     }
 
+    // Extra settings roles are negotiated separately from the launcher palette.
+    Binding {
+        target: Services.NativeBridge
+        property: "preferenceColors"
+        value: {
+            if (!Services.NativeBridge.active || !Services.NativeBridge.preferencesRequested)
+                return null
+            const t = LazerBar.LazerTheme
+            return [t.settingsSection, t.settingsNavInactive, t.settingsWarning, t.settingsToggleOff,
+                    t.settingsTrack, t.settingsSliderThumb, t.settingsControlSurface, t.settingsResetSurface,
+                    t.settingsResetSurfaceHover].map(c => [c.r, c.g, c.b, c.a])
+        }
+    }
+
     // Reflect only badge bits into the native bar. Content stays in the host.
     Binding {
         target: Services.NativeBridge

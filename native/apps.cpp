@@ -360,3 +360,84 @@ string AppIndex::iconPath(const string &name) const {
         it = iconPaths.find(name + "-symbolic");
     return it == iconPaths.end() ? string{} : it->second;
 }
+
+// Decode atomically. Search entries borrow no JSON storage and are only
+// offered for a nonempty application query, never in recents or launch stats.
+bool AppIndex::setPreferences(const string &snapshot) {
+    const auto sep = snapshot.find(':');
+    if (!managed || sep == string::npos)
+        return false;
+    const auto serial = snapshot.substr(0, sep);
+    if (serial.empty() || serial.size() > 9 || serial.find_first_not_of("0123456789") != string::npos)
+        return false;
+    Preferences next;
+    next.revision = stoi(serial);
+    if (next.revision <= preferences.revision)
+        return false;
+    using Json = nlohmann::json;
+    try {
+        const auto data = Json::parse(snapshot.substr(sep + 1));
+        next.title = data.at("title").get<string>();
+        next.empty = data.at("empty").get<string>();
+        next.placeholder = data.at("placeholder").get<string>();
+        data.at("colors").get_to(next.colors);
+        for (const auto &color : next.colors)
+            for (float channel : color)
+                if (!(channel >= 0 && channel <= 1))
+                    return false;
+        next.sections = data.at("sections").get<array<string, 3>>();
+        const auto &rows = data.at("rows");
+        if (!rows.is_array() || rows.empty() || rows.size() > 128)
+            return false;
+        auto entry = [&](int n, const string &title, const string &detail, const string &terms) {
+            App &app = next.entries.emplace_back();
+            app.id = "pref:" + to_string(n);
+            app.title = title;
+            app.comment = detail;
+            app.icon = resources::icons() + "/settings.svg";
+            app.search = fold(title + " " + terms);
+            app.sortKey = title;
+        };
+        entry(-1, next.title, next.sections[0] + " · " + next.sections[1] + " · " + next.sections[2],
+              "settings 设置 preferences");
+        for (const auto &item : rows) {
+            int i = int(next.rows.size());
+            auto &f = next.rows.emplace_back();
+            item.at("group").get_to(f.group);
+            item.at("key").get_to(f.key);
+            item.at("title").get_to(f.title);
+            item.at("kind").get_to(f.kind);
+            if (f.kind == "text")
+                item.at("text").get_to(f.text);
+            item.at("note").get_to(f.note);
+            item.at("labels").get_to(f.labels);
+            item.at("value").get_to(f.value);
+            item.at("reset").get_to(f.reset);
+            item.at("enabled").get_to(f.enabled);
+            item.at("changed").get_to(f.changed);
+            if (f.group < 0 || f.group > 2 || f.labels.empty() || f.labels.size() > 8193 ||
+                f.value < 0 || f.value >= int(f.labels.size()) || f.reset < -1 || f.reset >= int(f.labels.size()) ||
+                (f.kind == "toggle" ? f.labels.size() != 2 :
+                 f.kind != "slider" && f.kind != "choice" && f.kind != "text"))
+                return false;
+            if (preferences.revision &&
+                (i >= int(preferences.rows.size()) || preferences.rows[i].key != f.key ||
+                 preferences.rows[i].kind != f.kind || preferences.rows[i].group != f.group))
+                return false;
+            f.changedAt = next.revision;
+            if (preferences.revision) {
+                const auto &old = preferences.rows[i];
+                if (old.value == f.value && old.labels == f.labels && old.text == f.text &&
+                    old.enabled == f.enabled && old.reset == f.reset && old.changed == f.changed)
+                    f.changedAt = old.changedAt;
+            }
+            entry(i, f.title, next.title + " · " + next.sections[f.group], f.key);
+        }
+    } catch (const Json::exception &) {
+        return false;
+    }
+    if (preferences.revision && preferences.rows.size() != next.rows.size())
+        return false;
+    preferences = std::move(next);
+    return true;
+}

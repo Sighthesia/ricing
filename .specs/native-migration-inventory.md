@@ -35,7 +35,7 @@
 - 仅 Quick：`bluetooth`
 - 仅 Native：`system-monitor`
 
-## 静态 IPC：10 个目标，40 个方法
+## 静态 IPC：10 个目标，41 个方法
 
 |目标|声明文件|源签名（省略返回类型记为 void；运行期以具名实例 show 为准）|
 |---|---|---|
@@ -47,7 +47,7 @@
 |island|services/IslandService.qml|`toggle(): void`、`open(): void`、`close(): void`、`openClipboard(): void`、`openShortcuts(): void`|
 |launcher|services/LauncherService.qml|`classic(): void`、`toggle(): void`、`openClipboard(): void`、`openShortcuts(): void`、`chrome(): void`、`iconStats(): void`|
 |lock|modules/lock/Lock.qml|`lock(): void`、`unlock(): void`、`isLocked(): bool`|
-|native|services/NativeBridge.qml|`stop(): void`、`start(): void`、`status(): string`|
+|native|services/NativeBridge.qml|`preferences(): void`、`stop(): void`、`start(): void`、`status(): string`|
 |settings|services/SettingsService.qml|`toggle(): void`、`debugHover(enabled: string): void`、`lastHover(): void`、`snapshotHover(): void`、`debugSurface(mode: string): void`、`openHoverDebug(screenName: string): void`、`debugCategory(category: string): void`、`maskOverride(mode: string): void`|
 
 ## 逐目录核对索引
