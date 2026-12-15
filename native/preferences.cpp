@@ -65,7 +65,9 @@ struct PreferencesPage::Impl {
     vector<Row> rows;
     array<Option, menuLimit> choices;
     launcher::Trail trail;
-    Tween scroll, railSize, navY, menuReveal, leave;
+    Tween scroll, railSize, navY, menuReveal;
+    long long closingAt = 0;
+    float reveal = 0, closingFrom = 0;
     long long opened = 0, rebound = 0, typedAt = 0;
     float duration = scrollTime, maximum = 0, railW = 0, w = 0, h = 0;
     float menuX = 0, menuY = 0, menuW = 0, mouseX = -1, mouseY = -1;
@@ -793,15 +795,23 @@ struct PreferencesPage::Impl {
     Result draw(Renderer &r, bool &moving) {
         icons(r);
         bool closing = !panel.open || back;
-        leave.target(closing);
-        moving |= leave.advance(slow, look.reduce);
-        if (closing && leave.current == 1)
-            return panel.open ? Back : Closed;
+        // LazerSettingsOverlay drives both layers from one OutQuint slide.
+        // Its contentReady delay gates controls, not the content translation.
         float age = elapsed(opened);
-        float entrance = look.reduce ? 1 : ease(age / slide);
-        float body = look.reduce ? 1 : ease((age - contentDelay) / slide);
-        moving |= entrance < 1 || body < 1;
-        float visibility = 1 - leave.current;
+        if (closing) {
+            if (!closingAt) {
+                closingAt = micros();
+                closingFrom = reveal;
+            }
+            const float t = look.reduce ? 1 : unit(elapsed(closingAt) / slide);
+            reveal = closingFrom * (1 - t * t);
+            if (reveal <= 0)
+                return panel.open ? Back : Closed;
+            moving = true;
+        } else {
+            reveal = look.reduce ? 1 : ease(age / slide);
+            moving |= reveal < 1;
+        }
         float screen = panel.width();
         if (h != panel.height()) {
             h = panel.height();
@@ -812,9 +822,9 @@ struct PreferencesPage::Impl {
         w = min(400.f, screen - railW);
         layer->setSize(screen, h);
         place(*scrim, 0, 0, screen, h);
-        scrim->setOpacity(.48f * entrance * visibility);
-        place(*rail, -railW * (1 - entrance * visibility), 0, railW, h);
-        place(*content, lerp(-w, railW, body * visibility), 0, w, h);
+        scrim->setOpacity(.48f * reveal);
+        place(*rail, -170 * (1 - reveal), 0, railW, h);
+        place(*content, lerp(-min(570.f, screen), railW, reveal), 0, w, h);
         place(*header, 0, 0, w, searchHeight);
         place(*search, 0, 6, w - 42, 40);
         search->layout(r);
@@ -926,7 +936,8 @@ void PreferencesPage::show(int target, bool fromLauncher) {
     d->returning = fromLauncher;
     d->down = {};
     d->editing = false;
-    d->leave.jump(0);
+    d->closingAt = 0;
+    d->reveal = 0;
     d->query.clear();
     d->search->setValue("");
     d->caret.reset();
