@@ -58,7 +58,9 @@ with tempfile.TemporaryDirectory(dir="/tmp", prefix="afloat-niri.") as tmp, Exit
     import select
     read_fd, write_fd = os.pipe()
     with (out / "xwayland.log").open("xb") as log:
-        x = sp.Popen(["Xwayland", "-displayfd", str(write_fd), "-nolisten", "tcp", "-noreset"],
+        # Rootful Xwayland defaults to 640x480: a 1280x800 Niri capture
+        # still looks complete, but pointer warps stop at (639, 479).
+        x = sp.Popen(["Xwayland", "-geometry", "1440x900", "-displayfd", str(write_fd), "-nolisten", "tcp", "-noreset"],
                      stdin=sp.DEVNULL, stdout=log, stderr=sp.STDOUT, start_new_session=True,
                      pass_fds=(write_fd,), env=dict(os.environ, WAYLAND_DISPLAY="parent"))
     stack.callback(stop, x)
