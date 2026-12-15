@@ -203,7 +203,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     // and exit on EOF even if the parent is terminated without a shutdown.
     if (managed) {
         // Older Quick hosts ignore the optional announcement.
-        puts("hello:1:ordered-receipts");
+        // A bar that depends on host Bluetooth must not displace an older host.
+        puts(bar && bar->hasBluetooth() ? "hello:1:ordered-receipts:bluetooth" : "hello:1:ordered-receipts");
         puts("ready");
         fflush(stdout);
         pollfd ack{STDIN_FILENO, POLLIN, 0};
@@ -311,6 +312,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             puts("cover:1");
             puts("catalog:1");
             puts("prefs:1");
+            if (bar && bar->hasBluetooth())
+                puts("bluetooth:1");
             fflush(stdout);
         }
         if (panel && panel->finished) {
@@ -457,6 +460,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 } else if (accepts(launcherCommands, cmd)) {
                     trace("bridge", "command=%s", cmd.c_str());
                     launch(cmd);
+                } else if (bar && cmd.starts_with("bt:")) {
+                    return bar->updateBluetooth(cmd.substr(3));
                 } else if (bar && cmd.starts_with("bell:")) {
                     bar->controls.remoteDnd = cmd.contains("dnd");
                     bar->controls.remoteUnread = cmd.contains("unread");

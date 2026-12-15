@@ -1,0 +1,23 @@
+bt-live
+INFO qml: [native] mounted desktop v1 1
+INFO qml: [native] first receipt 1
+no QML errors, no service failures  (549 environment line(s) ignored)
+bt-new
+INFO qml: [native] mounted desktop v1 1
+INFO qml: [native] bluetooth subscribed 1
+INFO qml: [native] first receipt 1
+mono_us=19580411706 event=bluetooth_state state=0 signal=0 charge=-1
+mono_us=19592311250 event=bluetooth_request toggle=0
+no QML errors, no service failures  (526 environment line(s) ignored)
+bt-legacy
+WARN qml: [native] incompatible bridge; keeping Quick
+INFO qml: [native] Quick restored 1 0
+no QML errors, no service failures  (451 environment line(s) ignored)
+bt-demo1
+INFO qml: [native] mounted desktop v1 1
+INFO qml: [native] bluetooth subscribed 1
+INFO qml: [native] first receipt 1
+mono_us=19601361749 event=bluetooth_state state=2 signal=55 charge=68
+mono_us=19612975145 event=bluetooth_request toggle=1
+mono_us=19612975663 event=bluetooth_state state=1 signal=0 charge=-1
+no QML errors, no service failures  (452 environment line(s) ignored)

@@ -35,6 +35,8 @@ Singleton {
     property int missed: 0
     property int generation: 0
     property bool receipts: false
+    property bool bluetoothCapable: false
+    property bool bluetoothRequested: false
     property int sent: 0
     property int acknowledged: 0
     property string bell: ""
@@ -69,6 +71,26 @@ Singleton {
         if (barActive && bell)
             send("bell:" + bell)
     }
+    // Managed desktop only: the child asks for the bar's link once it has
+    // mounted, and receives three integers, never a device name or address.
+    // The binding deduplicates, so an unchanged reading is never resent and a
+    // reconnect is answered only after the new child subscribes again.
+    readonly property string bluetoothSnapshot: {
+        if (!barActive || !bluetoothCapable || !bluetoothRequested)
+            return ""
+        const service = Services.BluetoothService
+        const state = !service.bluetoothAvailable ? 0 : (service.enabled ? 2 : 1)
+        // Match the original gauge: powered without RSSI is full.
+        const percent = service.signalPercentFor(service.signalDevice)
+        const strength = state !== 2 ? 0 : (percent === null ? 100 : percent)
+        const charge = state === 2 && service.deviceBatteryAvailable
+            ? Math.round(service.deviceBatteryLevel * 100) : -1
+        return state + ":" + strength + ":" + charge
+    }
+    onBluetoothSnapshotChanged: {
+        if (bluetoothSnapshot)
+            send("bt:" + bluetoothSnapshot)
+    }
     function reconcile() {
         if (!wanted) {
             if (child.running && !stopping) {
@@ -82,6 +104,8 @@ Singleton {
             generation++
             coverCapable = false
             commandCatalogRequested = false
+            bluetoothCapable = false
+            bluetoothRequested = false
             preferencesRequested = false
             fontsRequested = false
             publishedPreferences = null
@@ -249,12 +273,17 @@ Singleton {
                 if (!root.wanted || root.stopping)
                     return
                 if (line.startsWith("hello:")) {
-                    if (line !== "hello:1:ordered-receipts" || root.yielded) {
+                    // The bluetooth suffix is additive: the receipt contract is
+                    // unchanged, and the child only declares that it can draw the
+                    // bar's link. A child without it keeps the old handshake.
+                    const withBluetooth = line === "hello:1:ordered-receipts:bluetooth"
+                    if ((line !== "hello:1:ordered-receipts" && !withBluetooth) || root.yielded) {
                         console.warn("[native] incompatible bridge; keeping Quick")
                         root.enabled = false
                         return
                     }
                     root.receipts = true
+                    root.bluetoothCapable = withBluetooth
                 } else if (line === "ready") {
                     root.yielded = true
                     const current = root.generation
@@ -269,6 +298,13 @@ Singleton {
                     root.syncBell()
                     console.info("[native] mounted", root.desktop ? "desktop" : "launcher",
                                  root.receipts ? "v1" : "legacy", root.generation)
+                } else if (root.mounted && line === "bluetooth:1") {
+                    // One subscription per mount. A reconnect gets nothing
+                    // replayed until the new child asks again.
+                    if (root.bluetoothCapable && !root.bluetoothRequested) {
+                        root.bluetoothRequested = true
+                        console.info("[native] bluetooth subscribed", root.generation)
+                    }
                 } else if (line.startsWith("ack:") || line.startsWith("reject:")) {
                     root.receipt(line)
                 } else if (line === "oversize:" + root.generation) {
@@ -299,6 +335,10 @@ Singleton {
                     Services.LauncherService.railExpanded = line === "rail:1"
                 } else if (root.active && line.startsWith("launched:")) {
                     Services.LaunchCountService.recordLaunch(decodeURIComponent(line.slice(9)))
+                } else if (root.active && root.barActive && root.bluetoothRequested
+                           && (line === "bluetooth" || line === "bt-toggle")) {
+                    if (line === "bluetooth" || Services.BluetoothService.bluetoothAvailable)
+                        root.hostRequest(line)
                 } else if (root.active && ["settings", "notifications", "dnd", "opening", "classic"].indexOf(line) >= 0) {
                     if (line === "opening")
                         root.withdraw()

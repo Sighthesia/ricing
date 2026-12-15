@@ -19,6 +19,8 @@ class Bar final : public Surface {
 
   public:
     Bar(WaylandConnection &, RenderContext &, Niri &, AppIndex &, bool managed);
+    bool hasBluetooth() const;
+    bool updateBluetooth(std::string_view);
     void invalidate();
     ~Bar() override;
     bool initialize() override;

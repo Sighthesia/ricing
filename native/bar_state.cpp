@@ -129,7 +129,7 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
     static const array<string, 3> names{"left", "center", "right"};
     static const vector<string> supported{"launcher", "active-window", "workspaces", "clock", "divider",
                                           "tray", "volume", "network", "brightness", "battery",
-                                          "system-monitor", "notifications", "media", "settings"};
+                                          "bluetooth", "system-monitor", "notifications", "media", "settings"};
     auto append = [&](const Json &items, size_t fallback) {
         if (!items.is_array()) {
             out.layoutValid = false;

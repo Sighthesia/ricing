@@ -1046,7 +1046,7 @@ void Controls::show(Control c, float x, bool pin) {
 void Controls::hover(Control c, float x) {
     if (suppressed)
         return;
-    if (c.type == Control::Settings || (config.managed && c.type == Control::Center))
+    if (c.type == Control::Bluetooth || c.type == Control::Settings || (config.managed && c.type == Control::Center))
         c = {};
     if (c.type == Control::Item) {
         auto p = item(c.key);
@@ -1075,6 +1075,15 @@ void Controls::inside(bool entered) {
 }
 void Controls::click(Control c, float x, uint32_t button) {
     deadline = 0;
+    if (c.type == Control::Bluetooth) {
+        if (!config.managed || (button != BTN_LEFT && !(button == BTN_MIDDLE && bluetoothState)))
+            return;
+        dismiss();
+        puts(button == BTN_LEFT ? "bluetooth" : "bt-toggle");
+        fflush(stdout);
+        trace("bluetooth_request", "toggle=%d", button == BTN_MIDDLE);
+        return;
+    }
     if (config.managed && (c.type == Control::Settings || c.type == Control::Center)) {
         dismiss();
         puts(c.type == Control::Settings ? "settings" : button == BTN_LEFT ? "notifications" : "dnd");

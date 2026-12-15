@@ -6,6 +6,7 @@
 #include <linux/input-event-codes.h>
 #include <unordered_map>
 #include <functional>
+#include <charconv>
 
 using namespace std;
 using namespace lazer;
@@ -44,7 +45,7 @@ void fit(Group &group, float budget, bool framed = false) {
     for (auto &slot : group)
         if (slot.key == "tray" && spanWidth(group) > budget)
             slot.width = 32;
-    for (auto name : {"system-monitor", "brightness", "network", "battery", "divider", "active-window", "clock", "tray",
+    for (auto name : {"system-monitor", "brightness", "network", "battery", "bluetooth", "divider", "active-window", "clock", "tray",
                       "volume", "launcher", "workspaces"}) {
         while (spanWidth(group) > budget) {
             auto it = ranges::find(group, name, &Slot::key);
@@ -210,6 +211,8 @@ class BarScene {
     float ideal(const string &id) const {
         if (id == "settings" && config.managed)
             return 36;
+        if (id == "bluetooth" && config.managed)
+            return round(config.height * .5f) + 18 + (bar.controls.bluetoothCharge >= 0 ? 56 : 0);
         if (id == "notifications")
             return 38;
         if (id == "media" && bar.controls.player())
@@ -247,6 +250,28 @@ class BarScene {
         if (id == "settings") {
             button({Target::Popup, 0, {Control::Settings}}, x, w);
             svg(*content, r, "settings.svg", 21, text)->setPosition(x + 7, mid - 11);
+        } else if (id == "bluetooth") {
+            // Bluetooth.qml: adapter glyph, signal, optional device charge.
+            const auto &c = bar.controls;
+            button({Target::Popup, 0, {Control::Bluetooth}}, x, w);
+            float size = round(config.height * .5f);
+            auto icon = svg(*content, r, "../../bar/icons/bluetooth.svg", size, text);
+            icon->setPosition(x + 5, mid - size / 2);
+            icon->setOpacity(c.bluetoothState == 2 ? .92f : c.bluetoothState ? .42f : .3f);
+            auto meter = [&](float left, int level, Color color) {
+                place(*box(*content, withAlpha(text, .16f), 1.25f), left, mid - 10, 2.5f, 20);
+                float h = level * .2f;
+                if (h > 0)
+                    place(*box(*content, color, 1.25f), left, mid + 10 - h, 2.5f, h);
+            };
+            auto tint = c.hostLook ? c.hostLook->accent : accent;
+            meter(x + size + 10, c.bluetoothSignal, tint);
+            if (c.bluetoothCharge >= 0) {
+                auto charge = c.bluetoothCharge <= 20 ? hex("#FF6680") : tint;
+                meter(x + size + 18, c.bluetoothCharge, charge);
+                auto value = label(*content, percent(c.bluetoothCharge), 12, text, FontWeight::SemiBold);
+                alignText(r, *value, x + size + 25, mid);
+            }
         } else if (id == "notifications") {
             auto &n = *bar.controls.notices;
             button({Target::Popup, 0, {Control::Center}}, x, w);
@@ -550,6 +575,34 @@ class BarScene {
         bar.requestUpdate();
     }
 };
+
+bool Bar::hasBluetooth() const {
+    return settings.managed && ranges::any_of(settings.sections, [](const auto &items) {
+        return ranges::find(items, "bluetooth") != items.end();
+    });
+}
+
+bool Bar::updateBluetooth(string_view data) {
+    int state, signal, charge;
+    auto number = [&](int &value, bool last = false) {
+        auto end = data.data() + data.size();
+        auto [ptr, ec] = from_chars(data.data(), end, value);
+        if (ec != errc{} || (last ? ptr != end : ptr == end || *ptr != ':'))
+            return false;
+        if (!last)
+            data.remove_prefix(ptr - data.data() + 1);
+        return true;
+    };
+    if (!hasBluetooth() || !number(state) || !number(signal) || !number(charge, true) ||
+        state < 0 || state > 2 || signal < 0 || signal > 100 || charge < -1 || charge > 100)
+        return false;
+    controls.bluetoothState = state;
+    controls.bluetoothSignal = state == 2 ? signal : 0;
+    controls.bluetoothCharge = state == 2 ? charge : -1;
+    trace("bluetooth_state", "state=%d signal=%d charge=%d", state, signal, charge);
+    invalidate();
+    return true;
+}
 
 void Bar::invalidate() {
     scene->dirty = true;

@@ -9,7 +9,7 @@
 #include <poll.h>
 
 struct Control {
-    enum Type { None, Volume, Item, Drawer, System, Calendar, Center, Music, Settings } type = None;
+    enum Type { None, Volume, Item, Drawer, System, Calendar, Center, Music, Settings, Bluetooth } type = None;
     std::string key;
     bool operator==(const Control &) const = default;
 };
@@ -46,6 +46,7 @@ class Controls {
     Status status;
     std::optional<lazer::Look> hostLook;
     bool light = false;
+    int bluetoothState = 0, bluetoothSignal = 0, bluetoothCharge = -1;
     bool remoteDnd = false, remoteUnread = false;
     bool suppressed = false;
     Controls(WaylandConnection &, RenderContext &, const BarSettings &, AppIndex &);

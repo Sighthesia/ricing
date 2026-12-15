@@ -13,7 +13,7 @@
 |实验能力|顶栏、部分布局、托盘、混音、通知、媒体已有独立或托管样本；`--desktop` 仍有 Quick，`--shell` 不等于完整登录|每项区分“实验有实现 / 托管已验 / 原生独立已验 / 日用接管”；从用户入口到服务回读均成立|
 |外部依赖|Niri、系统服务、cliphist、主题脚本、歌词桥、节拍插件等|目标是 Afloat 的界面与会话不靠 Quick。可保留有价值的非 Qt 工具和系统服务，明确依赖、退出与降级；不要求把每个 Python 工具重写为 C++|
 
-[可复查清单](native-migration-inventory.md)：`services/qmldir` 注册 43 个单例，lazerbar 另有 5 个；静态 IPC 为 10 个目标、41 个方法（含配套宿主新增的 `native preferences`），运行期以各版本的 `qs ipc -c afloat show` 为准。Quick 顶栏 14 种 ID；原生识别列表也是 14 种，但缺 bluetooth，多 system-monitor。不要用数量相同、文件迁走或单次截图判断完成。
+[可复查清单](native-migration-inventory.md)：`services/qmldir` 注册 43 个单例，lazerbar 另有 5 个；静态 IPC 为 10 个目标、41 个方法（含配套宿主新增的 `native preferences`），运行期以各版本的 `qs ipc -c afloat show` 为准。Quick 顶栏 14 种 ID；原生识别列表 15 种，含托管 bluetooth 和扩展 system-monitor。不要用数量相同、文件迁走或单次截图判断完成。
 
 - M0 已从实验树按路径引入原生代码、构建入口、采样工具和历史证据到本仓库。运行 `python3 scripts/native-inventory.py` 可复算静态清单，不读取桌面内容。原始报告见 `docs/native-launcher/{motion,replacement,controls,shell}/`；下文带主仓库和实验树版本号的内容均为迁移前基线。
 - 基线以已提交版本为准。主工作区尚有 7 个未提交的菜单、音量、窗口提示等文件，不能被实验树覆盖。计划执行前重取最新主线，并单列差异。主线的应用主题同步改动也不能被旧实验分支回退。

@@ -31,8 +31,8 @@
 ## 顶栏布局 ID
 
 - Quick（14）：`clock`、`tray`、`active-window`、`workspaces`、`brightness`、`volume`、`media`、`notifications`、`settings`、`launcher`、`battery`、`bluetooth`、`network`、`divider`
-- Native 声明（14）：`launcher`、`active-window`、`workspaces`、`clock`、`divider`、`tray`、`volume`、`network`、`brightness`、`battery`、`system-monitor`、`notifications`、`media`、`settings`
-- 仅 Quick：`bluetooth`
+- Native 声明（15）：`launcher`、`active-window`、`workspaces`、`clock`、`divider`、`tray`、`volume`、`network`、`brightness`、`battery`、`bluetooth`、`system-monitor`、`notifications`、`media`、`settings`
+- 仅 Quick：—
 - 仅 Native：`system-monitor`
 
 ## 静态 IPC：10 个目标，41 个方法
