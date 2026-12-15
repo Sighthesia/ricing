@@ -12,12 +12,16 @@ namespace lazer {
 constexpr float titleSize = 14, subtitleSize = 11, travel = 160;
 constexpr auto barDark = hex("#18171C"), barLight = hex("#F2F0F5");
 inline bool reducedMotion() { return g_strcmp0(g_getenv("AFLOAT_REDUCED_MOTION"), "1") == 0; }
-constexpr float enter = 800, backdropEnter = 600, leave = 500, fast = 100, scrollMs = 300;
+constexpr float enter = 800, backdropEnter = 600, leave = 500, fast = 100, slowMs = 240, scrollMs = 300;
 constexpr auto ink = hex("#FFFFFF"), muted = hex("#B8B4BC"), accent = hex("#765BFF"), railInk = hex("#131217");
 constexpr auto card = hex("#221F2B"), selectedFill = hex("#765BFF40"), inactive = hex("#8A8795");
 constexpr auto transparent = rgba(0, 0, 0, 0);
 inline float unit(float x) { return std::clamp(x, 0.f, 1.f); }
 inline float ease(float t) { return 1 - powf(1 - unit(t), 5); }
+inline float easeInOutQuad(float t) {
+    t = unit(t);
+    return t < .5f ? 2.f * t * t : 1.f - powf(-2.f * t + 2.f, 2) / 2.f;
+}
 inline float elapsed(long long start) { return (micros() - start) * 0.001f; }
 
 template <typename T> T *child(Node &parent) { return static_cast<T *>(parent.addChild(std::make_unique<T>())); }
@@ -71,6 +75,13 @@ struct Tween {
             return false;
         float t = reduce ? 1 : unit(elapsed(start) / duration);
         current = std::lerp(from, to, ease(t));
+        return t < 1;
+    }
+    bool advanceInOut(float duration, bool reduce) {
+        if (current == to)
+            return false;
+        float t = reduce ? 1 : unit(elapsed(start) / duration);
+        current = std::lerp(from, to, easeInOutQuad(t));
         return t < 1;
     }
 };

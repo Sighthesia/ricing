@@ -44,7 +44,7 @@ float spanWidth(const Group &group) {
         w += slot.width + 6;
     return max(0.f, w - 6);
 }
-void fit(Group &group, float budget, bool framed = false) {
+bool fit(Group &group, float budget, bool framed = false) {
     // Shrink elastic titles before dropping telemetry, preserve input controls last.
     for (auto name : {"active-window", "workspaces"}) {
         for (auto &slot : group)
@@ -54,23 +54,68 @@ void fit(Group &group, float budget, bool framed = false) {
     for (auto &slot : group)
         if (slot.key == "tray" && spanWidth(group) > budget)
             slot.width = 32;
-    for (auto name : {"system-monitor", "brightness", "network", "battery", "bluetooth", "divider", "active-window", "clock", "tray",
-                      "volume", "launcher", "workspaces"}) {
-        while (spanWidth(group) > budget) {
-            auto it = ranges::find(group, name, &Slot::key);
-            if (it == group.end())
-                break;
-            group.erase(it);
+    bool overflowed = false;
+    auto dropTo = [&](float limit) {
+        for (auto name : {"system-monitor", "brightness", "network", "battery", "bluetooth", "divider", "active-window",
+                          "clock", "tray", "volume", "launcher", "workspaces"}) {
+            while (spanWidth(group) > limit) {
+                auto it = ranges::find(group, name, &Slot::key);
+                if (it == group.end())
+                    break;
+                if (it->key != "divider")
+                    overflowed = true;
+                group.erase(it);
+            }
         }
+    };
+    dropTo(budget);
+    if (overflowed && budget > 30.f && spanWidth(group) > budget - 30.f)
+        dropTo(max(0.f, budget - 30.f));
+    if (!framed || group.size() <= 2) {
+        while (!group.empty() && group.front().key == "divider")
+            group.erase(group.begin());
+        while (!group.empty() && group.back().key == "divider")
+            group.pop_back();
     }
-    if (framed && group.size() > 2)
-        return;
-    while (!group.empty() && group.front().key == "divider")
-        group.erase(group.begin());
-    while (!group.empty() && group.back().key == "divider")
-        group.pop_back();
+    return overflowed;
 }
 string percent(int value) { return value < 0 ? "—" : to_string(value) + "%"; }
+
+// 4x4 supersampled opaque-black quarter-circle wedge matching ScreenCornerMask.js.
+vector<uint8_t> rasterCornerWedge(float radius, float bleed, float scale, bool left, bool top, int &pxSize) {
+    const float boxSize = radius + bleed;
+    pxSize = max(1, int(ceil(boxSize * scale)));
+    vector<uint8_t> rgba(size_t(pxSize) * size_t(pxSize) * 4, 0);
+    const float cx = left ? boxSize : 0.f;
+    const float cy = top ? boxSize : 0.f;
+    const float r2 = radius * radius;
+    const float invScale = 1.f / max(0.25f, scale);
+    for (int py = 0; py < pxSize; ++py) {
+        for (int px = 0; px < pxSize; ++px) {
+            int hits = 0;
+            for (int sy = 0; sy < 4; ++sy) {
+                const float ly = (float(py) + (float(sy) + 0.5f) * 0.25f) * invScale;
+                const bool outY = top ? (ly < bleed) : (ly > radius);
+                const float dy = ly - cy;
+                const float dy2 = dy * dy;
+                for (int sx = 0; sx < 4; ++sx) {
+                    const float lx = (float(px) + (float(sx) + 0.5f) * 0.25f) * invScale;
+                    const bool outX = left ? (lx < bleed) : (lx > radius);
+                    if (outX || outY) {
+                        ++hits;
+                    } else {
+                        const float dx = lx - cx;
+                        if (dx * dx + dy2 > r2)
+                            ++hits;
+                    }
+                }
+            }
+            const size_t idx = (size_t(py) * size_t(pxSize) + size_t(px)) * 4;
+            rgba[idx + 3] = uint8_t((hits * 255 + 8) / 16);
+        }
+    }
+    return rgba;
+}
 } // namespace
 
 class BarScene {
@@ -81,6 +126,13 @@ class BarScene {
     Color text, sub;
     Node *content = nullptr;
     Box *edgeHint = nullptr;
+    Node *bezel = nullptr;
+    struct WedgeCache {
+        float radius = -1, scale = -1;
+        bool bottom = false;
+        int pxSize = 0;
+        vector<uint8_t> leftRgba, rightRgba;
+    } wedgeCache;
     float mid = 0;
     bool reduce = reducedMotion();
     Target pressed, flash;
@@ -94,7 +146,9 @@ class BarScene {
     vector<function<void(Renderer &)>> updates;
     Tween marker, activeX, activeWidth;
     Box *activeFill = nullptr;
-    bool light = false, hadActive = false;
+    bool light = false, hadActive = false, lastSeconds = false;
+    int lastBrightness = -1;
+    long long brightnessReadoutUntil = 0;
     Box *underline = nullptr;
     bool hadFocus = false;
     string clockTime, date;
@@ -244,6 +298,17 @@ class BarScene {
             return n.ethernetConnected ? "ethernet" : n.wifiConnected ? "wifi" : "wifi-off";
         return status.network;
     }
+    bool showBrightnessText() const {
+        if (config.brightnessReadout == "off")
+            return false;
+        if (config.brightnessReadout == "transient") {
+            if (brightnessReadoutUntil > 0 && micros() < brightnessReadoutUntil)
+                return true;
+            auto h = hit();
+            return h.kind == Target::Popup && h.control.type == Control::Brightness;
+        }
+        return true;
+    }
     float ideal(const string &id) const {
         if (id == "settings" && config.managed)
             return 36;
@@ -260,7 +325,7 @@ class BarScene {
         if (id == "workspaces")
             return workspaceWidth();
         if (id == "active-window")
-            return 320;
+            return float(clamp(config.activeMaxWidth, 120, 480));
         if (id == "launcher")
             return 36;
         if (id == "divider")
@@ -270,7 +335,7 @@ class BarScene {
         if (id == "system-monitor")
             return 91;
         if (id == "brightness" && (brightnessPercent() >= 0 || host.controls.devices.brightness.known))
-            return 66;
+            return showBrightnessText() ? 66 : 36;
         if (id == "battery" && (batteryPercent() >= 0 || host.controls.devices.battery.known))
             return 66;
         if (id == "network" && !networkGlyph().empty())
@@ -378,8 +443,11 @@ class BarScene {
         } else if (id == "active-window") {
             auto it = ranges::find(niri.windows, activeWindow, &Niri::Window::id);
             auto win = it == niri.windows.end() ? nullptr : &*it;
-            icon(r, win, x + 4, 24);
-            if (w < 60)
+            if (config.showActiveIcon)
+                icon(r, win, x + 4, 24);
+            const float textX = config.showActiveIcon ? x + 36 : x + 8;
+            const float textW = max(1.f, w - (config.showActiveIcon ? 38.f : 12.f));
+            if (config.showActiveIcon && w < 60)
                 return;
             auto a = win ? app(*win) : nullptr;
             auto title = win ? win->title : niri.connected ? "桌面" : "Afloat";
@@ -387,22 +455,30 @@ class BarScene {
             auto l = label(*content, title.empty() ? caption : title, titleSize, text, FontWeight::SemiBold);
             auto c = label(*content, caption, subtitleSize, sub);
             for (auto item : {l, c})
-                item->setMaxWidth(w - 38);
-            alignText(r, *l, x + 36, mid - 7);
-            alignText(r, *c, x + 36, mid + 9);
+                item->setMaxWidth(textW);
+            alignText(r, *l, textX, mid - 7);
+            alignText(r, *c, textX, mid + 9);
         } else if (id == "clock" || id == "system-monitor") {
             bool clock = id == "clock";
+            bool twoLine = !clock || config.showDate;
             auto top = label(*content, "", clock ? 16 : 12, text, FontWeight::SemiBold);
-            auto bottom = label(*content, "", 11, sub);
-            for (auto item : {top, bottom}) {
-                item->setFontFamily("monospace");
-                item->setMaxWidth(w);
+            top->setFontFamily("monospace");
+            top->setMaxWidth(w);
+            Label *bottom = nullptr;
+            if (twoLine) {
+                bottom = label(*content, "", 11, sub);
+                bottom->setFontFamily("monospace");
+                bottom->setMaxWidth(w);
             }
             updates.emplace_back([=, this](Renderer &r) {
                 top->setText(clock ? clockTime : "CPU " + percent(status.cpu));
-                bottom->setText(clock ? date : "RAM " + percent(status.memory));
-                alignText(r, *top, x + w / 2, mid - 7, true);
-                alignText(r, *bottom, x + w / 2, mid + 9, true);
+                if (bottom) {
+                    bottom->setText(clock ? date : "RAM " + percent(status.memory));
+                    alignText(r, *top, x + w / 2, mid - 7, true);
+                    alignText(r, *bottom, x + w / 2, mid + 9, true);
+                } else {
+                    alignText(r, *top, x + w / 2, mid, true);
+                }
             });
         } else if (id == "network") {
             auto net = networkGlyph();
@@ -415,12 +491,18 @@ class BarScene {
             Status effective = status;
             effective.battery = batteryPercent();
             effective.charging = batteryCharging();
-            glyph(r, sun ? "sun" : batteryGlyph(effective), x + 13);
-            auto l = label(*content, "", 13, text, FontWeight::SemiBold);
-            updates.emplace_back([=, this](Renderer &r) {
-                l->setText(percent(sun ? brightnessPercent() : batteryPercent()));
-                alignText(r, *l, x + 27, mid);
-            });
+            if (sun && !showBrightnessText()) {
+                glyph(r, "sun", x + w / 2);
+            } else {
+                glyph(r, sun ? "sun" : batteryGlyph(effective), x + 13);
+                auto l = label(*content, "", 13,
+                               (!sun && config.showBatteryState && effective.charging) ? hex("#5ED98A") : text,
+                               FontWeight::SemiBold);
+                updates.emplace_back([=, this](Renderer &r) {
+                    l->setText(percent(sun ? brightnessPercent() : batteryPercent()));
+                    alignText(r, *l, x + 27, mid);
+                });
+            }
         }
     }
 
@@ -436,6 +518,9 @@ class BarScene {
             root.removeChild(content);
         if (edgeHint)
             root.removeChild(edgeHint);
+        if (bezel)
+            root.removeChild(bezel);
+        bezel = nullptr;
         root.setClipChildren(true);
         content = child<Node>(root);
         float w = bar.width(), h = bar.height();
@@ -485,25 +570,73 @@ class BarScene {
                 g.push_back({key, width, occurrence, i, currentIdx});
             }
         }
-        fit(groups[1], max(40.f, w * .48f), true);
-        float center = spanWidth(groups[1]);
+        bool overflowed[3]{};
+        overflowed[1] = fit(groups[1], max(40.f, w * .48f), true);
+        float center = spanWidth(groups[1]) + (overflowed[1] ? 30.f : 0.f);
         float side = max(0.f, (w - center) / 2 - (center ? 34 : 18));
-        fit(groups[0], side);
-        fit(groups[2], side);
-        float start[]{15, round((w - center) / 2), w - 18 - spanWidth(groups[2])};
+        overflowed[0] = fit(groups[0], side);
+        overflowed[2] = fit(groups[2], side);
+        float rightSpan = spanWidth(groups[2]) + (overflowed[2] ? 30.f : 0.f);
+        float start[]{15, round((w - center) / 2), w - 18 - rightSpan};
+        auto drawOverflow = [&](float ox) {
+            auto mark = label(*content, "…", 18, text, FontWeight::SemiBold);
+            alignText(r, *mark, ox + 12.f, mid, true);
+        };
         for (int i = 0; i < 3; ++i) {
             float x = start[i];
+            if (i == 2 && overflowed[2]) {
+                drawOverflow(x);
+                x += 30.f;
+            }
             for (auto &slot : groups[i]) {
                 instance = slot.instance;
                 slotBounds.push_back({slot.key, slot.section, slot.index, x, slot.width});
                 draw(r, slot, x);
                 x += slot.width + 6;
             }
+            if ((i == 0 || i == 1) && overflowed[i])
+                drawOverflow(x);
         }
         // The two outer edge rules belong to BarContent, not to the widgets.
         for (int i : {0, 2})
             if (!groups[i].empty())
                 place(*box(*content, accent, 1.75f), i ? w - 10.5f : 7.f, 7, 3.5f, h - 14);
+        // Shared screen corner bezel (ScreenCornerMask.js barCornerMask): painted on root
+        // after content so wedges stay locked at the display corners during fullscreen hide
+        // and sit above the translucent bar fill.
+        if (!config.floating && config.cornerRadius > 0) {
+            auto [sw, sh] = bar.outputExtent();
+            float limit = min(float(sw > 0 ? sw : int(w)), float(sh > 0 ? sh : 720)) * 0.5f;
+            float effR = min(float(config.cornerRadius), limit);
+            if (effR > 0.f) {
+                constexpr float bleed = 2.f;
+                const float scale = bar.effectiveBufferScale();
+                const bool top = !config.bottom;
+                if (wedgeCache.radius != effR || wedgeCache.scale != scale || wedgeCache.bottom != config.bottom) {
+                    int px = 0;
+                    wedgeCache.leftRgba = rasterCornerWedge(effR, bleed, scale, true, top, px);
+                    wedgeCache.rightRgba = rasterCornerWedge(effR, bleed, scale, false, top, px);
+                    wedgeCache.pxSize = px;
+                    wedgeCache.radius = effR;
+                    wedgeCache.scale = scale;
+                    wedgeCache.bottom = config.bottom;
+                }
+                bezel = child<Node>(root);
+                bezel->setSize(w, h);
+                bezel->setHitTestVisible(false);
+                const float boxSize = effR + bleed;
+                const float wy = top ? -bleed : (h - effR);
+                auto mountWedge = [&](float wx, const vector<uint8_t> &buf) {
+                    auto img = child<Image>(*bezel);
+                    img->setHitTestVisible(false);
+                    place(*img, wx, wy, boxSize, boxSize);
+                    img->setSourceRaw(r, buf.data(), buf.size(), wedgeCache.pxSize, wedgeCache.pxSize,
+                                      wedgeCache.pxSize * 4, PixmapFormat::RGBA);
+                };
+                mountWedge(-bleed, wedgeCache.leftRgba);
+                mountWedge(w - effR, wedgeCache.rightRgba);
+            }
+        }
         for (auto &old : previous) {
             if (!old.level.current && !old.level.to)
                 continue;
@@ -537,9 +670,22 @@ class BarScene {
     void sample(Status next) {
         auto now = g_get_real_time() / G_USEC_PER_SEC;
         auto stamp = config.seconds ? now : now / 60;
-        if (lastTime == stamp && status == next)
+        const int curBright = brightnessPercent();
+        if (lastBrightness >= 0 && curBright >= 0 && curBright != lastBrightness &&
+            config.brightnessReadout == "transient") {
+            brightnessReadoutUntil = micros() + 1800000;
+            dirty = true;
+        }
+        lastBrightness = curBright;
+        if (brightnessReadoutUntil > 0 && micros() >= brightnessReadoutUntil) {
+            brightnessReadoutUntil = 0;
+            if (config.brightnessReadout == "transient")
+                dirty = true;
+        }
+        if (lastTime == stamp && lastSeconds == config.seconds && status == next && !dirty)
             return;
         lastTime = stamp;
+        lastSeconds = config.seconds;
         g_autoptr(GDateTime) dt = g_date_time_new_from_unix_local(now);
         g_autofree auto time = g_date_time_format(dt, config.seconds ? "%H:%M:%S" : "%H:%M");
         g_autofree auto day = g_date_time_format(dt, "%Y.%m.%d");
@@ -727,18 +873,30 @@ bool BarHost::updateBluetooth(string_view data) {
     return true;
 }
 
-bool BarHost::reconfigure(string_view body, bool &moved, bool &sectionsChanged) {
+bool BarHost::reconfigure(string_view body, bool &moved, bool &sectionsChanged, bool &visualChanged) {
     const bool bluetooth = hasBluetooth();
     const auto oldHeight = settings.height, oldMargin = settings.margin;
-    const bool oldBottom = settings.bottom;
+    const bool oldBottom = settings.bottom, oldFloating = settings.floating;
+    const auto oldCornerRadius = settings.cornerRadius;
+    const auto oldOpacity = settings.opacity;
+    const bool oldSeconds = settings.seconds, oldShowDate = settings.showDate;
+    const bool oldShowActiveIcon = settings.showActiveIcon, oldShowBatteryState = settings.showBatteryState;
+    const int oldActiveMaxWidth = settings.activeMaxWidth;
+    const auto oldBrightnessReadout = settings.brightnessReadout;
     const auto oldSections = settings.sections;
     if (!settings.applyLayout(body))
         return false;
     moved = oldHeight != settings.height || oldBottom != settings.bottom || oldMargin != settings.margin;
     sectionsChanged = oldSections != settings.sections;
-    if (!moved && !sectionsChanged)
+    visualChanged = oldFloating != settings.floating || oldCornerRadius != settings.cornerRadius ||
+                    fabs(oldOpacity - settings.opacity) > 0.001f || oldSeconds != settings.seconds ||
+                    oldShowDate != settings.showDate || oldShowActiveIcon != settings.showActiveIcon ||
+                    oldActiveMaxWidth != settings.activeMaxWidth || oldShowBatteryState != settings.showBatteryState ||
+                    oldBrightnessReadout != settings.brightnessReadout;
+    if (!moved && !sectionsChanged && !visualChanged)
         return true;
-    controls.dismiss(true);
+    if (moved || sectionsChanged)
+        controls.dismiss(true);
     if (sectionsChanged) {
         controls.syncSources();
         source.configure(settings);
@@ -749,8 +907,9 @@ bool BarHost::reconfigure(string_view body, bool &moved, bool &sectionsChanged) 
             fflush(stdout);
         }
     }
-    trace("bar_layout", "height=%d bottom=%d margin=%d groups=%zu/%zu/%zu", settings.height, settings.bottom,
-          settings.margin, settings.sections[0].size(), settings.sections[1].size(), settings.sections[2].size());
+    trace("bar_layout", "height=%d bottom=%d margin=%d floating=%d corner=%d opacity=%.2f groups=%zu/%zu/%zu",
+          settings.height, settings.bottom, settings.margin, settings.floating, settings.cornerRadius, settings.opacity,
+          settings.sections[0].size(), settings.sections[1].size(), settings.sections[2].size());
     return true;
 }
 
@@ -765,6 +924,20 @@ bool BarHost::tick() {
 int BarHost::timeoutMs() const {
     int t = max(0LL, (nextSample - micros() + 999) / 1000), p = controls.timeoutMs();
     return p < 0 ? t : min(t, p);
+}
+
+pair<int, int> Bar::outputExtent() const {
+    if (targetOutput_) {
+        if (const auto *out = m_connection.findOutputByWl(targetOutput_);
+            out && out->logicalWidth > 0 && out->logicalHeight > 0)
+            return {out->logicalWidth, out->logicalHeight};
+    }
+    if (!m_connection.outputs().empty()) {
+        const auto &o = m_connection.outputs().front();
+        if (o.logicalWidth > 0 && o.logicalHeight > 0)
+            return {o.logicalWidth, o.logicalHeight};
+    }
+    return {int(width()), 720};
 }
 
 bool Bar::reduceMotion() const {

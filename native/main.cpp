@@ -620,8 +620,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                     trace("bridge", "command=%s", cmd.c_str());
                     launch(cmd);
                 } else if (barHost && cmd.starts_with("bar-layout:")) {
-                    bool moved = false, sectionsChanged = false;
-                    if (!barHost->reconfigure(string_view(cmd).substr(11), moved, sectionsChanged)) {
+                    bool moved = false, sectionsChanged = false, visualChanged = false;
+                    if (!barHost->reconfigure(string_view(cmd).substr(11), moved, sectionsChanged, visualChanged)) {
                         trace("bar_fallback", "reason=unsupported_layout");
                         done = true;
                         return false;
@@ -629,6 +629,9 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                     if (moved || sectionsChanged) {
                         for (auto &b : bars)
                             b->onLayoutChanged(moved);
+                    } else if (visualChanged) {
+                        for (auto &b : bars)
+                            b->invalidate();
                     }
                     if (panel)
                         panel->setInsets(barHost->topInset(), barHost->bottomInset());

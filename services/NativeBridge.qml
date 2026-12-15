@@ -373,11 +373,41 @@ Singleton {
                 || !Services.BarLayoutService.layoutReady)
             return ""
         const bar = Services.SettingsService.bar
+        const appearance = Services.SettingsService.appearance
+        // Bind widgetSettingsRevision & widgetInstanceSettings so both in-process
+        // settings changes and external file reloads re-publish immediately.
+        const _wsRev = Services.SettingsService.widgetSettingsRevision
+        const _wsInst = Services.SettingsService.widgetInstanceSettings
+        const firstKey = id => {
+            const list = Services.BarLayoutService.widgets || []
+            for (let i = 0; i < list.length; i++) {
+                if (list[i] && list[i].enabled !== false && list[i].id === id && list[i].instanceKey)
+                    return String(list[i].instanceKey)
+            }
+            return id + ":0"
+        }
+        const clockCfg = Services.SettingsService.widgetSettingsObject("clock", firstKey("clock")) || ({})
+        const activeCfg = Services.SettingsService.widgetSettingsObject("active-window", firstKey("active-window")) || ({})
+        const batteryCfg = Services.SettingsService.widgetSettingsObject("battery", firstKey("battery")) || ({})
+        const brightCfg = Services.SettingsService.widgetSettingsObject("brightness", firstKey("brightness")) || ({})
+        const rawReadout = String(brightCfg.levelReadout || "always")
+        const brightnessReadout = (rawReadout === "always" || rawReadout === "transient" || rawReadout === "off")
+            ? rawReadout : "always"
         const ids = section => Services.BarLayoutService.sectionWidgets(section).map(entry => entry.id)
         return JSON.stringify({
             height: Math.max(40, Math.min(64, Number(bar.height) || 48)),
             bottom: bar.position === "bottom",
+            floating: bar.floating === true,
             margin: bar.floating ? Math.max(0, Math.min(24, Number(bar.floatingMargin) || 0)) : 0,
+            cornerRadius: appearance.screenRoundedCorners === false
+                ? 0 : Math.max(0, Math.min(64, Math.round(Number(appearance.screenCornerRadius) || 0))),
+            opacity: Math.max(0.35, Math.min(1, Number(appearance.panelOpacity) || 0.9)),
+            seconds: String(clockCfg.timeFormat || "").indexOf("ss") >= 0,
+            showDate: clockCfg.showDate !== false,
+            showActiveIcon: activeCfg.showIcon !== false,
+            activeMaxWidth: Math.max(120, Math.min(480, Math.round(Number(activeCfg.maxWidth) || 240))),
+            showBatteryState: batteryCfg.showStateLabel !== false,
+            brightnessReadout: brightnessReadout,
             sections: [ids("left"), ids("center"), ids("right")]
         })
     }

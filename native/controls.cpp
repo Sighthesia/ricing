@@ -1032,8 +1032,17 @@ class Flyout final : public Surface {
         }
         if (!pinned && !closing) {
             vector<InputRect> next{mainRect.input()};
-            if (sub)
+            if (sub) {
                 next.push_back(subRect.input());
+                // 4px corridor bridge between primary menu and submenu so pointer traversal
+                // never drops off the wl_surface and triggers a spurious Leave (submenu-motion.md).
+                float bx = submenuLeft ? (subRect.x + subRect.w) : (mainRect.x + mainRect.w);
+                float bw = submenuLeft ? max(0.f, mainRect.x - bx) : max(0.f, subRect.x - bx);
+                float by = min(mainRect.y, subRect.y);
+                float bh = max(mainRect.y + mainRect.h, subRect.y + subRect.h) - by;
+                if (bw > 0.f && bh > 0.f)
+                    next.push_back(Rect{bx, by, bw, bh}.input());
+            }
             if (next != input) {
                 input = next;
                 setInputRegion(input);
@@ -1043,13 +1052,13 @@ class Flyout final : public Surface {
     void prepare() {
         UiPhaseScope scope(UiPhase::Layout);
         reduce = host.hostLook ? host.hostLook->reduce : reducedMotion();
-        moving = reveal.advance(travel, reduce);
+        moving = closing ? reveal.advanceInOut(slowMs, reduce) : reveal.advance(travel, reduce);
         for (auto &s : scroll) {
             if (s.to != s.current)
                 dirty = true;
             moving |= s.advance(scrollMs, reduce);
         }
-        moving |= slide.advance(travel, reduce);
+        moving |= collapsing ? slide.advanceInOut(slowMs, reduce) : slide.advance(travel, reduce);
         if (collapsing && slide.current == 0) {
             collapsing = false;
             if (!path.empty())

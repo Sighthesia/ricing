@@ -99,6 +99,26 @@ bool BarSettings::applyLayout(string_view body) {
     height = data["height"].get<int>();
     bottom = data["bottom"].get<bool>();
     margin = data["margin"].get<int>();
+    floating = data.contains("floating") && data["floating"].is_boolean() ? data["floating"].get<bool>() : (margin > 0);
+    if (data.contains("cornerRadius") && data["cornerRadius"].is_number())
+        cornerRadius = clamp(int(data["cornerRadius"].get<double>() + 0.5), 0, 64);
+    if (data.contains("opacity") && data["opacity"].is_number())
+        opacity = clamp(float(data["opacity"].get<double>()), .35f, 1.f);
+    if (data.contains("seconds") && data["seconds"].is_boolean())
+        seconds = data["seconds"].get<bool>();
+    if (data.contains("showDate") && data["showDate"].is_boolean())
+        showDate = data["showDate"].get<bool>();
+    if (data.contains("showActiveIcon") && data["showActiveIcon"].is_boolean())
+        showActiveIcon = data["showActiveIcon"].get<bool>();
+    if (data.contains("activeMaxWidth") && data["activeMaxWidth"].is_number())
+        activeMaxWidth = clamp(int(data["activeMaxWidth"].get<double>() + 0.5), 120, 480);
+    if (data.contains("showBatteryState") && data["showBatteryState"].is_boolean())
+        showBatteryState = data["showBatteryState"].get<bool>();
+    if (data.contains("brightnessReadout") && data["brightnessReadout"].is_string()) {
+        auto mode = data["brightnessReadout"].get<string>();
+        if (mode == "always" || mode == "transient" || mode == "off")
+            brightnessReadout = std::move(mode);
+    }
     return true;
 }
 
@@ -119,9 +139,12 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
     const auto appearance = value(settings, "appearance", Json::object());
     out.height = clamp(value(bar, "height", 48), 40, 64);
     out.bottom = value(bar, "position", "top"s) == "bottom";
+    out.floating = value(bar, "floating", false);
     out.autoHideFullscreen = value(bar, "autoHideFullscreen", true);
-    if (value(bar, "floating", false))
+    if (out.floating)
         out.margin = clamp(value(bar, "floatingMargin", 4), 0, 24);
+    out.cornerRadius =
+        value(appearance, "screenRoundedCorners", true) ? clamp(value(appearance, "screenCornerRadius", 16), 0, 64) : 0;
     auto scheme = value(appearance, "colorScheme", "auto"s);
     out.light = scheme == "light";
     out.automatic = scheme == "auto";
@@ -147,7 +170,22 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
     cfg.timeoutLow = max(0, value(n, "timeoutLow", cfg.timeoutLow));
     cfg.timeout = max(0, value(n, "timeout", cfg.timeout));
     cfg.timeoutCritical = max(0, value(n, "timeoutCritical", cfg.timeoutCritical));
-    out.seconds = value(value(widgets, "clock", Json::object()), "timeFormat", ""s).contains("ss");
+    auto clockCfg = value(widgets, "clock", Json::object());
+    out.seconds = value(clockCfg, "timeFormat", ""s).contains("ss");
+    out.showDate = value(clockCfg, "showDate", true);
+    auto activeCfg = widgets.contains("activeWindow") ? value(widgets, "activeWindow", Json::object())
+                                                      : value(widgets, "active-window", Json::object());
+    out.showActiveIcon = value(activeCfg, "showIcon", true);
+    out.activeMaxWidth = clamp(value(activeCfg, "maxWidth", 240), 120, 480);
+    auto instWidgets = value(settings, "widgetInstanceSettings", Json::object());
+    auto batteryCfg = instWidgets.contains("battery:0") ? value(instWidgets, "battery:0", Json::object())
+                                                        : value(widgets, "battery", Json::object());
+    out.showBatteryState = value(batteryCfg, "showStateLabel", true);
+    auto brightCfg = instWidgets.contains("brightness:0") ? value(instWidgets, "brightness:0", Json::object())
+                                                          : value(widgets, "brightness", Json::object());
+    auto brightMode = value(brightCfg, "levelReadout", "always"s);
+    if (brightMode == "always" || brightMode == "transient" || brightMode == "off")
+        out.brightnessReadout = brightMode;
 
     // A missing model uses Quick's shipped default. An explicitly empty
     // widgets array is a valid empty bar, not a request to seed defaults.

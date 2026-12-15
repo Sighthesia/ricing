@@ -19,7 +19,7 @@ class BarHost {
     BarHost(WaylandConnection &, RenderContext &, AppIndex &, bool managed);
     bool hasBluetooth() const;
     bool updateBluetooth(std::string_view);
-    bool reconfigure(std::string_view body, bool &moved, bool &sectionsChanged);
+    bool reconfigure(std::string_view body, bool &moved, bool &sectionsChanged, bool &visualChanged);
     bool tick();
     int timeoutMs() const;
     int topInset() const { return settings.bottom ? 0 : settings.height + settings.margin; }
@@ -58,6 +58,7 @@ class Bar final : public Surface {
     BarHost &sharedHost() { return host; }
     const BarHost &sharedHost() const { return host; }
     wl_output *targetOutput() const { return targetOutput_; }
+    std::pair<int, int> outputExtent() const;
     bool reduceMotion() const;
     const std::string &outputName() const { return output_; }
     void setOutputName(std::string name);

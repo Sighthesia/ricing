@@ -13,9 +13,11 @@ struct ConfigSnapshot;
 struct BarSettings {
     Notices::Config notifications;
     std::string noticePosition = "top-right";
-    int height = 48, margin = 0, volumeStep = 5;
+    int height = 48, margin = 0, volumeStep = 5, cornerRadius = 16, activeMaxWidth = 240;
     float opacity = 1;
-    bool bottom = false, light = false, seconds = false, automatic = false;
+    bool bottom = false, floating = false, light = false, seconds = false, automatic = false;
+    bool showDate = true, showActiveIcon = true, showBatteryState = true;
+    std::string brightnessReadout = "always";
     bool autoHideFullscreen = true;
     int sunrise = 390, sunset = 1110;
     bool isLight(int minute) const;
