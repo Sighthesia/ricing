@@ -1,6 +1,7 @@
 #pragma once
 #include "notices.h"
 #include <array>
+#include <string_view>
 #include <condition_variable>
 #include <mutex>
 #include <string>
@@ -21,6 +22,8 @@ struct BarSettings {
     bool managed = false;
     bool layoutValid = true, flashGlow = true;
     unsigned unsupported = 0;
+    bool applyLayout(std::string_view);
+    bool contains(std::string_view key) const;
     static BarSettings project(const ConfigSnapshot &);
     static BarSettings load(bool managed = false);
 };
@@ -36,10 +39,15 @@ struct Status {
 class StatusSource {
     std::mutex mutex;
     std::condition_variable_any wake;
+    struct Demand {
+        bool monitor, battery, network, brightness;
+        bool operator==(const Demand &) const = default;
+    } demand{};
     Status latest;
     std::jthread worker;
 
   public:
     explicit StatusSource(const BarSettings &);
+    void configure(const BarSettings &);
     Status read();
 };

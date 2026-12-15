@@ -91,6 +91,36 @@ Singleton {
         if (bluetoothSnapshot)
             send("bt:" + bluetoothSnapshot)
     }
+
+    // Publish only enabled IDs in Quick's normalized order. Drop intermediate
+    // snapshots when settings and layout bindings change in the same turn.
+    property bool barLayoutRequested: false
+    readonly property string barLayout: {
+        if (!active || !desktop || !barLayoutRequested || !Services.SettingsService.settingsReady
+                || !Services.BarLayoutService.layoutReady)
+            return ""
+        const bar = Services.SettingsService.bar
+        const ids = section => Services.BarLayoutService.sectionWidgets(section).map(entry => entry.id)
+        return JSON.stringify({
+            height: Math.max(40, Math.min(64, Number(bar.height) || 48)),
+            bottom: bar.position === "bottom",
+            margin: bar.floating ? Math.max(0, Math.min(24, Number(bar.floatingMargin) || 0)) : 0,
+            sections: [ids("left"), ids("center"), ids("right")]
+        })
+    }
+    onBarLayoutChanged: Qt.callLater(publishBarLayout)
+    function publishBarLayout() {
+        if (!barLayout)
+            return
+        const line = "bar-layout:" + barLayout
+        // Known IDs are ASCII. Never strand an old layout on a discarded line.
+        if (line.length > 65536 || /[^ -~]/.test(line)) {
+            console.warn("[native] unsupported bar layout; restoring Quick")
+            enabled = false
+            return
+        }
+        send(line)
+    }
     function reconcile() {
         if (!wanted) {
             if (child.running && !stopping) {
@@ -106,6 +136,7 @@ Singleton {
             commandCatalogRequested = false
             bluetoothCapable = false
             bluetoothRequested = false
+            barLayoutRequested = false
             preferencesRequested = false
             fontsRequested = false
             publishedPreferences = null
@@ -298,6 +329,15 @@ Singleton {
                     root.syncBell()
                     console.info("[native] mounted", root.desktop ? "desktop" : "launcher",
                                  root.receipts ? "v1" : "legacy", root.generation)
+                } else if (root.mounted && root.desktop && line === "bar-layout:1") {
+                    // Only the managed bar may subscribe, and only after it has
+                    // mounted. The subscription is also the capability signal
+                    // for the dynamic Bluetooth link the layout may enable.
+                    if (!root.barLayoutRequested) {
+                        root.barLayoutRequested = true
+                        root.bluetoothCapable = true
+                        console.info("[native] bar layout subscribed", root.generation)
+                    }
                 } else if (root.mounted && line === "bluetooth:1") {
                     // One subscription per mount. A reconnect gets nothing
                     // replayed until the new child asks again.
@@ -305,6 +345,9 @@ Singleton {
                         root.bluetoothRequested = true
                         console.info("[native] bluetooth subscribed", root.generation)
                     }
+                } else if (root.mounted && root.bluetoothCapable && line === "bluetooth:0") {
+                    root.bluetoothRequested = false
+                    console.info("[native] bluetooth unsubscribed", root.generation)
                 } else if (line.startsWith("ack:") || line.startsWith("reject:")) {
                     root.receipt(line)
                 } else if (line === "oversize:" + root.generation) {

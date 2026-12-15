@@ -11,6 +11,7 @@
 struct Control {
     enum Type { None, Volume, Item, Drawer, System, Calendar, Center, Music, Settings, Bluetooth } type = None;
     std::string key;
+    unsigned instance = 0;
     bool operator==(const Control &) const = default;
 };
 
@@ -64,5 +65,6 @@ class Controls {
     void dispatch(const std::vector<pollfd> &);
     bool tick();
     int timeoutMs() const;
+    void syncSources();
     void refresh(Control::Type type = Control::None);
 };

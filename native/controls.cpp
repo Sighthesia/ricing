@@ -968,13 +968,17 @@ Controls::Controls(WaylandConnection &w, RenderContext &r, const BarSettings &se
     : wayland(w), context(r), config(settings), index(apps) {
     notices = make_unique<Notices>(config.notifications);
     media = make_unique<Media>();
-    for (auto &group : config.sections)
-        for (auto &key : group) {
-            if (key == "volume" && !audio)
-                audio = make_unique<Audio>();
-            if (key == "tray" && !tray)
-                tray = make_unique<Tray>();
-        }
+    syncSources();
+}
+void Controls::syncSources() {
+    if (!config.contains("volume"))
+        audio.reset();
+    else if (!audio)
+        audio = make_unique<Audio>();
+    if (!config.contains("tray"))
+        tray.reset();
+    else if (!tray)
+        tray = make_unique<Tray>();
 }
 Controls::~Controls() {
     flyout.reset();

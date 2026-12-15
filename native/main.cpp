@@ -312,6 +312,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             puts("cover:1");
             puts("catalog:1");
             puts("prefs:1");
+            if (bar)
+                puts("bar-layout:1");
             if (bar && bar->hasBluetooth())
                 puts("bluetooth:1");
             fflush(stdout);
@@ -460,6 +462,14 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 } else if (accepts(launcherCommands, cmd)) {
                     trace("bridge", "command=%s", cmd.c_str());
                     launch(cmd);
+                } else if (bar && cmd.starts_with("bar-layout:")) {
+                    if (!bar->reconfigure(string_view(cmd).substr(11))) {
+                        trace("bar_fallback", "reason=unsupported_layout");
+                        done = true;
+                        return false;
+                    }
+                    if (panel)
+                        panel->setInsets(bar->topInset(), bar->bottomInset());
                 } else if (bar && cmd.starts_with("bt:")) {
                     return bar->updateBluetooth(cmd.substr(3));
                 } else if (bar && cmd.starts_with("bell:")) {

@@ -16,6 +16,7 @@ struct Target {
     enum Kind { None, Launcher, Workspace, Window, Popup } kind = None;
     uint64_t id = 0;
     Control control{};
+    unsigned instance = 0;
     bool operator==(const Target &) const = default;
 };
 struct Hit {
@@ -27,6 +28,7 @@ struct Hit {
 struct Slot {
     string key;
     float width;
+    unsigned instance;
 };
 using Group = vector<Slot>;
 float spanWidth(const Group &group) {
@@ -73,6 +75,7 @@ class BarScene {
     float mid = 0;
     bool reduce = reducedMotion();
     Target pressed, flash;
+    unsigned instance = 0;
     long long flashStart = 0, wheel = 0;
     float pointerX = -1;
     vector<Hit> hits;
@@ -97,6 +100,11 @@ class BarScene {
         return {};
     }
     void button(Target t, float x, float width) {
+        // Two clocks have the same action but distinct anchors. Assign
+        // occurrences before fitting so telemetry appearing cannot renumber them.
+        t.instance = instance;
+        if (t.kind == Target::Popup)
+            t.control.instance = instance;
         auto hover = box(*content, text);
         auto wash = box(*content, text);
         for (auto b : {hover, wash})
@@ -403,13 +411,15 @@ class BarScene {
             if (focused == niri.workspaces.end() || focused->output == ws.output)
                 spaces.push_back(&ws);
         Group groups[3];
+        unordered_map<string, unsigned> occurrences;
         for (int i = 0; i < 3; ++i) {
             auto &g = groups[i];
             for (auto &key : config.sections[i]) {
+                auto occurrence = occurrences[key]++;
                 float width = ideal(key);
                 if (!width || (key == "divider" && !g.empty() && g.back().key == key))
                     continue;
-                g.push_back({key, width});
+                g.push_back({key, width, occurrence});
             }
         }
         fit(groups[1], max(40.f, w * .48f), true);
@@ -421,6 +431,7 @@ class BarScene {
         for (int i = 0; i < 3; ++i) {
             float x = start[i];
             for (auto &slot : groups[i]) {
+                instance = slot.instance;
                 draw(r, slot, x);
                 x += slot.width + 6;
             }
@@ -447,6 +458,12 @@ class BarScene {
     BarScene(Bar &owner, const BarSettings &cfg, Niri &n, AppIndex &idx)
         : bar(owner), config(cfg), index(idx), text(cfg.light ? railInk : ink), sub(cfg.light ? hex("#625D70") : muted),
           niri(n) {}
+
+    void forgetTargets() {
+        hits.clear();
+        pressed = flash = {};
+        hadActive = hadFocus = false;
+    }
 
     void sample(Status next) {
         auto now = g_get_real_time() / G_USEC_PER_SEC;
@@ -640,6 +657,12 @@ bool Bar::initialize() {
         },
         [](void *data, zwlr_layer_surface_v1 *) { static_cast<Bar *>(data)->finished = true; }};
     zwlr_layer_surface_v1_add_listener(role, &listener, this);
+    applyGeometry();
+    setRunning(true);
+    wl_surface_commit(m_surface);
+    return true;
+}
+void Bar::applyGeometry() {
     zwlr_layer_surface_v1_set_size(role, 0, settings.height);
     zwlr_layer_surface_v1_set_anchor(
         role, ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT |
@@ -648,8 +671,36 @@ bool Bar::initialize() {
     zwlr_layer_surface_v1_set_exclusive_zone(role, settings.height);
     int m = settings.margin;
     zwlr_layer_surface_v1_set_margin(role, settings.bottom ? 0 : m, m, settings.bottom ? m : 0, m);
-    setRunning(true);
-    wl_surface_commit(m_surface);
+}
+bool Bar::reconfigure(string_view body) {
+    const bool bluetooth = hasBluetooth();
+    const auto oldHeight = settings.height, oldMargin = settings.margin;
+    const bool oldBottom = settings.bottom;
+    const auto oldSections = settings.sections;
+    if (!settings.applyLayout(body))
+        return false;
+    const bool moved = oldHeight != settings.height || oldBottom != settings.bottom || oldMargin != settings.margin;
+    if (!moved && oldSections == settings.sections)
+        return true;
+    controls.dismiss(true);
+    scene->forgetTargets();
+    if (oldSections != settings.sections) {
+        controls.syncSources();
+        source.configure(settings);
+        if (bluetooth != hasBluetooth()) {
+            controls.bluetoothState = controls.bluetoothSignal = 0;
+            controls.bluetoothCharge = -1;
+            puts(hasBluetooth() ? "bluetooth:1" : "bluetooth:0");
+            fflush(stdout);
+        }
+    }
+    if (moved) {
+        applyGeometry();
+        wl_surface_commit(m_surface);
+    }
+    trace("bar_layout", "height=%d bottom=%d margin=%d groups=%zu/%zu/%zu", settings.height, settings.bottom,
+          settings.margin, settings.sections[0].size(), settings.sections[1].size(), settings.sections[2].size());
+    invalidate();
     return true;
 }
 Bar::~Bar() {

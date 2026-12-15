@@ -15,12 +15,14 @@ class Bar final : public Surface {
   private:
     std::unique_ptr<BarScene> scene;
     long long nextSample = 0;
+    void applyGeometry();
     void onFrameCallbackDone() override;
 
   public:
     Bar(WaylandConnection &, RenderContext &, Niri &, AppIndex &, bool managed);
     bool hasBluetooth() const;
     bool updateBluetooth(std::string_view);
+    bool reconfigure(std::string_view);
     void invalidate();
     ~Bar() override;
     bool initialize() override;

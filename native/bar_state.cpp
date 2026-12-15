@@ -65,6 +65,43 @@ bool BarSettings::isLight(int minute) const {
     return sunrise < sunset ? minute >= sunrise && minute < sunset : minute >= sunrise || minute < sunset;
 }
 
+static bool supportedWidget(const string &id) {
+    static const vector<string> supported{"launcher", "active-window", "workspaces", "clock", "divider",
+                                          "tray", "volume", "network", "brightness", "battery",
+                                          "bluetooth", "system-monitor", "notifications", "media", "settings"};
+    return ranges::find(supported, id) != supported.end();
+}
+
+bool BarSettings::contains(string_view key) const {
+    return ranges::any_of(sections, [&](const auto &s) { return ranges::find(s, key) != s.end(); });
+}
+
+// Live rows already have the host's normalized order. Validate the entire
+// snapshot before touching geometry, service subscriptions or hit targets.
+bool BarSettings::applyLayout(string_view body) {
+    auto data = Json::parse(body, nullptr, false);
+    if (!data.is_object() || !data["height"].is_number_integer() || !data["margin"].is_number_integer() ||
+        !data["bottom"].is_boolean() || !data["sections"].is_array() || data["sections"].size() != 3 ||
+        data["height"] < 40 || data["height"] > 64 || data["margin"] < 0 || data["margin"] > 24)
+        return false;
+    decltype(sections) next;
+    for (size_t i = 0; i < next.size(); ++i) {
+        const auto &zone = data["sections"][i];
+        if (!zone.is_array() || zone.size() > 256)
+            return false;
+        for (const auto &item : zone) {
+            if (!item.is_string() || !supportedWidget(item.get_ref<const string &>()))
+                return false;
+            next[i].push_back(item.get<string>());
+        }
+    }
+    sections = std::move(next);
+    height = data["height"].get<int>();
+    bottom = data["bottom"].get<bool>();
+    margin = data["margin"].get<int>();
+    return true;
+}
+
 BarSettings BarSettings::load(bool managed) {
     const auto snapshot = ConfigSnapshot::read();
     auto out = project(snapshot);
@@ -127,9 +164,6 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
     };
     array<vector<Placement>, 3> sections;
     static const array<string, 3> names{"left", "center", "right"};
-    static const vector<string> supported{"launcher", "active-window", "workspaces", "clock", "divider",
-                                          "tray", "volume", "network", "brightness", "battery",
-                                          "bluetooth", "system-monitor", "notifications", "media", "settings"};
     auto append = [&](const Json &items, size_t fallback) {
         if (!items.is_array()) {
             out.layoutValid = false;
@@ -148,7 +182,7 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
                 id == "placeholder" || id == "widget-picker-button" ||
                 value(item, "source", ""s).contains("DynamicIslandDockZone"))
                 id = "clock";
-            if (ranges::find(supported, id) == supported.end()) {
+            if (!supportedWidget(id)) {
                 ++out.unsupported;
                 continue;
             }
@@ -187,17 +221,30 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
     return out;
 }
 
-StatusSource::StatusSource(const BarSettings &settings) {
-    auto enabled = [&](string_view key) {
-        return ranges::any_of(settings.sections, [&](const auto &s) { return ranges::find(s, key) != s.end(); });
-    };
-    bool monitor = enabled("system-monitor"), battery = enabled("battery"), net = enabled("network"),
-         brightness = enabled("brightness");
-    if (!monitor && !battery && !net && !brightness)
+StatusSource::StatusSource(const BarSettings &settings) { configure(settings); }
+
+void StatusSource::configure(const BarSettings &settings) {
+    const Demand next{settings.contains("system-monitor"), settings.contains("battery"),
+                      settings.contains("network"), settings.contains("brightness")};
+    {
+        lock_guard lock(mutex);
+        if (next == demand)
+            return;
+        demand = next;
+    }
+    if (worker.joinable()) {
+        wake.notify_one();
         return;
-    worker = jthread([=, this](stop_token stop) {
+    }
+    worker = jthread([this](stop_token stop) {
         Load load;
         while (!stop.stop_requested()) {
+            unique_lock lock(mutex);
+            if (!wake.wait(lock, stop, [&] { return demand != Demand{}; }))
+                break;
+            const auto active = demand;
+            lock.unlock();
+            const auto [monitor, battery, net, brightness] = active;
             Status s;
             if (monitor)
                 load.sample(s);
@@ -228,9 +275,10 @@ StatusSource::StatusSource(const BarSettings &settings) {
                     }
                     s.network = "wifi-off";
                 }
-            unique_lock lock(mutex);
-            latest = std::move(s);
-            wake.wait_for(lock, stop, 2s, [] { return false; });
+            lock.lock();
+            if (demand == active)
+                latest = std::move(s);
+            wake.wait_for(lock, stop, 2s, [&] { return demand != active; });
         }
     });
 }
