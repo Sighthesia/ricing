@@ -1,0 +1,42 @@
+18:16:48.866 [[32mINF[0m] [[34mseat[0m] keyboard: bound
+18:16:48.866 [[32mINF[0m] [[34mseat[0m] pointer: bound
+18:16:48.866 [[32mINF[0m] [[34mseat[0m] pointer: cursor-shape-v1 available
+18:16:48.866 [[32mINF[0m] [[34mseat[0m] touch: bound
+18:16:48.866 [[32mINF[0m] [[34mwayland[0m] connected compositor=yes shm=yes xdg-shell=yes xdg-output=yes fractional-scale=yes outputs=1
+18:16:48.866 [[32mINF[0m] [[34mwayland[0m] output winit global=43 wl_scale=1 detected_fractional_scale=1.000 logical=1280x800 mode=1280x800 orientation=normal desc="Smithay - Winit - winit"
+18:16:48.866 [[32mINF[0m] [[34mtext-input[0m] text-input-v3 bound
+18:16:48.902 [[32mINF[0m] [[34mgl[0m] requesting robust EGL contexts with graphics reset notification
+18:16:48.918 [[32mINF[0m] [[34mgl[0m] initialized EGL 1.5 with shared root context
+18:16:48.928 [[32mINF[0m] [[34mrender[0m] EGL vendor="Mesa Project" version="1.5" APIs="OpenGL OpenGL_ES "
+18:16:48.928 [[32mINF[0m] [[34mrender[0m] OpenGL ES vendor="Mesa" renderer="llvmpipe (LLVM 23.1.5, 256 bits)" version="OpenGL ES 3.2 Mesa 26.3.1-arch1.3"
+mono_us=27589987907 event=ready renderer="llvmpipe (LLVM 23.1.5, 256 bits)" ime=1
+mono_us=27590084939 event=index count=123 failed=0
+mono_us=27590180525 event=bar_output_added output=winit total=1
+mono_us=27590180561 event=audio_state connected=1 devices=4
+mono_us=27590180572 event=tray_state items=2 rows=0
+mono_us=27590180775 event=bar_state connected=1 workspaces=1 windows=0 focus=0
+mono_us=27590186133 event=bar_configure output=winit width=1280 height=48 scale=1.000 bottom=0 margin=0
+mono_us=27590186172 event=bar_input_region output=winit full=1 owned=0 bottom=0 w=1280 h=48 rects=1
+mono_us=27590537275 event=bar_frame_callback output=winit
+mono_us=27590592433 event=warm_begin scale=1.000
+mono_us=27590640882 event=warm_yield after=layout
+mono_us=27590641041 event=look light=0 reduce=0 glow=1
+mono_us=27590643514 event=bar_layout height=48 bottom=0 margin=0 floating=0 corner=16 opacity=0.90 groups=3/1/6
+mono_us=27590643574 event=window_hint held=0
+mono_us=27590643592 event=notices connected=1 count=0 popups=0 dnd=0
+mono_us=27591666332 event=notices connected=1 count=1 popups=1 dnd=0
+mono_us=27592029759 event=notices connected=1 count=2 popups=2 dnd=0
+mono_us=27592901745 event=notices connected=1 count=2 popups=1 dnd=0
+mono_us=27593657795 event=popup_open type=6 pinned=1 anchor=1115
+mono_us=27593658097 event=bar_reveal output=winit reason=pin enabled=1 fullscreen=0 owned=0 pinned=1 revealed=1 armed=1 hovered=1 progress=1.000
+mono_us=27593675910 event=popup_configure width=1280 height=752 scale=1.000
+mono_us=27594493786 event=notices connected=1 count=2 popups=1 dnd=0
+mono_us=27595211579 event=notices connected=1 count=2 popups=1 dnd=0
+mono_us=27595936213 event=notices connected=1 count=2 popups=1 dnd=1
+mono_us=27596658384 event=notices connected=1 count=2 popups=1 dnd=0
+mono_us=27596882802 event=notices connected=1 count=2 popups=0 dnd=0
+mono_us=27597208414 event=notices connected=1 count=0 popups=0 dnd=0
+mono_us=27597938083 event=popup_closing 
+mono_us=27598190803 event=popup_unmapped 
+mono_us=27598190900 event=bar_reveal output=winit reason=unpin enabled=1 fullscreen=0 owned=0 pinned=0 revealed=1 armed=1 hovered=1 progress=1.000
+mono_us=27598566635 event=exit 
