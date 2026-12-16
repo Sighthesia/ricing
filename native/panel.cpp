@@ -44,8 +44,8 @@ namespace {
 constexpr float pi = numbers::pi_v<float>;
 constexpr float pitch = 72, rowHeight = 64, resultsY = 134, headerHeight = 56;
 constexpr const char *chips[] = {"全部", "游戏", "开发", "图形", "媒体", "网络", "办公", "系统", "工具", "其他"};
-constexpr const char *navIcons[] = {"apps.svg", "clipboard.svg", "keyboard.svg", "launcher.svg"};
-constexpr const char *navTitles[] = {"应用", "剪贴板", "快捷键", "完整启动器"};
+constexpr const char *navIcons[] = {"apps.svg", "clipboard.svg", "keyboard.svg"};
+constexpr const char *navTitles[] = {"应用", "剪贴板", "快捷键"};
 constexpr const char *prefixes[] = {"", ">clip ", ">key "};
 
 // LauncherLogic.parseQuery: the prefix is editable, not a decoration.
@@ -244,11 +244,11 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
     Box *body = nullptr, *header = nullptr, *rail = nullptr, *query = nullptr, *tabMark = nullptr, *railMark = nullptr,
         *activeNav = nullptr;
     Label *title = nullptr, *subtitle = nullptr, *closeText = nullptr, *status = nullptr, *retryText = nullptr;
-    int navCount() const { return index.managed ? 4 : 3; }
-    Image *logo = nullptr, *navIcon[4]{}, *chevron = nullptr;
-    Label *navLabel[4]{};
-    Box *navWash[4]{};
-    Tween navHover[4], navY;
+    int navCount() const { return 3; }
+    Image *logo = nullptr, *navIcon[3]{}, *chevron = nullptr;
+    Label *navLabel[3]{};
+    Box *navWash[3]{};
+    Tween navHover[3], navY;
     Chip tabs[10]{};
     Box *retry = nullptr, *closeWash = nullptr;
     Input *editor = nullptr;
@@ -268,7 +268,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
     float baseBody = 0, baseWave = 0, progress = 0, wave = 0, w = 0, h = 0, railW = 170;
     Tween sidebar, selection, scroll, closeHover, frameFade;
     launcher::Trail tabTrail, railTrail;
-    lazer::Pulse navFlash[4], closeFlash, collapseFlash, retryFlash;
+    lazer::Pulse navFlash[3], closeFlash, collapseFlash, retryFlash;
     vector<launcher::Arrival> arrivals;
     // Only visible cards that lose their slot are retained for the fold.
     // They own no input, adapter indices, or references into the app index.
@@ -904,6 +904,10 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
                     return;
                 if (!parseQuery(editor->value()).second.empty()) {
                     editingFx.reset();
+                    if (sources.shortcutStatus == Sources::ShortcutStatus::Failed) {
+                        sources.shortcutStatus = Sources::ShortcutStatus::Idle;
+                        chromeDirty = true;
+                    }
                     editor->setValue(prefixes[sources.mode]);
                     filter();
                 } else
@@ -1080,10 +1084,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
                     activate(-1);
                 else if (id <= -5 && id >= -7)
                     switchMode(Sources::Mode(-5 - id));
-                else if (id == -8) {
-                    panel.hostRequest = "classic";
-                    panel.setOpen(false);
-                } else if (id <= -10 && (id == -10 || counts[-10 - id])) {
+                else if (id <= -10 && (id == -10 || counts[-10 - id])) {
                     category = -10 - id;
                     filter();
                 } else if (id >= 0)
