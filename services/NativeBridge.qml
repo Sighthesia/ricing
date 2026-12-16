@@ -713,6 +713,7 @@ Singleton {
             barMediaRequested = false
             setNoticeHold(false)
             preferencesRequested = false
+            preferencesExpanded = false
             fontsRequested = false
             publishedPreferences = null
             receipts = false
@@ -764,12 +765,16 @@ Singleton {
     // Project only the controls the native child can display. Font discovery
     // waits for the first real settings opening, never the launcher hot path.
     property bool preferencesRequested: false
+    // `prefs:2` opts into the expanded page set; `prefs:1` keeps the legacy
+    // three-page projection so an older child still parses the snapshot.
+    property bool preferencesExpanded: false
     property bool fontsRequested: false
     property int preferenceRevision: 0
     property var preferenceColors: null
     property var publishedPreferences: null
     readonly property var preferences: active && preferencesRequested && preferenceColors && Services.SettingsService.settingsReady
-        ? Preferences.project(Services.SettingsService, Services.Tr, fontsRequested ? Services.FontService : ({}), preferenceColors) : null
+        ? Preferences.project(Services.SettingsService, Services.Tr, fontsRequested ? Services.FontService : ({}),
+                              preferenceColors, preferencesExpanded) : null
     onPreferencesChanged: Qt.callLater(publishPreferences)
     function publishPreferences() {
         if (!preferences)
@@ -984,8 +989,9 @@ Singleton {
                     root.answer(line.slice(10))
                 } else if (root.mounted && line === "catalog:1") {
                     root.commandCatalogRequested = true
-                } else if (root.active && line === "prefs:1") {
+                } else if (root.active && (line === "prefs:1" || line === "prefs:2")) {
                     root.preferencesRequested = true
+                    root.preferencesExpanded = line === "prefs:2"
                 } else if (root.active && root.preferencesRequested && line === "prefs:fonts") {
                     root.fontsRequested = true
                 } else if (root.active && root.preferencesRequested && line.startsWith("adjust:")) {

@@ -61,7 +61,7 @@ struct PreferencesPage::Impl {
     Label *empty;
     EditorFeedback caret;
     Image *closeIcon = nullptr, *collapseIcon = nullptr, *expandIcon = nullptr, *magnifier = nullptr;
-    array<Section, 3> sections;
+    vector<Section> sections;
     vector<Row> rows;
     array<Option, menuLimit> choices;
     launcher::Trail trail;
@@ -98,6 +98,7 @@ struct PreferencesPage::Impl {
         fieldColor = role(6);
         resetColor = role(7);
         resetHover = role(8);
+        sections.resize(model.sections.size());
         layer = child<Node>(root);
         scrim = box(*layer, hex("#000000"));
         content = child<Node>(*layer);
@@ -157,9 +158,13 @@ struct PreferencesPage::Impl {
         collapseIcon = svg(*rail, r, "chevron-left.svg", 16, look.muted);
         expandIcon = svg(*rail, r, "chevron-right.svg", 16, look.muted);
         magnifier = svg(*header, r, "search.svg", 16, look.muted);
-        const char *files[] = {"settings.svg", "podium.svg", "bell.svg"};
-        for (int i = 0; i < 3; ++i)
-            sections[i].icon = svg(*rail, r, files[i], 20, look.inactive);
+        const char *legacy[] = {"settings.svg", "podium.svg", "bell.svg"};
+        for (int i = 0; i < int(sections.size()); ++i) {
+            const string &name = i < int(model.icons.size()) && !model.icons[i].empty()
+                                     ? model.icons[i]
+                                     : i < 3 ? string(legacy[i]) : string("settings.svg");
+            sections[i].icon = svg(*rail, r, name, 20, look.inactive);
+        }
         mounted = true;
     }
 
@@ -225,7 +230,7 @@ struct PreferencesPage::Impl {
     void arrange() {
         dirty = false;
         float y = 0;
-        for (int group = 0; group < 3; ++group) {
+        for (int group = 0; group < int(sections.size()); ++group) {
             auto &s = sections[group];
             s.y = y;
             const bool entire = query.empty() || fold(model.sections[group]).contains(query);
@@ -343,7 +348,7 @@ struct PreferencesPage::Impl {
     }
 
     void navigate(int group) {
-        if (!sections[group].height)
+        if (group < 0 || group >= int(sections.size()) || !sections[group].height)
             return;
         current = group;
         pinned = true;
@@ -397,14 +402,14 @@ struct PreferencesPage::Impl {
             if (y > h - 60)
                 return {Part::Collapse};
             int i = int(floor((y - 64) / 50));
-            if (i >= 0 && i < 3 && y < 106 + i * 50)
+            if (i >= 0 && i < int(sections.size()) && y < 106 + i * 50)
                 return {Part::Nav, i};
             return {};
         }
         if (y < searchHeight)
             return {Part::Search};
         const float py = y + scroll.current - searchHeight;
-        for (int i = 0; i < 3; ++i)
+        for (int i = 0; i < int(sections.size()); ++i)
             if (i != current && py >= sections[i].y && py < sections[i].y + sections[i].height)
                 return {Part::Nav, i};
         for (int i = 0; i < int(rows.size()); ++i) {
@@ -614,7 +619,7 @@ struct PreferencesPage::Impl {
             }
             if (dirty)
                 arrange();
-            if ((e.modifiers & KeyMod::Ctrl) && sym >= XKB_KEY_1 && sym <= XKB_KEY_3) {
+            if ((e.modifiers & KeyMod::Ctrl) && sym >= XKB_KEY_1 && sym <= XKB_KEY_9) {
                 navigate(sym - XKB_KEY_1);
                 return;
             }
@@ -851,7 +856,7 @@ struct PreferencesPage::Impl {
         auto hover = hit(mouseX, mouseY);
         float center = scroll.current + (h - searchHeight) / 2;
         int nearest = current;
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < int(sections.size()); ++i) {
             auto &s = sections[i];
             s.surface->setVisible(s.height > 0);
             s.dim->setVisible(s.height > 0);
@@ -867,7 +872,7 @@ struct PreferencesPage::Impl {
             current = model.rows[selected].group;
         else if (!pinned || !sections[current].height)
             current = nearest;
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < int(sections.size()); ++i) {
             auto &s = sections[i];
             s.shade.target(i == current ? 0 : hover == Hit{Part::Nav, i} ? .3f : .5f);
             moving |= s.shade.advance(scrollTime, look.reduce);
@@ -901,7 +906,7 @@ struct PreferencesPage::Impl {
         trail.target(current, 73 + current * 50, look.reduce);
         moving |= trail.paint(*mark, 4, 24, 4, true, look.light);
         const float spread = unit((railW - 70) / 100);
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < int(sections.size()); ++i) {
             auto &s = sections[i];
             float y = 64 + i * 50;
             float alpha = look.reduce ? 1 : ease((age - 40 * i) / 500);

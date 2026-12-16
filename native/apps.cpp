@@ -385,7 +385,32 @@ bool AppIndex::setPreferences(const string &snapshot) {
             for (float channel : color)
                 if (!(channel >= 0 && channel <= 1))
                     return false;
-        next.sections = data.at("sections").get<array<string, 3>>();
+        const auto &sections = data.at("sections");
+        if (!sections.is_array() || sections.empty() || sections.size() > 16)
+            return false;
+        for (const auto &section : sections)
+            if (!section.is_string() || section.get_ref<const string &>().empty() ||
+                section.get_ref<const string &>().size() > 64)
+                return false;
+        next.sections = sections.get<vector<string>>();
+        if (data.contains("icons")) {
+            const auto &icons = data.at("icons");
+            if (!icons.is_array() || icons.size() != next.sections.size())
+                return false;
+            for (const auto &icon : icons) {
+                if (!icon.is_string())
+                    return false;
+                const auto &name = icon.get_ref<const string &>();
+                if (name.size() < 5 || name.size() > 64 || !name.ends_with(".svg"))
+                    return false;
+                for (size_t k = 0; k + 4 < name.size(); ++k) {
+                    const unsigned char c = name[k];
+                    if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'))
+                        return false;
+                }
+            }
+            next.icons = icons.get<vector<string>>();
+        }
         const auto &rows = data.at("rows");
         if (!rows.is_array() || rows.empty() || rows.size() > 128)
             return false;
@@ -398,8 +423,10 @@ bool AppIndex::setPreferences(const string &snapshot) {
             app.search = fold(title + " " + terms);
             app.sortKey = title;
         };
-        entry(-1, next.title, next.sections[0] + " · " + next.sections[1] + " · " + next.sections[2],
-              "settings 设置 preferences");
+        string sectionDetail;
+        for (const auto &section : next.sections)
+            sectionDetail += (sectionDetail.empty() ? "" : " · ") + section;
+        entry(-1, next.title, sectionDetail, "settings 设置 preferences");
         for (const auto &item : rows) {
             int i = int(next.rows.size());
             auto &f = next.rows.emplace_back();
@@ -415,7 +442,7 @@ bool AppIndex::setPreferences(const string &snapshot) {
             item.at("reset").get_to(f.reset);
             item.at("enabled").get_to(f.enabled);
             item.at("changed").get_to(f.changed);
-            if (f.group < 0 || f.group > 2 || f.labels.empty() || f.labels.size() > 8193 ||
+            if (f.group < 0 || f.group >= int(next.sections.size()) || f.labels.empty() || f.labels.size() > 8193 ||
                 f.value < 0 || f.value >= int(f.labels.size()) || f.reset < -1 || f.reset >= int(f.labels.size()) ||
                 (f.kind == "toggle" ? f.labels.size() != 2 :
                  f.kind != "slider" && f.kind != "choice" && f.kind != "text"))

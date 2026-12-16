@@ -463,7 +463,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             puts("mounted");
             puts("cover:1");
             puts("catalog:1");
-            puts("prefs:1");
+            puts("prefs:2");
             if (barHost) {
                 puts("bar-layout:1");
                 puts("bar-fullscreen:1");

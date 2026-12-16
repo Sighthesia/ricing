@@ -362,6 +362,21 @@ QtObject {
             .filter(function(k) { return k !== "" })
     }
 
+    function setTrayPinnedIds(keys) {
+        if (!adapter.tray)
+            return false
+        var list = Array.isArray(keys) ? keys : String(keys || "").split("\n")
+        list = list.map(function(k) { return String(k).trim() })
+            .filter(function(k) { return k !== "" })
+        var joined = list.join("\n")
+        if (joined === String(adapter.tray.pinnedIds || ""))
+            return true
+        adapter.tray.pinnedIds = joined
+        traySettingsRevision += 1
+        save()
+        return true
+    }
+
     // Legacy settings files stored tray.pinnedIds as a JSON array. A var array
     // inside a nested JsonObject is written but never loaded back (verified:
     // the adapter comes up empty while the file still holds the keys), so the

@@ -444,6 +444,51 @@ var strings = {
     "settings.notificationPosition.bottomLeft": { zh: "左下", en: "Bottom left" },
     "settings.notificationPosition.bottomRight": { zh: "右下", en: "Bottom right" },
 
+    // ── Settings: controls rows ─────────────────────────────────────────
+    "settings.controls": { zh: "操控", en: "Controls" },
+    "settings.controls.volumeStep": { zh: "音量步长", en: "Volume step" },
+    "settings.controls.brightnessStep": { zh: "亮度步长", en: "Brightness step" },
+
+    // ── Settings: power rows ────────────────────────────────────────────
+    "settings.power": { zh: "电源", en: "Power" },
+    "settings.power.lidScreenOff": { zh: "合盖仅熄屏", en: "Blank screen on lid close" },
+    "settings.power.chargeLimit": { zh: "自定义充电上限", en: "Charge limit" },
+    "settings.power.chargeLimit.off": { zh: "关闭", en: "Off" },
+
+    // ── Settings: media rows ────────────────────────────────────────────
+    "settings.media": { zh: "媒体", en: "Media" },
+    "settings.media.pinnedSource": { zh: "置顶播放器来源", en: "Pinned media source" },
+    "settings.media.pinnedSource.placeholder": { zh: "留空由最新播放器接管", en: "Leave empty for newest player" },
+    "settings.media.minWidth": { zh: "媒体最小宽度", en: "Minimum media width" },
+
+    // ── Settings: tray rows ─────────────────────────────────────────────
+    "settings.tray": { zh: "托盘", en: "System tray" },
+    "settings.tray.pinnedIds": { zh: "常驻托盘项", en: "Pinned tray items" },
+    "settings.tray.pinnedIds.placeholder": { zh: "逗号分隔的托盘键", en: "Comma-separated tray keys" },
+
+    // ── Settings: widget rows ───────────────────────────────────────────
+    "settings.widgets": { zh: "组件", en: "Widgets" },
+    "settings.widgets.clock.showDate": { zh: "显示日期", en: "Show date" },
+    "settings.widgets.clock.timeFormat": { zh: "时间格式", en: "Time format" },
+    "settings.widgets.clock.timeFormat.placeholder": { zh: "yyyy.MM.dd|HH:mm", en: "yyyy.MM.dd|HH:mm" },
+    "settings.widgets.clock.showDateWhenSimplified": { zh: "简化时显示日期", en: "Show date when simplified" },
+    "settings.widgets.clock.showDateWhenSimplified.blocked": { zh: "开启「显示日期」后可用", en: "Available once Show date is on" },
+    "settings.widgets.activeWindow.showIcon": { zh: "显示窗口图标", en: "Show window icon" },
+    "settings.widgets.activeWindow.maxTitleWidth": { zh: "标题最大宽度", en: "Max title width" },
+    "settings.widgets.activeWindow.maxWidth": { zh: "组件最大宽度", en: "Max widget width" },
+    "settings.widgets.activeWindow.desktopLabel": { zh: "桌面标签", en: "Desktop label" },
+    "settings.widgets.activeWindow.desktopLabel.placeholder": { zh: "桌面", en: "Desktop" },
+    "settings.widgets.battery.showStateLabel": { zh: "显示充电状态", en: "Show charging state" },
+    "settings.widgets.systemMonitor.showCpu": { zh: "显示 CPU 占用", en: "Show CPU usage" },
+    "settings.widgets.systemMonitor.showMemory": { zh: "显示内存占用", en: "Show memory usage" },
+    "settings.widgets.systemMonitor.showNetwork": { zh: "显示网络速率", en: "Show network rates" },
+    "settings.widgets.systemMonitor.showLoad": { zh: "显示负载", en: "Show load average" },
+    "settings.widgets.divider.color.default": { zh: "跟随主题", en: "Theme default" },
+    "settings.widgets.divider.color.white": { zh: "白色", en: "White" },
+    "settings.widgets.divider.color.muted": { zh: "柔和", en: "Muted" },
+    "settings.widgets.divider.color.pink": { zh: "粉色", en: "Pink" },
+    "settings.widgets.divider.color.green": { zh: "绿色", en: "Green" },
+
     // ── Sidebar (osu lazer layout) ───────────────────────────────────────
     "sidebar.settings": { zh: "设置", en: "Settings" },
     "sidebar.settings.subtitle": { zh: "个性化 Afloat", en: "Personalize Afloat" },
