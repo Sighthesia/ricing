@@ -1,0 +1,61 @@
+private MPRIS fixture: org.mpris.MediaPlayer2.medialab (state file driven)
+private lyrics bridge: 127.0.0.1:39165 (isolated port; no host 18765 contact)
+covers: /tmp/m5lab/cover1.png, /tmp/m5lab/cover2.png
+cached cover seed: org.mpris.MediaPlayer2.medialab|Cached Skies|Cache Lab -> file:///tmp/m5lab/cover2.png
+
+NEW BINARY (neon-build/build/afloat-native)
+1. launch isolated desktop session with AFLOAT_NATIVE=<new binary>, wait owner=desktop, 6 s settle
+   initial bar: no media capsule, no occupied slot
+2. private MPRIS player: Midnight Drive / Neon Lab / Private Sessions, art cover1.png, Playing
+   push LRC [00:00] First / [00:05] Second / [00:10] Third / [00:15] Fourth at 5.5 s
+   screenshot: 01-bar-lyrics, 02-popup-lyrics
+   bar: cover + "Third line holds the chorus" + "Neon Lab - Midnight Drive"
+   popup: 78x78 cover, title/artist/album, accent progress, transport, player row,
+          lyric strip current "Third line holds the chorus" / next "Fourth line closes the demo"
+3. inject playback paused
+   screenshot: 03-popup-paused (pause -> play icon; bar/strip at "Second line arrives brightly" / "Third line holds the chorus")
+   click popup center transport -> calls.log: "call PlayPause -> playing=True"
+   screenshot: 03b-popup-resumed (pause icon restored, bar matches)
+   close popup with header close button -> 03c-bar-resumed (popup closed)
+4. switch track: Cached Skies / Cache Lab, MPRIS artUrl empty, lyrics cleared
+   screenshot: 04-bar-nolyric, 05-popup-nolyric
+   bar: cached cover (blue N) + single-line "Cached Skies"
+   popup: cached cover (blue N), compact height, no lyric strip slot
+   close popup (compact width shifts close button; click at panel X)
+5. terminate private MPRIS player (remote + local both gone), push NetEase-only payload:
+   Cloud Atlas / Bridge Lab, artUrl file://cover1.png, two LRC lines
+   wait 2 s
+   screenshot: 06-bar-remote, 07-popup-remote
+   bar: purple M cover + "Remote only surface holds" + "Bridge Lab - Cloud Atlas"
+   popup: cover, title/artist, "netease-web" row, transport disabled, 2-line lyric strip
+6. push stopped/empty payload and wait 17 s for lyric session stale clear
+   screenshot: 08-popup-empty ("暂无播放器", compact 100 px body)
+   close popup -> 08-bar-empty-end (media capsule gone)
+
+LOG GATE (inside isolated session, before session exit)
+  scripts/check-shell.sh --all -> exit 0
+  whole log: no QML errors, no service failures (558 env lines ignored)
+
+QUICK LOG MARKERS (isolated log.qslog)
+  [native] mounted desktop v1 1
+  [native] bar layout subscribed 1
+  [native] bar fullscreen subscribed 1
+  [native] bar devices subscribed 1
+  [native] bar hint subscribed 1
+  [native] bar notices subscribed 1
+  [native] bar calendar subscribed 1
+  [native] bar media subscribed 1
+  [native] first receipt 1
+  [afloat:Media] source org.mpris.MediaPlayer2.medialab pinned=none
+
+PRIVATE MPRIS STUB CALL LOG
+  ready org.mpris.MediaPlayer2.medialab
+  state {"playing": false}
+  call PlayPause -> playing=True
+  state {"title": "Cached Skies", "artist": "Cache Lab", "album": "Fallback Session", "art": "", ...}
+
+LEGACY 1a72bba6 COMPATIBILITY
+  AFLOAT_NATIVE=<1a72bba6/afloat-native>, same isolated desktop session + private MPRIS + lyrics push
+  status: desktop
+  gate: scripts/check-shell.sh --all -> exit 0
+  bar media subscribed in Quick log: false (legacy never sends bar-media:1; zero side effects)

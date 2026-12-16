@@ -471,6 +471,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 puts("bar-hint:1");
                 puts("bar-notices:1");
                 puts("bar-calendar:1");
+                puts("bar-media:1");
             }
             if (barHost && barHost->hasBluetooth())
                 puts("bluetooth:1");
@@ -680,6 +681,11 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 } else if (barHost && cmd.starts_with("bar-calendar:")) {
                     if (!barHost->controls.updateCalendar(string_view(cmd).substr(13)))
                         return false;
+                } else if (barHost && cmd.starts_with("bar-media:")) {
+                    if (!barHost->controls.updateMedia(string_view(cmd).substr(10)))
+                        return false;
+                    for (auto &b : bars)
+                        b->invalidate();
                 } else if (barHost && cmd.starts_with("bt:")) {
                     if (!barHost->updateBluetooth(cmd.substr(3)))
                         return false;

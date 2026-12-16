@@ -815,33 +815,49 @@ class Flyout final : public Surface {
     static constexpr float gapBetweenCards = 6;
     void music(Renderer &r) {
         auto p = host.player();
-        float length = p ? 208 + host.media->players.size() * 40 : 100;
+        const auto &rm = host.remoteMedia;
+        const bool remote = rm.known && rm.present;
+        const bool has = p || remote;
+        const bool playing = remote ? rm.playing : (p && p->playing);
+        const string title = remote ? rm.title : (p ? p->title : "");
+        const string artist = remote ? rm.artist : (p ? p->artist : "");
+        const string album = remote ? rm.album : (p ? p->album : "");
+        const string art = remote ? rm.art : (p ? p->art : "");
+        const string identity = remote ? (rm.identity.empty() && p ? p->identity : rm.identity)
+                                       : (p ? p->identity : "");
+        const bool hasLyric = remote && (!rm.lyric.empty() || !rm.nextLyric.empty());
+        const float lyricH = hasLyric
+                                 ? 12.f + (rm.lyric.empty() ? 0.f : 20.f) + (rm.nextLyric.empty() ? 0.f : 18.f) +
+                                       6.f
+                                 : 0.f;
+        const size_t rows = p ? host.media->players.size() : (remote ? 1 : 0);
+        float length = has ? (208.f + rows * 40.f) + lyricH : 100.f;
         rootPanel(380, min(558.f, 48 + length));
         float w = mainRect.w;
         header(*face, r, "正在播放", "music", w);
         auto &area = pane(*face, w, mainRect.h, 48, length, 0);
-        if (!p) {
+        if (!has) {
             alignText(r, *label(area, "暂无播放器", 14, secondary), w / 2, 46, true);
             return;
         }
         place(*box(area, withAlpha(inkColor, .06f), 6), 16, 14, 78, 78);
         glyph(area, r, "music", 55, 53, 32, secondary);
-        if (!p->art.empty()) {
+        if (!art.empty()) {
             auto image = child<Image>(area);
             place(*image, 16, 14, 78, 78);
-            image->setSourceFile(r, p->art);
+            image->setSourceFile(r, art);
         }
-        line(area, r, p->title.empty() ? p->identity : p->title, 108, 30, w - 126, 16, FontWeight::Bold);
-        line(area, r, p->artist, 108, 56, w - 126, 14, FontWeight::Normal, true);
-        line(area, r, p->album, 108, 79, w - 126, 12, FontWeight::Normal, true);
-        float progress = p->length > 0 ? unit(float(p->position) / p->length) : 0;
+        line(area, r, title.empty() ? identity : title, 108, 30, w - 126, 16, FontWeight::Bold);
+        line(area, r, artist, 108, 56, w - 126, 14, FontWeight::Normal, true);
+        line(area, r, album, 108, 79, w - 126, 12, FontWeight::Normal, true);
+        float progress = p && p->length > 0 ? unit(float(p->position) / p->length) : 0;
         place(*box(area, withAlpha(secondary, .2f), 2), 18, 115, w - 36, 4);
         place(*box(area, accent, 2), 18, 115, (w - 36) * progress, 4);
-        if (p->canSeek && p->length > 0)
+        if (p && p->canSeek && p->length > 0)
             action(area, {18, 104, w - 36, 26}, {Action::Seek, 0, Audio::Output, 0, p->key});
         for (int k = -1; k <= 1; ++k) {
             float x = w / 2 + k * 70;
-            bool enabled = k < 0 ? p->canPrev : k > 0 ? p->canNext : p->playing ? p->canPause : p->canPlay;
+            bool enabled = p && (k < 0 ? p->canPrev : k > 0 ? p->canNext : playing ? p->canPause : p->canPlay);
             if (!k)
                 place(*box(area, accent, 23), x - 23, 142, 46, 46);
             if (enabled)
@@ -849,8 +865,8 @@ class Flyout final : public Surface {
             svg(area, r,
                 k < 0        ? "previous.svg"
                 : k > 0      ? "next.svg"
-                : p->playing ? "pause.svg"
-                             : "play.svg",
+                : playing ? "pause.svg"
+                              : "play.svg",
                 22,
                 !enabled ? secondary
                 : k      ? inkColor
@@ -858,14 +874,35 @@ class Flyout final : public Surface {
                 ->setPosition(x - 11, 154);
         }
         float y = 200;
-        for (auto &item : host.media->players) {
-            if (item.key == p->key)
-                place(*box(area, selectedFill), 10, y, w - 20, 36);
-            action(area, {10, y, w - 20, 36}, {Action::Track, 0, Audio::Output, 0, item.key});
-            line(area, r, item.identity, 24, y + 18, w - 80);
-            if (item.key == p->key)
-                glyph(area, r, "check", w - 30, y + 18, 17, accent);
+        if (p) {
+            for (auto &item : host.media->players) {
+                if (item.key == p->key)
+                    place(*box(area, selectedFill), 10, y, w - 20, 36);
+                action(area, {10, y, w - 20, 36}, {Action::Track, 0, Audio::Output, 0, item.key});
+                line(area, r, item.identity, 24, y + 18, w - 80);
+                if (item.key == p->key)
+                    glyph(area, r, "check", w - 30, y + 18, 17, accent);
+                y += 40;
+            }
+        } else {
+            place(*box(area, selectedFill), 10, y, w - 20, 36);
+            line(area, r, identity.empty() ? "播放器" : identity, 24, y + 18, w - 80);
+            glyph(area, r, "check", w - 30, y + 18, 17, accent);
             y += 40;
+        }
+        if (hasLyric) {
+            // Collapses to zero height without lyrics so the panel keeps its
+            // previous layout instead of reserving an empty slot.
+            float top = length - lyricH;
+            place(*box(area, withAlpha(inkColor, .05f), 6), 12, top, w - 24, lyricH - 8);
+            place(*box(area, accent, 2), 16, top + 8, 3, lyricH - 24);
+            float ty = top + 10;
+            if (!rm.lyric.empty()) {
+                line(area, r, rm.lyric, 28, ty + 8, w - 52, 14, FontWeight::SemiBold);
+                ty += 20;
+            }
+            if (!rm.nextLyric.empty())
+                line(area, r, rm.nextLyric, 28, ty + 8, w - 52, 12, FontWeight::Normal, true);
         }
     }
     void calendar(Renderer &r) {
@@ -1800,6 +1837,45 @@ bool Controls::updateCalendar(string_view body) {
     if (!calendar.parse(body))
         return false;
     refresh(Control::Calendar);
+    return true;
+}
+bool Controls::updateMedia(string_view body) {
+    auto data = nlohmann::json::parse(body, nullptr, false);
+    if (!data.is_object())
+        return false;
+    auto present = data.find("present");
+    if (present == data.end() || !present->is_boolean())
+        return false;
+    auto textOf = [&](const char *key, size_t limit = 4096) {
+        auto it = data.find(key);
+        if (it == data.end() || !it->is_string())
+            return std::string{};
+        auto value = it->get<std::string>();
+        if (value.size() > limit)
+            value.resize(limit);
+        return value;
+    };
+    RemoteMedia next;
+    next.known = true;
+    next.present = present->get<bool>();
+    if (next.present) {
+        auto playing = data.find("playing");
+        next.playing = playing != data.end() && playing->is_boolean() && playing->get<bool>();
+        next.title = textOf("title");
+        next.artist = textOf("artist");
+        next.album = textOf("album");
+        auto art = textOf("artPath");
+        if (!art.empty() && art.front() == '/' &&
+            ranges::none_of(art, [](unsigned char c) { return c < 0x20 || c == 0x7f; }))
+            next.art = std::move(art);
+        next.lyric = textOf("lyricLine");
+        next.nextLyric = textOf("nextLyricLine");
+        next.identity = textOf("sourceIdentity", 512);
+    }
+    remoteMedia = std::move(next);
+    trace("media_remote", "present=%d playing=%d lyric=%d next=%d art=%d", remoteMedia.present,
+          remoteMedia.playing, !remoteMedia.lyric.empty(), !remoteMedia.nextLyric.empty(), !remoteMedia.art.empty());
+    refresh(Control::Music);
     return true;
 }
 void Controls::resetToasts() { toasts.reset(); }

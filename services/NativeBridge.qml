@@ -111,6 +111,7 @@ Singleton {
     property bool barHintRequested: false
     property bool barNoticesRequested: false
     property bool barCalendarRequested: false
+    property bool barMediaRequested: false
     property bool _noticeHoldActive: false
     property var hostPinnedOutputs: ({})
     function setHostPinned(screenName, pinned) {
@@ -545,6 +546,55 @@ Singleton {
         }
         send(line)
     }
+
+    // Coalesced read-only managed media snapshot: metadata, cover fallback and
+    // current/next lyric lines only. Progress stays on native/media.cpp so no
+    // per-second IPC is sent while a track plays.
+    readonly property string barMedia: {
+        if (!active || !desktop || !barMediaRequested)
+            return ""
+        const mc = Services.MediaControlService
+        const ms = Services.MediaService
+        const lx = Services.NeteaseWebLyricsService
+        if (!mc.hasMedia)
+            return JSON.stringify({ present: false })
+        const url = String(mc.artUrl || "").trim()
+        let artPath = ""
+        if (url.startsWith("/") && !/[\x00-\x1f]/.test(url)) {
+            artPath = url
+        } else if (url.startsWith("file://")) {
+            try {
+                const decoded = decodeURIComponent(url.slice(7))
+                if (decoded.startsWith("/") && !/[\x00-\x1f]/.test(decoded))
+                    artPath = decoded
+            } catch (e) {}
+        }
+        let source = String(mc.playerName || "")
+        if (!source && lx.active)
+            source = "netease-web"
+        return JSON.stringify({
+            present: true,
+            playing: mc.playbackState === "playing",
+            title: String(mc.title || ""),
+            artist: String(mc.artist || ""),
+            album: String(ms.album || ""),
+            artPath: artPath,
+            lyricLine: String(mc.currentLyric || ""),
+            nextLyricLine: String(mc.nextLyric || ""),
+            sourceIdentity: source
+        })
+    }
+    onBarMediaChanged: Qt.callLater(publishBarMedia)
+    function publishBarMedia() {
+        if (!barMedia)
+            return
+        const line = "bar-media:" + barMedia
+        if (line.length > 65536) {
+            console.warn("[native] oversized bar media snapshot ignored")
+            return
+        }
+        send(line)
+    }
     function handleBarContextAction(spec) {
         const parts = spec.split(":")
         if (parts.length !== 3)
@@ -660,6 +710,7 @@ Singleton {
             barHintRequested = false
             barNoticesRequested = false
             barCalendarRequested = false
+            barMediaRequested = false
             setNoticeHold(false)
             preferencesRequested = false
             fontsRequested = false
@@ -901,6 +952,11 @@ Singleton {
                     if (!root.barCalendarRequested) {
                         root.barCalendarRequested = true
                         console.info("[native] bar calendar subscribed", root.generation)
+                    }
+                } else if (root.mounted && root.desktop && line === "bar-media:1") {
+                    if (!root.barMediaRequested) {
+                        root.barMediaRequested = true
+                        console.info("[native] bar media subscribed", root.generation)
                     }
                 } else if (root.mounted && line === "bluetooth:1") {
                     // One subscription per mount. A reconnect gets nothing

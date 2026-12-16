@@ -316,8 +316,11 @@ class BarScene {
             return round(config.height * .5f) + 18 + (host.controls.bluetoothCharge >= 0 ? 56 : 0);
         if (id == "notifications")
             return 38;
-        if (id == "media" && host.controls.player())
-            return 144;
+        if (id == "media" && (host.controls.player() ||
+                             (host.controls.remoteMedia.known && host.controls.remoteMedia.present)))
+            return host.controls.remoteMedia.known && host.controls.remoteMedia.present &&
+                           !host.controls.remoteMedia.lyric.empty() ? 190
+                                                                    : 144;
         if (id == "volume")
             return 42;
         if (id == "tray" && host.controls.tray)
@@ -392,13 +395,37 @@ class BarScene {
                 place(*box(*content, accent, 4), x + 25, mid - 12, 8, 8);
         } else if (id == "media") {
             auto p = host.controls.player();
-            if (!p)
+            const auto &rm = host.controls.remoteMedia;
+            const bool remote = rm.known && rm.present;
+            if (!p && !remote)
                 return;
+            const bool playing = remote ? rm.playing : p->playing;
+            const string art = remote ? rm.art : p->art;
+            const string title = remote ? rm.title : p->title;
+            const string identity = remote ? (rm.identity.empty() && p ? p->identity : rm.identity)
+                                           : p->identity;
+            const bool lyric = remote && !rm.lyric.empty();
             button({Target::Popup, 0, {Control::Music}}, x, w);
-            svg(*content, r, p->playing ? "music.svg" : "pause.svg", 18, text)->setPosition(x + 5, mid - 9);
-            auto track = label(*content, p->title.empty() ? p->identity : p->title, 13, text, FontWeight::SemiBold);
-            track->setMaxWidth(max(1.f, w - 32));
-            alignText(r, *track, x + 29, mid);
+            svg(*content, r, playing ? "music.svg" : "pause.svg", 18, text)->setPosition(x + 5, mid - 9);
+            if (!art.empty()) {
+                auto cover = child<Image>(*content);
+                place(*cover, x + 3, mid - 11, 22, 22);
+                cover->setSourceFile(r, art);
+            }
+            if (lyric) {
+                auto primary = label(*content, rm.lyric, 12, text, FontWeight::SemiBold);
+                primary->setMaxWidth(max(1.f, w - 32));
+                alignText(r, *primary, x + 29, mid - 7);
+                string subtitleText = !rm.artist.empty() && !title.empty() ? rm.artist + " - " + title
+                                                                          : (!rm.artist.empty() ? rm.artist : title);
+                auto secondaryLine = label(*content, subtitleText, 10, sub, FontWeight::Normal);
+                secondaryLine->setMaxWidth(max(1.f, w - 32));
+                alignText(r, *secondaryLine, x + 29, mid + 8);
+            } else {
+                auto track = label(*content, title.empty() ? identity : title, 13, text, FontWeight::SemiBold);
+                track->setMaxWidth(max(1.f, w - 32));
+                alignText(r, *track, x + 29, mid);
+            }
         } else if (id == "volume") {
             auto d = host.controls.sink();
             button({Target::Popup, 0, {Control::Volume}}, x, w);

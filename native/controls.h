@@ -74,12 +74,19 @@ class Controls {
     int bluetoothState = 0, bluetoothSignal = 0, bluetoothCharge = -1;
     bool remoteDnd = false, remoteUnread = false, remoteNotices = false;
     bool suppressed = false;
+    // Managed snapshot from the Quick host: metadata, cover fallback and
+    // current/next lyric lines. Progress remains on Media's local clock.
+    struct RemoteMedia {
+        bool known = false, present = false, playing = false;
+        std::string title, artist, album, art, lyric, nextLyric, identity;
+    } remoteMedia;
     Controls(WaylandConnection &, RenderContext &, const BarSettings &, AppIndex &);
     ~Controls();
     bool updateDevices(std::string_view);
     bool updateWindowHint(std::string_view, wl_output *output, float centerX);
     bool updateNotices(std::string_view, std::string &outPosition);
     bool updateCalendar(std::string_view);
+    bool updateMedia(std::string_view);
     void resetToasts();
     void setBrightnessPercent(int pct);
     const Audio::Device *sink() const;
