@@ -1,0 +1,772 @@
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show eth0
+bluetoothctl show
+bluetoothctl devices
+bluetoothctl info AA:BB:CC:00:00:01
+bluetoothctl info AA:BB:CC:00:00:02
+bluetoothctl info AA:BB:CC:00:00:03
+bluetoothctl info AA:BB:CC:00:00:04
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show eth0
+bluetoothctl show
+brightnessctl set 80%
+brightnessctl -m
+brightnessctl set 90%
+brightnessctl -m
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show eth0
+bluetoothctl show
+bluetoothctl devices
+bluetoothctl info AA:BB:CC:00:00:01
+bluetoothctl info AA:BB:CC:00:00:02
+bluetoothctl info AA:BB:CC:00:00:03
+bluetoothctl info AA:BB:CC:00:00:04
+brightnessctl set 80%
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show eth0
+bluetoothctl show
+brightnessctl set 80%
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show eth0
+bluetoothctl show
+bluetoothctl devices
+bluetoothctl info AA:BB:CC:00:00:01
+bluetoothctl info AA:BB:CC:00:00:02
+bluetoothctl info AA:BB:CC:00:00:03
+bluetoothctl info AA:BB:CC:00:00:04
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show eth0
+bluetoothctl show
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show eth0
+bluetoothctl show
+bluetoothctl devices
+bluetoothctl info AA:BB:CC:00:00:01
+bluetoothctl info AA:BB:CC:00:00:02
+bluetoothctl info AA:BB:CC:00:00:03
+bluetoothctl info AA:BB:CC:00:00:04
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show eth0
+bluetoothctl show
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show eth0
+bluetoothctl show
+bluetoothctl devices
+bluetoothctl info AA:BB:CC:00:00:01
+bluetoothctl info AA:BB:CC:00:00:02
+bluetoothctl info AA:BB:CC:00:00:03
+bluetoothctl info AA:BB:CC:00:00:04
+systemd-inhibit --what=handle-lid-switch --mode=block --why=Afloat: standalone lid switch sleep infinity
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show eth0
+bluetoothctl show
+systemd-inhibit --what=handle-lid-switch --mode=block --why=Afloat: standalone lid switch sleep infinity
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show eth0
+bluetoothctl show
+bluetoothctl devices
+bluetoothctl info AA:BB:CC:00:00:01
+bluetoothctl info AA:BB:CC:00:00:02
+bluetoothctl info AA:BB:CC:00:00:03
+bluetoothctl info AA:BB:CC:00:00:04
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show eth0
+bluetoothctl show
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show eth0
+bluetoothctl show
+bluetoothctl devices
+bluetoothctl info AA:BB:CC:00:00:01
+bluetoothctl info AA:BB:CC:00:00:02
+bluetoothctl info AA:BB:CC:00:00:03
+bluetoothctl info AA:BB:CC:00:00:04
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show eth0
+bluetoothctl show
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show eth0
+bluetoothctl show
+bluetoothctl devices
+bluetoothctl info AA:BB:CC:00:00:01
+bluetoothctl info AA:BB:CC:00:00:02
+bluetoothctl info AA:BB:CC:00:00:03
+bluetoothctl info AA:BB:CC:00:00:04
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show eth0
+bluetoothctl show
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+bluetoothctl devices
+bluetoothctl info AA:BB:CC:00:00:01
+bluetoothctl info AA:BB:CC:00:00:02
+bluetoothctl info AA:BB:CC:00:00:03
+bluetoothctl info AA:BB:CC:00:00:04
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+bluetoothctl devices
+bluetoothctl info AA:BB:CC:00:00:01
+bluetoothctl info AA:BB:CC:00:00:02
+bluetoothctl info AA:BB:CC:00:00:03
+bluetoothctl info AA:BB:CC:00:00:04
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+bluetoothctl devices
+bluetoothctl info AA:BB:CC:00:00:01
+bluetoothctl info AA:BB:CC:00:00:02
+bluetoothctl info AA:BB:CC:00:00:03
+bluetoothctl info AA:BB:CC:00:00:04
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+bluetoothctl devices
+bluetoothctl info AA:BB:CC:00:00:01
+bluetoothctl info AA:BB:CC:00:00:02
+bluetoothctl info AA:BB:CC:00:00:03
+bluetoothctl info AA:BB:CC:00:00:04
+nmcli device wifi rescan
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+bluetoothctl devices
+bluetoothctl info AA:BB:CC:00:00:01
+bluetoothctl info AA:BB:CC:00:00:02
+bluetoothctl info AA:BB:CC:00:00:03
+bluetoothctl info AA:BB:CC:00:00:04
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+bluetoothctl devices
+bluetoothctl info AA:BB:CC:00:00:01
+bluetoothctl info AA:BB:CC:00:00:02
+bluetoothctl info AA:BB:CC:00:00:03
+bluetoothctl info AA:BB:CC:00:00:04
+nmcli device wifi connect CafeGuest
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+bluetoothctl devices
+bluetoothctl info AA:BB:CC:00:00:01
+bluetoothctl info AA:BB:CC:00:00:02
+bluetoothctl info AA:BB:CC:00:00:03
+bluetoothctl info AA:BB:CC:00:00:04
+nmcli device disconnect wlan0
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+bluetoothctl devices
+bluetoothctl info AA:BB:CC:00:00:01
+bluetoothctl info AA:BB:CC:00:00:02
+bluetoothctl info AA:BB:CC:00:00:03
+bluetoothctl info AA:BB:CC:00:00:04
+nmcli device wifi connect CafeGuest
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+bluetoothctl devices
+bluetoothctl info AA:BB:CC:00:00:01
+bluetoothctl info AA:BB:CC:00:00:02
+bluetoothctl info AA:BB:CC:00:00:03
+bluetoothctl info AA:BB:CC:00:00:04
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+nmcli device wifi rescan
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+bluetoothctl devices
+bluetoothctl info AA:BB:CC:00:00:01
+bluetoothctl info AA:BB:CC:00:00:02
+bluetoothctl info AA:BB:CC:00:00:03
+bluetoothctl info AA:BB:CC:00:00:04
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+bluetoothctl devices
+bluetoothctl info AA:BB:CC:00:00:01
+bluetoothctl info AA:BB:CC:00:00:02
+bluetoothctl info AA:BB:CC:00:00:03
+bluetoothctl info AA:BB:CC:00:00:04
+nmcli radio wifi off
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IP4.ADDRESS device show wlan0
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+nmcli radio wifi on
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+bluetoothctl show
+bluetoothctl devices
+bluetoothctl info AA:BB:CC:00:00:01
+bluetoothctl info AA:BB:CC:00:00:02
+bluetoothctl info AA:BB:CC:00:00:03
+bluetoothctl info AA:BB:CC:00:00:04
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+bluetoothctl show
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+bluetoothctl devices
+bluetoothctl info AA:BB:CC:00:00:01
+bluetoothctl info AA:BB:CC:00:00:02
+bluetoothctl info AA:BB:CC:00:00:03
+bluetoothctl info AA:BB:CC:00:00:04
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+bluetoothctl devices
+bluetoothctl info AA:BB:CC:00:00:01
+bluetoothctl info AA:BB:CC:00:00:02
+bluetoothctl info AA:BB:CC:00:00:03
+bluetoothctl info AA:BB:CC:00:00:04
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+bluetoothctl connect AA:BB:CC:00:00:03
+bluetoothctl show
+bluetoothctl devices
+bluetoothctl info AA:BB:CC:00:00:01
+bluetoothctl info AA:BB:CC:00:00:02
+bluetoothctl info AA:BB:CC:00:00:03
+bluetoothctl info AA:BB:CC:00:00:04
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+bluetoothctl devices
+bluetoothctl info AA:BB:CC:00:00:01
+bluetoothctl info AA:BB:CC:00:00:02
+bluetoothctl info AA:BB:CC:00:00:03
+bluetoothctl info AA:BB:CC:00:00:04
+bluetoothctl connect AA:BB:CC:00:00:03
+bluetoothctl show
+bluetoothctl devices
+bluetoothctl info AA:BB:CC:00:00:01
+bluetoothctl info AA:BB:CC:00:00:02
+bluetoothctl info AA:BB:CC:00:00:03
+bluetoothctl info AA:BB:CC:00:00:04
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+bluetoothctl power off
+bluetoothctl show
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+bluetoothctl power on
+bluetoothctl show
+bluetoothctl devices
+bluetoothctl info AA:BB:CC:00:00:01
+bluetoothctl info AA:BB:CC:00:00:02
+bluetoothctl info AA:BB:CC:00:00:03
+bluetoothctl info AA:BB:CC:00:00:04
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+bluetoothctl --timeout 8 scan on
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+bluetoothctl devices
+bluetoothctl info AA:BB:CC:00:00:01
+bluetoothctl info AA:BB:CC:00:00:02
+bluetoothctl info AA:BB:CC:00:00:03
+bluetoothctl info AA:BB:CC:00:00:04
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+bluetoothctl devices
+bluetoothctl info AA:BB:CC:00:00:01
+bluetoothctl info AA:BB:CC:00:00:02
+bluetoothctl info AA:BB:CC:00:00:03
+bluetoothctl info AA:BB:CC:00:00:04
+bluetoothctl --timeout 8 scan on
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+bluetoothctl devices
+bluetoothctl info AA:BB:CC:00:00:01
+bluetoothctl info AA:BB:CC:00:00:02
+bluetoothctl info AA:BB:CC:00:00:03
+bluetoothctl info AA:BB:CC:00:00:04
+bluetoothctl power off
+bluetoothctl show
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+bluetoothctl power on
+bluetoothctl show
+bluetoothctl devices
+bluetoothctl info AA:BB:CC:00:00:01
+bluetoothctl info AA:BB:CC:00:00:02
+bluetoothctl info AA:BB:CC:00:00:03
+bluetoothctl info AA:BB:CC:00:00:04
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+bluetoothctl disconnect AA:BB:CC:00:00:01
+bluetoothctl show
+bluetoothctl devices
+bluetoothctl info AA:BB:CC:00:00:01
+bluetoothctl info AA:BB:CC:00:00:02
+bluetoothctl info AA:BB:CC:00:00:03
+bluetoothctl info AA:BB:CC:00:00:04
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+bluetoothctl devices
+bluetoothctl info AA:BB:CC:00:00:01
+bluetoothctl info AA:BB:CC:00:00:02
+bluetoothctl info AA:BB:CC:00:00:03
+bluetoothctl info AA:BB:CC:00:00:04
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+bluetoothctl devices
+bluetoothctl info AA:BB:CC:00:00:01
+bluetoothctl info AA:BB:CC:00:00:02
+bluetoothctl info AA:BB:CC:00:00:03
+bluetoothctl info AA:BB:CC:00:00:04
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+bluetoothctl devices
+bluetoothctl info AA:BB:CC:00:00:01
+bluetoothctl info AA:BB:CC:00:00:02
+bluetoothctl info AA:BB:CC:00:00:03
+bluetoothctl info AA:BB:CC:00:00:04
+bluetoothctl power off
+bluetoothctl show
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show wlan0
+bluetoothctl show
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show eth0
+bluetoothctl show
+bluetoothctl devices
+bluetoothctl info AA:BB:CC:00:00:01
+bluetoothctl info AA:BB:CC:00:00:02
+bluetoothctl info AA:BB:CC:00:00:03
+bluetoothctl info AA:BB:CC:00:00:04
+brightnessctl -m
+upower -d
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status
+nmcli radio wifi
+nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no
+nmcli -t -f NAME,TYPE connection show
+nmcli -t -f IP4.ADDRESS device show eth0
+bluetoothctl show

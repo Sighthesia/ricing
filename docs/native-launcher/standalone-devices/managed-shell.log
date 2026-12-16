@@ -1,0 +1,46 @@
+[33m  WARN[0m: [31mQuickshell was built against Qt 6.12.0 but the system has updated to Qt 6.12.1 without rebuilding the package. This is likely to cause crashes, so the quickshell package must be rebuilt.
+
+[32m  INFO[0m: Launching config: "/tmp/afloat-niri.yV8d9u/config/quickshell/afloat/shell.qml"
+[32m  INFO[0m: Shell ID: "9e9e7f8790649ef594f86f4cb297909c" Path ID "9e9e7f8790649ef594f86f4cb297909c"
+[32m  INFO[0m: Saving logs to "/tmp/afloat-niri.yV8d9u/runtime/quickshell/by-id/046v55qt/log.qslog"
+[32m  INFO[0m: Configuration Loaded
+[33m  WARN[97m qt.qpa.services[0m: Failed to register with host portal QDBusError("org.freedesktop.DBus.Error.ServiceUnknown", "The name org.freedesktop.portal.Desktop was not provided by any .service files")
+[33m  WARN[97m quickshell.io.fileview[0m: got operation finished from dropped operation qs::io::FileViewOperation(0x7f200dc69060)
+[33m  WARN[97m qml[0m: LidService: lid inhibitor: Failed to connect to system scope bus via local transport: No such file or directory
+[33m  WARN[97m qml[0m: LidService: lid inhibitor exited, exitCode = 1 - restarting
+[32m  INFO[97m afloat.beat[0m: capture: following the default sink monitor
+[32m  INFO[97m qml[0m: SpectrumService: beat tracking in-process (Afloat.Beat plugin)
+[33m  WARN[97m qml[0m: LidService: lid inhibitor: Failed to connect to system scope bus via local transport: No such file or directory
+[33m  WARN[97m qml[0m: LidService: lid inhibitor exited, exitCode = 1 - restarting
+[34m DEBUG[97m qml[0m: AppTheme: GTK theme: adw-gtk3-dark
+[34m DEBUG[97m qml[0m: AppTheme: System theme applied: mode=dark
+[32m  INFO[97m qml[0m: [native] mounted desktop v1 1
+[32m  INFO[97m qml[0m: [native] bar layout subscribed 1
+[32m  INFO[97m qml[0m: [native] bar fullscreen subscribed 1
+[33m  WARN[97m quickshell.network.networkmanager[0m: Could not connect to DBus. NetworkManager backend will not work.
+[31m ERROR[97m quickshell.network[0m: Network will not work. Could not find an available backend.
+[32m  INFO[97m qml[0m: [Network] Service started
+[33m  WARN[97m quickshell.bluetooth[0m: Could not connect to DBus. Bluetooth integration is not available.
+[32m  INFO[97m qml[0m: [Bluetooth] Service started
+[33m  WARN[97m quickshell.service.upower[0m: Could not connect to DBus. UPower service will not work.
+[32m  INFO[97m qml[0m: [native] bar devices subscribed 1
+[32m  INFO[97m qml[0m: [native] bar hint subscribed 1
+[32m  INFO[97m qml[0m: [native] bar notices subscribed 1
+[32m  INFO[97m qml[0m: [native] bar calendar subscribed 1
+[32m  INFO[97m qml[0m: [native] bar media subscribed 1
+[32m  INFO[97m qml[0m: [Network] nmcli available: true
+[32m  INFO[97m qml[0m: [native] first receipt 1
+[33m  WARN[97m qml[0m: [Network] connectivity error: Error: Could not create NMClient object: Could not connect: No such file or directory.
+[33m  WARN[97m qml[0m: [Network] device show stderr: Error: Could not create NMClient object: Could not connect: No such file or directory.
+[33m  WARN[97m qml[0m: LidService: lid inhibitor: Failed to connect to system scope bus via local transport: No such file or directory
+[33m  WARN[97m qml[0m: LidService: lid inhibitor exited, exitCode = 1 - restarting
+[33m  WARN[97m qml[0m: [afloat:NeteaseWebLyricsService] Bridge exited with code 1
+[33m  WARN[97m qml[0m: LidService: lid inhibitor: Failed to connect to system scope bus via local transport: No such file or directory
+[33m  WARN[97m qml[0m: LidService: lid inhibitor exited, exitCode = 1 - restarting
+[33m  WARN[97m qml[0m: LidService: lid inhibitor: Failed to connect to system scope bus via local transport: No such file or directory
+[33m  WARN[97m qml[0m: LidService: lid inhibitor exited, exitCode = 1 - restarting
+[33m  WARN[97m qml[0m: LidService: lid inhibitor: Failed to connect to system scope bus via local transport: No such file or directory
+[33m  WARN[97m qml[0m: LidService: lid inhibitor exited, exitCode = 1 - restarting
+[33m  WARN[97m qml[0m: LidService: lid inhibitor: Failed to connect to system scope bus via local transport: No such file or directory
+[33m  WARN[97m qml[0m: LidService: lid inhibitor exited, exitCode = 1 - restarting
+[33m  WARN[97m qml[0m: [afloat:NeteaseWebLyricsService] Bridge exited with code 1

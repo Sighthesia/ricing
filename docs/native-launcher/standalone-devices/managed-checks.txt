@@ -1,0 +1,6 @@
+PASS managed_desktop_active :: desktop
+PASS gate_exit_zero :: 0
+PASS managed_bar_devices_subscribed :: log
+PASS managed_mounted_desktop :: log
+PASS standalone_devices_not_created :: log
+PASS standalone_devices_no_failure :: log

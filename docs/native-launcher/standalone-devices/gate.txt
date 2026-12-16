@@ -1,0 +1,6 @@
+
+[1mwhole log[0m
+  /tmp/afloat-niri.yV8d9u/runtime/quickshell/by-id/046v55qt/log.qslog
+  [32mno QML errors, no service failures[0m  (557 environment line(s) ignored)
+
+  [33m[env] 557 line(s) ignored[0m (--env to list them)

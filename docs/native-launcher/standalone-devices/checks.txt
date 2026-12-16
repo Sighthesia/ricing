@@ -1,0 +1,39 @@
+PASS sd1_standalone_all_domains
+PASS sd2_slider_set_80 :: ['brightnessctl set 80%']
+PASS sd2_mock_state_80 :: 52428
+PASS sd2_wheel_step_written :: ['brightnessctl set 90%']
+PASS sd2_wheel_uses_step10 :: 90
+PASS sd2_deny_attempt_logged :: ['brightnessctl set 80%', 'brightnessctl set 80%']
+PASS sd2_deny_did_not_write :: 58981
+PASS sd2_host_sysfs_unchanged :: 20316->20316
+PASS sd3_lid_child_started :: ['systemd-inhibit --what=handle-lid-switch --mode=block --why=Afloat: standalone lid switch sleep infinity']
+PASS sd3_lid_running
+PASS sd3_lid_stopped
+PASS sd3_lid_fail_cleared
+PASS sd3_lid_fail_logged
+PASS sd3_upower_fallback_polled
+PASS sd4_scan_action :: ['nmcli device wifi rescan']
+PASS sd4_connect_action :: ['nmcli device wifi connect CafeGuest']
+PASS sd4_connect_state :: CafeGuest
+PASS sd4_disconnect_action :: ['nmcli device disconnect wlan0']
+PASS sd4_disconnect_state :: disconnected
+PASS sd4_deny_action
+PASS sd4_deny_state_kept :: LabNet
+PASS sd4_scan_deny_logged
+PASS sd4_toggle_off :: disabled
+PASS sd4_toggle_on :: enabled
+PASS sd4_service_polled
+PASS sd5_connect_action :: ['nmcli -t -f NAME,TYPE connection show', 'bluetoothctl connect AA:BB:CC:00:00:03', 'nmcli -t -f NAME,TYPE connection show']
+PASS sd5_connect_state
+PASS sd5_fail_action
+PASS sd5_fail_state_kept
+PASS sd5_toggle_off :: no
+PASS sd5_toggle_on :: yes
+PASS sd5_scan_started
+PASS sd5_scan_finished
+PASS sd5_scan_fail_logged
+PASS sd5_disconnect_action :: ['bluetoothctl disconnect AA:BB:CC:00:00:01']
+PASS sd5_disconnect_state
+PASS sd5_toggle_deny_logged
+PASS sd5_toggle_deny_state_kept :: yes
+PASS sd6_host_sysfs_untouched :: 20316->20316

@@ -1,0 +1,158 @@
+21:52:45.441 [[32mINF[0m] [[34mseat[0m] keyboard: bound
+21:52:45.442 [[32mINF[0m] [[34mseat[0m] pointer: bound
+21:52:45.442 [[32mINF[0m] [[34mseat[0m] pointer: cursor-shape-v1 available
+21:52:45.442 [[32mINF[0m] [[34mseat[0m] touch: bound
+21:52:45.442 [[32mINF[0m] [[34mwayland[0m] connected compositor=yes shm=yes xdg-shell=yes xdg-output=yes fractional-scale=yes outputs=1
+21:52:45.442 [[32mINF[0m] [[34mwayland[0m] output winit global=43 wl_scale=1 detected_fractional_scale=1.000 logical=1280x800 mode=1280x800 orientation=normal desc="Smithay - Winit - winit"
+21:52:45.442 [[32mINF[0m] [[34mtext-input[0m] text-input-v3 bound
+21:52:45.522 [[32mINF[0m] [[34mgl[0m] requesting robust EGL contexts with graphics reset notification
+21:52:45.549 [[32mINF[0m] [[34mgl[0m] initialized EGL 1.5 with shared root context
+21:52:45.563 [[32mINF[0m] [[34mrender[0m] EGL vendor="Mesa Project" version="1.5" APIs="OpenGL OpenGL_ES "
+21:52:45.563 [[32mINF[0m] [[34mrender[0m] OpenGL ES vendor="Mesa" renderer="llvmpipe (LLVM 23.1.5, 256 bits)" version="OpenGL ES 3.2 Mesa 26.3.2-arch1.1"
+mono_us=33748930087 event=ready renderer="llvmpipe (LLVM 23.1.5, 256 bits)" ime=1
+mono_us=33749033107 event=bar_output_added output=winit total=1
+mono_us=33749033143 event=notices connected=1 count=0 popups=0 dnd=0
+mono_us=33749033626 event=bar_state connected=1 workspaces=1 windows=0 focus=0
+mono_us=33749035202 event=bar_configure output=winit width=1280 height=48 scale=1.000 bottom=0 margin=0
+mono_us=33749035219 event=bar_input_region output=winit full=1 owned=0 bottom=0 w=1280 h=48 rects=1
+mono_us=33749525058 event=index count=124 failed=0
+mono_us=33749525081 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33749525321 event=bar_state connected=1 workspaces=1 windows=0 focus=0
+mono_us=33749526472 event=bar_frame_callback output=winit
+mono_us=33749537833 event=warm_begin scale=1.000
+mono_us=33749732268 event=warm_end setup_us=23 layout_us=36090 decode_us=928 upload_and_variants_us=1916 icon=1 draw_us=154272 present_us=1192 total_us=194421
+mono_us=33750854329 event=popup_open type=10 pinned=1 anchor=1157
+mono_us=33750854352 event=bar_reveal output=winit reason=pin enabled=1 fullscreen=0 owned=0 pinned=1 revealed=1 armed=1 hovered=1 progress=1.000
+mono_us=33750858103 event=popup_configure width=1280 height=752 scale=1.000
+mono_us=33751603765 event=brightness_request percent=80 backend=standalone
+mono_us=33751603785 event=brightness_request percent=80 backend=standalone
+mono_us=33752126544 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33753182557 event=popup_closing 
+mono_us=33753434756 event=popup_unmapped 
+mono_us=33753434779 event=bar_reveal output=winit reason=unpin enabled=1 fullscreen=0 owned=0 pinned=0 revealed=1 armed=1 hovered=0 progress=1.000
+mono_us=33753886590 event=brightness_request percent=90 backend=standalone
+mono_us=33753983174 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33753990722 event=popup_open type=10 pinned=0 anchor=1157
+mono_us=33753990752 event=bar_reveal output=winit reason=pin enabled=1 fullscreen=0 owned=0 pinned=1 revealed=1 armed=1 hovered=1 progress=1.000
+mono_us=33753997542 event=popup_configure width=1280 height=752 scale=1.000
+mono_us=33755792505 event=popup_open type=10 pinned=1 anchor=1157
+mono_us=33756429017 event=brightness_request percent=80 backend=standalone
+mono_us=33756429043 event=brightness_request percent=80 backend=standalone
+mono_us=33756491014 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33757087830 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33761847711 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33764413335 event=popup_closing 
+mono_us=33764663255 event=popup_unmapped 
+mono_us=33764663281 event=bar_reveal output=winit reason=unpin enabled=1 fullscreen=0 owned=0 pinned=0 revealed=1 armed=1 hovered=0 progress=1.000
+mono_us=33765630635 event=popup_open type=11 pinned=1 anchor=1229
+mono_us=33765630666 event=bar_reveal output=winit reason=pin enabled=1 fullscreen=0 owned=0 pinned=1 revealed=1 armed=1 hovered=1 progress=1.000
+mono_us=33765634992 event=popup_configure width=1280 height=752 scale=1.000
+mono_us=33766804696 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33769991708 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33772050911 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33773467894 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33774721631 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33779686972 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33784564728 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33786160209 event=popup_closing 
+mono_us=33786415553 event=popup_unmapped 
+mono_us=33786415581 event=bar_reveal output=winit reason=unpin enabled=1 fullscreen=0 owned=0 pinned=0 revealed=1 armed=1 hovered=0 progress=1.000
+mono_us=33786826438 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33789562267 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33790890267 event=popup_open type=12 pinned=1 anchor=998
+mono_us=33790890292 event=bar_reveal output=winit reason=pin enabled=1 fullscreen=0 owned=0 pinned=1 revealed=1 armed=1 hovered=1 progress=1.000
+mono_us=33790895276 event=popup_configure width=1280 height=752 scale=1.000
+mono_us=33796317277 event=popup_closing 
+mono_us=33796580505 event=popup_unmapped 
+mono_us=33796580528 event=bar_reveal output=winit reason=unpin enabled=1 fullscreen=0 owned=0 pinned=0 revealed=1 armed=1 hovered=0 progress=1.000
+mono_us=33797533757 event=popup_open type=12 pinned=1 anchor=998
+mono_us=33797533785 event=bar_reveal output=winit reason=pin enabled=1 fullscreen=0 owned=0 pinned=1 revealed=1 armed=1 hovered=1 progress=1.000
+mono_us=33797537692 event=popup_configure width=1280 height=752 scale=1.000
+mono_us=33802708196 event=popup_closing 
+mono_us=33802956779 event=popup_unmapped 
+mono_us=33802956806 event=bar_reveal output=winit reason=unpin enabled=1 fullscreen=0 owned=0 pinned=0 revealed=1 armed=1 hovered=0 progress=1.000
+mono_us=33803924827 event=popup_open type=12 pinned=1 anchor=998
+mono_us=33803924859 event=bar_reveal output=winit reason=pin enabled=1 fullscreen=0 owned=0 pinned=1 revealed=1 armed=1 hovered=1 progress=1.000
+mono_us=33803928925 event=popup_configure width=1280 height=752 scale=1.000
+mono_us=33805000177 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33810449744 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33815430157 event=popup_closing 
+mono_us=33815680900 event=popup_unmapped 
+mono_us=33815680928 event=bar_reveal output=winit reason=unpin enabled=1 fullscreen=0 owned=0 pinned=0 revealed=1 armed=1 hovered=0 progress=1.000
+mono_us=33816650317 event=popup_open type=12 pinned=1 anchor=998
+mono_us=33816650351 event=bar_reveal output=winit reason=pin enabled=1 fullscreen=0 owned=0 pinned=1 revealed=1 armed=1 hovered=1 progress=1.000
+mono_us=33816654863 event=popup_configure width=1280 height=752 scale=1.000
+mono_us=33817316198 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33819184056 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33822797427 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33824587985 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33826898333 event=popup_closing 
+mono_us=33827167510 event=popup_unmapped 
+mono_us=33827167549 event=bar_reveal output=winit reason=unpin enabled=1 fullscreen=0 owned=0 pinned=0 revealed=1 armed=1 hovered=0 progress=1.000
+mono_us=33828134049 event=popup_open type=12 pinned=1 anchor=998
+mono_us=33828134082 event=bar_reveal output=winit reason=pin enabled=1 fullscreen=0 owned=0 pinned=1 revealed=1 armed=1 hovered=1 progress=1.000
+mono_us=33828138852 event=popup_configure width=1280 height=752 scale=1.000
+mono_us=33828845160 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33829286739 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33834046361 event=popup_closing 
+mono_us=33834303413 event=popup_unmapped 
+mono_us=33834303435 event=bar_reveal output=winit reason=unpin enabled=1 fullscreen=0 owned=0 pinned=0 revealed=1 armed=1 hovered=0 progress=1.000
+mono_us=33835264259 event=popup_open type=12 pinned=1 anchor=998
+mono_us=33835264283 event=bar_reveal output=winit reason=pin enabled=1 fullscreen=0 owned=0 pinned=1 revealed=1 armed=1 hovered=1 progress=1.000
+mono_us=33835267860 event=popup_configure width=1280 height=752 scale=1.000
+mono_us=33835908827 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33835954269 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33841017514 event=popup_closing 
+mono_us=33841270694 event=popup_unmapped 
+mono_us=33841270721 event=bar_reveal output=winit reason=unpin enabled=1 fullscreen=0 owned=0 pinned=0 revealed=1 armed=1 hovered=0 progress=1.000
+mono_us=33842257160 event=popup_open type=12 pinned=1 anchor=998
+mono_us=33842257198 event=bar_reveal output=winit reason=pin enabled=1 fullscreen=0 owned=0 pinned=1 revealed=1 armed=1 hovered=1 progress=1.000
+mono_us=33842261742 event=popup_configure width=1280 height=752 scale=1.000
+mono_us=33843193276 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33845201948 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33847402710 event=devices_state brightness=1 battery=1 network=0 bluetooth=1
+mono_us=33852405712 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33854031835 event=popup_closing 
+mono_us=33854290081 event=popup_unmapped 
+mono_us=33854290103 event=bar_reveal output=winit reason=unpin enabled=1 fullscreen=0 owned=0 pinned=0 revealed=1 armed=1 hovered=0 progress=1.000
+mono_us=33858756106 event=popup_open type=9 pinned=1 anchor=1069
+mono_us=33858756147 event=bar_reveal output=winit reason=pin enabled=1 fullscreen=0 owned=0 pinned=1 revealed=1 armed=1 hovered=1 progress=1.000
+mono_us=33858759443 event=popup_configure width=1280 height=752 scale=1.000
+mono_us=33859832552 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33861906938 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33866752457 event=popup_closing 
+mono_us=33867011372 event=popup_unmapped 
+mono_us=33867011400 event=bar_reveal output=winit reason=unpin enabled=1 fullscreen=0 owned=0 pinned=0 revealed=1 armed=1 hovered=0 progress=1.000
+mono_us=33867799685 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33867985362 event=popup_open type=9 pinned=1 anchor=1069
+mono_us=33867985388 event=bar_reveal output=winit reason=pin enabled=1 fullscreen=0 owned=0 pinned=1 revealed=1 armed=1 hovered=1 progress=1.000
+mono_us=33867989713 event=popup_configure width=1280 height=752 scale=1.000
+mono_us=33868643053 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33869916394 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33871063340 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33873430847 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33875576283 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33884237903 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33885333781 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33885628621 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33887476435 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33889554741 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33891889116 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33892801681 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33893967921 event=devices_state brightness=1 battery=1 network=1 bluetooth=0
+mono_us=33899599696 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33901461974 event=devices_state brightness=1 battery=1 network=1 bluetooth=0
+mono_us=33906695189 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33911373393 event=popup_closing 
+mono_us=33911642619 event=popup_unmapped 
+mono_us=33911642644 event=bar_reveal output=winit reason=unpin enabled=1 fullscreen=0 owned=0 pinned=0 revealed=1 armed=1 hovered=0 progress=1.000
+mono_us=33912002532 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33912606549 event=popup_open type=9 pinned=1 anchor=1069
+mono_us=33912606579 event=bar_reveal output=winit reason=pin enabled=1 fullscreen=0 owned=0 pinned=1 revealed=1 armed=1 hovered=1 progress=1.000
+mono_us=33912618764 event=popup_configure width=1280 height=752 scale=1.000
+mono_us=33913552309 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33915201128 event=popup_closing 
+mono_us=33915454070 event=popup_unmapped 
+mono_us=33915454097 event=bar_reveal output=winit reason=unpin enabled=1 fullscreen=0 owned=0 pinned=0 revealed=1 armed=1 hovered=0 progress=1.000
+mono_us=33916711451 event=devices_state brightness=1 battery=1 network=1 bluetooth=1
+mono_us=33919490904 event=exit 
