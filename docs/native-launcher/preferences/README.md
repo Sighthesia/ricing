@@ -1,6 +1,6 @@
 # 托管原生设置面板
 
-[迁移计划](../../../.specs/native-migration.md) · [交接条件](../../../.specs/native-settings-panel.md) · [发行方式](../release.md)
+[迁移计划](../../../.specs/native-migration.md) · [交接条件](../../../.specs/native-settings-panel.md) · [M6 扩容实拍](expansion/README.md) · [发行方式](../release.md)
 
 这是 **配套宿主 + Native** 的设置入口，不是独立配置管理器。托管启动器中按 `Ctrl+,`，或输入“最大显示数量”、`maxVisible` 等设置名称后回车直达。配套宿主也提供 `scripts/afloat-ipc native preferences`。原有 `settings toggle` 不改道，旧子进程在新宿主上走 Quick；无对应宿主的原生程序不提供这些控件。
 

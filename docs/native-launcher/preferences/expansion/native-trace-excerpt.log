@@ -1,0 +1,70 @@
+mono_us=30712514089 event=opening input=1
+mono_us=30712514240 event=preferences_open target=-1 return=0
+mono_us=30717124835 event=preferences_hit x=85.0 y=235.0 part=4 id=3 scroll=2736.0
+mono_us=30719139090 event=preferences_hit x=85.0 y=285.0 part=4 id=4 scroll=3174.0
+mono_us=30721009602 event=preferences_hit x=85.0 y=335.0 part=4 id=5 scroll=3350.0
+mono_us=30722891680 event=preferences_hit x=85.0 y=385.0 part=4 id=6 scroll=3518.0
+mono_us=30724675607 event=preferences_hit x=85.0 y=435.0 part=4 id=7 scroll=3720.0
+mono_us=30729886046 event=preferences_hit x=85.0 y=235.0 part=4 id=3 scroll=3698.0
+mono_us=30731170124 event=preferences_hit x=430.0 y=126.0 part=8 id=45 scroll=3174.0
+mono_us=30731221748 event=preferences_adjust revision=3 row=45 index=10
+mono_us=30732701060 event=preferences_hit x=548.0 y=126.0 part=7 id=45 scroll=3174.0
+mono_us=30732701105 event=preferences_adjust revision=5 row=45 index=-1
+mono_us=30734346218 event=preferences_hit x=85.0 y=435.0 part=4 id=7 scroll=3174.0
+mono_us=30735966485 event=preferences_hit x=488.0 y=122.0 part=6 id=52 scroll=3862.0
+mono_us=30736035631 event=preferences_adjust revision=6 row=52 index=0
+mono_us=30737438025 event=closing input=0
+mono_us=30739973648 event=opening input=1
+mono_us=30739973811 event=preferences_open target=-1 return=0
+mono_us=30741729189 event=preferences_hit x=85.0 y=435.0 part=4 id=7 scroll=0.0
+mono_us=30743292054 event=preferences_hit x=488.0 y=122.0 part=6 id=52 scroll=3862.0
+mono_us=30743292099 event=preferences_adjust revision=8 row=52 index=1
+mono_us=30744989538 event=preferences_hit x=300.0 y=26.0 part=5 id=-1 scroll=3862.0
+mono_us=30748564124 event=preferences_hit x=85.0 y=435.0 part=4 id=7 scroll=0.0
+mono_us=30750219422 event=preferences_hit x=300.0 y=197.0 part=6 id=53 scroll=3862.0
+mono_us=30752516197 event=preferences_text row=53 commit=1
+mono_us=30753579179 event=closing input=0
+mono_us=30756782812 event=opening input=1
+mono_us=30756782974 event=preferences_open target=-1 return=0
+mono_us=30758624107 event=preferences_hit x=85.0 y=435.0 part=4 id=7 scroll=0.0
+mono_us=30760113642 event=preferences_hit x=548.0 y=191.0 part=7 id=53 scroll=3862.0
+mono_us=30760113681 event=preferences_adjust revision=11 row=53 index=-1
+mono_us=30761737040 event=preferences_hit x=300.0 y=511.0 part=6 id=58 scroll=3862.0
+mono_us=30763685869 event=preferences_text row=58 commit=1
+mono_us=30764767506 event=closing input=0
+mono_us=30766518364 event=opening input=1
+mono_us=30766518523 event=preferences_open target=-1 return=0
+mono_us=30768271717 event=preferences_hit x=85.0 y=435.0 part=4 id=7 scroll=0.0
+mono_us=30769984922 event=preferences_hit x=400.0 y=574.0 part=6 id=59 scroll=3862.0
+mono_us=30769984950 event=preferences_menu row=59 options=3
+mono_us=30771400081 event=preferences_hit x=300.0 y=664.0 part=9 id=1 scroll=3862.0
+mono_us=30771444182 event=preferences_adjust revision=14 row=59 index=1
+mono_us=30772842947 event=closing input=0
+mono_us=30774415875 event=opening input=1
+mono_us=30774416057 event=preferences_open target=-1 return=0
+mono_us=30776218188 event=preferences_hit x=85.0 y=335.0 part=4 id=5 scroll=0.0
+mono_us=30777641301 event=preferences_hit x=300.0 y=149.0 part=6 id=49 scroll=3518.0
+mono_us=30779198504 event=preferences_text row=49 commit=1
+mono_us=30780579171 event=preferences_hit x=548.0 y=139.0 part=7 id=49 scroll=3518.0
+mono_us=30780579216 event=preferences_adjust revision=18 row=49 index=-1
+mono_us=30782138520 event=preferences_hit x=85.0 y=385.0 part=4 id=6 scroll=3518.0
+mono_us=30783589086 event=preferences_hit x=300.0 y=149.0 part=6 id=51 scroll=3720.0
+mono_us=30785580595 event=preferences_text row=51 commit=1
+mono_us=30787155831 event=preferences_hit x=548.0 y=139.0 part=7 id=51 scroll=3720.0
+mono_us=30787155874 event=preferences_adjust revision=21 row=51 index=-1
+mono_us=30788842441 event=preferences_hit x=85.0 y=285.0 part=4 id=4 scroll=3720.0
+mono_us=30790322287 event=preferences_hit x=488.0 y=122.0 part=6 id=47 scroll=3350.0
+mono_us=30790322319 event=preferences_adjust revision=22 row=47 index=0
+mono_us=30791932278 event=preferences_hit x=548.0 y=122.0 part=7 id=47 scroll=3350.0
+mono_us=30791932321 event=preferences_adjust revision=24 row=47 index=-1
+mono_us=30793620388 event=preferences_hit x=85.0 y=435.0 part=4 id=7 scroll=3350.0
+mono_us=30795094807 event=preferences_hit x=300.0 y=197.0 part=6 id=53 scroll=3862.0
+mono_us=30796553342 event=preferences_text row=53 commit=1
+mono_us=30797644874 event=closing input=0
+mono_us=30820014755 event=opening input=1
+mono_us=30820014887 event=preferences_open target=-1 return=0
+mono_us=30821818142 event=preferences_hit x=85.0 y=435.0 part=4 id=7 scroll=0.0
+mono_us=30823495627 event=closing input=0
+mono_us=30832318483 event=opening input=1
+mono_us=30832318623 event=preferences_open target=-1 return=0
+mono_us=30834397130 event=closing input=0

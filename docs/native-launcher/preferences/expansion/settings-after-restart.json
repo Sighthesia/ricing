@@ -1,0 +1,115 @@
+{
+  "appearance": {
+    "autoCity": "",
+    "autoLatitude": "",
+    "autoLongitude": "",
+    "autoSunrise": "06:30",
+    "autoSunset": "18:30",
+    "blurNoise": 0.02,
+    "blurOffset": 1.25,
+    "blurPasses": 2,
+    "blurSaturation": 1,
+    "blurSurfaceOpacity": 0.35,
+    "colorScheme": "dark",
+    "colorSchemeAutoMode": "time",
+    "cornerRadius": 12,
+    "enableBlur": false,
+    "flashGlowEnabled": true,
+    "fontDefault": "",
+    "fontDefaultScale": 1,
+    "fontFixed": "",
+    "fontFixedScale": 1,
+    "glassGlowIntensity": 0.22,
+    "glassGlowWidth": 5,
+    "glassHighlightIntensity": 0.56,
+    "glassHighlightWidth": 2,
+    "glassThemeAdaptive": true,
+    "language": "auto",
+    "lockClockAutoPlacement": true,
+    "overviewBackground": false,
+    "overviewBackgroundBlur": 0.4,
+    "overviewBackgroundSolid": false,
+    "overviewBackgroundTint": 0.5,
+    "panelOpacity": 0.9,
+    "presetScheme": "",
+    "ripplePulseEnabled": true,
+    "screenCornerRadius": 16,
+    "screenRoundedCorners": true,
+    "syncAppThemes": false,
+    "syncSystemTheme": true,
+    "terminalClearText": true,
+    "themeAdaptation": false,
+    "themeScheme": "tonal-spot",
+    "transientMediaCover": false,
+    "wallpaperMode": "crop",
+    "wallpaperPath": "",
+    "windowHintMode": "attached-island"
+  },
+  "bar": {
+    "autoHideFullscreen": true,
+    "cornerRadius": 12,
+    "floating": false,
+    "floatingMargin": 4,
+    "height": 48,
+    "position": "top"
+  },
+  "controls": {
+    "brightnessStep": 0.05,
+    "volumeStep": 0.05
+  },
+  "media": {
+    "pinnedSource": ""
+  },
+  "notifications": {
+    "dnd": false,
+    "maxVisible": 3,
+    "position": "top-right",
+    "timeout": 5000,
+    "timeoutCritical": 0,
+    "timeoutLow": 3000
+  },
+  "power": {
+    "chargeLimitPercent": 0,
+    "lidScreenOff": true
+  },
+  "tray": {
+    "pinnedIds": ""
+  },
+  "ui": {
+    "notificationCenterSidebarExpanded": true,
+    "settingsSidebarExpanded": true,
+    "sidebarSectionLayoutJson": ""
+  },
+  "widgetInstanceSettings": {
+    "brightness:0": {
+      "levelReadout": "always"
+    },
+    "media:0": {
+      "lyricsDisplayMode": "Original",
+      "maxWidth": 240,
+      "minWidth": 180,
+      "spectrumBarWidth": 42,
+      "spectrumExpandWithHeight": false,
+      "spectrumGain": 100,
+      "spectrumHeight": 100,
+      "spectrumMaxHeight": 100,
+      "spectrumSpacing": 0
+    },
+    "volume:0": {
+      "deviceReadout": "transient"
+    }
+  },
+  "widgetSettings": {
+    "activeWindow": {
+      "desktopLabel": "Workbench",
+      "maxTitleWidth": 200,
+      "maxWidth": 240,
+      "showIcon": true
+    },
+    "clock": {
+      "showDate": true,
+      "showDateWhenSimplified": false,
+      "timeFormat": "HH:mm"
+    }
+  }
+}
