@@ -1,6 +1,7 @@
 #pragma once
 #include "audio.h"
 #include "device_state.h"
+#include "devices.h"
 #include "feedback.h"
 #include <optional>
 #include "media.h"
@@ -46,7 +47,7 @@ class Controls {
     wl_output *hoverOutput = nullptr;
     float anchor = 0;
     long long deadline = 0;
-    uint64_t audioRevision = 0, trayRevision = 0, itemsRevision = 0;
+    uint64_t audioRevision = 0, trayRevision = 0, itemsRevision = 0, deviceRevision = 0;
     int displayedLevel = -2;
     uint32_t lastAxis = 0;
     uint64_t mediaRevision = 0, noticeRevision = 0;
@@ -64,6 +65,9 @@ class Controls {
     void command(std::string_view, wl_output *output = nullptr);
     std::unique_ptr<Audio> audio;
     std::unique_ptr<Tray> tray;
+    // Standalone-mode device backend; null while a Quick host owns devices.
+    std::unique_ptr<Devices> standalone;
+    bool deviceChanged = false;
     Status status;
     DeviceState devices;
     WindowHintState hint;

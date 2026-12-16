@@ -15,6 +15,8 @@ struct DeviceState {
         int percent = -1;
         int step = 5;
         std::string device;
+        std::string reason;
+        bool operator==(const Brightness &) const = default;
     } brightness;
 
     struct Battery {
@@ -31,6 +33,9 @@ struct DeviceState {
         int timeSec = 0;
         bool lidAvailable = false;
         bool lidEnabled = false;
+        std::string reason;
+        std::string lidReason;
+        bool operator==(const Battery &) const = default;
     } battery;
 
     struct WifiEntry {
@@ -39,6 +44,7 @@ struct DeviceState {
         bool connected = false;
         bool secured = false;
         bool saved = false;
+        bool operator==(const WifiEntry &) const = default;
     };
 
     struct Network {
@@ -55,7 +61,9 @@ struct DeviceState {
         std::string activeSsid;
         std::string connectingTo;
         std::string ip;
+        std::string reason;
         std::vector<WifiEntry> networks;
+        bool operator==(const Network &) const = default;
     } network;
 
     struct BtDevice {
@@ -65,6 +73,7 @@ struct DeviceState {
         bool paired = false;
         bool busy = false;
         int battery = -1;
+        bool operator==(const BtDevice &) const = default;
     };
 
     struct Bluetooth {
@@ -73,7 +82,11 @@ struct DeviceState {
         bool enabled = false;
         bool scanning = false;
         std::vector<BtDevice> devices;
+        std::string reason;
+        bool operator==(const Bluetooth &) const = default;
     } bluetooth;
+
+    bool operator==(const DeviceState &) const = default;
 
     bool parse(std::string_view body) {
         auto data = nlohmann::json::parse(body, nullptr, false);
@@ -104,6 +117,7 @@ struct DeviceState {
             b.percent = std::clamp(intOf(*it, "percent", -1), -1, 100);
             b.step = std::clamp(intOf(*it, "step", 5), 1, 25);
             b.device = strOf(*it, "device");
+            b.reason = strOf(*it, "reason");
         }
         if (auto it = data.find("battery"); it != data.end() && it->is_object()) {
             auto &b = next.battery;
@@ -120,6 +134,8 @@ struct DeviceState {
             b.timeSec = std::max(0, intOf(*it, "timeSec", 0));
             b.lidAvailable = boolOf(*it, "lidAvailable");
             b.lidEnabled = boolOf(*it, "lidEnabled");
+            b.reason = strOf(*it, "reason");
+            b.lidReason = strOf(*it, "lidReason");
         }
         if (auto it = data.find("network"); it != data.end() && it->is_object()) {
             auto &n = next.network;
@@ -136,6 +152,7 @@ struct DeviceState {
             n.activeSsid = strOf(*it, "activeSsid");
             n.connectingTo = strOf(*it, "connectingTo");
             n.ip = strOf(*it, "ip");
+            n.reason = strOf(*it, "reason");
             if (auto list = it->find("networks"); list != it->end() && list->is_array()) {
                 for (const auto &entry : *list) {
                     if (!entry.is_object() || n.networks.size() >= 12)
@@ -155,6 +172,7 @@ struct DeviceState {
             bt.available = boolOf(*it, "available");
             bt.enabled = boolOf(*it, "enabled");
             bt.scanning = boolOf(*it, "scanning");
+            bt.reason = strOf(*it, "reason");
             if (auto list = it->find("devices"); list != it->end() && list->is_array()) {
                 for (const auto &entry : *list) {
                     if (!entry.is_object() || bt.devices.size() >= 12)

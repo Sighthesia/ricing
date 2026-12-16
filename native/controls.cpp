@@ -406,13 +406,15 @@ class Flyout final : public Surface {
         const int pct = b.known && b.percent >= 0 ? b.percent : host.status.brightness;
         const bool avail = b.known ? b.available : pct >= 0;
         const float w = 280;
-        const float cardH = avail ? 72.f : 56.f;
+        const bool showReason = avail && !b.reason.empty();
+        const float cardH = avail ? (showReason ? 90.f : 72.f) : 56.f;
         rootPanel(w, 48 + 12 + cardH + 12);
         header(*face, r, "屏幕亮度", "sun", w);
         Color cardBg = host.light ? hex("#E8E5EE") : hex("#2A2635");
         place(*box(*face, cardBg, 6), 12, 60, w - 24, cardH);
         if (!avail) {
-            line(*face, r, "未检测到背光设备", 24, 88, w - 48, 13, FontWeight::Normal, true);
+            line(*face, r, b.reason.empty() ? "未检测到背光设备" : b.reason, 24, 88, w - 48, 13, FontWeight::Normal,
+                 true);
             return;
         }
         const int shown = clamp(pct, 1, 100);
@@ -428,6 +430,8 @@ class Flyout final : public Surface {
         place(*fill, 0, 11, level, 4);
         place(*box(*track, inkColor, 5), level - 5, 8, 10, 10);
         regions.back().slider = {track, fill, shown};
+        if (showReason)
+            line(*face, r, b.reason, 24, 136, w - 48, 11, FontWeight::Normal, true);
     }
     void batteryPanel(Renderer &r) {
         const auto &b = host.devices.battery;
@@ -461,33 +465,37 @@ class Flyout final : public Surface {
         Color cardBg = host.light ? hex("#E8E5EE") : hex("#2A2635");
         float y = 60;
         place(*box(*face, cardBg, 6), 12, y, w - 24, cardH);
-        auto pctLabel = label(*face, ready && pct >= 0 ? to_string(pct) + "%" : "—", 22,
-                              (charging || plugged) ? amber : warn ? pink : inkColor, FontWeight::Bold);
-        pctLabel->setFontFamily("monospace");
-        alignText(r, *pctLabel, 24, y + 24);
-        line(*face, r, stateText, w - 96, y + 24, 72, 12, FontWeight::SemiBold, !(charging || plugged || warn));
-        place(*box(*face, withAlpha(secondary, .24f), 3), 24, y + 48, w - 48, 6);
-        float fillW = ready && pct >= 0 ? (w - 48) * clamp(pct / 100.f, 0.f, 1.f) : 0.f;
-        if (fillW > 0)
-            place(*box(*face, stateColor, 3), 24, y + 48, fillW, 6);
-        float ty = y + 66;
-        if (showRate || showTime) {
-            place(*box(*face, withAlpha(secondary, .2f)), 24, ty - 4, w - 48, 1);
-            if (showRate) {
-                line(*face, r, charging ? "充电功率" : "放电功率", 24, ty + 10, 120, 11, FontWeight::Normal, true);
-                line(*face, r, formatWatts(b.rateW), w - 88, ty + 10, 64, 11, FontWeight::SemiBold);
-                ty += 20;
-            }
-            if (showTime) {
-                line(*face, r, charging ? "预计充满" : "预计剩余", 24, ty + 10, 120, 11, FontWeight::Normal, true);
-                line(*face, r, formatDuration(b.timeSec), w - 88, ty + 10, 64, 11, FontWeight::SemiBold);
+        if (!avail) {
+            line(*face, r, b.reason.empty() ? "无电池" : b.reason, 24, y + 24, w - 48, 12, FontWeight::Normal, true);
+        } else {
+            auto pctLabel = label(*face, ready && pct >= 0 ? to_string(pct) + "%" : "—", 22,
+                                  (charging || plugged) ? amber : warn ? pink : inkColor, FontWeight::Bold);
+            pctLabel->setFontFamily("monospace");
+            alignText(r, *pctLabel, 24, y + 24);
+            line(*face, r, stateText, w - 96, y + 24, 72, 12, FontWeight::SemiBold, !(charging || plugged || warn));
+            place(*box(*face, withAlpha(secondary, .24f), 3), 24, y + 48, w - 48, 6);
+            float fillW = ready && pct >= 0 ? (w - 48) * clamp(pct / 100.f, 0.f, 1.f) : 0.f;
+            if (fillW > 0)
+                place(*box(*face, stateColor, 3), 24, y + 48, fillW, 6);
+            float ty = y + 66;
+            if (showRate || showTime) {
+                place(*box(*face, withAlpha(secondary, .2f)), 24, ty - 4, w - 48, 1);
+                if (showRate) {
+                    line(*face, r, charging ? "充电功率" : "放电功率", 24, ty + 10, 120, 11, FontWeight::Normal, true);
+                    line(*face, r, formatWatts(b.rateW), w - 88, ty + 10, 64, 11, FontWeight::SemiBold);
+                    ty += 20;
+                }
+                if (showTime) {
+                    line(*face, r, charging ? "预计充满" : "预计剩余", 24, ty + 10, 120, 11, FontWeight::Normal, true);
+                    line(*face, r, formatDuration(b.timeSec), w - 88, ty + 10, 64, 11, FontWeight::SemiBold);
+                }
             }
         }
         y += cardH + 8;
         place(*box(*face, cardBg, 6), 12, y, w - 24, lidH);
         if (b.lidAvailable) {
             action(*face, {12, y, w - 24, lidH}, {Action::LidToggle});
-            line(*face, r, "合盖关屏不休眠", 24, y + 20, w - 96, 13, FontWeight::Normal);
+            line(*face, r, b.lidReason.empty() ? "合盖关屏不休眠" : b.lidReason, 24, y + 20, w - 96, 13, FontWeight::Normal);
             place(*box(*face, b.lidEnabled ? accent : withAlpha(secondary, .32f), 9), w - 54, y + 11, 32, 18);
             place(*box(*face, ink, 7), b.lidEnabled ? w - 38 : w - 52, y + 13, 14, 14);
         } else {
@@ -527,6 +535,8 @@ class Flyout final : public Surface {
                          : wired       ? "以太网链路就绪"
                          : wifiUp      ? ("信号 " + to_string(n.signal) + "%")
                                        : (n.wifiAvailable ? "点击下方网络以连接" : "未检测到无线网卡");
+        if (!n.reason.empty() && !n.connecting)
+            linkSub = n.reason;
         line(body, r, linkTitle, 24, y + 18, w - 48, 14, FontWeight::SemiBold);
         line(body, r, linkSub, 24, y + 38, w - 48, 11, FontWeight::Normal, true);
         y += linkH + 8;
@@ -539,7 +549,7 @@ class Flyout final : public Surface {
         place(*box(body, ink, 7), wifiOn ? w - 98 : w - 112, y + 12, 14, 14);
 
         place(*box(body, cardBg, 6), w - 66, y, 54, ctrlH);
-        if (wifiOn && host.config.managed)
+        if (wifiOn)
             action(body, {w - 66, y, 54, ctrlH}, {Action::WifiScan});
         alignText(r, *label(body, n.scanning ? "…" : "扫描", 12, wifiOn ? inkColor : secondary, FontWeight::SemiBold),
                   w - 39, y + 19, true);
@@ -579,9 +589,11 @@ class Flyout final : public Surface {
         const float w = 304;
         const size_t count = on ? bt.devices.size() : 0;
         const float ctrlH = 40.f;
+        const bool showReason = avail && on && !bt.reason.empty();
+        const float reasonH = showReason ? 24.f : 0.f;
         const float listH = count ? float(count) * 40.f + 4.f : 36.f;
         const float footerH = host.config.managed ? 34.f : 0.f;
-        const float totalBody = 12 + ctrlH + 8 + listH + (footerH > 0 ? 8 + footerH : 0) + 12;
+        const float totalBody = 12 + ctrlH + 8 + reasonH + listH + (footerH > 0 ? 8 + footerH : 0) + 12;
         rootPanel(w, min(48 + totalBody, 440.f));
         header(*face, r, "蓝牙", "bluetooth", w);
         auto &body = pane(*face, w, mainRect.h, 48, totalBody, 0);
@@ -591,21 +603,26 @@ class Flyout final : public Surface {
         place(*box(body, cardBg, 6), 12, y, w - 84, ctrlH);
         if (avail)
             action(body, {12, y, w - 84, ctrlH}, {Action::BtToggle});
-        line(body, r, avail ? (on ? "蓝牙已开启" : "蓝牙已关闭") : "无蓝牙适配器", 24, y + 20, w - 138, 13,
-             FontWeight::SemiBold, !avail);
+        line(body, r, avail ? (on ? "蓝牙已开启" : "蓝牙已关闭") : (bt.reason.empty() ? "无蓝牙适配器" : bt.reason),
+             24, y + 20, w - 138, 13, FontWeight::SemiBold, !avail);
         if (avail) {
             place(*box(body, on ? accent : withAlpha(secondary, .32f), 9), w - 114, y + 11, 32, 18);
             place(*box(body, ink, 7), on ? w - 98 : w - 112, y + 13, 14, 14);
         }
         place(*box(body, cardBg, 6), w - 66, y, 54, ctrlH);
-        if (avail && on && host.config.managed)
+        if (avail && on)
             action(body, {w - 66, y, 54, ctrlH}, {Action::BtScan});
         alignText(r, *label(body, bt.scanning ? "…" : "扫描", 12, avail && on ? inkColor : secondary, FontWeight::SemiBold),
                   w - 39, y + 20, true);
         y += ctrlH + 8;
+        if (showReason) {
+            line(body, r, bt.reason, 24, y + 10, w - 48, 11, FontWeight::Normal, true);
+            y += reasonH;
+        }
 
         if (!avail) {
-            line(body, r, "未检测到蓝牙硬件或服务", 24, y + 18, w - 48, 12, FontWeight::Normal, true);
+            line(body, r, bt.reason.empty() ? "未检测到蓝牙硬件或服务" : bt.reason, 24, y + 18, w - 48, 12,
+                 FontWeight::Normal, true);
             y += 36;
         } else if (!on) {
             line(body, r, "开启蓝牙以连接设备", 24, y + 18, w - 48, 12, FontWeight::Normal, true);
@@ -1415,34 +1432,50 @@ class Flyout final : public Surface {
         case Action::LidToggle:
             if (host.config.managed)
                 sendHost("lid-toggle");
+            else if (host.standalone)
+                host.standalone->toggleLid();
             break;
         case Action::WifiToggle:
             if (host.config.managed)
                 sendHost("wifi-toggle");
+            else if (host.standalone)
+                host.standalone->toggleWifi();
             break;
         case Action::WifiScan:
             if (host.config.managed)
                 sendHost("wifi-scan");
+            else if (host.standalone)
+                host.standalone->scanWifi();
             break;
         case Action::WifiConnect:
             if (host.config.managed && !a.key.empty())
                 sendHost("wifi-connect:" + encodeToken(a.key));
+            else if (host.standalone && !a.key.empty())
+                host.standalone->connectWifi(a.key);
             break;
         case Action::WifiDisconnect:
             if (host.config.managed && !a.key.empty())
                 sendHost("wifi-disconnect:" + encodeToken(a.key));
+            else if (host.standalone && !a.key.empty())
+                host.standalone->disconnectWifi(a.key);
             break;
         case Action::BtToggle:
             if (host.config.managed)
                 sendHost("bt-toggle");
+            else if (host.standalone)
+                host.standalone->toggleBluetooth();
             break;
         case Action::BtScan:
             if (host.config.managed)
                 sendHost("bt-scan");
+            else if (host.standalone)
+                host.standalone->scanBluetooth();
             break;
         case Action::BtDevice:
             if (host.config.managed && !a.key.empty())
                 sendHost("bt-device:" + encodeToken(a.key));
+            else if (host.standalone && !a.key.empty())
+                host.standalone->toggleBluetoothDevice(a.key);
             break;
         case Action::OpenSidebar:
             if (host.config.managed && !a.key.empty()) {
@@ -1722,6 +1755,10 @@ void Controls::syncSources() {
         tray.reset();
     else if (!tray)
         tray = make_unique<Tray>();
+    if (config.managed)
+        standalone.reset();
+    else if (!standalone)
+        standalone = make_unique<Devices>(config.brightnessStep);
 }
 Controls::~Controls() {
     flyout.reset();
@@ -1793,6 +1830,8 @@ void Controls::show(Control c, float x, bool pin, wl_output *output) {
     flyout->show(std::move(c), x, pin);
 }
 bool Controls::updateDevices(string_view body) {
+    if (standalone)
+        return false;
     if (!devices.parse(body))
         return false;
     if (flyout && !flyout->closing) {
@@ -1888,6 +1927,9 @@ void Controls::setBrightnessPercent(int pct) {
     if (config.managed) {
         sendHost("brightness-set:" + to_string(pct));
         trace("brightness_request", "percent=%d", pct);
+    } else if (standalone) {
+        standalone->setBrightness(pct);
+        trace("brightness_request", "percent=%d backend=standalone", pct);
     }
     refresh(Control::Brightness);
 }
@@ -1933,13 +1975,21 @@ void Controls::click(Control c, float x, uint32_t button, wl_output *output) {
         return;
     }
     if (c.type == Control::Bluetooth) {
-        if (!config.managed || (button != BTN_LEFT && !(button == BTN_MIDDLE && (bluetoothState || devices.bluetooth.available))))
+        if (config.managed) {
+            if (button != BTN_LEFT && !(button == BTN_MIDDLE && (bluetoothState || devices.bluetooth.available)))
+                return;
+            dismiss();
+            puts(button == BTN_LEFT ? "bluetooth" : "bt-toggle");
+            fflush(stdout);
+            trace("bluetooth_request", "toggle=%d", button == BTN_MIDDLE);
             return;
-        dismiss();
-        puts(button == BTN_LEFT ? "bluetooth" : "bt-toggle");
-        fflush(stdout);
-        trace("bluetooth_request", "toggle=%d", button == BTN_MIDDLE);
-        return;
+        }
+        if (button == BTN_MIDDLE) {
+            if (!devices.bluetooth.known || devices.bluetooth.available)
+                if (standalone)
+                    standalone->toggleBluetooth();
+            return;
+        }
     }
     if (c.type == Control::Battery && config.managed && button == BTN_LEFT) {
         dismiss();
@@ -2064,6 +2114,8 @@ void Controls::addPoll(vector<pollfd> &fds) {
         fds.push_back({audio->fd, POLLIN, 0});
     if (tray)
         fds.push_back({tray->fd, POLLIN, 0});
+    if (standalone)
+        fds.push_back({standalone->fd, POLLIN, 0});
 }
 void Controls::dispatch(const vector<pollfd> &fds) {
     for (auto &p : fds) {
@@ -2077,10 +2129,29 @@ void Controls::dispatch(const vector<pollfd> &fds) {
             audio->drain();
         if (tray && p.fd == tray->fd)
             tray->drain();
+        if (standalone && p.fd == standalone->fd) {
+            standalone->drain();
+            if (standalone->revision != deviceRevision) {
+                deviceRevision = standalone->revision;
+                devices = standalone->state;
+                deviceChanged = true;
+                trace("devices_state", "brightness=%d battery=%d network=%d bluetooth=%d",
+                      devices.brightness.available, devices.battery.available, devices.network.wifiAvailable,
+                      devices.bluetooth.available);
+                refresh(Control::Brightness);
+                refresh(Control::Battery);
+                refresh(Control::Network);
+                refresh(Control::Bluetooth);
+            }
+        }
     }
 }
 bool Controls::tick() {
     bool changed = false;
+    if (deviceChanged) {
+        deviceChanged = false;
+        changed = true;
+    }
     if (media->revision != mediaRevision) {
         mediaRevision = media->revision;
         auto p = player();

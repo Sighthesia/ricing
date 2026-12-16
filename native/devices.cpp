@@ -1,0 +1,1621 @@
+#include "devices.h"
+
+#include <algorithm>
+#include <cerrno>
+#include <chrono>
+#include <climits>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fcntl.h>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <poll.h>
+#include <pthread.h>
+#include <signal.h>
+#include <string>
+#include <string_view>
+#include <sys/eventfd.h>
+#include <sys/wait.h>
+#include <thread>
+#include <unistd.h>
+#include <vector>
+
+namespace fs = std::filesystem;
+using namespace std;
+
+namespace {
+long long nowMs() {
+    return chrono::duration_cast<chrono::milliseconds>(chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+void notifyFd(int fd) {
+    while (eventfd_write(fd, 1) < 0 && errno == EINTR) {}
+}
+
+void consumeFd(int fd) {
+    eventfd_t value;
+    while (eventfd_read(fd, &value) < 0 && errno == EINTR) {}
+}
+
+string trim(string_view text) {
+    while (!text.empty() && static_cast<unsigned char>(text.front()) <= ' ')
+        text.remove_prefix(1);
+    while (!text.empty() && static_cast<unsigned char>(text.back()) <= ' ')
+        text.remove_suffix(1);
+    return string(text);
+}
+
+string lower(string text) {
+    for (auto &c : text)
+        if (c >= 'A' && c <= 'Z')
+            c = char(c - 'A' + 'a');
+    return text;
+}
+
+bool containsI(string_view text, string_view needle) {
+    return lower(string(text)).find(lower(string(needle))) != string::npos;
+}
+
+vector<string> lines(const string &text) {
+    vector<string> out;
+    size_t start = 0;
+    while (true) {
+        size_t end = text.find('\n', start);
+        if (end == string::npos)
+            end = text.size();
+        string line = text.substr(start, end - start);
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        out.push_back(std::move(line));
+        if (end == text.size())
+            break;
+        start = end + 1;
+    }
+    return out;
+}
+
+// Terse-field split with backslash unescaping, capped at maxFields like
+// NetworkLogic.splitTerse so an SSID containing ':' stays intact.
+vector<string> splitFields(string_view line, char delim, size_t maxFields = 64) {
+    vector<string> fields;
+    string current;
+    for (size_t i = 0; i < line.size(); ++i) {
+        char ch = line[i];
+        if (ch == '\\' && i + 1 < line.size()) {
+            current.push_back(line[++i]);
+            continue;
+        }
+        if (ch == delim && fields.size() + 1 < maxFields) {
+            fields.push_back(current);
+            current.clear();
+            continue;
+        }
+        current.push_back(ch);
+    }
+    fields.push_back(std::move(current));
+    return fields;
+}
+
+double leadingDouble(string_view text) {
+    string s = trim(text);
+    char *end = nullptr;
+    double value = strtod(s.c_str(), &end);
+    return end == s.c_str() ? 0.0 : value;
+}
+
+long long leadingInt(string_view text) {
+    string s = trim(text);
+    char *end = nullptr;
+    long long value = strtoll(s.c_str(), &end, 10);
+    return end == s.c_str() ? -1 : value;
+}
+
+string cleanDetail(const string &raw, size_t limit = 64) {
+    string out;
+    for (const auto &line : lines(raw)) {
+        auto text = trim(line);
+        if (!text.empty()) {
+            out = std::move(text);
+            break;
+        }
+    }
+    if (out.starts_with("Error: "))
+        out.erase(0, 7);
+    if (out.size() > limit) {
+        size_t cut = limit;
+        while (cut > 0 && (static_cast<unsigned char>(out[cut]) & 0xc0) == 0x80)
+            --cut;
+        out.resize(cut);
+    }
+    return out;
+}
+
+string readText(const fs::path &path) {
+    ifstream stream(path, ios::binary);
+    if (!stream)
+        return {};
+    string text((istreambuf_iterator<char>(stream)), istreambuf_iterator<char>());
+    if (text.size() > 8192)
+        text.resize(8192);
+    return text;
+}
+
+long long readIntFile(const fs::path &path, long long fallback = -1) {
+    string text = trim(readText(path));
+    if (text.empty())
+        return fallback;
+    char *end = nullptr;
+    long long value = strtoll(text.c_str(), &end, 10);
+    return end == text.c_str() ? fallback : value;
+}
+
+int parseBatteryValue(const string &value) {
+    auto open = value.find('(');
+    if (open != string::npos) {
+        auto close = value.find(')', open);
+        if (close != string::npos) {
+            long long v = leadingInt(value.substr(open + 1, close - open - 1));
+            if (v >= 0)
+                return clamp(int(v), 0, 100);
+        }
+    }
+    string text = trim(value);
+    if (text.starts_with("0x") || text.starts_with("0X")) {
+        char *end = nullptr;
+        long v = strtol(text.c_str(), &end, 16);
+        if (end != text.c_str())
+            return clamp(int(v), 0, 100);
+    }
+    long long v = leadingInt(text);
+    return v < 0 ? -1 : clamp(int(v), 0, 100);
+}
+
+int parseDurationSeconds(const string &text) {
+    string low = lower(text);
+    if (low.find("unknown") != string::npos || low.find("n/a") != string::npos)
+        return 0;
+    double total = 0;
+    size_t i = 0;
+    while (i < low.size()) {
+        while (i < low.size() && !isdigit(static_cast<unsigned char>(low[i])) && low[i] != '.')
+            ++i;
+        if (i >= low.size())
+            break;
+        char *end = nullptr;
+        double value = strtod(low.c_str() + i, &end);
+        if (end == low.c_str() + i) {
+            ++i;
+            continue;
+        }
+        i = size_t(end - low.c_str());
+        while (i < low.size() && low[i] == ' ')
+            ++i;
+        size_t j = i;
+        while (j < low.size() && isalpha(static_cast<unsigned char>(low[j])))
+            ++j;
+        string unit = low.substr(i, j - i);
+        i = j;
+        if (unit.starts_with("h"))
+            total += value * 3600.0;
+        else if (unit == "m" || unit.starts_with("min"))
+            total += value * 60.0;
+        else if (unit.starts_with("s"))
+            total += value;
+        else
+            total += value;
+    }
+    if (total <= 0)
+        return 0;
+    if (total >= 1e9)
+        return 1000000000;
+    return int(total + 0.5);
+}
+
+struct Result {
+    int code = -1;
+    bool timedOut = false;
+    string out;
+    string err;
+};
+
+Result runCommand(const vector<string> &argv, int timeoutMs) {
+    Result r;
+    if (argv.empty() || argv[0].empty())
+        return r;
+    int outPipe[2] = {-1, -1}, errPipe[2] = {-1, -1};
+    if (pipe2(outPipe, O_CLOEXEC) < 0)
+        return r;
+    if (pipe2(errPipe, O_CLOEXEC) < 0) {
+        close(outPipe[0]);
+        close(outPipe[1]);
+        return r;
+    }
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(outPipe[0]);
+        close(outPipe[1]);
+        close(errPipe[0]);
+        close(errPipe[1]);
+        return r;
+    }
+    if (pid == 0) {
+        setpgid(0, 0);
+        close(outPipe[0]);
+        close(errPipe[0]);
+        int devnull = open("/dev/null", O_RDONLY);
+        if (devnull >= 0) {
+            dup2(devnull, STDIN_FILENO);
+            if (devnull > 2)
+                close(devnull);
+        }
+        if (dup2(outPipe[1], STDOUT_FILENO) < 0 || dup2(errPipe[1], STDERR_FILENO) < 0)
+            _exit(127);
+        if (outPipe[1] > 2)
+            close(outPipe[1]);
+        if (errPipe[1] > 2)
+            close(errPipe[1]);
+        setenv("LC_ALL", "C", 1);
+        setenv("LANG", "C", 1);
+        sigset_t empty;
+        sigemptyset(&empty);
+        pthread_sigmask(SIG_SETMASK, &empty, nullptr);
+        vector<char *> args;
+        args.reserve(argv.size() + 1);
+        for (const auto &arg : argv)
+            args.push_back(const_cast<char *>(arg.c_str()));
+        args.push_back(nullptr);
+        execvp(args[0], args.data());
+        dprintf(STDERR_FILENO, "%s: %s\n", args[0], strerror(errno));
+        _exit(127);
+    }
+    close(outPipe[1]);
+    close(errPipe[1]);
+    fcntl(outPipe[0], F_SETFL, O_NONBLOCK);
+    fcntl(errPipe[0], F_SETFL, O_NONBLOCK);
+    bool outOpen = true, errOpen = true, exited = false;
+    int status = 0;
+    const long long deadline = nowMs() + timeoutMs;
+    auto drain = [&](int fd, bool &open, string &dst) {
+        char buf[4096];
+        while (open) {
+            ssize_t n = read(fd, buf, sizeof(buf));
+            if (n > 0) {
+                if (dst.size() < 65536) {
+                    size_t keep = min<size_t>(size_t(n), 65536 - dst.size());
+                    dst.append(buf, keep);
+                }
+            } else if (n == 0) {
+                open = false;
+            } else if (errno == EINTR) {
+                continue;
+            } else if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                break;
+            } else {
+                open = false;
+            }
+        }
+    };
+    while (!exited) {
+        pid_t w = waitpid(pid, &status, WNOHANG);
+        if (w == pid) {
+            exited = true;
+            break;
+        }
+        if (w < 0 && errno != EINTR) {
+            exited = true;
+            status = -1;
+            break;
+        }
+        if (nowMs() >= deadline) {
+            r.timedOut = true;
+            kill(-pid, SIGKILL);
+            kill(pid, SIGKILL);
+            while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+            exited = true;
+            break;
+        }
+        pollfd fds[2];
+        nfds_t count = 0;
+        if (outOpen)
+            fds[count++] = {outPipe[0], POLLIN, 0};
+        if (errOpen)
+            fds[count++] = {errPipe[0], POLLIN, 0};
+        if (count == 0) {
+            // Both pipes reached EOF before the child was reaped. Keep waiting
+            // for its exit status instead of treating a fast command as a timeout.
+            usleep(1000);
+            continue;
+        }
+        long long remaining = deadline - nowMs();
+        int wait = int(clamp<long long>(remaining, 1, 20));
+        int polled = poll(fds, count, wait);
+        if (polled > 0) {
+            if (outOpen)
+                drain(outPipe[0], outOpen, r.out);
+            if (errOpen)
+                drain(errPipe[0], errOpen, r.err);
+        } else if (polled < 0 && errno != EINTR) {
+            break;
+        }
+    }
+    if (!exited) {
+        kill(-pid, SIGKILL);
+        kill(pid, SIGKILL);
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+        exited = true;
+        r.timedOut = true;
+    }
+    if (outOpen)
+        drain(outPipe[0], outOpen, r.out);
+    if (errOpen)
+        drain(errPipe[0], errOpen, r.err);
+    close(outPipe[0]);
+    close(errPipe[0]);
+    if (r.timedOut) {
+        r.code = 124;
+        return r;
+    }
+    if (WIFEXITED(status))
+        r.code = WEXITSTATUS(status);
+    else if (WIFSIGNALED(status))
+        r.code = 128 + WTERMSIG(status);
+    else
+        r.code = -1;
+    return r;
+}
+
+struct Child {
+    pid_t pid = -1;
+    int errFd = -1;
+    string err;
+    bool exited = false;
+    int code = -1;
+};
+
+Child startChild(const vector<string> &argv, bool captureErr) {
+    Child c;
+    if (argv.empty() || argv[0].empty())
+        return c;
+    int errPipe[2] = {-1, -1};
+    if (captureErr && pipe2(errPipe, O_CLOEXEC) < 0)
+        return c;
+    pid_t pid = fork();
+    if (pid < 0) {
+        if (captureErr) {
+            close(errPipe[0]);
+            close(errPipe[1]);
+        }
+        return c;
+    }
+    if (pid == 0) {
+        if (captureErr)
+            close(errPipe[0]);
+        setpgid(0, 0);
+        int devnull = open("/dev/null", O_RDWR);
+        if (devnull >= 0) {
+            dup2(devnull, STDIN_FILENO);
+            dup2(devnull, STDOUT_FILENO);
+            if (!captureErr)
+                dup2(devnull, STDERR_FILENO);
+            if (devnull > 2)
+                close(devnull);
+        }
+        if (captureErr) {
+            if (dup2(errPipe[1], STDERR_FILENO) < 0)
+                _exit(127);
+            if (errPipe[1] > 2)
+                close(errPipe[1]);
+        }
+        setenv("LC_ALL", "C", 1);
+        setenv("LANG", "C", 1);
+        sigset_t empty;
+        sigemptyset(&empty);
+        pthread_sigmask(SIG_SETMASK, &empty, nullptr);
+        vector<char *> args;
+        args.reserve(argv.size() + 1);
+        for (const auto &arg : argv)
+            args.push_back(const_cast<char *>(arg.c_str()));
+        args.push_back(nullptr);
+        execvp(args[0], args.data());
+        dprintf(STDERR_FILENO, "%s: %s\n", args[0], strerror(errno));
+        _exit(127);
+    }
+    if (captureErr) {
+        close(errPipe[1]);
+        fcntl(errPipe[0], F_SETFL, O_NONBLOCK);
+        c.errFd = errPipe[0];
+    }
+    c.pid = pid;
+    return c;
+}
+
+void pollChild(Child &c) {
+    auto readErr = [&] {
+        if (c.errFd < 0)
+            return;
+        char buf[1024];
+        while (true) {
+            ssize_t n = read(c.errFd, buf, sizeof(buf));
+            if (n > 0) {
+                if (c.err.size() < 4096)
+                    c.err.append(buf, min<size_t>(size_t(n), 4096 - c.err.size()));
+            } else if (n == 0) {
+                close(c.errFd);
+                c.errFd = -1;
+                break;
+            } else if (errno == EINTR) {
+                continue;
+            } else if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                break;
+            } else {
+                close(c.errFd);
+                c.errFd = -1;
+                break;
+            }
+        }
+    };
+    readErr();
+    if (c.pid > 0) {
+        int status = 0;
+        pid_t w = waitpid(c.pid, &status, WNOHANG);
+        if (w == c.pid) {
+            c.pid = -1;
+            c.exited = true;
+            c.code = WIFEXITED(status) ? WEXITSTATUS(status) : WIFSIGNALED(status) ? 128 + WTERMSIG(status) : -1;
+            readErr();
+            if (c.errFd >= 0) {
+                close(c.errFd);
+                c.errFd = -1;
+            }
+        } else if (w < 0 && errno == ECHILD) {
+            c.pid = -1;
+            c.exited = true;
+        }
+    }
+}
+
+void stopChild(Child &c) {
+    if (c.errFd >= 0) {
+        close(c.errFd);
+        c.errFd = -1;
+    }
+    if (c.pid > 0) {
+        pid_t pid = c.pid;
+        kill(-pid, SIGTERM);
+        kill(pid, SIGTERM);
+        int status = 0;
+        bool reaped = false;
+        for (int i = 0; i < 12; ++i) {
+            pid_t w = waitpid(pid, &status, WNOHANG);
+            if (w == pid || (w < 0 && errno == ECHILD)) {
+                reaped = true;
+                break;
+            }
+            usleep(10000);
+        }
+        if (!reaped) {
+            kill(-pid, SIGKILL);
+            kill(pid, SIGKILL);
+            while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+        }
+    }
+    c = Child{};
+}
+
+bool hasAcpiLid() {
+    error_code ec;
+    for (fs::directory_iterator it("/proc/acpi/button/lid", ec), end; !ec && it != end; it.increment(ec)) {
+        if (fs::exists(it->path() / "state", ec))
+            return true;
+    }
+    return false;
+}
+
+bool readSysfsBrightness(DeviceState::Brightness &b) {
+    error_code ec;
+    for (fs::directory_iterator it("/sys/class/backlight", ec), end; !ec && it != end; it.increment(ec)) {
+        const auto &path = it->path();
+        long long max = readIntFile(path / "max_brightness", 0);
+        long long current = readIntFile(path / "brightness", -1);
+        if (max > 0 && current >= 0) {
+            b.known = true;
+            b.available = true;
+            b.percent = clamp(int(llround(100.0 * double(current) / double(max))), 0, 100);
+            b.device = path.filename().string();
+            return true;
+        }
+    }
+    return false;
+}
+
+bool parseUpower(const string &out, DeviceState::Battery &b) {
+    vector<string> blocks;
+    string current;
+    for (const auto &raw : lines(out)) {
+        if (raw.starts_with("Device:")) {
+            if (!current.empty())
+                blocks.push_back(current);
+            current = raw + "\n";
+        } else if (!current.empty()) {
+            current += raw + "\n";
+        }
+    }
+    if (!current.empty())
+        blocks.push_back(current);
+
+    bool acOnline = false;
+    bool found = false;
+    for (const auto &block : blocks) {
+        bool isBattery = false, isMains = false;
+        bool present = true, online = false;
+        map<string, string> fields;
+        for (const auto &raw : lines(block)) {
+            string text = trim(raw);
+            if (text == "battery") {
+                isBattery = true;
+                continue;
+            }
+            if (text == "line-power" || text == "mains") {
+                isMains = true;
+                continue;
+            }
+            auto pos = text.find(':');
+            if (pos == string::npos)
+                continue;
+            string key = trim(text.substr(0, pos));
+            string value = trim(text.substr(pos + 1));
+            if (key == "present")
+                present = lower(value) == "yes";
+            if (key == "online")
+                online = lower(value) == "yes";
+            fields[std::move(key)] = std::move(value);
+        }
+        if (isMains && online)
+            acOnline = true;
+        if (!isBattery || !present || found)
+            continue;
+        auto pctIt = fields.find("percentage");
+        if (pctIt == fields.end())
+            continue;
+        int pct = clamp(int(leadingInt(pctIt->second)), 0, 100);
+        if (leadingInt(pctIt->second) < 0)
+            continue;
+        string state = lower(fields["state"]);
+        double rate = fabs(leadingDouble(fields["energy-rate"]));
+        bool charging = state == "charging" || state == "pending-charge";
+        bool full = state == "fully-charged" || (pct >= 100 && !charging && state != "discharging" && state != "empty");
+        bool onAc = acOnline || charging || full || state == "pending-charge" || state == "pending-discharge";
+        b.known = true;
+        b.available = true;
+        b.ready = true;
+        b.percent = pct;
+        b.charging = charging;
+        b.full = full;
+        b.pluggedIn = onAc && !charging;
+        b.low = !charging && !b.pluggedIn && pct <= 20 && pct > 10;
+        b.critical = !charging && !b.pluggedIn && pct <= 10;
+        b.rateW = rate;
+        if (charging) {
+            auto it = fields.find("time to full");
+            b.timeSec = it == fields.end() ? 0 : parseDurationSeconds(it->second);
+        } else {
+            auto it = fields.find("time to empty");
+            b.timeSec = it == fields.end() ? 0 : parseDurationSeconds(it->second);
+        }
+        found = true;
+    }
+    return found;
+}
+
+bool readSysfsBattery(DeviceState::Battery &b) {
+    error_code ec;
+    bool acOnline = false;
+    for (fs::directory_iterator it("/sys/class/power_supply", ec), end; !ec && it != end; it.increment(ec)) {
+        const auto &path = it->path();
+        string type = lower(trim(readText(path / "type")));
+        if (type == "mains" || type == "usb" || type == "usb-c") {
+            if (readIntFile(path / "online", 0) == 1)
+                acOnline = true;
+            continue;
+        }
+        if (type != "battery")
+            continue;
+        if (readIntFile(path / "present", 1) == 0)
+            continue;
+        long long capacity = readIntFile(path / "capacity", -1);
+        if (capacity < 0) {
+            long long full = readIntFile(path / "energy_full", readIntFile(path / "charge_full", 0));
+            long long nowValue = readIntFile(path / "energy_now", readIntFile(path / "charge_now", 0));
+            if (full > 0)
+                capacity = llround(100.0 * double(nowValue) / double(full));
+        }
+        if (capacity < 0)
+            continue;
+        string status = lower(trim(readText(path / "status")));
+        long long energyNow = readIntFile(path / "energy_now", readIntFile(path / "charge_now", 0));
+        long long energyFull = readIntFile(path / "energy_full", readIntFile(path / "charge_full", energyNow));
+        double rateW = 0;
+        long long power = readIntFile(path / "power_now", LLONG_MIN);
+        if (power != LLONG_MIN) {
+            rateW = fabs(double(power)) / 1e6;
+        } else {
+            long long currentNow = readIntFile(path / "current_now", 0);
+            long long voltageNow = readIntFile(path / "voltage_now", 0);
+            if (currentNow && voltageNow)
+                rateW = fabs(double(currentNow) * double(voltageNow)) / 1e12;
+        }
+        bool charging = status == "charging";
+        bool full = status == "full" || (capacity >= 100 && acOnline);
+        bool onAc = acOnline || charging || full || status == "not charging";
+        b.known = true;
+        b.available = true;
+        b.ready = true;
+        b.percent = clamp(int(capacity), 0, 100);
+        b.charging = charging;
+        b.full = full;
+        b.pluggedIn = onAc && !charging;
+        b.low = !charging && !b.pluggedIn && b.percent <= 20 && b.percent > 10;
+        b.critical = !charging && !b.pluggedIn && b.percent <= 10;
+        b.rateW = rateW;
+        if (rateW > 0.05 && energyFull > 0) {
+            // energy_* are µWh; seconds = Wh / W * 3600.
+            double delta = charging ? double(energyFull - energyNow) : double(energyNow);
+            b.timeSec = max(0, int((delta / 1e6) / rateW * 3600.0 + 0.5));
+        }
+        return true;
+    }
+    return false;
+}
+} // namespace
+
+struct Devices::Backend {
+    enum class Action { Refresh, Brightness, Lid, WifiToggle, WifiScan, WifiConnect, WifiDisconnect, BtToggle, BtScan, BtDevice };
+    struct Command {
+        uint64_t generation;
+        Action action;
+        string arg;
+        int value;
+    };
+    struct Snapshot {
+        uint64_t generation;
+        DeviceState state;
+    };
+
+    int ready = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    int wake = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    mutex mailbox;
+    vector<Command> commands;
+    optional<Snapshot> latest;
+    uint64_t displayed = 0;
+    jthread worker;
+    int brightnessStep = 5;
+
+    DeviceState state;
+    DeviceState published;
+    bool hasPublished = false;
+
+    string brightReadErr, brightActionErr;
+    string batteryReadErr, lidActionErr;
+    string netReadErr, netActionErr;
+    string btReadErr, btActionErr;
+
+    long long nextPoll = 0;
+    long long wifiScanUntil = 0, btScanUntil = 0;
+    long long btDevicesDue = 0;
+    string activeWifiDevice;
+    Child scanChild;
+    Child lidChild;
+
+    explicit Backend(int step) : brightnessStep(clamp(step, 1, 25)) {}
+    ~Backend() {
+        if (worker.joinable()) {
+            worker.request_stop();
+            notifyFd(wake);
+            worker.join();
+        }
+        stopChild(scanChild);
+        stopChild(lidChild);
+        if (wake >= 0)
+            close(wake);
+        if (ready >= 0)
+            close(ready);
+    }
+
+    void send(Action action, string arg = {}, int value = 0) {
+        if (!displayed)
+            return;
+        {
+            lock_guard lock(mailbox);
+            if (action == Action::Brightness)
+                erase_if(commands, [](const Command &c) { return c.action == Action::Brightness; });
+            commands.push_back({1, action, std::move(arg), value});
+        }
+        notifyFd(wake);
+    }
+
+    void syncReasons() {
+        state.brightness.reason = !brightReadErr.empty() ? brightReadErr : brightActionErr;
+        state.battery.reason = batteryReadErr;
+        state.battery.lidReason = lidActionErr;
+        state.network.reason = !netReadErr.empty() ? netReadErr : netActionErr;
+        state.bluetooth.reason = !btReadErr.empty() ? btReadErr : btActionErr;
+    }
+
+    void publishSnapshot() {
+        syncReasons();
+        if (hasPublished && state == published)
+            return;
+        published = state;
+        hasPublished = true;
+        optional<Snapshot> pending{Snapshot{1, state}};
+        {
+            lock_guard lock(mailbox);
+            latest.swap(pending);
+        }
+        notifyFd(ready);
+    }
+
+    void pollBrightness() {
+        auto &b = state.brightness;
+        b.step = brightnessStep;
+        b.known = true;
+        bool ok = false;
+        Result res = runCommand({"brightnessctl", "-m"}, 1500);
+        if (res.code == 0 && !res.timedOut) {
+            for (const auto &raw : lines(res.out)) {
+                auto parts = splitFields(raw, ',');
+                if (parts.size() < 5)
+                    continue;
+                string device = trim(parts[0]);
+                long long current = leadingInt(parts[2]);
+                long long max = leadingInt(parts[4]);
+                if (max > 0 && current >= 0) {
+                    b.known = true;
+                    b.available = true;
+                    b.percent = clamp(int(llround(100.0 * double(current) / double(max))), 0, 100);
+                    b.device = std::move(device);
+                    ok = true;
+                    break;
+                }
+            }
+        }
+        if (!ok && readSysfsBrightness(b))
+            ok = true;
+        if (ok) {
+            brightReadErr.clear();
+            return;
+        }
+        b.known = true;
+        b.available = false;
+        b.percent = -1;
+        b.device.clear();
+        if (res.timedOut)
+            brightReadErr = "读取亮度超时";
+        else if (res.code == 127)
+            brightReadErr = "brightnessctl 不可用";
+        else {
+            string detail = cleanDetail(res.err.empty() ? res.out : res.err);
+            if (detail.empty() || containsI(detail, "no devices found") || containsI(detail, "no device"))
+                brightReadErr = "未检测到背光设备";
+            else
+                brightReadErr = detail;
+        }
+    }
+
+    void actionBrightness(int pct) {
+        pct = clamp(pct, 1, 100);
+        Result res = runCommand({"brightnessctl", "set", to_string(pct) + "%"}, 2500);
+        if (res.code == 0 && !res.timedOut) {
+            brightActionErr.clear();
+            pollBrightness();
+        } else if (res.timedOut) {
+            brightActionErr = "设置亮度超时";
+        } else if (res.code == 127) {
+            brightActionErr = "brightnessctl 不可用";
+        } else {
+            string detail = cleanDetail(res.err.empty() ? res.out : res.err);
+            brightActionErr = detail.empty() ? "无法设置亮度" : detail;
+        }
+        publishSnapshot();
+    }
+
+    void refreshLidState() {
+        if (lidChild.pid > 0 || lidChild.exited) {
+            pollChild(lidChild);
+            if (lidChild.exited && lidChild.pid < 0) {
+                if (lidChild.code != 0 || !lidChild.err.empty()) {
+                    string detail = cleanDetail(lidChild.err);
+                    if (lidChild.code == 127)
+                        lidActionErr = "systemd-inhibit 不可用";
+                    else if (containsI(detail, "bus") || containsI(detail, "logind") || containsI(detail, "connect"))
+                        lidActionErr = "logind 服务不可用";
+                    else if (containsI(detail, "not authorized") || containsI(detail, "permission"))
+                        lidActionErr = "无权限保持合盖抑制";
+                    else
+                        lidActionErr = detail.empty() ? "合盖抑制不可用" : detail;
+                }
+                lidChild = Child{};
+            }
+        }
+        state.battery.lidAvailable = hasAcpiLid();
+        state.battery.lidEnabled = lidChild.pid > 0 && !lidChild.exited;
+    }
+
+    void actionLidToggle() {
+        if (!hasAcpiLid()) {
+            lidActionErr = "未检测到合盖开关";
+            publishSnapshot();
+            return;
+        }
+        if (lidChild.pid > 0) {
+            stopChild(lidChild);
+            lidActionErr.clear();
+        } else {
+            stopChild(lidChild);
+            lidActionErr.clear();
+            lidChild = startChild({"systemd-inhibit", "--what=handle-lid-switch", "--mode=block",
+                                   "--why=Afloat: standalone lid switch", "sleep", "infinity"}, true);
+            if (lidChild.pid <= 0)
+                lidActionErr = "合盖抑制不可用";
+        }
+        refreshLidState();
+        publishSnapshot();
+    }
+
+    void pollBattery() {
+        DeviceState::Battery fresh;
+        bool parsed = false;
+        Result res = runCommand({"upower", "-d"}, 3000);
+        if (res.code == 0 && !res.timedOut && parseUpower(res.out, fresh))
+            parsed = true;
+        if (!parsed && readSysfsBattery(fresh))
+            parsed = true;
+        if (parsed) {
+            fresh.lidAvailable = state.battery.lidAvailable;
+            fresh.lidEnabled = state.battery.lidEnabled;
+            fresh.lidReason = state.battery.lidReason;
+            state.battery = fresh;
+            batteryReadErr.clear();
+        } else {
+            DeviceState::Battery next;
+            next.known = true;
+            next.lidAvailable = state.battery.lidAvailable;
+            next.lidEnabled = state.battery.lidEnabled;
+            next.lidReason = state.battery.lidReason;
+            state.battery = next;
+            if (res.timedOut)
+                batteryReadErr = "读取电源状态超时";
+            else if (res.code == 127)
+                batteryReadErr = "UPower 不可用且未检测到电池";
+            else {
+                string detail = cleanDetail(res.err.empty() ? res.out : res.err);
+                if (detail.empty())
+                    batteryReadErr = "未检测到电池";
+                else if (containsI(detail, "failed to connect") || containsI(detail, "no such file") ||
+                         containsI(detail, "daemon") || containsI(detail, "dbus"))
+                    batteryReadErr = "电源服务不可用且未检测到电池";
+                else
+                    batteryReadErr = detail;
+            }
+        }
+        refreshLidState();
+    }
+
+    string mapNetworkError(const Result &res, string_view fallback) {
+        if (res.timedOut)
+            return res.code == 124 ? "操作超时" : "操作超时";
+        string detail = cleanDetail(res.err.empty() ? res.out : res.err);
+        string low = lower(detail);
+        if (res.code == 127 || low.find("networkmanager is not running") != string::npos ||
+            low.find("not running") != string::npos)
+            return "NetworkManager 服务不可用";
+        if (low.find("not authorized") != string::npos || low.find("not permitted") != string::npos ||
+            low.find("insufficient") != string::npos || low.find("permission") != string::npos ||
+            low.find("polkit") != string::npos)
+            return "无权限管理网络";
+        if (low.find("secrets were required") != string::npos || low.find("password") != string::npos)
+            return "需要密码或凭据";
+        if (low.find("no network with ssid") != string::npos || low.find("not found") != string::npos)
+            return "找不到该网络";
+        if (!detail.empty())
+            return detail;
+        return string(fallback);
+    }
+
+    void pollNetwork(long long now) {
+        auto &n = state.network;
+        n.known = true;
+        n.scanning = now < wifiScanUntil;
+        Result statusRes =
+            runCommand({"nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status"}, 2500);
+        if (statusRes.timedOut || statusRes.code != 0) {
+            string detail = cleanDetail(statusRes.err.empty() ? statusRes.out : statusRes.err);
+            if (statusRes.timedOut)
+                netReadErr = "读取网络状态超时";
+            else if (statusRes.code == 127 || containsI(detail, "not running") ||
+                     containsI(detail, "connect") || containsI(detail, "unavailable"))
+                netReadErr = "NetworkManager 服务不可用";
+            else if (containsI(detail, "not authorized") || containsI(detail, "permission") ||
+                     containsI(detail, "insufficient"))
+                netReadErr = "无权限读取网络状态";
+            else
+                netReadErr = detail.empty() ? "网络服务不可用" : detail;
+            n.wifiAvailable = false;
+            n.ethernetAvailable = false;
+            n.wifiEnabled = false;
+            n.wifiConnected = false;
+            n.ethernetConnected = false;
+            n.connecting = false;
+            n.connectingTo.clear();
+            n.signal = 0;
+            n.activeSsid.clear();
+            n.ethernetName.clear();
+            n.ip.clear();
+            n.networks.clear();
+            activeWifiDevice.clear();
+            return;
+        }
+        netReadErr.clear();
+
+        bool wifiAvailable = false, ethAvailable = false, wifiConnected = false, ethConnected = false;
+        bool connecting = false;
+        string wifiDev, wifiState, wifiConn, ethDev, ethState, ethConn, connectingTo;
+        for (const auto &raw : lines(statusRes.out)) {
+            if (raw.empty())
+                continue;
+            auto fields = splitFields(raw, ':', 4);
+            if (fields.size() < 4)
+                continue;
+            string dev = trim(fields[0]);
+            string type = lower(trim(fields[1]));
+            string st = lower(trim(fields[2]));
+            string conn = trim(fields[3]);
+            bool isWifi = type == "wifi" || type == "802-11-wireless";
+            bool isEth = type == "ethernet" || type == "802-3-ethernet";
+            if (isWifi) {
+                wifiAvailable = true;
+                if (st == "connected") {
+                    wifiConnected = true;
+                    wifiDev = dev;
+                    wifiState = st;
+                    wifiConn = conn;
+                } else if (wifiState.empty()) {
+                    wifiDev = dev;
+                    wifiState = st;
+                    wifiConn = conn;
+                }
+                if (st.find("connecting") != string::npos) {
+                    connecting = true;
+                    connectingTo = conn.empty() ? dev : conn;
+                }
+            } else if (isEth) {
+                ethAvailable = true;
+                if (st == "connected") {
+                    ethConnected = true;
+                    ethDev = dev;
+                    ethState = st;
+                    ethConn = conn;
+                } else if (ethState.empty()) {
+                    ethDev = dev;
+                    ethState = st;
+                    ethConn = conn;
+                }
+                if (st.find("connecting") != string::npos) {
+                    connecting = true;
+                    connectingTo = conn.empty() ? dev : conn;
+                }
+            }
+        }
+        n.wifiAvailable = wifiAvailable;
+        n.ethernetAvailable = ethAvailable;
+        n.wifiConnected = wifiConnected;
+        n.ethernetConnected = ethConnected;
+        n.ethernetName = ethConnected ? (ethConn.empty() ? ethDev : ethConn) : "";
+        n.connecting = connecting;
+        n.connectingTo = connecting ? connectingTo : "";
+        activeWifiDevice = wifiConnected ? wifiDev : "";
+
+        bool wifiEnabled = n.wifiEnabled;
+        Result radioRes = runCommand({"nmcli", "radio", "wifi"}, 2000);
+        if (radioRes.code == 0 && !radioRes.timedOut) {
+            string stateText = lower(trim(radioRes.out));
+            if (stateText == "enabled")
+                wifiEnabled = true;
+            else if (stateText == "disabled")
+                wifiEnabled = false;
+        }
+        n.wifiEnabled = wifiEnabled;
+
+        vector<DeviceState::WifiEntry> entries;
+        if (wifiAvailable && wifiEnabled) {
+            Result listRes = runCommand(
+                {"nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list", "--rescan", "no"},
+                3000);
+            if (listRes.code == 0 && !listRes.timedOut) {
+                for (const auto &raw : lines(listRes.out)) {
+                    if (raw.empty())
+                        continue;
+                    auto fields = splitFields(raw, ':', 4);
+                    if (fields.size() < 4)
+                        continue;
+                    string inUse = trim(fields[0]);
+                    string ssid = trim(fields[1]);
+                    if (ssid.empty())
+                        continue;
+                    int signal = clamp(int(leadingInt(trim(fields[2]))), 0, 100);
+                    string security = trim(fields[3]);
+                    bool secured = !security.empty() && security != "--";
+                    bool connected = inUse == "*";
+                    auto it = find_if(entries.begin(), entries.end(),
+                                      [&](const DeviceState::WifiEntry &e) { return e.ssid == ssid; });
+                    if (it == entries.end()) {
+                        entries.push_back({ssid, signal, connected, secured, false});
+                    } else {
+                        if (connected) {
+                            it->connected = true;
+                            it->signal = signal;
+                        } else if (!it->connected && signal > it->signal) {
+                            it->signal = signal;
+                        }
+                        it->secured |= secured;
+                    }
+                }
+            }
+            string activeSsid;
+            int activeSignal = 0;
+            for (auto &entry : entries) {
+                if (entry.connected) {
+                    if (activeSsid.empty()) {
+                        activeSsid = entry.ssid;
+                        activeSignal = entry.signal;
+                    }
+                }
+            }
+            if (activeSsid.empty() && wifiConnected && !wifiConn.empty()) {
+                activeSsid = wifiConn;
+                for (auto &entry : entries) {
+                    if (entry.ssid == activeSsid) {
+                        entry.connected = true;
+                        activeSignal = entry.signal;
+                        break;
+                    }
+                }
+            }
+            n.activeSsid = activeSsid;
+            n.signal = wifiConnected ? activeSignal : 0;
+
+            Result profRes = runCommand({"nmcli", "-t", "-f", "NAME,TYPE", "connection", "show"}, 2500);
+            vector<string> savedNames;
+            if (profRes.code == 0 && !profRes.timedOut) {
+                for (const auto &raw : lines(profRes.out)) {
+                    auto fields = splitFields(raw, ':', 2);
+                    if (fields.size() < 2)
+                        continue;
+                    string type = lower(trim(fields[1]));
+                    if (type.find("wireless") != string::npos || type == "wifi" || type.find("802-11") != string::npos)
+                        savedNames.push_back(trim(fields[0]));
+                }
+            }
+            for (auto &entry : entries) {
+                for (const auto &name : savedNames) {
+                    if (name == entry.ssid || name.starts_with(entry.ssid + " ") || name == wifiConn) {
+                        if (name == entry.ssid || name.starts_with(entry.ssid + " ") ||
+                            (entry.connected && name == wifiConn))
+                            entry.saved = true;
+                    }
+                }
+            }
+            stable_sort(entries.begin(), entries.end(), [](const auto &a, const auto &b) {
+                if (a.connected != b.connected)
+                    return a.connected;
+                return a.signal > b.signal;
+            });
+            if (entries.size() > 12)
+                entries.resize(12);
+            n.networks = std::move(entries);
+        } else {
+            n.networks.clear();
+            n.activeSsid.clear();
+            n.signal = 0;
+        }
+
+        string activeDev = ethConnected ? ethDev : wifiConnected ? wifiDev : "";
+        string ip;
+        if (!activeDev.empty()) {
+            Result ipRes = runCommand({"nmcli", "-t", "-f", "IP4.ADDRESS", "device", "show", activeDev}, 1800);
+            if (ipRes.code == 0 && !ipRes.timedOut) {
+                for (const auto &raw : lines(ipRes.out)) {
+                    auto pos = raw.find(':');
+                    if (pos == string::npos)
+                        continue;
+                    string value = trim(raw.substr(pos + 1));
+                    auto slash = value.find('/');
+                    if (slash != string::npos)
+                        value.resize(slash);
+                    if (!value.empty()) {
+                        ip = value;
+                        break;
+                    }
+                }
+            }
+        }
+        n.ip = std::move(ip);
+    }
+
+    void actionWifiToggle() {
+        bool target = !state.network.wifiEnabled;
+        Result res = runCommand({"nmcli", "radio", "wifi", target ? "on" : "off"}, 5000);
+        if (res.code == 0 && !res.timedOut) {
+            netActionErr.clear();
+            if (!target) {
+                wifiScanUntil = 0;
+                state.network.scanning = false;
+            }
+            pollNetwork(nowMs());
+        } else {
+            netActionErr = mapNetworkError(res, target ? "无法开启 Wi-Fi" : "无法关闭 Wi-Fi");
+        }
+        publishSnapshot();
+    }
+
+    void actionWifiScan() {
+        if (!state.network.wifiAvailable) {
+            netActionErr = "未检测到无线网卡";
+            publishSnapshot();
+            return;
+        }
+        if (!state.network.wifiEnabled) {
+            netActionErr = "Wi-Fi 未开启";
+            publishSnapshot();
+            return;
+        }
+        netActionErr.clear();
+        state.network.scanning = true;
+        wifiScanUntil = 0;
+        publishSnapshot();
+        Result res = runCommand({"nmcli", "device", "wifi", "rescan"}, 6000);
+        if (res.code == 0 && !res.timedOut) {
+            netActionErr.clear();
+            wifiScanUntil = nowMs() + 4000;
+            state.network.scanning = true;
+        } else {
+            wifiScanUntil = 0;
+            state.network.scanning = false;
+            netActionErr = mapNetworkError(res, "扫描失败");
+        }
+        publishSnapshot();
+    }
+
+    void actionWifiConnect(const string &ssid) {
+        if (ssid.empty()) {
+            netActionErr = "未指定无线网络";
+            publishSnapshot();
+            return;
+        }
+        netActionErr.clear();
+        state.network.connecting = true;
+        state.network.connectingTo = ssid;
+        publishSnapshot();
+        Result res = runCommand({"nmcli", "device", "wifi", "connect", ssid}, 25000);
+        state.network.connecting = false;
+        state.network.connectingTo.clear();
+        if (res.code == 0 && !res.timedOut) {
+            netActionErr.clear();
+            pollNetwork(nowMs());
+        } else {
+            netActionErr = mapNetworkError(res, "连接失败");
+            pollNetwork(nowMs());
+            state.network.connecting = false;
+            state.network.connectingTo.clear();
+        }
+        publishSnapshot();
+    }
+
+    void actionWifiDisconnect(const string &ssid) {
+        vector<string> args;
+        if (!activeWifiDevice.empty())
+            args = {"nmcli", "device", "disconnect", activeWifiDevice};
+        else if (!ssid.empty())
+            args = {"nmcli", "connection", "down", "id", ssid};
+        else {
+            netActionErr = "未连接无线网络";
+            publishSnapshot();
+            return;
+        }
+        netActionErr.clear();
+        state.network.connecting = false;
+        state.network.connectingTo.clear();
+        publishSnapshot();
+        Result res = runCommand(args, 8000);
+        if (res.code == 0 && !res.timedOut) {
+            netActionErr.clear();
+            pollNetwork(nowMs());
+        } else {
+            netActionErr = mapNetworkError(res, "断开连接失败");
+            pollNetwork(nowMs());
+            state.network.connecting = false;
+            state.network.connectingTo.clear();
+        }
+        publishSnapshot();
+    }
+
+    string mapBluetoothError(int code, const string &raw, string_view fallback) {
+        string detail = cleanDetail(raw);
+        string low = lower(detail);
+        if (code == 127 || low.find("failed to connect to bus") != string::npos ||
+            low.find("not provided") != string::npos || low.find("service") != string::npos ||
+            low.find("dbus") != string::npos)
+            return "蓝牙服务不可用";
+        if (low.find("notauthorized") != string::npos || low.find("not authorized") != string::npos ||
+            low.find("access denied") != string::npos || low.find("permission") != string::npos ||
+            low.find("not permitted") != string::npos)
+            return "无权限管理蓝牙";
+        if (low.find("not ready") != string::npos || low.find("notready") != string::npos)
+            return "蓝牙适配器未就绪";
+        if (low.find("no default controller") != string::npos || low.find("no controller") != string::npos)
+            return "未检测到蓝牙适配器";
+        if (low.find("already connected") != string::npos)
+            return "设备已连接";
+        if (low.find("not available") != string::npos)
+            return "设备不可用";
+        if (!detail.empty())
+            return detail;
+        return string(fallback);
+    }
+
+    void refreshBluetoothDevices(long long now) {
+        auto &bt = state.bluetooth;
+        Result devRes = runCommand({"bluetoothctl", "devices"}, 2500);
+        if (devRes.code != 0 || devRes.timedOut)
+            return;
+        vector<DeviceState::BtDevice> out;
+        for (const auto &raw : lines(devRes.out)) {
+            string text = trim(raw);
+            if (!text.starts_with("Device "))
+                continue;
+            string rest = text.substr(7);
+            auto space = rest.find(' ');
+            string address = space == string::npos ? trim(rest) : trim(rest.substr(0, space));
+            string name = space == string::npos ? string{} : trim(rest.substr(space + 1));
+            if (address.empty())
+                continue;
+            DeviceState::BtDevice device;
+            device.address = address;
+            device.name = name;
+            Result info = runCommand({"bluetoothctl", "info", address}, 1500);
+            if (info.code == 0 && !info.timedOut) {
+                for (const auto &item : lines(info.out)) {
+                    string entry = trim(item);
+                    auto pos = entry.find(':');
+                    if (pos == string::npos)
+                        continue;
+                    string key = trim(entry.substr(0, pos));
+                    string value = trim(entry.substr(pos + 1));
+                    if (key == "Name" || key == "Alias") {
+                        if (!value.empty() && (device.name.empty() || device.name == "Name"))
+                            device.name = value;
+                    } else if (key == "Paired") {
+                        device.paired = lower(value) == "yes";
+                    } else if (key == "Connected") {
+                        device.connected = lower(value) == "yes";
+                    } else if (key == "Battery Percentage") {
+                        device.battery = parseBatteryValue(value);
+                    }
+                }
+            }
+            out.push_back(std::move(device));
+            if (out.size() >= 24)
+                break;
+        }
+        stable_sort(out.begin(), out.end(), [](const auto &a, const auto &b) {
+            if (a.connected != b.connected)
+                return a.connected;
+            if (a.paired != b.paired)
+                return a.paired;
+            if (a.name != b.name)
+                return a.name < b.name;
+            return a.address < b.address;
+        });
+        if (out.size() > 12)
+            out.resize(12);
+        bt.devices = std::move(out);
+        btDevicesDue = now + 5000;
+    }
+
+    void pollBluetooth(long long now) {
+        auto &bt = state.bluetooth;
+        bt.known = true;
+        Result res = runCommand({"bluetoothctl", "show"}, 2500);
+        if (res.timedOut || res.code != 0 || res.out.find("Controller") == string::npos) {
+            string detail = cleanDetail(res.err.empty() ? res.out : res.err);
+            if (res.timedOut)
+                btReadErr = "读取蓝牙状态超时";
+            else if (res.code == 127)
+                btReadErr = "bluetoothctl 不可用";
+            else if (containsI(detail, "no default controller") || containsI(detail, "no controller"))
+                btReadErr = "未检测到蓝牙适配器";
+            else if (containsI(detail, "failed to connect to bus") || containsI(detail, "not provided") ||
+                     containsI(detail, "service") || containsI(detail, "dbus"))
+                btReadErr = "蓝牙服务不可用";
+            else
+                btReadErr = detail.empty() ? "未检测到蓝牙适配器" : detail;
+            bt.available = false;
+            bt.enabled = false;
+            bt.scanning = false;
+            bt.devices.clear();
+            btScanUntil = 0;
+            stopChild(scanChild);
+            return;
+        }
+        btReadErr.clear();
+        bt.available = true;
+        bool powered = false, discovering = false;
+        for (const auto &raw : lines(res.out)) {
+            string text = trim(raw);
+            auto pos = text.find(':');
+            if (pos == string::npos)
+                continue;
+            string key = lower(trim(text.substr(0, pos)));
+            string value = lower(trim(text.substr(pos + 1)));
+            if (key == "powered")
+                powered = value == "yes";
+            if (key == "discovering")
+                discovering = value == "yes";
+        }
+        bt.enabled = powered;
+        if (!powered) {
+            btScanUntil = 0;
+            state.bluetooth.scanning = false;
+            stopChild(scanChild);
+            bt.devices.clear();
+            return;
+        }
+        bt.scanning = (now < btScanUntil) || discovering;
+        if (btDevicesDue == 0 || now >= btDevicesDue)
+            refreshBluetoothDevices(now);
+    }
+
+    void actionBtToggle() {
+        if (!state.bluetooth.available) {
+            btActionErr = "未检测到蓝牙适配器";
+            publishSnapshot();
+            return;
+        }
+        bool target = !state.bluetooth.enabled;
+        Result res = runCommand({"bluetoothctl", "power", target ? "on" : "off"}, 5000);
+        if (res.code == 0 && !res.timedOut) {
+            btActionErr.clear();
+            if (!target) {
+                btScanUntil = 0;
+                stopChild(scanChild);
+            }
+            btDevicesDue = 0;
+            pollBluetooth(nowMs());
+        } else {
+            if (res.timedOut)
+                btActionErr = "操作超时";
+            else
+                btActionErr = mapBluetoothError(res.code, res.err.empty() ? res.out : res.err,
+                                                target ? "无法开启蓝牙" : "无法关闭蓝牙");
+            pollBluetooth(nowMs());
+        }
+        publishSnapshot();
+    }
+
+    void actionBtScan() {
+        if (!state.bluetooth.available) {
+            btActionErr = "未检测到蓝牙适配器";
+            publishSnapshot();
+            return;
+        }
+        if (!state.bluetooth.enabled) {
+            btActionErr = "请先开启蓝牙";
+            publishSnapshot();
+            return;
+        }
+        stopChild(scanChild);
+        btActionErr.clear();
+        btScanUntil = nowMs() + 8000;
+        state.bluetooth.scanning = true;
+        publishSnapshot();
+        scanChild = startChild({"bluetoothctl", "--timeout", "8", "scan", "on"}, true);
+        if (scanChild.pid <= 0) {
+            btScanUntil = 0;
+            state.bluetooth.scanning = false;
+            btActionErr = "无法启动蓝牙扫描";
+            publishSnapshot();
+        }
+    }
+
+    void actionBtDevice(const string &address) {
+        if (address.empty())
+            return;
+        auto it = find_if(state.bluetooth.devices.begin(), state.bluetooth.devices.end(),
+                          [&](const auto &d) { return d.address == address; });
+        if (it == state.bluetooth.devices.end()) {
+            btActionErr = "未找到蓝牙设备";
+            publishSnapshot();
+            return;
+        }
+        bool disconnect = it->connected;
+        btActionErr.clear();
+        for (auto &d : state.bluetooth.devices)
+            if (d.address == address)
+                d.busy = true;
+        publishSnapshot();
+        Result res = runCommand({"bluetoothctl", disconnect ? "disconnect" : "connect", address}, 12000);
+        for (auto &d : state.bluetooth.devices)
+            if (d.address == address)
+                d.busy = false;
+        if (res.code == 0 && !res.timedOut) {
+            btActionErr.clear();
+        } else if (res.timedOut) {
+            btActionErr = "操作超时";
+        } else {
+            btActionErr = mapBluetoothError(res.code, res.err.empty() ? res.out : res.err,
+                                            disconnect ? "断开蓝牙设备失败" : "连接蓝牙设备失败");
+        }
+        btDevicesDue = 0;
+        pollBluetooth(nowMs());
+        publishSnapshot();
+    }
+
+    void collectChildren(long long now) {
+        if (scanChild.pid > 0 || scanChild.exited) {
+            pollChild(scanChild);
+            if (scanChild.exited && scanChild.pid < 0) {
+                if (scanChild.code != 0 && now < btScanUntil) {
+                    btScanUntil = 0;
+                    state.bluetooth.scanning = false;
+                    btActionErr = mapBluetoothError(scanChild.code, scanChild.err, "蓝牙扫描失败");
+                    btDevicesDue = 0;
+                }
+                scanChild = Child{};
+            }
+        }
+    }
+
+    void expireScans(long long now) {
+        if (wifiScanUntil && now >= wifiScanUntil) {
+            wifiScanUntil = 0;
+            state.network.scanning = false;
+            nextPoll = now;
+        }
+        if (btScanUntil && now >= btScanUntil) {
+            btScanUntil = 0;
+            state.bluetooth.scanning = false;
+            stopChild(scanChild);
+            btDevicesDue = 0;
+            nextPoll = now;
+        }
+    }
+
+    void pollAll(long long now) {
+        pollBrightness();
+        pollBattery();
+        pollNetwork(now);
+        pollBluetooth(now);
+    }
+
+    void handle(const Command &command) {
+        switch (command.action) {
+        case Action::Refresh:
+            nextPoll = 0;
+            break;
+        case Action::Brightness:
+            actionBrightness(command.value);
+            break;
+        case Action::Lid:
+            actionLidToggle();
+            break;
+        case Action::WifiToggle:
+            actionWifiToggle();
+            break;
+        case Action::WifiScan:
+            actionWifiScan();
+            break;
+        case Action::WifiConnect:
+            actionWifiConnect(command.arg);
+            break;
+        case Action::WifiDisconnect:
+            actionWifiDisconnect(command.arg);
+            break;
+        case Action::BtToggle:
+            actionBtToggle();
+            break;
+        case Action::BtScan:
+            actionBtScan();
+            break;
+        case Action::BtDevice:
+            actionBtDevice(command.arg);
+            break;
+        }
+    }
+
+    void run(stop_token stop) {
+        nextPoll = 0;
+        while (!stop.stop_requested()) {
+            long long now = nowMs();
+            collectChildren(now);
+            vector<Command> pending;
+            {
+                lock_guard lock(mailbox);
+                pending.swap(commands);
+            }
+            for (const auto &command : pending) {
+                if (stop.stop_requested())
+                    break;
+                handle(command);
+                collectChildren(nowMs());
+            }
+            now = nowMs();
+            expireScans(now);
+            if (now >= nextPoll) {
+                pollAll(now);
+                nextPoll = now + 2500;
+            }
+            publishSnapshot();
+            long long waitUntil = nextPoll;
+            if (wifiScanUntil > 0 && wifiScanUntil < waitUntil)
+                waitUntil = wifiScanUntil;
+            if (btScanUntil > 0 && btScanUntil < waitUntil)
+                waitUntil = btScanUntil;
+            if (btDevicesDue > 0 && btDevicesDue < waitUntil)
+                waitUntil = btDevicesDue;
+            long long remain = max<long long>(1, waitUntil - nowMs());
+            long long cap = scanChild.pid > 0 ? 300 : 2000;
+            pollfd p{wake, POLLIN, 0};
+            int polled = poll(&p, 1, int(min<long long>(remain, cap)));
+            if (polled > 0 && (p.revents & POLLIN))
+                consumeFd(wake);
+        }
+        stopChild(scanChild);
+        stopChild(lidChild);
+    }
+};
+
+Devices::Devices(int brightnessStep) : backend(make_unique<Backend>(brightnessStep)) {
+    if (backend->ready < 0 || backend->wake < 0)
+        return;
+    try {
+        backend->worker = jthread([b = backend.get()](stop_token stop) { b->run(stop); });
+        fd = backend->ready;
+    } catch (const system_error &error) {
+        fprintf(stderr, "event=devices_unavailable error=%s\n", error.what());
+    }
+}
+
+Devices::~Devices() = default;
+
+void Devices::drain() {
+    if (fd < 0)
+        return;
+    consumeFd(fd);
+    optional<Backend::Snapshot> next;
+    {
+        lock_guard lock(backend->mailbox);
+        next.swap(backend->latest);
+    }
+    if (!next)
+        return;
+    if (backend->displayed == next->generation && state == next->state)
+        return;
+    backend->displayed = next->generation;
+    state = std::move(next->state);
+    ++revision;
+}
+
+void Devices::setBrightness(int percent) { backend->send(Backend::Action::Brightness, {}, percent); }
+void Devices::toggleLid() { backend->send(Backend::Action::Lid); }
+void Devices::toggleWifi() { backend->send(Backend::Action::WifiToggle); }
+void Devices::scanWifi() { backend->send(Backend::Action::WifiScan); }
+void Devices::connectWifi(string ssid) { backend->send(Backend::Action::WifiConnect, std::move(ssid)); }
+void Devices::disconnectWifi(string ssid) { backend->send(Backend::Action::WifiDisconnect, std::move(ssid)); }
+void Devices::toggleBluetooth() { backend->send(Backend::Action::BtToggle); }
+void Devices::scanBluetooth() { backend->send(Backend::Action::BtScan); }
+void Devices::toggleBluetoothDevice(string address) { backend->send(Backend::Action::BtDevice, std::move(address)); }

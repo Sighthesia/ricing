@@ -312,8 +312,19 @@ class BarScene {
     float ideal(const string &id) const {
         if (id == "settings" && config.managed)
             return 36;
-        if (id == "bluetooth" && config.managed)
-            return round(config.height * .5f) + 18 + (host.controls.bluetoothCharge >= 0 ? 56 : 0);
+        if (id == "bluetooth" && (config.managed || host.controls.devices.bluetooth.known)) {
+            const auto &bt = host.controls.devices.bluetooth;
+            int charge = host.controls.bluetoothCharge;
+            if (bt.known) {
+                charge = -1;
+                for (const auto &device : bt.devices)
+                    if (device.connected && device.battery >= 0) {
+                        charge = device.battery;
+                        break;
+                    }
+            }
+            return round(config.height * .5f) + 18 + (charge >= 0 ? 56 : 0);
+        }
         if (id == "notifications")
             return 38;
         if (id == "media" && (host.controls.player() ||
@@ -365,11 +376,25 @@ class BarScene {
         } else if (id == "bluetooth") {
             // Bluetooth.qml: adapter glyph, signal, optional device charge.
             const auto &c = host.controls;
+            const auto &bt = c.devices.bluetooth;
+            const bool btAvailable = bt.known ? bt.available : c.bluetoothState > 0;
+            const bool btOn = bt.known ? (bt.available && bt.enabled) : c.bluetoothState == 2;
+            int btSignal = c.bluetoothSignal;
+            int btCharge = c.bluetoothCharge;
+            if (bt.known) {
+                btSignal = 0;
+                btCharge = -1;
+                for (const auto &device : bt.devices)
+                    if (device.connected && device.battery >= 0) {
+                        btCharge = device.battery;
+                        break;
+                    }
+            }
             button({Target::Popup, 0, {Control::Bluetooth}}, x, w);
             float size = round(config.height * .5f);
             auto icon = svg(*content, r, "../../bar/icons/bluetooth.svg", size, text);
             icon->setPosition(x + 5, mid - size / 2);
-            icon->setOpacity(c.bluetoothState == 2 ? .92f : c.bluetoothState ? .42f : .3f);
+            icon->setOpacity(btOn ? .92f : btAvailable ? .42f : .3f);
             auto meter = [&](float left, int level, Color color) {
                 place(*box(*content, withAlpha(text, .16f), 1.25f), left, mid - 10, 2.5f, 20);
                 float h = level * .2f;
@@ -377,11 +402,11 @@ class BarScene {
                     place(*box(*content, color, 1.25f), left, mid + 10 - h, 2.5f, h);
             };
             auto tint = c.hostLook ? c.hostLook->accent : accent;
-            meter(x + size + 10, c.bluetoothSignal, tint);
-            if (c.bluetoothCharge >= 0) {
-                auto charge = c.bluetoothCharge <= 20 ? hex("#FF6680") : tint;
-                meter(x + size + 18, c.bluetoothCharge, charge);
-                auto value = label(*content, percent(c.bluetoothCharge), 12, text, FontWeight::SemiBold);
+            meter(x + size + 10, btSignal, tint);
+            if (btCharge >= 0) {
+                auto charge = btCharge <= 20 ? hex("#FF6680") : tint;
+                meter(x + size + 18, btCharge, charge);
+                auto value = label(*content, percent(btCharge), 12, text, FontWeight::SemiBold);
                 alignText(r, *value, x + size + 25, mid);
             }
         } else if (id == "notifications") {

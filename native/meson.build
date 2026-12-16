@@ -16,7 +16,7 @@ categories = custom_target('application-categories',
   input: 'afloat/services/launcher/LauncherCategories.js', output: ['categories.inc', 'clipboard.inc'],
   command: [find_program('python3'), files('src/categories.py'), '@INPUT@', '@OUTPUT@'])
 
-executable('afloat-native', 'src/main.cpp', 'src/audio.cpp', 'src/tray.cpp', 'src/controls.cpp',
+executable('afloat-native', 'src/main.cpp', 'src/audio.cpp', 'src/tray.cpp', 'src/controls.cpp', 'src/devices.cpp',
   'noctalia/lib/system/icon_resolver.cpp', 'noctalia/lib/system/freedesktop_key_file.cpp',
   'src/niri.cpp', 'src/bar.cpp', 'src/bar_state.cpp', 'src/config_snapshot.cpp', 'src/apps.cpp', 'src/launch_history.cpp', 'src/panel.cpp', 'src/preferences.cpp',
   'src/notices.cpp', 'src/cards.cpp', 'src/media.cpp', 'src/sources.cpp', categories, layer,
