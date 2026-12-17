@@ -61,9 +61,9 @@ class HostBridge {
                 const size_t limit = body.starts_with("ranks:") ? 4 * 1024 * 1024 :
                                      body.starts_with("prefs:") ? 512 * 1024 :
                                      body.starts_with("bar-layout:") || body.starts_with("bar-fullscreen:") ||
-                                         body.starts_with("bar-devices:") || body.starts_with("bar-hint:") ||
-                                         body.starts_with("bar-notices:") || body.starts_with("bar-calendar:") ||
-                                         body.starts_with("bar-media:") ? 64 * 1024 :
+                                     body.starts_with("bar-devices:") || body.starts_with("bar-hint:") ||
+                                     body.starts_with("bar-notices:") || body.starts_with("bar-calendar:") ||
+                                     body.starts_with("bar-media:") || body.starts_with("wallpaper:") ? 64 * 1024 :
                                      body.starts_with("commands:") ? 32 * 1024 :
                                      body.starts_with("cover:") ? 4096 : 256;
                 if (pending.size() > limit) {

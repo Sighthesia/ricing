@@ -18,6 +18,7 @@ struct BarSettings {
     bool bottom = false, floating = false, light = false, seconds = false, automatic = false;
     bool showDate = true, showActiveIcon = true, showBatteryState = true;
     std::string brightnessReadout = "always";
+    std::string wallpaperPath, wallpaperMode = "crop";
     bool autoHideFullscreen = true;
     int sunrise = 390, sunset = 1110;
     bool isLight(int minute) const;

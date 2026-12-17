@@ -112,6 +112,7 @@ Singleton {
     property bool barNoticesRequested: false
     property bool barCalendarRequested: false
     property bool barMediaRequested: false
+    property bool wallpaperRequested: false
     property bool _noticeHoldActive: false
     property var hostPinnedOutputs: ({})
     function setHostPinned(screenName, pinned) {
@@ -595,6 +596,30 @@ Singleton {
         }
         send(line)
     }
+
+    // Managed desktop only: the child requests the wallpaper source once it
+    // has mounted and is ready to take over the background layer. The
+    // snapshot is read-only state (path and validated fill mode); Quick keeps
+    // owning settings.json and stays the only settings writer.
+    readonly property string wallpaper: {
+        if (!barActive || !wallpaperRequested || !Services.SettingsService.settingsReady)
+            return ""
+        const appearance = Services.SettingsService.appearance
+        const rawMode = String(appearance.wallpaperMode || "crop")
+        const mode = ["crop", "fit", "stretch", "tile", "center"].indexOf(rawMode) >= 0 ? rawMode : "crop"
+        return JSON.stringify({ path: String(appearance.wallpaperPath || ""), mode: mode })
+    }
+    onWallpaperChanged: Qt.callLater(publishWallpaper)
+    function publishWallpaper() {
+        if (!wallpaper)
+            return
+        const line = "wallpaper:" + wallpaper
+        if (line.length > 65536) {
+            console.warn("[native] oversized wallpaper snapshot ignored")
+            return
+        }
+        send(line)
+    }
     function handleBarContextAction(spec) {
         const parts = spec.split(":")
         if (parts.length !== 3)
@@ -711,6 +736,7 @@ Singleton {
             barNoticesRequested = false
             barCalendarRequested = false
             barMediaRequested = false
+            wallpaperRequested = false
             setNoticeHold(false)
             preferencesRequested = false
             preferencesExpanded = false
@@ -962,6 +988,11 @@ Singleton {
                     if (!root.barMediaRequested) {
                         root.barMediaRequested = true
                         console.info("[native] bar media subscribed", root.generation)
+                    }
+                } else if (root.mounted && root.desktop && line === "wallpaper:1") {
+                    if (!root.wallpaperRequested) {
+                        root.wallpaperRequested = true
+                        console.info("[native] wallpaper subscribed", root.generation)
                     }
                 } else if (root.mounted && line === "bluetooth:1") {
                     // One subscription per mount. A reconnect gets nothing

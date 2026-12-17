@@ -159,6 +159,11 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
     out.sunset = minutes("autoSunset", out.sunset);
     out.flashGlow = value(appearance, "flashGlowEnabled", true);
     out.opacity = clamp(value(appearance, "panelOpacity", .9f), .35f, 1.f);
+    out.wallpaperPath = value(appearance, "wallpaperPath", ""s);
+    auto wallpaperMode = value(appearance, "wallpaperMode", "crop"s);
+    if (wallpaperMode == "fit" || wallpaperMode == "stretch" || wallpaperMode == "tile" || wallpaperMode == "center" ||
+        wallpaperMode == "crop")
+        out.wallpaperMode = std::move(wallpaperMode);
     auto controls = value(settings, "controls", Json::object());
     out.volumeStep = clamp(int(value(controls, "volumeStep", .05f) * 100 + .5f), 1, 50);
     out.brightnessStep = clamp(int(value(controls, "brightnessStep", .05f) * 100 + .5f), 1, 25);

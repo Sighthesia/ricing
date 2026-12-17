@@ -3,6 +3,7 @@
 #include "config_snapshot.h"
 #include "ipc_protocol.h"
 #include "style.h"
+#include "wallpaper.h"
 #include "feedback.h"
 #include "launcher_prime.h"
 #include "core/application_identity.h"
@@ -197,6 +198,9 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     Sources sources;
     unique_ptr<BarHost> barHost;
     vector<unique_ptr<Bar>> bars;
+    vector<unique_ptr<WallpaperSurface>> wallpapers;
+    WallpaperConfig wallpaperConfig;
+    wallpaperConfig.reducedMotion = lazer::reducedMotion();
     unique_ptr<Panel> panel;
     Panel::ReturnState interrupted;
     struct OutputFullscreen {
@@ -249,7 +253,39 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         }
     };
     bool barsStarted = false;
+    bool wallpapersAllowed = !managed;
     bool outputsDirty = true;
+    auto syncWallpapers = [&] {
+        if (!shell || !wallpapersAllowed || !barsStarted)
+            return;
+        for (auto it = wallpapers.begin(); it != wallpapers.end();) {
+            if ((*it)->finished) {
+                trace("wallpaper_output_removed", "output=%s reason=closed remaining=%zu",
+                      (*it)->outputName().c_str(), wallpapers.size() - 1);
+                it = wallpapers.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        for (const auto &wo : wayland.outputs()) {
+            if (!wo.output)
+                continue;
+            auto it = ranges::find(wallpapers, wo.output,
+                                   [](const unique_ptr<WallpaperSurface> &w) { return w->targetOutput(); });
+            if (it != wallpapers.end()) {
+                (*it)->setOutputName(wo.connectorName);
+                continue;
+            }
+            auto created =
+                make_unique<WallpaperSurface>(wayland, renderer, wo.output, wo.connectorName, wallpaperConfig, managed);
+            if (!created->initialize()) {
+                trace("wallpaper_output_failed", "output=%s", wo.connectorName.c_str());
+                continue;
+            }
+            trace("wallpaper_output_added", "output=%s total=%zu", created->outputName().c_str(), wallpapers.size() + 1);
+            wallpapers.push_back(std::move(created));
+        }
+    };
     auto syncOutputs = [&] {
         outputsDirty = false;
         if (!barHost || !barsStarted)
@@ -282,11 +318,20 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             trace("bar_output_added", "output=%s total=%zu", created->outputName().c_str(), bars.size() + 1);
             bars.push_back(std::move(created));
         }
+        syncWallpapers();
         syncPanelPin();
     };
     if (shell) {
         barHost = make_unique<BarHost>(wayland, renderer, index, managed);
         barHost->controls.onFocusWindow = [&](uint64_t id) { niri.focusWindow(id); };
+    }
+    if (shell && barHost && !managed) {
+        const auto &settings = barHost->settings;
+        wallpaperConfig.path = settings.wallpaperPath;
+        wallpaperConfig.mode = settings.wallpaperMode;
+        GDateTime *dt = g_date_time_new_now_local();
+        wallpaperConfig.light = settings.isLight(g_date_time_get_hour(dt) * 60 + g_date_time_get_minute(dt));
+        g_date_time_unref(dt);
     }
     wayland.setOutputChangeCallback([&] { outputsDirty = true; });
     wayland.setOutputLifecycleCallbacks(
@@ -309,6 +354,15 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                     trace("bar_output_removed", "output=%s reason=hotplug remaining=%zu", (*it)->outputName().c_str(),
                           bars.size() - 1);
                     it = bars.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+            for (auto it = wallpapers.begin(); it != wallpapers.end();) {
+                if ((*it)->targetOutput() == out) {
+                    trace("wallpaper_output_removed", "output=%s reason=hotplug remaining=%zu",
+                          (*it)->outputName().c_str(), wallpapers.size() - 1);
+                    it = wallpapers.erase(it);
                 } else {
                     ++it;
                 }
@@ -356,6 +410,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     launcher::TextPrimer primer;
     const bool profile = getenv("AFLOAT_PERF_TRACE") != nullptr;
     int tracePolls = 0;
+    long long nextSchemeCheck = 0;
     auto launch = [&](string_view cmd, wl_output *preferredOutput = nullptr) {
         // A new open or an explicit hide supersedes any pending return.
         interrupted = {};
@@ -444,7 +499,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                     outputsDirty = true;
                 }
             }
-            if (outputsDirty || ranges::any_of(bars, [](const unique_ptr<Bar> &b) { return b->finished; }))
+            if (outputsDirty || ranges::any_of(bars, [](const unique_ptr<Bar> &b) { return b->finished; }) ||
+                ranges::any_of(wallpapers, [](const unique_ptr<WallpaperSurface> &w) { return w->finished; }))
                 syncOutputs();
             if (barsStarted) {
                 if (barHost->tick()) {
@@ -454,6 +510,18 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 syncPanelPin();
                 for (auto &b : bars)
                     b->tick();
+                if (!managed && micros() >= nextSchemeCheck) {
+                    nextSchemeCheck = micros() + 1000000;
+                    GDateTime *dt = g_date_time_new_now_local();
+                    const bool light =
+                        barHost->settings.isLight(g_date_time_get_hour(dt) * 60 + g_date_time_get_minute(dt));
+                    g_date_time_unref(dt);
+                    if (light != wallpaperConfig.light) {
+                        wallpaperConfig.light = light;
+                        for (auto &w : wallpapers)
+                            w->setConfig(wallpaperConfig);
+                    }
+                }
             }
         }
         Surface::drainPendingFrameWork();
@@ -472,6 +540,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 puts("bar-notices:1");
                 puts("bar-calendar:1");
                 puts("bar-media:1");
+                puts("wallpaper:1");
             }
             if (barHost && barHost->hasBluetooth())
                 puts("bluetooth:1");
@@ -581,6 +650,12 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                     next.onSurfaceVariant = look.muted;
                     next.surface = look.railInk;
                     setPalette(next);
+                    if (wallpaperConfig.light != look.light || wallpaperConfig.reducedMotion != look.reduce) {
+                        wallpaperConfig.light = look.light;
+                        wallpaperConfig.reducedMotion = look.reduce;
+                        for (auto &w : wallpapers)
+                            w->setConfig(wallpaperConfig);
+                    }
                     trace("look", "light=%d reduce=%d glow=%d", look.light, look.reduce, look.halo.a > 0);
                 } else if (cmd.starts_with("ranks:")) {
                     if (!index.setRanks(cmd.substr(6)))
@@ -686,6 +761,27 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                         return false;
                     for (auto &b : bars)
                         b->invalidate();
+                } else if (shell && cmd.starts_with("wallpaper:")) {
+                    auto data = nlohmann::json::parse(string_view(cmd).substr(10), nullptr, false);
+                    if (!data.is_object() || !data.contains("path") || !data["path"].is_string() ||
+                        !data.contains("mode") || !data["mode"].is_string())
+                        return false;
+                    auto path = data["path"].get<string>();
+                    auto mode = data["mode"].get<string>();
+                    if (path.size() > 4096 || path.find('\0') != string::npos ||
+                        (mode != "crop" && mode != "fit" && mode != "stretch" && mode != "tile" &&
+                         mode != "center"))
+                        return false;
+                    const bool first = !wallpapersAllowed;
+                    wallpapersAllowed = true;
+                    wallpaperConfig.path = std::move(path);
+                    wallpaperConfig.mode = std::move(mode);
+                    for (auto &w : wallpapers)
+                        w->setConfig(wallpaperConfig);
+                    if (first)
+                        syncWallpapers();
+                    trace("wallpaper_config", "mode=%s configured=%d", wallpaperConfig.mode.c_str(),
+                          !wallpaperConfig.path.empty());
                 } else if (barHost && cmd.starts_with("bt:")) {
                     if (!barHost->updateBluetooth(cmd.substr(3)))
                         return false;
@@ -767,6 +863,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     wayland.setOutputChangeCallback({});
     panel.reset();
     bars.clear();
+    wallpapers.clear();
     barHost.reset();
     // Detaching alone would leave the proxy alive after disconnection.
     ime.cleanup();
