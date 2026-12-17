@@ -679,9 +679,16 @@ Singleton {
         const activeCfg = Services.SettingsService.widgetSettingsObject("active-window", firstKey("active-window")) || ({})
         const batteryCfg = Services.SettingsService.widgetSettingsObject("battery", firstKey("battery")) || ({})
         const brightCfg = Services.SettingsService.widgetSettingsObject("brightness", firstKey("brightness")) || ({})
+        const mediaCfg = Services.SettingsService.widgetSettingsObject("media", firstKey("media")) || ({})
         const rawReadout = String(brightCfg.levelReadout || "always")
         const brightnessReadout = (rawReadout === "always" || rawReadout === "transient" || rawReadout === "off")
             ? rawReadout : "always"
+        let rawMediaMinWidth = mediaCfg.minWidth
+        if (rawMediaMinWidth === null || rawMediaMinWidth === undefined || rawMediaMinWidth === "")
+            rawMediaMinWidth = 180
+        const mediaMinWidthNumber = Number(rawMediaMinWidth)
+        const mediaMinWidth = isFinite(mediaMinWidthNumber)
+            ? Math.max(0, Math.min(600, Math.round(mediaMinWidthNumber))) : 180
         const ids = section => Services.BarLayoutService.sectionWidgets(section).map(entry => entry.id)
         return JSON.stringify({
             height: Math.max(40, Math.min(64, Number(bar.height) || 48)),
@@ -697,6 +704,8 @@ Singleton {
             activeMaxWidth: Math.max(120, Math.min(480, Math.round(Number(activeCfg.maxWidth) || 240))),
             showBatteryState: batteryCfg.showStateLabel !== false,
             brightnessReadout: brightnessReadout,
+            showAudioSpectrum: mediaCfg.showAudioSpectrum !== false,
+            mediaMinWidth: mediaMinWidth,
             sections: [ids("left"), ids("center"), ids("right")]
         })
     }

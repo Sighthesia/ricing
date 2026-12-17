@@ -324,6 +324,10 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     if (shell) {
         barHost = make_unique<BarHost>(wayland, renderer, index, managed);
         barHost->controls.onFocusWindow = [&](uint64_t id) { niri.focusWindow(id); };
+        barHost->controls.onVisualUpdate = [&] {
+            for (auto &b : bars)
+                b->requestUpdate();
+        };
     }
     if (shell && barHost && !managed) {
         const auto &settings = barHost->settings;
@@ -642,6 +646,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                     if (barHost) {
                         barHost->controls.hostLook = look;
                         barHost->controls.refresh();
+                        for (auto &b : bars)
+                            b->invalidate();
                     }
                     auto next = palette;
                     next.primary = look.accent;

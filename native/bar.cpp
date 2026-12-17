@@ -1,5 +1,6 @@
 #include "bar.h"
 #include "style.h"
+#include "spectrum_view.h"
 #include "core/ui_phase.h"
 #include "render/core/texture_manager.h"
 #include "ui/controls/glyph.h"
@@ -156,6 +157,12 @@ class BarScene {
     long long lastTime = -1;
     uint64_t revision = 0, activeWindow = 0;
     uint64_t indexed = 0;
+    SpectrumView spectrumView;
+    uint32_t spectrumBeat = 0;
+    Box *progressTrack = nullptr, *progressBeatWash = nullptr, *progressFill = nullptr, *progressTick = nullptr;
+    RectNode *progressGlow = nullptr;
+    bool progressColorsSet = false, progressGlowSet = false;
+    Color progressAccent{}, progressTrackColor{}, progressBeatColor{}, progressTickColor{}, progressGlowFill{};
 
     Target hit() const {
         for (auto &h : hits)
@@ -328,10 +335,13 @@ class BarScene {
         if (id == "notifications")
             return 38;
         if (id == "media" && (host.controls.player() ||
-                             (host.controls.remoteMedia.known && host.controls.remoteMedia.present)))
-            return host.controls.remoteMedia.known && host.controls.remoteMedia.present &&
-                           !host.controls.remoteMedia.lyric.empty() ? 190
-                                                                    : 144;
+                             (host.controls.remoteMedia.known && host.controls.remoteMedia.present))) {
+            const float base = host.controls.remoteMedia.known && host.controls.remoteMedia.present &&
+                                       !host.controls.remoteMedia.lyric.empty()
+                                   ? 190.f
+                                   : 144.f;
+            return max(base, float(config.mediaMinWidth));
+        }
         if (id == "volume")
             return 42;
         if (id == "tray" && host.controls.tray)
@@ -431,6 +441,11 @@ class BarScene {
                                            : p->identity;
             const bool lyric = remote && !rm.lyric.empty();
             button({Target::Popup, 0, {Control::Music}}, x, w);
+            if (host.controls.spectrum && config.showAudioSpectrum && !reduce) {
+                spectrumView.mount(*content);
+                if (auto *band = spectrumView.rootNode())
+                    place(*band, x + 29, 3, max(1.f, w - 35), max(0.f, float(bar.height()) - 6));
+            }
             svg(*content, r, playing ? "music.svg" : "pause.svg", 18, text)->setPosition(x + 5, mid - 9);
             if (!art.empty()) {
                 auto cover = child<Image>(*content);
@@ -451,6 +466,26 @@ class BarScene {
                 track->setMaxWidth(max(1.f, w - 32));
                 alignText(r, *track, x + 29, mid);
             }
+            const float trackH = max(8.f, bar.height() - 14.f);
+            const float trackX = x + 25.f, trackTop = mid - trackH * .5f;
+            progressTrack = box(*content, withAlpha(text, .14f), 1.5f);
+            place(*progressTrack, trackX, trackTop, 3, trackH);
+            progressTrack->setHitTestVisible(false);
+            progressBeatWash = box(*content, text, 1.5f);
+            progressBeatWash->setHitTestVisible(false);
+            place(*progressBeatWash, trackX, trackTop, 3, trackH);
+            progressBeatWash->setVisible(false);
+            progressGlow = child<RectNode>(*content);
+            progressGlow->setHitTestVisible(false);
+            progressGlow->setVisible(false);
+            progressFill = box(*content, accent, 1.5f);
+            progressFill->setHitTestVisible(false);
+            place(*progressFill, trackX, trackTop + trackH, 3, 0);
+            progressFill->setVisible(false);
+            progressTick = box(*content, text, 1.5f);
+            progressTick->setHitTestVisible(false);
+            place(*progressTick, trackX, trackTop + trackH, 3, 0);
+            progressTick->setVisible(false);
         } else if (id == "volume") {
             auto d = host.controls.sink();
             button({Target::Popup, 0, {Control::Volume}}, x, w);
@@ -561,6 +596,10 @@ class BarScene {
 
     void layout(Renderer &r) {
         dirty = false;
+        spectrumView.reset();
+        progressTrack = progressBeatWash = progressFill = progressTick = nullptr;
+        progressGlow = nullptr;
+        progressColorsSet = progressGlowSet = false;
         auto previous = std::move(hits);
         hits.clear();
         slotBounds.clear();
@@ -814,6 +853,88 @@ class BarScene {
             moving |= marker.advance(travel, reduce);
             place(*underline, marker.current - 3, bar.height() - 9, 26, 3);
         }
+        auto &controls = host.controls;
+        if (controls.spectrum) {
+            auto &sp = *controls.spectrum;
+            const auto &look = controls.hostLook;
+            const Color accentColor = look ? look->accent : lazer::accent;
+            const Color flashWash = look ? look->tick : lazer::ink;
+            const bool glowEnabled = look ? look->halo.a > 0.f : config.flashGlow;
+            const Color surface = light ? barLight : barDark;
+            const Color flashGlow =
+                look ? look->halo : spectrumGlowFor(light ? accentColor : ink, transparent, light, glowEnabled);
+            const Color beatTrackWash =
+                light ? spectrumMixStraight(accentColor, hex("#FFFFFF"), .72f) : flashGlow;
+            const Color tickWash = light ? hex("#FFFFFF") : flashWash;
+            const bool hasMedia =
+                controls.player() || (controls.remoteMedia.known && controls.remoteMedia.present);
+            const bool spectrumEnabled = config.showAudioSpectrum && !reduce && hasMedia;
+            if (spectrumView.mounted()) {
+                if (sp.beatSerial() != spectrumBeat) {
+                    spectrumBeat = sp.beatSerial();
+                    if (spectrumEnabled)
+                        spectrumView.triggerWave(micros(), clamp(float(sp.waveDurationMs()), 240.f, 1200.f));
+                }
+                SpectrumParams params;
+                params.visible = spectrumEnabled;
+                params.barColor = light ? withAlpha(accentColor, .54f) : withAlpha(accentColor, .72f);
+                params.waveColor = flashWash;
+                params.waveStrength = light ? 1.f : .55f;
+                params.glowColor = spectrumGlowFor(accentColor, surface, light, glowEnabled);
+                params.edgeAlpha = light ? 1.f : .7f;
+                const bool needs = spectrumView.update(sp, params);
+                moving |= needs || (spectrumEnabled && (!sp.idle() || sp.pulse() > .001f));
+            } else {
+                spectrumBeat = sp.beatSerial();
+            }
+            if (progressTrack && progressBeatWash && progressFill && progressTick && progressGlow) {
+                const Color fillGlow = spectrumGlowFor(accentColor, surface, light, glowEnabled);
+                const Color glowFill = withAlpha(fillGlow, fillGlow.a * (light ? 1.f : .7f));
+                if (!progressColorsSet || progressAccent != accentColor || progressTrackColor != withAlpha(text, .14f) ||
+                    progressBeatColor != beatTrackWash || progressTickColor != tickWash) {
+                    progressColorsSet = true;
+                    progressAccent = accentColor;
+                    progressTrackColor = withAlpha(text, .14f);
+                    progressBeatColor = beatTrackWash;
+                    progressTickColor = tickWash;
+                    progressTrack->setFill(progressTrackColor);
+                    progressBeatWash->setFill(beatTrackWash);
+                    progressFill->setFill(accentColor);
+                    progressTick->setFill(tickWash);
+                }
+                if (!progressGlowSet || progressGlowFill != glowFill) {
+                    progressGlowSet = true;
+                    progressGlowFill = glowFill;
+                    RoundedRectStyle style{};
+                    style.fill = glowFill;
+                    style.radius = 1.5f;
+                    style.softness = 6.25f;
+                    style.outerShadow = true;
+                    progressGlow->setStyle(style);
+                }
+                auto p = controls.player();
+                const float progress =
+                    p && p->length > 0 ? clamp(float(p->position) / float(p->length), 0.f, 1.f) : 0.f;
+                const float trackX = progressTrack->x(), trackTop = progressTrack->y();
+                const float trackH = progressTrack->height();
+                const float fillH = trackH * progress;
+                const float fillY = trackTop + trackH - fillH;
+                place(*progressFill, trackX, fillY, 3.f, fillH);
+                progressFill->setVisible(fillH > .01f);
+                place(*progressGlow, trackX, fillY, 3.f, fillH);
+                place(*progressTick, trackX, fillY, 3.f, fillH);
+                const float pulse = sp.pulse();
+                const float glowOp = reduce ? 0.f : spectrumBeatGlow(pulse);
+                const float beatOp = reduce ? 0.f : min(1.f, pulse * .3f * 1.6f);
+                const float tickOp = reduce ? 0.f : min(1.f, pulse * .3f * 1.8f * (light ? 1.75f : 1.f));
+                progressGlow->setOpacity(glowOp);
+                progressGlow->setVisible(glowOp > .01f && fillH > .01f);
+                progressBeatWash->setOpacity(beatOp);
+                progressBeatWash->setVisible(beatOp > .01f);
+                progressTick->setOpacity(tickOp);
+                progressTick->setVisible(tickOp > .01f && fillH > .01f);
+            }
+        }
         bar.requestRedraw();
     }
     void pointer(const PointerEvent &e) {
@@ -936,6 +1057,8 @@ bool BarHost::reconfigure(string_view body, bool &moved, bool &sectionsChanged, 
     const bool oldShowActiveIcon = settings.showActiveIcon, oldShowBatteryState = settings.showBatteryState;
     const int oldActiveMaxWidth = settings.activeMaxWidth;
     const auto oldBrightnessReadout = settings.brightnessReadout;
+    const bool oldShowSpectrum = settings.showAudioSpectrum;
+    const int oldMediaMinWidth = settings.mediaMinWidth;
     const auto oldSections = settings.sections;
     if (!settings.applyLayout(body))
         return false;
@@ -945,7 +1068,8 @@ bool BarHost::reconfigure(string_view body, bool &moved, bool &sectionsChanged, 
                     fabs(oldOpacity - settings.opacity) > 0.001f || oldSeconds != settings.seconds ||
                     oldShowDate != settings.showDate || oldShowActiveIcon != settings.showActiveIcon ||
                     oldActiveMaxWidth != settings.activeMaxWidth || oldShowBatteryState != settings.showBatteryState ||
-                    oldBrightnessReadout != settings.brightnessReadout;
+                    oldBrightnessReadout != settings.brightnessReadout ||
+                    oldShowSpectrum != settings.showAudioSpectrum || oldMediaMinWidth != settings.mediaMinWidth;
     if (!moved && !sectionsChanged && !visualChanged)
         return true;
     if (moved || sectionsChanged)
@@ -960,6 +1084,7 @@ bool BarHost::reconfigure(string_view body, bool &moved, bool &sectionsChanged, 
             fflush(stdout);
         }
     }
+    controls.syncSpectrum();
     trace("bar_layout", "height=%d bottom=%d margin=%d floating=%d corner=%d opacity=%.2f groups=%zu/%zu/%zu",
           settings.height, settings.bottom, settings.margin, settings.floating, settings.cornerRadius, settings.opacity,
           settings.sections[0].size(), settings.sections[1].size(), settings.sections[2].size());

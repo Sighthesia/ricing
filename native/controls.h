@@ -7,6 +7,7 @@
 #include "media.h"
 #include "bar_state.h"
 #include "panel.h"
+#include "spectrum.h"
 #include "tray.h"
 #include <poll.h>
 
@@ -60,6 +61,8 @@ class Controls {
     AppIndex &index;
     std::unique_ptr<Notices> notices;
     std::unique_ptr<Media> media;
+    std::unique_ptr<Spectrum> spectrum;
+    std::function<void()> onVisualUpdate;
     std::unique_ptr<ToastStack> toasts;
     const Media::Player *player() const;
     void command(std::string_view, wl_output *output = nullptr);
@@ -110,5 +113,6 @@ class Controls {
     bool isOpen() const { return bool(flyout); }
     bool isOpenOn(wl_output *output) const;
     void syncSources();
+    void syncSpectrum();
     void refresh(Control::Type type = Control::None);
 };

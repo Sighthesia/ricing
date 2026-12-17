@@ -119,6 +119,10 @@ bool BarSettings::applyLayout(string_view body) {
         if (mode == "always" || mode == "transient" || mode == "off")
             brightnessReadout = std::move(mode);
     }
+    if (data.contains("showAudioSpectrum") && data["showAudioSpectrum"].is_boolean())
+        showAudioSpectrum = data["showAudioSpectrum"].get<bool>();
+    if (data.contains("mediaMinWidth") && data["mediaMinWidth"].is_number())
+        mediaMinWidth = clamp(int(data["mediaMinWidth"].get<double>() + 0.5), 0, 600);
     return true;
 }
 
@@ -192,6 +196,16 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
     auto brightMode = value(brightCfg, "levelReadout", "always"s);
     if (brightMode == "always" || brightMode == "transient" || brightMode == "off")
         out.brightnessReadout = brightMode;
+    Json mediaCfg = widgets.contains("media") ? value(widgets, "media", Json::object()) : Json::object();
+    for (const auto &[key, entry] : instWidgets.items())
+        if (key.starts_with("media:") && entry.is_object()) {
+            mediaCfg = entry;
+            break;
+        }
+    if (!mediaCfg.is_object())
+        mediaCfg = Json::object();
+    out.showAudioSpectrum = value(mediaCfg, "showAudioSpectrum", true);
+    out.mediaMinWidth = clamp(value(mediaCfg, "minWidth", 180), 0, 600);
 
     // A missing model uses Quick's shipped default. An explicitly empty
     // widgets array is a valid empty bar, not a request to seed defaults.

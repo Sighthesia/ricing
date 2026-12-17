@@ -17,6 +17,8 @@ struct BarSettings {
     float opacity = 1;
     bool bottom = false, floating = false, light = false, seconds = false, automatic = false;
     bool showDate = true, showActiveIcon = true, showBatteryState = true;
+    bool showAudioSpectrum = true;
+    int mediaMinWidth = 180;
     std::string brightnessReadout = "always";
     std::string wallpaperPath, wallpaperMode = "crop";
     bool autoHideFullscreen = true;

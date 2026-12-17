@@ -1,6 +1,7 @@
 #include "controls.h"
 #include "cards.h"
 #include "style.h"
+#include "spectrum_view.h"
 #include "core/ui_phase.h"
 #include "ui/controls/glyph.h"
 #include <functional>
@@ -146,6 +147,8 @@ class Flyout final : public Surface {
     vector<InputRect> input;
     float originX = 0, originY = 0;
     int column = 0;
+    SpectrumView mediaSpectrum;
+    uint32_t mediaSpectrumBeat = 0;
     bool bottom() const { return host.config.bottom; }
 
     Label *line(Node &parent, Renderer &r, string_view text, float x, float cy, float maxWidth, float size = titleSize,
@@ -848,7 +851,9 @@ class Flyout final : public Surface {
                                        6.f
                                  : 0.f;
         const size_t rows = p ? host.media->players.size() : (remote ? 1 : 0);
-        float length = has ? (208.f + rows * 40.f) + lyricH : 100.f;
+        const bool spectrumBand = has && host.spectrum && host.config.showAudioSpectrum && !reduce;
+        const float bandOffset = spectrumBand ? 44.f : 0.f;
+        float length = has ? (208.f + rows * 40.f) + lyricH + bandOffset : 100.f;
         rootPanel(380, min(558.f, 48 + length));
         float w = mainRect.w;
         header(*face, r, "正在播放", "music", w);
@@ -867,18 +872,23 @@ class Flyout final : public Surface {
         line(area, r, title.empty() ? identity : title, 108, 30, w - 126, 16, FontWeight::Bold);
         line(area, r, artist, 108, 56, w - 126, 14, FontWeight::Normal, true);
         line(area, r, album, 108, 79, w - 126, 12, FontWeight::Normal, true);
+        if (spectrumBand) {
+            mediaSpectrum.mount(area);
+            if (auto *band = mediaSpectrum.rootNode())
+                place(*band, 16, 102, max(1.f, w - 32), 40);
+        }
         float progress = p && p->length > 0 ? unit(float(p->position) / p->length) : 0;
-        place(*box(area, withAlpha(secondary, .2f), 2), 18, 115, w - 36, 4);
-        place(*box(area, accent, 2), 18, 115, (w - 36) * progress, 4);
+        place(*box(area, withAlpha(secondary, .2f), 2), 18, 115 + bandOffset, w - 36, 4);
+        place(*box(area, accent, 2), 18, 115 + bandOffset, (w - 36) * progress, 4);
         if (p && p->canSeek && p->length > 0)
-            action(area, {18, 104, w - 36, 26}, {Action::Seek, 0, Audio::Output, 0, p->key});
+            action(area, {18, 104 + bandOffset, w - 36, 26}, {Action::Seek, 0, Audio::Output, 0, p->key});
         for (int k = -1; k <= 1; ++k) {
             float x = w / 2 + k * 70;
             bool enabled = p && (k < 0 ? p->canPrev : k > 0 ? p->canNext : playing ? p->canPause : p->canPlay);
             if (!k)
-                place(*box(area, accent, 23), x - 23, 142, 46, 46);
+                place(*box(area, accent, 23), x - 23, 142 + bandOffset, 46, 46);
             if (enabled)
-                action(area, {x - 24, 141, 48, 48}, {Action::Transport, k});
+                action(area, {x - 24, 141 + bandOffset, 48, 48}, {Action::Transport, k});
             svg(area, r,
                 k < 0        ? "previous.svg"
                 : k > 0      ? "next.svg"
@@ -888,9 +898,9 @@ class Flyout final : public Surface {
                 !enabled ? secondary
                 : k      ? inkColor
                          : ink)
-                ->setPosition(x - 11, 154);
+                ->setPosition(x - 11, 154 + bandOffset);
         }
-        float y = 200;
+        float y = 200 + bandOffset;
         if (p) {
             for (auto &item : host.media->players) {
                 if (item.key == p->key)
@@ -1183,6 +1193,7 @@ class Flyout final : public Surface {
                 look.halo = look.tickHalo = transparent;
         }
         reduce = look.reduce;
+        mediaSpectrum.reset();
         paper = host.light ? barLight : card;
         inkColor = host.light ? railInk : ink;
         secondary = host.light ? hex("#625D70") : muted;
@@ -1287,6 +1298,30 @@ class Flyout final : public Surface {
             rebuild(renderTarget().renderer());
         if (!face)
             return;
+        if (owner.type == Control::Music && host.spectrum) {
+            auto &sp = *host.spectrum;
+            const auto p = host.player();
+            const auto &rm = host.remoteMedia;
+            const bool has = p || (rm.known && rm.present);
+            const bool enabled = !reduce && host.config.showAudioSpectrum && has;
+            if (sp.beatSerial() != mediaSpectrumBeat) {
+                mediaSpectrumBeat = sp.beatSerial();
+                if (enabled)
+                    mediaSpectrum.triggerWave(micros(), clamp(float(sp.waveDurationMs()), 240.f, 1200.f));
+            }
+            if (mediaSpectrum.mounted()) {
+                const bool glowEnabled = host.hostLook ? host.hostLook->halo.a > 0.f : host.config.flashGlow;
+                SpectrumParams params;
+                params.visible = enabled;
+                params.barColor = look.light ? withAlpha(look.accent, .58f) : look.accent;
+                params.waveColor = look.tick;
+                params.waveStrength = look.light ? 1.f : .55f;
+                params.glowColor = spectrumGlowFor(look.accent, transparent, look.light, glowEnabled);
+                params.edgeAlpha = look.light ? 1.f : .7f;
+                const bool needs = mediaSpectrum.update(sp, params);
+                moving |= needs || (enabled && (!sp.idle() || sp.pulse() > .001f));
+            }
+        }
         for (auto &h : regions) {
             bool parent = !h.column && h.action.type == Action::Submenu && !path.empty() && path.back() == h.action.id;
             h.level.target(highlight == h.action || parent ? 1 : 0);
@@ -1575,6 +1610,8 @@ class Flyout final : public Surface {
             clockDue = 0;
             hoveredParent = -1;
             submenuDue = 0;
+            mediaSpectrum.clearWave();
+            mediaSpectrumBeat = 0;
             if (host.tray && (owner.type == Control::Item || c.type == Control::Item))
                 host.tray->openMenu(c.type == Control::Item ? c.key : "");
             owner = std::move(c);
@@ -1745,6 +1782,7 @@ Controls::Controls(WaylandConnection &w, RenderContext &r, const BarSettings &se
     }
     media = make_unique<Media>();
     syncSources();
+    syncSpectrum();
 }
 void Controls::syncSources() {
     if (!config.contains("volume"))
@@ -2103,7 +2141,16 @@ void Controls::keyboard(const KeyboardEvent &e) {
     if (flyout)
         flyout->keyboard(e);
 }
+void Controls::syncSpectrum() {
+    const bool reduceNow = hostLook ? hostLook->reduce : reducedMotion();
+    const bool want = config.contains("media") && config.showAudioSpectrum && !reduceNow;
+    if (want && !spectrum)
+        spectrum = make_unique<Spectrum>();
+    if (spectrum)
+        spectrum->setEnabled(want);
+}
 void Controls::refresh(Control::Type type) {
+    syncSpectrum();
     if (flyout && !flyout->closing && (type == Control::None || type == flyout->owner.type))
         flyout->refresh();
 }
@@ -2116,6 +2163,8 @@ void Controls::addPoll(vector<pollfd> &fds) {
         fds.push_back({tray->fd, POLLIN, 0});
     if (standalone)
         fds.push_back({standalone->fd, POLLIN, 0});
+    if (spectrum)
+        fds.push_back({spectrum->fd, POLLIN, 0});
 }
 void Controls::dispatch(const vector<pollfd> &fds) {
     for (auto &p : fds) {
@@ -2144,10 +2193,17 @@ void Controls::dispatch(const vector<pollfd> &fds) {
                 refresh(Control::Bluetooth);
             }
         }
+        if (spectrum && p.fd == spectrum->fd && spectrum->drain()) {
+            if (onVisualUpdate)
+                onVisualUpdate();
+            if (flyout && flyout->owner.type == Control::Music)
+                flyout->requestUpdateOnly();
+        }
     }
 }
 bool Controls::tick() {
     bool changed = false;
+    syncSpectrum();
     if (deviceChanged) {
         deviceChanged = false;
         changed = true;
@@ -2161,6 +2217,8 @@ bool Controls::tick() {
             trace("media_state", "players=%zu playing=%d", media->players.size(), p && p->playing);
             changed = true;
         }
+        if (onVisualUpdate)
+            onVisualUpdate();
         refresh(Control::Music);
     }
     bool center = flyout && !flyout->closing && flyout->owner.type == Control::Center;
