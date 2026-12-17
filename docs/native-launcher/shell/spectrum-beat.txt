@@ -1,0 +1,178 @@
+NATIVE SPECTRUM + BEAT TRACE (isolated Niri/Xvfb, private D-Bus, private PipeWire)
+
+BUILD
+  cd source && source ../env.sh && meson compile -C ../neon-build/build -j 2
+  -> [2/2] Linking target afloat-native (exit 0)
+
+LAB (temporary, /tmp/spectrum-lab, not committed)
+  run.py            drives afloat-native --managed-shell over the stdin/stdout
+                    protocol (strictly increasing revisions), grabs grim shots
+  gen_audio.py      16 s raw f32le mono 44100 Hz test signal:
+                    per-second two-tone pairs 220/440, 440/1760, 880/3520,
+                    220/7040, 1760/7040, 330/880, 660/2640, 110/3520 Hz;
+                    120 BPM low kick from 0.5 s every 0.5 s to 12 s
+                    (55 Hz body + 95 Hz slide 35 ms + 0.78 amp 55 ms decay
+                    + 1800 Hz click); fade 15.6-16.0 s
+  mpris_fixture.py  private org.mpris.MediaPlayer2.medialab on the isolated bus:
+                    Playing, Signal Wave / Afloat Lab / Spectrum Sessions,
+                    PlaybackStatus toggles + Position advancing each second
+  scenarios use scripts/isolated-session.sh scripts/isolated-niri-run.sh --command:
+    env AFLOAT_NATIVE=$(realpath ../neon-build/build/afloat-native) \
+      scripts/isolated-session.sh scripts/isolated-niri-run.sh --command \
+      /usr/bin/python3 /tmp/spectrum-lab/run.py <scenario> <fresh-outdir>
+  scenario specifics:
+    remote-file        AFLOAT_SPECTRUM_FILE=/tmp/spectrum-lab/audio.f32
+    local-file         same file + private MPRIS fixture
+    pipewire           scripts/native-lab/controls-session.sh /usr/bin/python3 run.py pipewire <out>
+                       (private pipewire + wireplumber with hardware.audio/
+                       bluetooth/video-capture disabled, pipewire-pulse, null
+                       sinks studio 62% / headset 38%, remap mic; no file env)
+    remote-file-light  colorScheme=light in isolated settings.json
+    reduced            AFLOAT_REDUCED_MOTION=1
+    scale125           AFLOAT_LAB_SCALE=1.25 (niri output winit scale 1.25)
+  isolated settings/layout/launcher state under XDG_RUNTIME_DIR/state-spectrum;
+  AFLOAT_SPECTRUM_TRACE=1; DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent.
+  output dirs: out2-remote-file, out3-local-file, out3-pipewire,
+               out4-light, out4-reduced, out4-scale125, out6-realhost, out6-compat.
+
+C1 ENGINE / BEAT (events.txt filtered from native stderr trace)
+
+remote-file (out2-remote-file)
+  event=spectrum_source mode=file
+  event=spectrum_idle idle=0
+  event=spectrum_beat bpm=120.14 wave_ms=499.4 seen=0
+  event=spectrum_beat bpm=120.14 wave_ms=499.4 seen=1
+  event=spectrum_beat bpm=120.14 wave_ms=499.4 seen=2
+  ... 30 beats total; seen=16 locks median (~121.8-121.9 bpm, wave_ms 492-500)
+  event=spectrum_file_end hops=1378
+  event=spectrum_idle idle=1
+  -- disable bar-layout showAudioSpectrum=false: no spectrum_source/beat after
+  -- re-enable bar-layout min_width=300:
+     event=bar_layout height=48 bottom=0 margin=0 floating=0 corner=16 opacity=0.90 groups=3/1/6
+     event=spectrum_source mode=file
+     event=spectrum_idle idle=0
+     event=spectrum_beat bpm=120.14 wave_ms=499.4 seen=0
+  -- look reduce=1:
+     event=look light=0 reduce=1 glow=1
+  -- look reduce=0:
+     event=look light=0 reduce=0 glow=1
+     event=spectrum_source mode=file
+     event=spectrum_idle idle=0
+  (3 spectrum_source total: initial, re-enable, unreduce)
+
+local-file (out3-local-file)
+  event=spectrum_source mode=file
+  event=spectrum_idle idle=0
+  event=media_state players=1 playing=1
+  event=spectrum_beat bpm=120.14 wave_ms=499.4 seen=0 ... 28 beats total
+  event=media_remote present=1 playing=1 lyric=1 next=1 art=0
+  event=spectrum_file_end hops=1378
+  event=spectrum_idle idle=1
+
+pipewire (out3-pipewire, private PipeWire + paplay -> studio null-sink)
+  command: paplay --device=studio --client-name=Player --stream-name=Music audio.wav
+  event=spectrum_source mode=pipewire
+  event=media_state players=1 playing=1
+  event=media_remote present=1 playing=1 lyric=1 next=1 art=0
+  event=spectrum_idle idle=0
+  event=spectrum_beat bpm=118.96 wave_ms=504.4 seen=0
+  event=spectrum_beat bpm=121.24 wave_ms=494.9 seen=3
+  ... 29 beats total (bpm 118.96 .. 122.12, wave_ms ~491-505)
+  after audio EOF: event=spectrum_idle idle=1
+  quit: event=spectrum_stop
+  spectrum_reconnect count: 0
+
+reduced (out4-reduced)
+  event=look light=0 reduce=1 glow=1
+  event=media_remote present=1 playing=1 lyric=1 next=1 art=0
+  event=popup_open type=7 pinned=1 anchor=0
+  spectrum_source count: 0; spectrum_beat count: 0
+
+light (out4-light)
+  event=look light=1 reduce=0 glow=1
+  event=spectrum_source mode=file
+  event=spectrum_beat bpm=120.14 wave_ms=499.4 seen=0 ... 28 beats
+  event=spectrum_file_end hops=1378 / spectrum_idle idle=1
+
+scale125 (out4-scale125, niri logical 1024x640, physical 1280x800, scale 1.25)
+  event=spectrum_source mode=file
+  event=spectrum_idle idle=0
+  event=spectrum_beat bpm=120.14 wave_ms=499.4 seen=0 ... 5 beats
+  event=popup_open type=7 pinned=1 anchor=0
+
+C2 BAR CAPSULE (visual, every image opened and inspected)
+  dark remote two-line capsule: music icon + "Sweep across the night" /
+    "Afloat Lab - Signal Wave" + purple mirrored bars beneath (y+3..h-3,
+    x+29..w-35), 3px progress track at x+25 with accent fill
+  beat frames 0/70/140/210/300/400 ms: pale wavefront highlight moves
+    left -> center -> right -> off, halo extends past bar top/bottom,
+    baseline returns at 400 ms
+  idle after EOF: bars gone, capsule/text intact
+  showAudioSpectrum=false: no spectrum band, capsule intact
+  mediaMinWidth=300: wider capsule, bars spread, beat wavefront visible
+  light theme: purple bars (accent alpha .54) readable on light surface,
+    wavefront is dark ink highlight, flyout band visible (accent alpha .58)
+  reduced: no bars in bar or flyout; flyout header-to-progress gap collapses
+    with the 40 px band removed (panel 380x352 vs 380x396 with band)
+  1.25x: top bar 1280x105 physical (1024x48 logical), capsule/flyout/icons
+    scale consistently, no clipping or overlap (flyout 475x507 physical)
+
+C3 MEDIA FLYOUT (380 logical width)
+  dark full remote: 380x396, header/正在播放, art, title/artist/album,
+    40 px spectrum band, progress, transport (pause accent circle), player
+    row "netease-web", 2-line lyric card; no overlap
+  local single-line: 380x340, no lyrics, spectrum band + "MediaLab" row
+  local + remote merge: 380x396 with both rows and 2-line lyric
+  local idle: 380x396, spectrum faded out, band slot still reserved while
+    media present (fixed band layout)
+  light: 380x396 same geometry, light surfaces and accent .58 band
+  reduced: 380x352 band removed
+  scale125: 475x507 physical, no overlap
+
+C4 GATES / REAL HOST / LEGACY
+
+real Quick host (new binary, out6-realhost)
+  cmd: env PATH=/usr/bin:/bin:/usr/local/bin:$PATH \
+    PYTHONPATH=/home/Sighthesia/.local/lib/python3.14/site-packages \
+    AFLOAT_NATIVE=$(realpath ../neon-build/build/afloat-native) \
+    scripts/isolated-session.sh scripts/isolated-niri-run.sh --command \
+    /usr/bin/python3 /tmp/spectrum-lab/realhost.py <out> spectrum
+  Quick log:
+    [native] mounted desktop v1 1
+    [native] bar layout subscribed 1
+    [native] bar fullscreen subscribed 1
+    [native] bar devices subscribed 1
+    [native] bar hint subscribed 1
+    [native] bar notices subscribed 1
+    [native] bar calendar subscribed 1
+    [native] bar media subscribed 1
+    [native] wallpaper subscribed 1
+    [native] first receipt 1
+  native log:
+    event=spectrum_source mode=file
+    event=bar_layout height=48 bottom=0 margin=0 floating=0 corner=16 opacity=0.90 groups=3/1/6
+    event=spectrum_beat bpm=121.44 wave_ms=494.1 seen=3
+  screenshots: host-bar.png, host-full.png (single bar, wallpaper), host-beat-*.png
+  gate inside isolated session: scripts/check-shell.sh --all -> exit 0
+    whole log: no QML errors, no service failures (478 environment lines ignored)
+
+legacy 1a72bba6 binary (out6-compat)
+  AFLOAT_NATIVE=$(realpath ../artifacts/launcher-1a72bba6/afloat-native)
+  Quick log: [native] mounted desktop v1 1 ; [native] bar layout subscribed 1 ;
+             [native] first receipt 1 (no new bar-* subscriptions)
+  reject/side-effect count: 0; screenshot old-host.png shows one clean bar
+  gate inside isolated session: scripts/check-shell.sh --all -> exit 0
+    whole log: no QML errors, no service failures (469 environment lines ignored)
+
+protocol compatibility note
+  No new bridge channel or command was added: spectrum configuration rides
+  optional bar-layout JSON keys (showAudioSpectrum, mediaMinWidth; defaults
+  true / 180 clamped 0..600 in bar_state.cpp) and existing look: palette /
+  bar-media: / media / local IPC. A host omitting them keeps defaults.
+
+ISOLATION / CLEANLINESS
+  All runs: temporary HOME, XDG dirs, private D-Bus, private Xvfb+Niri,
+  private PipeWire for the pipewire scenario, private MPRIS stub and temporary
+  state; live qs -c afloat (PID 1292) was never signalled; no automated test
+  suite was added or run; daily launch entries, binds.kdl, misc.kdl,
+  Afloat/Native/mode, lock-test.qml and ~/.config/afloat/* were untouched.

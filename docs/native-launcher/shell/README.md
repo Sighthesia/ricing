@@ -12,6 +12,7 @@
 - [托管通知中心与 ToastStack 交接](notices.md)（`bar-notices:1`、单显示者 Toast 与通知中心交互回写、Quick 无缝回退）
 - [时钟、日历日程、世界时钟与天气弹层](calendar.md)（`bar-calendar:1`、逐秒本地/世界时钟、事件圆点、选日筛选与完成态回写）
 - [托管媒体弹层与歌词行](media.md)（`bar-media:1`、跨播放器合并、本地封面缓存兜底、顶栏双行歌词与弹层 1–2 行歌词条）
+- [原生频谱、节拍与媒体视觉](spectrum-beat.md)（24 频带镜像频谱带、节拍波前与柱外光晕、顶栏进度条脉冲、弹层 40px 频谱带；私有 PipeWire 实采与 `AFLOAT_SPECTRUM_FILE` 回放）
 - [壁纸背景层、双槽解码与圆形揭示](../wallpaper/README.md)（`wallpaper:1` 接管首帧、五种填充模式、启动/实时圆形揭示、清空淡出与失败回退）
 - [独立模式设备后端](../standalone-devices/README.md)（M4 独立 `--shell`：亮度、UPower/logind、NetworkManager、BlueZ 只读采样与动作回读；托管模式保持 `bar-devices:1`）
 
