@@ -1,0 +1,125 @@
+Afloat Native — Region 1 wallpaper foundation trace (managed takeover + standalone)
+
+ENVIRONMENT
+  isolated Niri/Xvfb, output 1280x800 (1x; 1.25x => logical 1024x640 render 1280x800)
+  private D-Bus + PipeWire runtime, isolated HOME/XDG_*; no live qs, no ~/.config/afloat, no hardware changes
+  fixtures: wallA/wallB 1680x1000 PNG, wallC 900x600 PNG, broken.png invalid; empty weather-cache.json seeded for Quick runs
+  native binary: neon-build/build/afloat-native (branch feat/native-release)
+  legacy binary: artifacts/launcher-1a72bba6/afloat-native
+
+FAKE HOST (host.py, --managed-shell, protocol v1)
+  full run: run-host-full2
+    1st wallpaper command (wallA crop):
+      stdout mounted / wallpaper:1 -> ack:1:1
+      stderr: event=wallpaper_output_added output=winit total=1
+              event=wallpaper_config mode=crop configured=1
+              event=wallpaper_start boot=0 mode=crop configured=1
+              event=wallpaper_settled mode=crop
+      live-A-settled.png: full A (no reveal disc)
+    2nd command (wallB crop):
+      ack:1:2; event=wallpaper_start boot=0 mode=crop
+      event=wallpaper_reveal_start boot=0 duration_ms=480 radius=755
+      live-B-0120ms.png / live-B-0260ms.png: center OutCubic disc over A
+      live-B-settled.png: full B; event=wallpaper_reveal_done boot=0
+    3rd/4th commands (wallA then wallC mid-disc):
+      ack:1:3; A reveal starts; interrupt-mid-A.png disc A
+      ack:1:4; C starts (promotes pending A), disc expands to C
+      interrupt-C-0110ms/0260ms/0560ms.png; interrupt-C-settled.png full C
+    5th/6th/7th commands (A settle, B start, back to A):
+      reuse-A-settled.png full A; reuse-B-mid.png disc B; reuse-back-to-A.png snaps to full A
+    8th command (empty path):
+      wallpapers hide; clear-mid-fade.png srgb(103,91,62) translucent A;
+      clear-settled-floor.png srgb(28,27,31) dark floor (#1c1b1f)
+      look: light -> floor-light-mid.png srgb(177,175,180) -> floor-light-settled.png srgb(242,240,245)
+      look: dark  -> floor-dark-settled.png srgb(28,27,31)
+    9th command (wallB restore):
+      ack:1:10; reveal 480ms; restore-B.png full B
+    10th command (missing-file.png):
+      ack:1:12; event=wallpaper_start boot=0 mode=crop; event=wallpaper_failed boot=0
+      failure-keeps-B.png keeps full B
+    invalid payloads:
+      rev 13 {"path":"","mode":"bogus"} -> reject:1:13
+      rev 14 path length 5000 -> reject:1:14
+      (bridge stays alive; quit -> exit=0)
+
+  reduce run: run-host-reduce2 (AFLOAT_REDUCED_MOTION=1)
+    events: wallpaper_start boot=0 ... / wallpaper_settled mode=crop (A)
+            wallpaper_settled mode=crop (B, no reveal_start)
+            wallpaper_failed boot=0 (broken.png)
+    reduce-A-settled.png full A; reduce-B-settled.png full B (no disc); reduce-B-after-failure.png keeps B
+
+  silent run: run-host-silent (host never answers wallpaper:1)
+    stdout ends at wallpaper:1; no wallpaper_output_added, no event=wallpaper_*
+    silent-no-takeover.png: no native wallpaper surface; Quick wallpaper would remain in host
+    exit=0
+
+REAL QUICK HOST (realhost.py, qs -c afloat + AFLOAT_NATIVE_MODE=desktop, 1x)
+  full run: run-realhost-full4
+    Quick log markers:
+      [afloat:perf] wallpaper.started t=...
+      [native] mounted desktop v1 1
+      [native] bar layout/fullscreen/devices/hint/notices/calendar/media subscribed 1
+      [native] wallpaper subscribed 1
+      [native] first receipt 1
+      [afloat:perf] wallpaper.ready
+    native trace (mono_us):
+      5779488301 wallpaper_output_added output=winit total=1
+      5779488335 wallpaper_config mode=crop configured=1
+      5779522917 wallpaper_start boot=0 mode=crop configured=1   (takeover direct settle)
+      5779690767 wallpaper_settled mode=crop
+      5780463893 wallpaper_start boot=0 mode=crop                  (B from settings.json)
+      5780463958 wallpaper_config mode=crop configured=1
+      5780578522 wallpaper_reveal_start boot=0 duration_ms=480 radius=755
+      5781137430 wallpaper_reveal_done boot=0
+      5782073616 wallpaper_config mode=fit configured=1            (in-place mode change)
+      5782723909 wallpaper_start boot=0 mode=tile                  (A tile)
+      5782723944 wallpaper_reveal_start boot=0 duration_ms=480 radius=755
+      5782723973 wallpaper_config mode=tile configured=1
+      5783224947 wallpaper_reveal_done boot=0
+      5784579701 wallpaper_config mode=crop configured=1           (bogus normalized by host)
+    frame timeline (0.25s grim loop; mean luminance / center pixel):
+      frame-012 5774.094 25.1% srgb(64,64,64)  isolated compositor blank before Quick paints
+      frame-017/018     0%  srgb(0,0,0)       Quick startup before wallpaper layer commits
+      frame-021 5777.669 1.01% srgb(255,255,255)  Quick's own WallpaperBackground reveal (underlay)
+      frame-022 5778.202 5.54% srgb(255,255,255)
+      frame-023 5778.806 19.09% srgb(255,255,255)
+      frame-024 5779.394 35.83% srgb(255,255,255)  still Quick reveal; native settled at 5779.691
+      frame-025 5779.875 50.77% srgb(255,255,255)  native settled frame on top == host-initial.png
+      (no native floor/black frame; no second reveal)
+    host timeline:
+      5780.336 settings wallB crop -> 5780.596 reveal_start -> burst shots 0120/0260/0600ms -> host-B-settled full B
+      5781.903 settings wallB fit  -> host-B-fit.png: fit scale, floor letterbox visible below bar
+      5782.547 settings wallA tile -> 5782.749 reveal_start -> burst 0150/0300/0650ms -> host-tile-A-settled tiled A
+      5784.422 settings wallA bogus -> 5785.155 host-bogus-mode.png == host-initial.png (crop A, RMSE 0 below bar)
+      5785.643 gate rc=0
+    gate.txt: no QML errors, no service failures (478 env ignored)
+
+  1.25x run: run-realhost-125 (AFLOAT_LAB_SCALE=1.25)
+    bar_configure width=1024 height=48 scale=1.250; output logical 1024x640 mode 1280x800
+    same event sequence: takeover settled A (wallpaper_start boot=0 ... / wallpaper_settled),
+    B reveal duration_ms=480 radius=604, fit in-place, A tile reveal, bogus -> crop
+    gate rc=0; host-initial / host-B-fit / host-tile-A-settled / host-bogus-mode captured
+
+LEGACY 1a72bba6 COMPATIBILITY (realhost.py compat, new Quick host + old binary)
+  run-realhost-compat3
+    Quick log: wallpaper.started, [native] mounted desktop v1 1, [native] bar layout subscribed 1,
+               [native] first receipt 1, wallpaper.ready
+    no [native] wallpaper subscribed; no wallpaper: command sent
+    old native trace: no wallpaper_output_added / no event=wallpaper_*
+    old-quick-wallpaper.png: Quick's own wallA rendered (pixels srgb(230,57,70) / srgb(255,255,255))
+    old-gate.txt: no QML errors, no service failures (468 env ignored); gate rc=0
+
+STANDALONE BOOT 1.25x (boot.py native, final binary)
+  run-native-boot-125b
+    bar_configure width=1024 height=48 scale=1.250
+    event=wallpaper_start boot=1 mode=crop
+    event=wallpaper_reveal_start boot=1 duration_ms=3000 radius=604
+    before.png center=srgb(28,27,31) dark floor; reveal-0-0050ms floor;
+    reveal-1-0650ms / reveal-2-1450ms / reveal-3-2250ms center white disc; reveal-4-3350ms settled full A
+    event=wallpaper_reveal_done boot=1
+
+BOUNDARIES CHECKED
+  no changes to qs -c afloat config, binds.kdl, misc.kdl, Afloat/Native/mode, lock-test.qml,
+  real ~/.config/afloat or host hardware settings.
+  Not in scope: ColorService/colors.json extraction, click-origin reveal, spectrum/beat, music overlay,
+  wallpaper file hot-reload, multi-output hotplug live capture (single 1280x800 isolated output only).
