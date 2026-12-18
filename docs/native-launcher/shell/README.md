@@ -15,6 +15,7 @@
 - [原生频谱、节拍与媒体视觉](spectrum-beat.md)（24 频带镜像频谱带、节拍波前与柱外光晕、顶栏进度条脉冲、弹层 40px 频谱带；私有 PipeWire 实采与 `AFLOAT_SPECTRUM_FILE` 回放）
 - [原生音乐覆盖层](music-overlay.md)（顶栏媒体胶囊切换 340×130 悬浮卡片：封面块/标题/艺术家/控制行/金色进度条、工具态与本地 shuffle、键盘焦点/Esc、点击闪光、playlist 交完整媒体弹层；与 Quick `OsuMusicOverlay.qml` 同区域对照）
 - [壁纸背景层、双槽解码与圆形揭示](../wallpaper/README.md)（`wallpaper:1` 接管首帧、五种填充模式、启动/实时圆形揭示、清空淡出与失败回退）
+- [配置合并写入器与版本备份](config-store.md)（`native/config_store` 与 `--config-set`：未知 key/顺序/重复实例/大整数保真、版本化原字节备份、`flock` 单写者、原子替换与失败回退；隔离私有桶保真演练与写入→重启回读→回滚实拍）
 - [独立模式 IPC v2 与原生控制面](ipc-standalone.md)（`v2` 带参帧/回执、媒体/音量/亮度/全屏诊断 21 条路由、托管模式下旧式裸 datagram 封堵；私有 PipeWire、MPRIS 桩与 `brightnessctl` 假桩实拍，旧版 `1a72bba6` 客户端/服务器双向兼容）
 - [独立模式设备后端](../standalone-devices/README.md)（M4 独立 `--shell`：亮度、UPower/logind、NetworkManager、BlueZ 只读采样与动作回读；托管模式保持 `bar-devices:1`）
 

@@ -1,0 +1,191 @@
+CONFIG STORE MERGE WRITER TRACE
+(isolated Niri/Xvfb, isolated HOME/XDG, private AFLOAT_STATE_DIR buckets)
+
+BUILD / REPO CHECKS
+  cd source && source ../env.sh && meson compile -C ../neon-build/build -j 2 -> exit 0
+    [1/5] src_config_snapshot.cpp.o  [2/5] src_main.cpp.o
+    [3/5] src_config_store.cpp.o    [4/5] Linking target afloat-native
+  bash scripts/check-theme-tokens.sh -> exit 0
+  python3 scripts/native-inventory.py | cmp - .specs/native-migration-inventory.md -> exit 0
+  git diff --check -> exit 0
+
+IMPLEMENTATION
+  native/config_snapshot.{h,cpp}: exposed ConfigSnapshot::directory() using
+    AFLOAT_STATE_DIR or g_get_user_config_dir()/quickshell/afloat/shell.qml
+    MD5 under g_get_user_state_dir()/quickshell/by-shell/<md5>.
+  native/config_store.{h,cpp}: ordered_json merge writer, path parser
+    (key / key[idx] with ':' allowed in keys), flock on
+    <bucket>/.config-write.lock, backup of exact original bytes to
+    backups/<file>.vNNNN.bak (0600, fsync file + dir), mkstemp in same dir
+    (0600, original mode preserved, fsync, rename, fsync dir), temp cleanup
+    on failure, keep newest 10 backups.
+  native/main.cpp: `afloat-native --config-set <settings|layout|launcher>
+    <path> <json>` handled before Endpoint (no Wayland required); usage exit 2.
+  native/meson.build: added src/config_store.cpp.
+
+LAB (temporary, .agent-workflow/tasks/native-migration/lab-config, not committed)
+  lab.py     fidelity drill (C1), failure/atomic/lock drill (C2), visual
+             readback in isolated Niri (C3); 46/46 assertions
+  sheet.py   composes runs/run2/out-config-store.png (copied to docs)
+
+C1 FIDELITY DRILL (bucket "fidelity", 46/46 total)
+
+seeded settings.json (mode 0640) has:
+  top-level order: unknownTopLevel, bar, appearance, unknownBig,
+                   widgetInstanceSettings, widgetSettings
+  bar order: cornerRadius, height, position, floating, unknownBarKey,
+             floatingMargin, autoHideFullscreen
+  unknownBig = 1234567890123456789
+  widgetInstanceSettings keys: unknown:9, brightness:0(levelReadout, extra)
+  file mode 0640
+seeded layout.json:
+  unknownTop, legacySections{left,center,right}, layoutModel{version,
+  unknownModelField, widgets[4]} where two entries share instanceKey
+  "clock:0" (second disabled), widgets[3] id "unknown:0" disabled.
+seeded launcher.json: railExpanded, unknownLauncher, order[a,b]
+
+config-set runs (stdout):
+  settings bar.height 52 ->
+    ok settings.json backup=backups/settings.json.v0001.bak
+  settings appearance.colorScheme "light" ->
+    ok settings.json backup=backups/settings.json.v0002.bak
+  settings widgetInstanceSettings.brightness:0.levelReadout false ->
+    ok settings.json backup=backups/settings.json.v0003.bak
+  settings controls.volumeStep 0.08 ->
+    ok settings.json backup=backups/settings.json.v0004.bak
+  settings newTopLevel '{"added":[1,2]}' ->
+    ok settings.json backup=backups/settings.json.v0005.bak
+  layout layoutModel.widgets[2].enabled false ->
+    ok layout.json backup=backups/layout.json.v0001.bak
+  layout layoutModel.added "yes" ->
+    ok layout.json backup=backups/layout.json.v0002.bak
+  launcher railExpanded false ->
+    ok launcher.json backup=backups/launcher.json.v0001.bak
+
+verified after runs:
+  settings top-level order:
+    [unknownTopLevel, bar, appearance, unknownBig, widgetInstanceSettings,
+     widgetSettings, controls, newTopLevel]
+  bar order unchanged, height=52, unknownBarKey="keep"
+  appearance.colorScheme="light", unknownAppearance={"a":1}
+  brightness:0 {levelReadout:false, extra:"keep"}; unknown:9 preserved
+  widgetSettings.clock {timeFormat, showDate, unknownClock:42} preserved
+  controls.volumeStep=0.08; newTopLevel={"added":[1,2]}
+  raw file still contains `"unknownBig": 1234567890123456789` (not float)
+  target mode preserved 0640; backup files 0600; no .afloat-config-* temp
+  backups/settings.json.v0001.bak bytes == original seed bytes
+  backups/settings.json.v0002.bak parses to height=52, colorScheme=dark
+  layout widgets order still [clock:0, clock:0, media:0, unknown:0];
+    widgets[2].enabled=false; unknownWidgetField/dup/unknownTop/legacySections
+    preserved; widgets[3].id=="unknown:0"; layoutModel.added=="yes"
+  layout v0001.bak bytes == original layout seed bytes
+  launcher order [railExpanded, unknownLauncher, order]; railExpanded=false;
+    unknownLauncher/order preserved; v0001.bak bytes == original seed bytes
+  inspect-config rc=0:
+    {"settings":"loaded","layout":"loaded","launcher":"loaded",
+     "railExpanded":false,"height":52,"sections":[["clock"],[],[]],
+     "unsupported":0,"layoutValid":true,...}
+
+C2 FAILURE / ATOMIC / LOCK DRILL
+
+invalid inputs (all rc=2, targets byte-identical, no temp files):
+  settings bar..height 1             -> config-store: settings: invalid path
+  settings bar.height nope           -> config-store: settings: invalid json value
+  settings bar.height "unterminated  -> config-store: settings: invalid json value
+  layout layoutModel.widgets[99].enabled false
+                                     -> config-store: layout: index out of range
+  layout layoutModel.widgets[0][0] 1 -> config-store: layout: path type mismatch
+  settings "" 1                      -> config-store: settings: invalid path
+  unknown bar.height 1               -> config-store: unknown: unknown file
+
+backup failure (backups path is a regular file):
+  config-store: settings: backup failed  rc=1
+  target bytes unchanged; no temp files
+temp creation failure (state dir chmod 0555, backups dir writable):
+  backups/settings.json.v0001.bak written, then mkstemp failed:
+  config-store: settings: write failed  rc=1
+  target bytes unchanged; no temp files; backup v0001 remains
+symlink target:
+  config-store: settings: symlink refused  rc=1
+  symlink unchanged; external target bytes unchanged
+directory target:
+  config-store: settings: not a regular file  rc=1
+flock contention:
+  external process held .config-write.lock LOCK_EX;
+  spawned CLI still running after 0.7 s (blocked=True);
+  after unlock CLI rc=0, bar.height=70
+concurrent different-field writes:
+  two simultaneous CLI rc=0,0 -> {"bar":{"height":71,"position":"bottom"}}
+backup retention (12 sequential writes):
+  10 backups remain: v0003..v0012 (oldest pruned)
+
+C3 ISOLATED VISUAL READBACK (bucket "visual")
+
+seed:
+  settings: appearance{dark, themeAdaptation=true, themeScheme=faithful,
+            wallpaperMode=crop, wallpaperPath=wallB, unknownVisual=keep},
+            bar{height=48, position=top, floating=false, floatingMargin=4,
+            autoHideFullscreen=true}, controls{volumeStep=.05,brightnessStep=.05}
+  layout: unknownLayoutTop{keep:true}, layoutModel{version:1, widgets[8]:
+            launcher/media left, workspaces/clock center,
+            volume/brightness/notifications right, disabled duplicate clock:0}
+  launcher: {railExpanded:true, unknownLauncher:keep}
+
+baseline inspect:
+  height=48, railExpanded=true,
+  sections=[[launcher,media],[workspaces,clock],[volume,brightness,notifications]]
+baseline shell log:
+  event=bar_configure output=winit width=1280 height=48 scale=1.000
+  event=wallpaper_settled mode=crop
+  event=palette_applied source=python light=0 adapt=1
+  screenshot 01-before.png: dark 48px bar, center clock visible
+
+apply via config-set:
+  settings bar.height 64        -> ok settings.json backup=...v0001.bak
+  settings appearance.colorScheme "light" -> ok ...v0002.bak
+  layout layoutModel.widgets[3].enabled false -> ok layout.json ...v0001.bak
+  launcher railExpanded false   -> ok launcher.json ...v0001.bak
+after inspect:
+  height=64, railExpanded=false,
+  sections=[[launcher,media],[workspaces],[volume,brightness,notifications]]
+  layout file: 8 widgets, duplicate clock:0 entries both still present,
+  widgets[3].enabled=false, widgets[7].enabled=false, unknownLayoutTop kept,
+  settings unknownVisual kept, launcher unknownLauncher kept
+after shell log:
+  event=palette_applied source=cache light=1 adapt=1
+  event=bar_configure output=winit width=1280 height=64 scale=1.000
+  event=wallpaper_settled mode=crop
+  event=panel_setup scene_us=1132 surface_us=13 role_us=9
+  event=opening input=1
+  event=closing input=0
+  screenshot 02-after.png: light 64px bar, center clock gone
+  screenshot 03-after-launcher.png: launcher open, rail collapsed to icon rail
+
+rollback via config-set:
+  settings bar.height 48 / appearance.colorScheme "dark"
+  layout layoutModel.widgets[3].enabled true
+  launcher railExpanded true
+rollback inspect:
+  height=48, railExpanded=true,
+  sections=[[launcher,media],[workspaces,clock],[volume,brightness,notifications]]
+rollback shell log:
+  event=palette_applied source=cache light=0 adapt=1
+  event=bar_configure output=winit width=1280 height=48 scale=1.000
+  event=wallpaper_settled mode=crop
+  screenshot 04-rollback.png: dark 48px bar, center clock restored
+backups:
+  settings v0001..v0004, layout v0001..v0002, launcher v0001..v0002;
+  each v0001.bak equals seeded original bytes
+final layout: duplicate clock:0 entries and unknownLayoutTop preserved
+
+C4 GATE / COMPAT / ISOLATION
+  lab-ipc/host.py managed (new binary, real Quick host):
+    16/16 passed; reject count 0; gate scripts/check-shell.sh --all -> exit 0
+    whole log: no QML errors, no service failures (478 env lines ignored)
+  lab-ipc/host.py compat (old 1a72bba6 binary under current Quick host):
+    3/3 passed; reject count 0; gate -> exit 0
+    whole log: no QML errors, no service failures (469 env lines ignored)
+  All runs isolated HOME/XDG/private D-Bus/private state buckets; no real
+  ~/.config/afloat or -c afloat bucket touched; no daily entry, binds.kdl,
+  misc.kdl, Afloat/Native/mode or lock-test.qml touched; no automated test
+  suite added or run; NativeBridge/IPC/Quick writer path unchanged.
