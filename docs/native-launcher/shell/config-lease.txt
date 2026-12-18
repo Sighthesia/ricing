@@ -1,0 +1,106 @@
+CONFIG WRITE LEASE AND LAUNCHER RAIL TRACE
+(isolated Niri/Xvfb 1280x800, private D-Bus, isolated HOME/XDG and buckets)
+
+BUILD / REPO CHECKS
+  cd source && source ../env.sh && meson compile -C ../neon-build/build -j 2 -> exit 0
+    [1/12..11/12] recompiled main/controls/bar/apps/preferences/panel/cards/spectrum/sources/wallpaper/palette
+    [12/12] Linking target afloat-native
+  bash scripts/check-theme-tokens.sh -> exit 0
+    check-theme-tokens: every LazerTheme reference names a declared member
+  python3 scripts/native-inventory.py | cmp - .specs/native-migration-inventory.md -> exit 0
+  git diff --check -> exit 0
+
+IMPLEMENTATION
+  native/apps.h: AppIndex gains configLease=false (granted per managed child).
+  native/panel.cpp: rail toggle (id -3) updates index.railExpanded; when
+    !managed || configLease calls ConfigStore::update("launcher", doc =>
+    doc["railExpanded"]=expanded), tracing rail_write ok/created/backup and
+    rail_write_failed error; managed still emits rail:0|1 to host.
+  native/main.cpp: after "mounted" emits capability/request line
+    "config-lease:1" in both managed modes; stdin dispatch handles
+    "config-lease:1" -> index.configLease=true, trace config_lease granted=1.
+  native/bridge.h: "config-lease:" added to the 64 KiB line length bucket.
+  services/NativeBridge.qml: configLeaseActive flag; releaseConfigLease()
+    clears flag + LauncherService.railExternalWriter and logs
+    "[native] config lease released <gen>"; reconcile() resets and releases,
+    child onExited releases; SplitParser handles mounted + "config-lease:1"
+    by granting (railExternalWriter=true, log "[native] config lease granted
+    <gen>", send("config-lease:1")).
+  services/LauncherService.qml: railExternalWriter=false; railStateFile
+    onRailExpandedChanged only writes when _railAdopted && !railExternalWriter.
+
+LAB (temporary, .agent-workflow/tasks/native-migration/lab-lease, not committed)
+  lease_lab.py  standalone / managed / compat scenarios, real xdotool clicks
+                and grim captures; checks.txt + timeline.txt + gate.txt
+  sheet.py      composes runs/out-config-lease.png (copied to docs)
+
+SEED launcher.json (all scenarios)
+  {"railExpanded": true, "unknownLauncher": {"keep": 1}, "order": ["a","b"]}
+  backups/launcher.json.v0001.bak must equal these exact bytes.
+
+C1 STANDALONE --shell (runs/standalone3, 6/6; 1.25x runs/standalone-125 6/6)
+  PASS S-01 standalone launcher opens expanded from seed
+  PASS S-02 standalone collapse writes merged launcher.json with unknown keys preserved
+           {"railExpanded": false, "unknownLauncher": {"keep": 1}, "order": ["a", "b"]}
+  PASS S-03 standalone first write keeps exact backup v0001
+           backups=['launcher.json.v0001.bak']
+  PASS S-04 standalone rail_write trace reports backup
+  PASS S-05 standalone restart reads collapsed rail from launcher.json
+  PASS S-06 standalone expand writes true and creates v0002 backup preserving unknown keys
+           data={'railExpanded': True, 'unknownLauncher': {'keep': 1}, 'order': ['a', 'b']}
+           backups=['launcher.json.v0001.bak', 'launcher.json.v0002.bak']
+  traces:
+    standalone3/native-1.log: event=rail_write ok=1 created=0 backup=1
+    standalone3/native-2.log: event=rail_write ok=1 created=0 backup=1
+  visuals reviewed: 01 expanded 170px sidebar with labels, 02 collapsed icon-only
+    rail, 03 reopened after restart still collapsed, 04 re-expanded.
+
+C2 MANAGED REAL QUICK HOST (runs/managed2, 8/8)
+  PASS M-01 managed host grants config lease to new child
+  PASS M-02 managed rail toggle writes merged launcher.json preserving unknown keys
+           {"railExpanded": false, "unknownLauncher": {"keep": 1}, "order": ["a", "b"]}
+  PASS M-03 managed first write keeps exact backup v0001
+           backups=['launcher.json.v0001.bak']
+  PASS M-04 native traces lease grant and write
+  PASS M-05 managed expand writes true and keeps unknown keys
+           {"railExpanded": true, "unknownLauncher": {"keep": 1}, "order": ["a", "b"]}
+  PASS M-06 Quick releases config lease when native stops rc=0
+  PASS M-07 host log has zero rejects
+  PASS G-01 check-shell --all exit 0
+  host log excerpt:
+    [native] mounted desktop v1 1
+    [native] config lease granted 1
+    [native] palette subscribed 1
+    [native] config lease released 1
+  native.log:
+    event=config_lease granted=1
+    event=rail_write ok=1 created=0 backup=1
+    event=rail_write ok=1 created=0 backup=1
+  gate.txt:
+    whole log
+      .../quickshell/by-id/edkxg0t8qt/log.qslog
+      no QML errors, no service failures  (479 environment line(s) ignored)
+  visuals reviewed: expanded launcher with sidebar text; collapsed narrow rail;
+    after native stop Quick bar/desktop restored.
+
+C3 LEGACY BINARY 1a72bba6 (runs/compat2, 4/4)
+  PASS L-01 old binary does not trigger config lease grant
+  PASS L-02 old binary rail collapse still persisted by legacy Quick writer
+           {"railExpanded": false}
+  PASS L-03 compat host log has zero rejects
+  PASS G-01 check-shell --all exit 0
+  host log:
+    [native] mounted desktop v1 1
+    [native] bar layout subscribed 1
+    [native] first receipt 1
+  gate.txt:
+    whole log
+      .../quickshell/by-id/22mx02t8qt/log.qslog
+      no QML errors, no service failures  (469 environment line(s) ignored)
+  visuals reviewed: old launcher expanded, and collapsed after click.
+
+BOUNDARIES
+  No changes to scripts/afloat-ipc, scripts/afloat-session, qs -c afloat launch
+  path, binds.kdl/misc.kdl/Afloat/Native/mode, lock-test.qml, real config
+  buckets, or host hardware. settings.json/layout.json remain Quick-owned;
+  Quick file watches untouched. No automated test suite added or run.
