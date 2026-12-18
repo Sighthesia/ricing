@@ -168,6 +168,17 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
     if (wallpaperMode == "fit" || wallpaperMode == "stretch" || wallpaperMode == "tile" || wallpaperMode == "center" ||
         wallpaperMode == "crop")
         out.wallpaperMode = std::move(wallpaperMode);
+    auto themeScheme = value(appearance, "themeScheme", "tonal-spot"s);
+    for (const char *known : {"tonal-spot", "content", "fruit-salad", "rainbow", "monochrome", "vibrant", "faithful",
+                              "muted"})
+        if (themeScheme == known) {
+            out.themeScheme = themeScheme;
+            break;
+        }
+    auto preset = value(appearance, "presetScheme", ""s);
+    if (preset.size() <= 128)
+        out.presetScheme = std::move(preset);
+    out.themeAdaptation = value(appearance, "themeAdaptation", true);
     auto controls = value(settings, "controls", Json::object());
     out.volumeStep = clamp(int(value(controls, "volumeStep", .05f) * 100 + .5f), 1, 50);
     out.brightnessStep = clamp(int(value(controls, "brightnessStep", .05f) * 100 + .5f), 1, 25);

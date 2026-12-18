@@ -1,6 +1,7 @@
 #include "bar.h"
 #include "bridge.h"
 #include "config_snapshot.h"
+#include "palette.h"
 #include "ipc_protocol.h"
 #include "style.h"
 #include "wallpaper.h"
@@ -197,6 +198,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     Niri niri;
     Sources sources;
     unique_ptr<BarHost> barHost;
+    unique_ptr<PaletteService> palettes;
     vector<unique_ptr<Bar>> bars;
     vector<unique_ptr<WallpaperSurface>> wallpapers;
     WallpaperConfig wallpaperConfig;
@@ -329,13 +331,20 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 b->requestUpdate();
         };
     }
-    if (shell && barHost && !managed) {
-        const auto &settings = barHost->settings;
-        wallpaperConfig.path = settings.wallpaperPath;
-        wallpaperConfig.mode = settings.wallpaperMode;
-        GDateTime *dt = g_date_time_new_now_local();
-        wallpaperConfig.light = settings.isLight(g_date_time_get_hour(dt) * 60 + g_date_time_get_minute(dt));
-        g_date_time_unref(dt);
+    if (shell && barHost) {
+        palettes = make_unique<PaletteService>();
+        if (!managed) {
+            const auto &settings = barHost->settings;
+            wallpaperConfig.path = settings.wallpaperPath;
+            wallpaperConfig.mode = settings.wallpaperMode;
+            GDateTime *dt = g_date_time_new_now_local();
+            wallpaperConfig.light = settings.isLight(g_date_time_get_hour(dt) * 60 + g_date_time_get_minute(dt));
+            g_date_time_unref(dt);
+            const bool presetActive = !settings.themeAdaptation && !settings.presetScheme.empty();
+            palettes->startStandalone(wallpaperConfig.path, settings.themeScheme, wallpaperConfig.light,
+                                      settings.themeAdaptation || !settings.presetScheme.empty(),
+                                      presetActive ? settings.presetScheme : std::string{});
+        }
     }
     wayland.setOutputChangeCallback([&] { outputsDirty = true; });
     wayland.setOutputLifecycleCallbacks(
@@ -391,6 +400,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     int hostReservation = 48;
     lazer::Look look;
     bool reported = false;
+    bool managedPaletteReceived = false;
+    string startupCachePath;
     // Coalesce the first Niri, device and application snapshots. An opening
     // already in flight takes priority over the bar's cold font/shader work.
     const auto barDeadline = micros() + 100000;
@@ -451,6 +462,76 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             panel->setOpen(show);
         syncPanelPin();
     };
+    auto applyPalette = [&] {
+        if (!palettes || !palettes->valid())
+            return;
+        const bool live = !managed || managedPaletteReceived;
+        const auto &p = palettes->current();
+        bool floorsChanged = false;
+        if (managed && live) {
+            if (p.light) {
+                if (!(wallpaperConfig.floorLight == p.surface)) {
+                    wallpaperConfig.floorLight = p.surface;
+                    floorsChanged = true;
+                }
+            } else if (!(wallpaperConfig.floorDark == p.surface)) {
+                wallpaperConfig.floorDark = p.surface;
+                floorsChanged = true;
+            }
+        } else {
+            if (palettes->hasDark() && !(wallpaperConfig.floorDark == palettes->dark().surface)) {
+                wallpaperConfig.floorDark = palettes->dark().surface;
+                floorsChanged = true;
+            }
+            if (palettes->hasLight() && !(wallpaperConfig.floorLight == palettes->light().surface)) {
+                wallpaperConfig.floorLight = palettes->light().surface;
+                floorsChanged = true;
+            }
+        }
+        if (floorsChanged)
+            for (auto &w : wallpapers)
+                w->setConfig(wallpaperConfig);
+        if (!live)
+            return;
+        if (!managed) {
+            auto derived = p.look(lazer::reducedMotion());
+            if (barHost && !barHost->settings.flashGlow)
+                derived.halo = derived.tickHalo = lazer::transparent;
+            look = derived;
+            if (barHost) {
+                barHost->controls.hostLook = look;
+                barHost->controls.refresh();
+            }
+        }
+        if (barHost) {
+            barHost->controls.themeSurface = p.surface;
+            barHost->controls.themeAdapt = p.adapt;
+            barHost->controls.themeRevision++;
+        }
+        for (auto &b : bars)
+            b->invalidate();
+        auto next = palette;
+        next.primary = p.primary;
+        next.onPrimary = p.onPrimary;
+        next.primaryContainer = p.primaryContainer;
+        next.secondary = p.secondary;
+        next.onSecondary = p.onSecondary;
+        next.tertiary = p.tertiary;
+        next.onTertiary = p.onTertiary;
+        next.error = p.error;
+        next.onError = p.onError;
+        next.surface = p.surface;
+        next.onSurface = p.onSurface;
+        next.onSurfaceVariant = p.onSurfaceVariant;
+        next.surfaceContainerLow = p.surfaceContainerLow;
+        next.surfaceContainerHigh = p.surfaceContainerHigh;
+        next.surfaceContainerHighest = p.surfaceContainerHighest;
+        next.outlineVariant = p.outline;
+        next.shadow = p.shadow;
+        setPalette(next);
+    };
+    if (palettes && palettes->valid())
+        applyPalette();
     wayland.setKeyboardEventCallback([&](auto &event) {
         if (panel && panel->open)
             panel->keyboard(event);
@@ -524,6 +605,10 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                         wallpaperConfig.light = light;
                         for (auto &w : wallpapers)
                             w->setConfig(wallpaperConfig);
+                        if (palettes && palettes->selectLight(light)) {
+                            applyPalette();
+                            trace("palette_light", "light=%d", light ? 1 : 0);
+                        }
                     }
                 }
             }
@@ -545,6 +630,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 puts("bar-calendar:1");
                 puts("bar-media:1");
                 puts("wallpaper:1");
+                puts("palette:1");
             }
             if (barHost && barHost->hasBluetooth())
                 puts("bluetooth:1");
@@ -584,6 +670,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             niri.addPoll(fds);
             barHost->controls.addPoll(fds);
         }
+        if (palettes && palettes->fd() >= 0)
+            fds.push_back({palettes->fd(), POLLIN, 0});
         auto texIdx = textures.addPollFds(fds);
         int timeout = timers.pollTimeoutMs();
         if (barHost)
@@ -786,8 +874,22 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                         w->setConfig(wallpaperConfig);
                     if (first)
                         syncWallpapers();
+                    if (managed && palettes && !managedPaletteReceived &&
+                        startupCachePath != wallpaperConfig.path) {
+                        startupCachePath = wallpaperConfig.path;
+                        palettes->applyStartupCache(wallpaperConfig.path);
+                        if (palettes->valid())
+                            applyPalette();
+                    }
                     trace("wallpaper_config", "mode=%s configured=%d", wallpaperConfig.mode.c_str(),
                           !wallpaperConfig.path.empty());
+                } else if (barHost && cmd.starts_with("palette:")) {
+                    if (!palettes || !palettes->applyHost(cmd))
+                        return false;
+                    managedPaletteReceived = true;
+                    applyPalette();
+                    trace("palette_host", "light=%d adapt=%d", palettes->current().light ? 1 : 0,
+                          palettes->current().adapt ? 1 : 0);
                 } else if (barHost && cmd.starts_with("bt:")) {
                     if (!barHost->updateBluetooth(cmd.substr(3)))
                         return false;
@@ -840,6 +942,14 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         if (barHost) {
             niri.dispatch(fds);
             barHost->controls.dispatch(fds);
+        }
+        if (palettes && palettes->fd() >= 0) {
+            bool ready = false;
+            for (auto &fd : fds)
+                if (fd.fd == palettes->fd() && (fd.revents & POLLIN))
+                    ready = true;
+            if (ready && palettes->drain())
+                applyPalette();
         }
         textures.dispatch(fds, texIdx);
         // An opening may arrive on either the launcher socket or the

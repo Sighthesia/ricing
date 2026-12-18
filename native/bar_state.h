@@ -21,6 +21,8 @@ struct BarSettings {
     int mediaMinWidth = 180;
     std::string brightnessReadout = "always";
     std::string wallpaperPath, wallpaperMode = "crop";
+    std::string themeScheme = "tonal-spot", presetScheme;
+    bool themeAdaptation = true;
     bool autoHideFullscreen = true;
     int sunrise = 390, sunset = 1110;
     bool isLight(int minute) const;

@@ -125,6 +125,7 @@ class Flyout final : public Surface {
     Node root;
     Node *face = nullptr, *sub = nullptr;
     Color paper, inkColor, secondary;
+    Color accent, selectedFill;
     Look look;
     vector<Region> regions;
     vector<int> path;
@@ -413,7 +414,7 @@ class Flyout final : public Surface {
         const float cardH = avail ? (showReason ? 90.f : 72.f) : 56.f;
         rootPanel(w, 48 + 12 + cardH + 12);
         header(*face, r, "屏幕亮度", "sun", w);
-        Color cardBg = host.light ? hex("#E8E5EE") : hex("#2A2635");
+        const Color cardBg = look.light ? lerpColor(paper, inkColor, .08f) : look.hoverFill;
         place(*box(*face, cardBg, 6), 12, 60, w - 24, cardH);
         if (!avail) {
             line(*face, r, b.reason.empty() ? "未检测到背光设备" : b.reason, 24, 88, w - 48, 13, FontWeight::Normal,
@@ -465,7 +466,7 @@ class Flyout final : public Surface {
         const float w = 280;
         rootPanel(w, totalH);
         header(*face, r, "电池", charging ? "battery-charging" : "battery-3", w);
-        Color cardBg = host.light ? hex("#E8E5EE") : hex("#2A2635");
+        const Color cardBg = look.light ? lerpColor(paper, inkColor, .08f) : look.hoverFill;
         float y = 60;
         place(*box(*face, cardBg, 6), 12, y, w - 24, cardH);
         if (!avail) {
@@ -500,7 +501,7 @@ class Flyout final : public Surface {
             action(*face, {12, y, w - 24, lidH}, {Action::LidToggle});
             line(*face, r, b.lidReason.empty() ? "合盖关屏不休眠" : b.lidReason, 24, y + 20, w - 96, 13, FontWeight::Normal);
             place(*box(*face, b.lidEnabled ? accent : withAlpha(secondary, .32f), 9), w - 54, y + 11, 32, 18);
-            place(*box(*face, ink, 7), b.lidEnabled ? w - 38 : w - 52, y + 13, 14, 14);
+            place(*box(*face, inkColor, 7), b.lidEnabled ? w - 38 : w - 52, y + 13, 14, 14);
         } else {
             line(*face, r, "合盖策略不可用", 24, y + 20, w - 48, 12, FontWeight::Normal, true);
         }
@@ -526,7 +527,7 @@ class Flyout final : public Surface {
         rootPanel(w, min(48 + totalBody, 460.f));
         header(*face, r, "网络", wired ? "ethernet" : (wifiOn ? "wifi" : "wifi-off"), w);
         auto &body = pane(*face, w, mainRect.h, 48, totalBody, 0);
-        Color cardBg = host.light ? hex("#E8E5EE") : hex("#2A2635");
+        const Color cardBg = look.light ? lerpColor(paper, inkColor, .08f) : look.hoverFill;
         float y = 12;
         place(*box(body, cardBg, 6), 12, y, w - 24, linkH);
         string linkTitle = wired          ? (n.ethernetName.empty() ? "有线已连接" : n.ethernetName)
@@ -549,7 +550,7 @@ class Flyout final : public Surface {
             action(body, {12, y, w - 84, ctrlH}, {Action::WifiToggle});
         line(body, r, "Wi-Fi", 24, y + 19, 100, 13, FontWeight::SemiBold, !(n.wifiAvailable || !n.known));
         place(*box(body, wifiOn ? accent : withAlpha(secondary, .32f), 9), w - 114, y + 10, 32, 18);
-        place(*box(body, ink, 7), wifiOn ? w - 98 : w - 112, y + 12, 14, 14);
+        place(*box(body, inkColor, 7), wifiOn ? w - 98 : w - 112, y + 12, 14, 14);
 
         place(*box(body, cardBg, 6), w - 66, y, 54, ctrlH);
         if (wifiOn)
@@ -600,7 +601,7 @@ class Flyout final : public Surface {
         rootPanel(w, min(48 + totalBody, 440.f));
         header(*face, r, "蓝牙", "bluetooth", w);
         auto &body = pane(*face, w, mainRect.h, 48, totalBody, 0);
-        Color cardBg = host.light ? hex("#E8E5EE") : hex("#2A2635");
+        const Color cardBg = look.light ? lerpColor(paper, inkColor, .08f) : look.hoverFill;
         float y = 12;
 
         place(*box(body, cardBg, 6), 12, y, w - 84, ctrlH);
@@ -610,7 +611,7 @@ class Flyout final : public Surface {
              24, y + 20, w - 138, 13, FontWeight::SemiBold, !avail);
         if (avail) {
             place(*box(body, on ? accent : withAlpha(secondary, .32f), 9), w - 114, y + 11, 32, 18);
-            place(*box(body, ink, 7), on ? w - 98 : w - 112, y + 13, 14, 14);
+            place(*box(body, inkColor, 7), on ? w - 98 : w - 112, y + 13, 14, 14);
         }
         place(*box(body, cardBg, 6), w - 66, y, 54, ctrlH);
         if (avail && on)
@@ -756,7 +757,7 @@ class Flyout final : public Surface {
         place(*box(*face, withAlpha(secondary, .18f)), 12, headerH - 1, w - 24, 1);
 
         auto &body = pane(*face, w, mainRect.h, headerH, bodyH, 0);
-        Color cardBg = host.light ? hex("#E8E5EE") : hex("#2A2635");
+        const Color cardBg = look.light ? lerpColor(paper, inkColor, .08f) : look.hoverFill;
         if (!count) {
             alignText(r, *label(body, "当前工作区无窗口", 13, secondary), w / 2, 29, true);
             return;
@@ -897,7 +898,7 @@ class Flyout final : public Surface {
                 22,
                 !enabled ? secondary
                 : k      ? inkColor
-                         : ink)
+                         : inkColor)
                 ->setPosition(x - 11, 154 + bandOffset);
         }
         float y = 200 + bandOffset;
@@ -971,7 +972,7 @@ class Flyout final : public Surface {
         rootPanel(w, min(620.f, 48.f + bodyLen));
         header(*face, r, "时钟与日历", "calendar", w);
         auto &body = pane(*face, w, mainRect.h, 48, bodyLen, 0);
-        Color cardBg = host.light ? hex("#E8E5EE") : hex("#2A2635");
+        const Color cardBg = look.light ? lerpColor(paper, inkColor, .08f) : look.hoverFill;
         float y = 10.f;
 
         // Card 1: Live local clock + UTC offset + optional weather strip
@@ -1049,11 +1050,11 @@ class Flyout final : public Surface {
             }
             action(body, {x - 16, cy - 15, 32, 30}, {Action::SelectDay, 0, Audio::Output, 0, dk});
             alignText(r,
-                      *label(body, to_string(d), 13, isToday ? ink : inkColor,
+                      *label(body, to_string(d), 13, inkColor,
                              isToday || isSel ? FontWeight::Bold : FontWeight::Normal),
                       x, cy - (hasEv ? 2.f : 0.f), true);
             if (hasEv)
-                place(*box(body, isToday ? ink : accent, 2), x - 2, cy + 9, 4, 4);
+                place(*box(body, isToday ? inkColor : accent, 2), x - 2, cy + 9, 4, 4);
         }
         y += gridCardH + 8.f;
 
@@ -1070,7 +1071,7 @@ class Flyout final : public Surface {
                     action(body, {16, ey, w - 32, 32}, {Action::ToggleEvent, 0, Audio::Output, 0, ev->id});
                 place(*box(body, ev->done ? accent : withAlpha(secondary, .25f), 3), 24, ey + 9, 14, 14);
                 if (ev->done)
-                    glyph(body, r, "check", 31, ey + 16, 11, ink);
+                    glyph(body, r, "check", 31, ey + 16, 11, inkColor);
                 string timeTxt = ev->time.empty() ? "全天" : ev->time;
                 auto tm = label(body, timeTxt, 11, secondary, FontWeight::SemiBold);
                 tm->setFontFamily("monospace");
@@ -1185,18 +1186,26 @@ class Flyout final : public Surface {
         if (!host.hostLook) {
             look.light = host.light;
             if (look.light) {
-                look.wash = accent;
-                look.halo = rgba(std::lerp(accent.r, 1.f, .95f), std::lerp(accent.g, 1.f, .95f),
-                                 std::lerp(accent.b, 1.f, .95f), 1.f);
+                look.wash = lazer::accent;
+                look.halo = rgba(std::lerp(lazer::accent.r, 1.f, .95f), std::lerp(lazer::accent.g, 1.f, .95f),
+                                 std::lerp(lazer::accent.b, 1.f, .95f), 1.f);
             }
             if (!host.config.flashGlow)
                 look.halo = look.tickHalo = transparent;
+            accent = lazer::accent;
+            selectedFill = lazer::selectedFill;
+            paper = host.light ? barLight : card;
+            inkColor = host.light ? railInk : ink;
+            secondary = host.light ? hex("#625D70") : muted;
+        } else {
+            accent = look.accent;
+            selectedFill = look.selectedFill;
+            paper = look.face;
+            inkColor = look.ink;
+            secondary = look.muted;
         }
         reduce = look.reduce;
         mediaSpectrum.reset();
-        paper = host.light ? barLight : card;
-        inkColor = host.light ? railInk : ink;
-        secondary = host.light ? hex("#625D70") : muted;
         switch (owner.type) {
         case Control::Center:
             notificationCenter(r);
@@ -1774,6 +1783,411 @@ class Flyout final : public Surface {
     }
 };
 
+// OsuMusicOverlay.qml: a fixed 340x130 floating now-playing card. The bar's
+// media capsule toggles it; the playlist control opens the full music panel.
+class MusicOverlay final : public Surface {
+    Controls &host;
+    zwlr_layer_surface_v1 *role = nullptr;
+    wl_output *output = nullptr;
+    Node root;
+    Node *card = nullptr;
+    Box *progressFill = nullptr;
+    struct Button {
+        int kind = 0; // 0 shuffle, 1 previous, 2 play/pause, 3 next, 4 playlist
+        Rect rect{};
+        Node *node = nullptr;
+        Box *bg = nullptr;
+        Box *flash = nullptr;
+        Image *icon = nullptr;
+        bool enabled = true, active = false;
+        bool seenFill = false, seenBorder = false, seenTint = false;
+        Color seenFillColor{}, seenBorderColor{}, seenTintColor{};
+        float seenBorderW = -1.f;
+    };
+    vector<Button> buttons;
+    Look look;
+    bool interactive = false, closing = false, finished = false;
+    bool reduce = reducedMotion(), dirty = true, moving = false, keyboardMode = false;
+    Tween reveal;
+    int focusIndex = 0, hovered = -1, pressed = -1, flashIndex = -1;
+    long long flashStart = 0;
+    float px = -1, py = -1, anchorX = 0;
+
+    Color gold() const { return look.light ? hex("#8A7000") : hex("#FFD000"); }
+    bool bottom() const { return host.config.bottom; }
+    float progress() const {
+        auto p = host.player();
+        return p && p->length > 0 ? clamp(float(p->position) / float(p->length), 0.f, 1.f) : 0.f;
+    }
+    struct State {
+        bool has = false, playing = false, canPrev = false, canPlay = false, canNext = false;
+        string title, artist;
+    };
+    State state() const {
+        auto p = host.player();
+        const auto &rm = host.remoteMedia;
+        const bool remote = rm.known && rm.present;
+        State s;
+        s.has = p || remote;
+        s.playing = remote ? rm.playing : (p && p->playing);
+        s.title = remote ? rm.title : (p ? p->title : "");
+        s.artist = remote ? rm.artist : (p ? p->artist : "");
+        if (p) {
+            s.canPrev = p->canPrev;
+            s.canNext = p->canNext;
+            s.canPlay = s.playing ? p->canPause : p->canPlay;
+        } else if (remote && rm.capsKnown) {
+            s.canPrev = rm.canPrev;
+            s.canPlay = rm.canToggle;
+            s.canNext = rm.canNext;
+        }
+        return s;
+    }
+    void setKeyboard(bool active) {
+        if (!role || !m_surface)
+            return;
+        zwlr_layer_surface_v1_set_keyboard_interactivity(
+            role, active ? ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE
+                         : ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
+        wl_surface_commit(m_surface);
+    }
+    void setCardInput(bool active) {
+        if (!m_surface)
+            return;
+        if (active)
+            setInputRegion({{0, 0, 340, 130}});
+        else
+            setInputRegion({});
+    }
+    int hit(float x, float y) const {
+        for (int i = 0; i < int(buttons.size()); ++i)
+            if (buttons[i].rect.contains(x, y))
+                return i;
+        return -1;
+    }
+    int firstEnabled() const {
+        for (int i = 0; i < int(buttons.size()); ++i)
+            if (buttons[i].enabled)
+                return i;
+        return 0;
+    }
+    void activate(int i) {
+        if (i < 0 || i >= int(buttons.size()) || !buttons[i].enabled || closing || !interactive)
+            return;
+        flashIndex = i;
+        flashStart = micros();
+        switch (buttons[i].kind) {
+        case 0:
+            host.musicShuffle = !host.musicShuffle;
+            trace("music_overlay_action", "action=shuffle active=%d", host.musicShuffle ? 1 : 0);
+            refresh();
+            break;
+        case 1:
+            host.media->previous();
+            trace("music_overlay_action", "action=previous");
+            break;
+        case 2:
+            host.media->playPause();
+            trace("music_overlay_action", "action=playpause");
+            break;
+        case 3:
+            host.media->next();
+            trace("music_overlay_action", "action=next");
+            break;
+        case 4:
+            trace("music_overlay_action", "action=playlist");
+            host.closeMusicOverlay();
+            host.openMusicPanel(output, anchorX);
+            return;
+        }
+        requestUpdate();
+    }
+    void rebuild(Renderer &r) {
+        dirty = false;
+        if (card)
+            root.removeChild(card);
+        card = nullptr;
+        progressFill = nullptr;
+        buttons.clear();
+        root.setSize(340, 130);
+        look = host.hostLook.value_or(Look{});
+        if (!host.hostLook) {
+            look.light = host.light;
+            if (look.light) {
+                look.wash = accent;
+                look.halo = rgba(std::lerp(accent.r, 1.f, .95f), std::lerp(accent.g, 1.f, .95f),
+                                 std::lerp(accent.b, 1.f, .95f), 1.f);
+            }
+            if (!host.config.flashGlow)
+                look.halo = look.tickHalo = transparent;
+        }
+        reduce = look.reduce;
+        auto s = state();
+        card = child<Node>(root);
+        place(*card, 0, 0, 340, 130);
+        place(*box(*card, hex("#191A20F0"), 4), 0, 0, 340, 130);
+        place(*box(*card, look.accent, 0), 0, 0, 92, 126);
+        alignText(r, *label(*card, "osu!", 22, hex("#FFFFFF"), FontWeight::Bold), 46, 63, true);
+        const string titleText = s.has && !s.title.empty() ? s.title : "暂无播放内容";
+        auto title = label(*card, titleText, 16, hex("#FFFFFF"), FontWeight::Bold);
+        title->setMaxWidth(220);
+        title->setEllipsize(TextEllipsize::End);
+        title->measure(r);
+        title->setPosition(106, 13);
+        auto artist = label(*card, s.has ? s.artist : "", 12, withAlpha(look.muted, .72f));
+        artist->setMaxWidth(220);
+        artist->setEllipsize(TextEllipsize::End);
+        artist->measure(r);
+        artist->setPosition(106, 13 + title->height() + 2);
+        place(*box(*card, hex("#00000055"), 0), 0, 126, 340, 4);
+        progressFill = box(*card, gold(), 0);
+        place(*progressFill, 0, 126, 340 * progress(), 4);
+        constexpr float centers[] = {127.f, 169.f, 216.f, 263.f, 305.f};
+        constexpr float sizes[] = {30.f, 30.f, 40.f, 30.f, 30.f};
+        const bool enabled[] = {true, s.canPrev, s.canPlay, s.canNext, true};
+        const char *icons[] = {"shuffle.svg", "previous.svg", s.playing ? "pause.svg" : "play.svg", "next.svg",
+                               "playlist.svg"};
+        for (int i = 0; i < 5; ++i) {
+            Button b;
+            b.kind = i;
+            b.enabled = enabled[i];
+            b.active = i == 0 && host.musicShuffle;
+            const float w = sizes[i], h = sizes[i];
+            b.rect = {centers[i] - w / 2, 73, w, h};
+            b.node = child<Node>(*card);
+            place(*b.node, b.rect.x, b.rect.y, w, h);
+            b.bg = box(*b.node, transparent, w / 2);
+            place(*b.bg, 0, 0, w, h);
+            const float iconSize = i == 2 ? 20.f : 18.f;
+            b.icon = svg(*b.node, r, icons[i], iconSize, b.active ? gold() : hex("#FFFFFF"));
+            b.icon->setPosition(round((w - iconSize) / 2), round((h - iconSize) / 2));
+            b.flash = box(*b.node, hex("#FFFFFF"), w / 2);
+            place(*b.flash, 0, 0, w, h);
+            b.flash->setVisible(false);
+            b.node->setOpacity(b.enabled ? 1.f : .45f);
+            buttons.push_back(std::move(b));
+        }
+    }
+    void syncVisuals() {
+        for (size_t i = 0; i < buttons.size(); ++i) {
+            auto &b = buttons[i];
+            const bool focused = keyboardMode && int(i) == focusIndex && !closing;
+            const bool hoverNow = interactive && !closing && int(i) == hovered && b.enabled;
+            const Color fill = hoverNow ? hex("#FFFFFF16") : transparent;
+            const float bw = b.kind == 2 ? 2.f : (focused ? 1.f : 0.f);
+            const Color bc = b.active ? gold() : hex("#FFFFFF");
+            if (!b.seenFill || !(b.seenFillColor == fill)) {
+                b.seenFill = true;
+                b.seenFillColor = fill;
+                b.bg->setFill(fill);
+            }
+            if (!b.seenBorder || b.seenBorderW != bw || !(b.seenBorderColor == bc)) {
+                b.seenBorder = true;
+                b.seenBorderW = bw;
+                b.seenBorderColor = bc;
+                if (bw <= 0.f)
+                    b.bg->clearBorder();
+                else
+                    b.bg->setBorder(bc, bw);
+            }
+            const Color tint = b.active ? gold() : hex("#FFFFFF");
+            if (!b.seenTint || !(b.seenTintColor == tint)) {
+                b.seenTint = true;
+                b.seenTintColor = tint;
+                b.icon->setForegroundTint(fixedColorSpec(tint));
+            }
+        }
+    }
+    void prepare() {
+        UiPhaseScope scope(UiPhase::Layout);
+        if (dirty)
+            rebuild(renderTarget().renderer());
+        moving = reveal.advance(closing ? fast : medium, reduce);
+        if (!card)
+            return;
+        card->setOpacity(reveal.current);
+        card->setPosition(0, reduce ? 0.f : -4.f * (1.f - reveal.current));
+        if (progressFill) {
+            const float value = progress();
+            place(*progressFill, 0, 126, 340 * value, 4);
+            progressFill->setVisible(value > 0.f);
+        }
+        syncVisuals();
+        for (auto &b : buttons)
+            if (b.flash && b.flash->visible())
+                b.flash->setVisible(false);
+        if (flashIndex >= 0 && flashStart && flashIndex < int(buttons.size())) {
+            const float t = unit(elapsed(flashStart) / (reduce ? 100.f : 160.f));
+            if (t >= 1.f) {
+                flashStart = 0;
+                flashIndex = -1;
+            } else {
+                auto &b = buttons[flashIndex];
+                place(*b.flash, 0, 0, b.rect.w, b.rect.h);
+                b.flash->setVisible(true);
+                b.flash->setOpacity(.6f * (1.f - t));
+                moving = true;
+            }
+        } else if (flashStart) {
+            const float t = unit(elapsed(flashStart) / (reduce ? 100.f : 160.f));
+            if (t >= 1.f) {
+                flashStart = 0;
+                flashIndex = -1;
+            } else {
+                moving = true;
+            }
+        }
+        if (closing && reveal.current <= 0.f && !moving)
+            finished = true;
+        requestRedraw();
+    }
+    void onFrameCallbackDone() override {
+        if (moving)
+            requestUpdate();
+    }
+
+  public:
+    wl_output *targetOutput() const { return output; }
+    bool isClosing() const { return closing; }
+    bool isFinished() const { return finished; }
+    MusicOverlay(Controls &c, WaylandConnection &w, RenderContext &context, wl_output *target = nullptr)
+        : Surface(w), host(c), output(target) {
+        setRenderContext(&context);
+        setSceneRoot(&root);
+        setHoldFirstFrameForPendingContent(false);
+        setPrepareFrameCallback([this](bool, bool) { prepare(); });
+        setConfigureCallback([this](uint32_t w, uint32_t h) {
+            trace("music_overlay_configure", "width=%u height=%u scale=%.3f", w, h, effectiveBufferScale());
+            refresh();
+        });
+        setScaleChangedCallback([this](float) { refresh(); });
+    }
+    ~MusicOverlay() override {
+        setSceneRoot(nullptr);
+        if (m_surface)
+            m_connection.unregisterSurface(m_surface);
+        if (role)
+            zwlr_layer_surface_v1_destroy(role);
+    }
+    bool initialize() override {
+        if (!createWlSurface())
+            return false;
+        role = zwlr_layer_shell_v1_get_layer_surface(m_connection.extension<LayerShell>().shell, m_surface, output,
+                                                     ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "afloat-native-music-overlay");
+        if (!role)
+            return false;
+        static const zwlr_layer_surface_v1_listener listener{
+            [](void *p, zwlr_layer_surface_v1 *s, uint32_t serial, uint32_t w, uint32_t h) {
+                zwlr_layer_surface_v1_ack_configure(s, serial);
+                static_cast<MusicOverlay *>(p)->onConfigure(w, h);
+            },
+            [](void *p, zwlr_layer_surface_v1 *) { static_cast<MusicOverlay *>(p)->finished = true; }};
+        zwlr_layer_surface_v1_add_listener(role, &listener, this);
+        zwlr_layer_surface_v1_set_size(role, 340, 130);
+        zwlr_layer_surface_v1_set_anchor(role, ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT |
+                                                   (bottom() ? ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM
+                                                             : ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP));
+        zwlr_layer_surface_v1_set_exclusive_zone(role, -1);
+        const int edge = host.config.margin + host.config.height + 4;
+        const int right = host.config.margin + 12;
+        zwlr_layer_surface_v1_set_margin(role, bottom() ? 0 : edge, right, bottom() ? edge : 0, 0);
+        zwlr_layer_surface_v1_set_keyboard_interactivity(role, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
+        setInputRegion({});
+        setRunning(true);
+        wl_surface_commit(m_surface);
+        return true;
+    }
+    void show(float anchor) {
+        if (!role)
+            return;
+        anchorX = anchor;
+        interactive = true;
+        closing = finished = false;
+        reveal.jump(0);
+        reveal.target(1);
+        keyboardMode = false;
+        hovered = pressed = -1;
+        flashIndex = -1;
+        flashStart = 0;
+        dirty = true;
+        setKeyboard(true);
+        setCardInput(true);
+        wl_surface_commit(m_surface);
+        focusIndex = firstEnabled();
+        const auto s = state();
+        trace("music_overlay_open", "bottom=%d can_prev=%d can_play=%d can_next=%d", bottom() ? 1 : 0,
+              s.canPrev ? 1 : 0, s.canPlay ? 1 : 0, s.canNext ? 1 : 0);
+        requestUpdate();
+    }
+    void hide() {
+        if (closing)
+            return;
+        closing = true;
+        interactive = false;
+        setKeyboard(false);
+        setCardInput(false);
+        wl_surface_commit(m_surface);
+        hovered = pressed = -1;
+        reveal.target(0);
+        trace("music_overlay_close");
+        requestUpdate();
+    }
+    void refresh() {
+        dirty = true;
+        requestUpdate();
+    }
+    void tick() {}
+    void keyboard(const KeyboardEvent &e) {
+        if (!interactive || closing || finished || !e.pressed || e.repeat || buttons.empty())
+            return;
+        if (e.sym == XKB_KEY_Escape) {
+            host.closeMusicOverlay();
+            return;
+        }
+        keyboardMode = true;
+        if (e.sym == XKB_KEY_Tab || e.sym == XKB_KEY_Right || e.sym == XKB_KEY_Left) {
+            const int dir = e.sym == XKB_KEY_Left ? -1 : 1;
+            int i = focusIndex + dir;
+            while (i >= 0 && i < int(buttons.size()) && !buttons[i].enabled)
+                i += dir;
+            if (i >= 0 && i < int(buttons.size())) {
+                focusIndex = i;
+                trace("music_overlay_focus", "index=%d", focusIndex);
+            }
+            requestUpdate();
+            return;
+        }
+        if (e.sym == XKB_KEY_Return || e.sym == XKB_KEY_KP_Enter || e.sym == XKB_KEY_space)
+            activate(focusIndex);
+    }
+    void pointer(const PointerEvent &e) {
+        using P = PointerEvent::Type;
+        if (closing || finished)
+            return;
+        px = float(e.sx);
+        py = float(e.sy);
+        keyboardMode = false;
+        if (e.type == P::Leave) {
+            px = py = -1;
+            hovered = pressed = -1;
+            requestUpdate();
+            return;
+        }
+        const int h = hit(px, py);
+        hovered = h >= 0 && buttons[h].enabled ? h : -1;
+        if (e.type == P::Button && e.button == BTN_LEFT) {
+            if (e.pressed) {
+                pressed = interactive ? hovered : -1;
+            } else {
+                if (interactive && pressed >= 0 && pressed == h && buttons[pressed].enabled)
+                    activate(pressed);
+                pressed = -1;
+            }
+        }
+        requestUpdate();
+    }
+};
+
 Controls::Controls(WaylandConnection &w, RenderContext &r, const BarSettings &settings, AppIndex &apps)
     : wayland(w), context(r), config(settings), index(apps) {
     notices = make_unique<Notices>(config.notifications);
@@ -1799,6 +2213,7 @@ void Controls::syncSources() {
         standalone = make_unique<Devices>(config.brightnessStep);
 }
 Controls::~Controls() {
+    overlay.reset();
     flyout.reset();
     toasts.reset();
 }
@@ -1812,7 +2227,7 @@ void Controls::command(string_view cmd, wl_output *output) {
     else if (cmd == "dnd")
         notices->setDnd(!notices->dnd);
     else if (cmd == "media")
-        click({Control::Music}, 0, BTN_LEFT, output);
+        openMusicPanel(output);
     else if (cmd == "playPause")
         media->playPause();
     else if (cmd == "previous")
@@ -1855,6 +2270,8 @@ void Controls::show(Control c, float x, bool pin, wl_output *output) {
         audio = make_unique<Audio>();
     if (c.type == Control::None || (c.type == Control::Item && !item(c.key)))
         return;
+    if (overlay)
+        closeMusicOverlay(false);
     if (flyout && (flyout->finished || (output && flyout->targetOutput() != output)))
         flyout.reset();
     if (!flyout) {
@@ -1866,6 +2283,35 @@ void Controls::show(Control c, float x, bool pin, wl_output *output) {
         }
     }
     flyout->show(std::move(c), x, pin);
+}
+void Controls::showMusicOverlay(wl_output *output, float anchorX) {
+    musicAnchor = anchorX;
+    if (overlay && !overlay->isClosing() && overlay->targetOutput() == output)
+        return;
+    overlay.reset();
+    overlay = make_unique<MusicOverlay>(*this, wayland, context, output);
+    if (!overlay->initialize()) {
+        trace("popup_unavailable");
+        overlay.reset();
+        return;
+    }
+    overlay->show(anchorX);
+}
+void Controls::closeMusicOverlay(bool immediate) {
+    if (!overlay)
+        return;
+    if (immediate) {
+        overlay.reset();
+        trace("music_overlay_unmapped", "");
+        return;
+    }
+    overlay->hide();
+}
+void Controls::openMusicPanel(wl_output *output, float anchorX) {
+    deadline = 0;
+    if (overlay)
+        closeMusicOverlay(false);
+    show({Control::Music}, anchorX, true, output);
 }
 bool Controls::updateDevices(string_view body) {
     if (standalone)
@@ -1938,6 +2384,17 @@ bool Controls::updateMedia(string_view body) {
     if (next.present) {
         auto playing = data.find("playing");
         next.playing = playing != data.end() && playing->is_boolean() && playing->get<bool>();
+        auto flag = [&](const char *key, bool &out) {
+            auto it = data.find(key);
+            if (it == data.end() || !it->is_boolean())
+                return false;
+            out = it->get<bool>();
+            return true;
+        };
+        const bool anyPrev = flag("canGoPrevious", next.canPrev);
+        const bool anyToggle = flag("canTogglePlayback", next.canToggle);
+        const bool anyNext = flag("canGoNext", next.canNext);
+        next.capsKnown = anyPrev || anyToggle || anyNext;
         next.title = textOf("title");
         next.artist = textOf("artist");
         next.album = textOf("album");
@@ -1976,6 +2433,11 @@ void Controls::hover(Control c, float x, wl_output *output) {
         return;
     if (flyout && !flyout->closing && flyout->owner.type == Control::Hint && hint.held)
         return;
+    if (overlay) {
+        musicAnchor = x;
+        if (c.type == Control::Music)
+            c = {};
+    }
     if (c.type == Control::Settings || c.type == Control::Context || c.type == Control::Hint ||
         (config.managed && c.type == Control::Center))
         c = {};
@@ -2055,8 +2517,19 @@ void Controls::click(Control c, float x, uint32_t button, wl_output *output) {
         notices->setDnd(!notices->dnd);
         return;
     }
-    if (c.type == Control::Music && button == BTN_MIDDLE) {
-        media->playPause();
+    if (c.type == Control::Music) {
+        if (button == BTN_MIDDLE) {
+            media->playPause();
+            return;
+        }
+        if (button != BTN_LEFT)
+            return;
+        if (overlay && !overlay->isClosing() && (!output || overlay->targetOutput() == output)) {
+            closeMusicOverlay();
+            return;
+        }
+        dismiss(true);
+        showMusicOverlay(output, x);
         return;
     }
     if (c.type == Control::None) {
@@ -2112,6 +2585,8 @@ void Controls::dismiss(bool immediate) {
         if (immediate)
             flyout.reset();
     }
+    if (overlay)
+        closeMusicOverlay(immediate);
 }
 void Controls::outputRemoved(wl_output *output) {
     if (!output)
@@ -2125,19 +2600,34 @@ void Controls::outputRemoved(wl_output *output) {
         flyout.reset();
         trace("popup_unmapped", "reason=output_removed");
     }
+    if (overlay && overlay->targetOutput() == output) {
+        overlay.reset();
+        trace("music_overlay_unmapped", "reason=output_removed");
+    }
     if (toasts && toasts->targetOutput() == output)
         toasts.reset();
 }
 bool Controls::isOpenOn(wl_output *output) const {
-    return flyout && (!output || !flyout->targetOutput() || flyout->targetOutput() == output);
+    const bool barOpen = flyout && (!output || !flyout->targetOutput() || flyout->targetOutput() == output);
+    const bool overlayOpen =
+        overlay && (!output || !overlay->targetOutput() || overlay->targetOutput() == output);
+    return barOpen || overlayOpen;
 }
 void Controls::pointer(const PointerEvent &e) {
+    if (overlay && e.surface == overlay->wlSurface()) {
+        overlay->pointer(e);
+        return;
+    }
     if (toasts && e.surface == toasts->wlSurface())
         toasts->pointer(e);
     if (flyout && e.surface == flyout->wlSurface())
         flyout->pointer(e);
 }
 void Controls::keyboard(const KeyboardEvent &e) {
+    if (overlay && !overlay->isClosing()) {
+        overlay->keyboard(e);
+        return;
+    }
     if (flyout)
         flyout->keyboard(e);
 }
@@ -2153,6 +2643,8 @@ void Controls::refresh(Control::Type type) {
     syncSpectrum();
     if (flyout && !flyout->closing && (type == Control::None || type == flyout->owner.type))
         flyout->refresh();
+    if (overlay && (type == Control::None || type == Control::Music))
+        overlay->refresh();
 }
 void Controls::addPoll(vector<pollfd> &fds) {
     fds.push_back({notices->fd, POLLIN, 0});
@@ -2270,6 +2762,12 @@ bool Controls::tick() {
         flyout.reset();
         trace("popup_unmapped");
     }
+    if (overlay && overlay->isFinished()) {
+        overlay.reset();
+        trace("music_overlay_unmapped", "");
+    }
+    if (overlay)
+        overlay->tick();
     if (deadline && micros() >= deadline) {
         deadline = 0;
         if (hovered.type == Control::None || suppressed)

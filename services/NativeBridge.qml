@@ -113,6 +113,7 @@ Singleton {
     property bool barCalendarRequested: false
     property bool barMediaRequested: false
     property bool wallpaperRequested: false
+    property bool paletteRequested: false
     property bool _noticeHoldActive: false
     property var hostPinnedOutputs: ({})
     function setHostPinned(screenName, pinned) {
@@ -582,7 +583,10 @@ Singleton {
             artPath: artPath,
             lyricLine: String(mc.currentLyric || ""),
             nextLyricLine: String(mc.nextLyric || ""),
-            sourceIdentity: source
+            sourceIdentity: source,
+            canGoPrevious: mc.canGoPrevious === true,
+            canTogglePlayback: mc.canTogglePlayback === true,
+            canGoNext: mc.canGoNext === true
         })
     }
     onBarMediaChanged: Qt.callLater(publishBarMedia)
@@ -619,6 +623,55 @@ Singleton {
             return
         }
         send(line)
+    }
+    // Managed desktop only: the child reads the active Material palette the
+    // same way shell.qml's look payload derives from LazerTheme. Tokens are
+    // the 18 Color.qml fields in snake_case order plus light/adapt flags,
+    // coalesced across Color's 300ms transition so only the settled palette is
+    // sent. Old children never subscribe; old hosts never send the line.
+    function _paletteByte(value) {
+        const n = Math.max(0, Math.min(255, Math.round(Number(value) * 255)))
+        return (n < 16 ? "0" : "") + n.toString(16)
+    }
+    function _paletteHex(color) {
+        return _paletteByte(color.r) + _paletteByte(color.g) + _paletteByte(color.b) + _paletteByte(color.a)
+    }
+    readonly property string nativePalette: {
+        if (!active || !desktop || !paletteRequested || !Services.SettingsService.settingsReady)
+            return ""
+        const c = Services.Color
+        const s = Services.SettingsService
+        const appearance = s.appearance
+        const adapt = appearance.themeAdaptation !== false || String(appearance.presetScheme || "") !== ""
+        const light = s.effectiveColorScheme === "light"
+        const tokens = [c.mPrimary, c.mOnPrimary, c.mSecondary, c.mOnSecondary, c.mTertiary, c.mOnTertiary,
+            c.mError, c.mOnError, c.mSurface, c.mOnSurface, c.mSurfaceVariant, c.mOnSurfaceVariant,
+            c.mPrimaryContainer, c.mSurfaceContainerLow, c.mSurfaceContainerHigh, c.mSurfaceContainerHighest,
+            c.mOutline, c.mShadow]
+        let out = (light ? "1" : "0") + (adapt ? "1" : "0")
+        for (let i = 0; i < tokens.length; i++)
+            out += root._paletteHex(tokens[i])
+        return out
+    }
+    property Timer paletteDebounce: Timer {
+        interval: 120
+        onTriggered: root.publishNativePalette()
+    }
+    onNativePaletteChanged: {
+        if (nativePalette)
+            root.paletteDebounce.restart()
+        else
+            root.paletteDebounce.stop()
+    }
+    function publishNativePalette() {
+        const payload = root.nativePalette
+        if (!payload)
+            return
+        if (!/^[01][01][0-9a-f]{144}$/.test(payload)) {
+            console.warn("[native] invalid palette snapshot ignored")
+            return
+        }
+        send("palette:" + payload)
     }
     function handleBarContextAction(spec) {
         const parts = spec.split(":")
@@ -746,6 +799,7 @@ Singleton {
             barCalendarRequested = false
             barMediaRequested = false
             wallpaperRequested = false
+            paletteRequested = false
             setNoticeHold(false)
             preferencesRequested = false
             preferencesExpanded = false
@@ -1002,6 +1056,11 @@ Singleton {
                     if (!root.wallpaperRequested) {
                         root.wallpaperRequested = true
                         console.info("[native] wallpaper subscribed", root.generation)
+                    }
+                } else if (root.mounted && root.desktop && line === "palette:1") {
+                    if (!root.paletteRequested) {
+                        root.paletteRequested = true
+                        console.info("[native] palette subscribed", root.generation)
                     }
                 } else if (root.mounted && line === "bluetooth:1") {
                     // One subscription per mount. A reconnect gets nothing

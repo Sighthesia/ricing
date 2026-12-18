@@ -19,7 +19,7 @@ categories = custom_target('application-categories',
 executable('afloat-native', 'src/main.cpp', 'src/audio.cpp', 'src/tray.cpp', 'src/controls.cpp', 'src/devices.cpp',
   'noctalia/lib/system/icon_resolver.cpp', 'noctalia/lib/system/freedesktop_key_file.cpp',
   'src/niri.cpp', 'src/bar.cpp', 'src/bar_state.cpp', 'src/config_snapshot.cpp', 'src/apps.cpp', 'src/launch_history.cpp', 'src/panel.cpp', 'src/preferences.cpp',
-  'src/notices.cpp', 'src/cards.cpp', 'src/media.cpp', 'src/sources.cpp', 'src/spectrum.cpp', 'src/wallpaper.cpp', categories, layer,
+  'src/notices.cpp', 'src/cards.cpp', 'src/media.cpp', 'src/sources.cpp', 'src/spectrum.cpp', 'src/wallpaper.cpp', 'src/palette.cpp', categories, layer,
   dependencies: [noctalia_ui_codecs_dep, dependency('gio-unix-2.0'), dependency('threads'), dependency('libpulse'), dependency('aubio'), dependency('libpipewire-0.3')])
 
 executable('afloat-native-ipc', 'src/ipc_client.cpp')

@@ -124,7 +124,7 @@ class BarScene {
     BarHost &host;
     const BarSettings &config;
     AppIndex &index;
-    Color text, sub;
+    Color text, sub, accentColor = accent, inactiveColor = inactive;
     Node *content = nullptr;
     Box *edgeHint = nullptr;
     Node *bezel = nullptr;
@@ -148,6 +148,7 @@ class BarScene {
     Tween marker, activeX, activeWidth;
     Box *activeFill = nullptr;
     bool light = false, hadActive = false, lastSeconds = false;
+    uint32_t lastThemeRevision = 0;
     int lastBrightness = -1;
     long long brightnessReadoutUntil = 0;
     Box *underline = nullptr;
@@ -248,7 +249,7 @@ class BarScene {
                 available -= icons;
             float w = 40 + icons * 25;
             if (ws.active) {
-                activeFill = box(*content, withAlpha(accent, light ? .14f : .11f));
+                activeFill = box(*content, withAlpha(accentColor, light ? .14f : .11f));
                 if (hadActive) {
                     activeX.target(x);
                     activeWidth.target(w);
@@ -259,7 +260,7 @@ class BarScene {
             }
             button({Target::Workspace, ws.id}, x, icons ? 34.f : w);
             if (ws.active)
-                place(*box(*content, accent), x + 9, mid - 12, 22, 24);
+                place(*box(*content, accentColor), x + 9, mid - 12, 22, 24);
             Color digit = ws.active ? (light ? ink : hex("#1A1210")) : withAlpha(text, .64f);
             auto badge = label(*content, to_string(ws.index), 12, digit, FontWeight::Bold);
             alignText(r, *badge, x + 20, mid, true);
@@ -271,7 +272,7 @@ class BarScene {
                 button({Target::Window, win->id}, ix - 2, k + 1 == icons ? 31 : 25);
                 icon(r, win, ix, 20);
                 if (win->id == activeWindow) {
-                    underline = box(*content, accent);
+                    underline = box(*content, accentColor);
                     if (hadFocus)
                         marker.target(ix);
                     else
@@ -427,7 +428,7 @@ class BarScene {
                 ->setPosition(x + 7, mid - 11);
             if ((config.managed && !host.controls.remoteNotices) ? host.controls.remoteUnread
                                                                  : ranges::any_of(n.history, &Notices::Entry::unread))
-                place(*box(*content, accent, 4), x + 25, mid - 12, 8, 8);
+                place(*box(*content, accentColor, 4), x + 25, mid - 12, 8, 8);
         } else if (id == "media") {
             auto p = host.controls.player();
             const auto &rm = host.controls.remoteMedia;
@@ -478,7 +479,7 @@ class BarScene {
             progressGlow = child<RectNode>(*content);
             progressGlow->setHitTestVisible(false);
             progressGlow->setVisible(false);
-            progressFill = box(*content, accent, 1.5f);
+            progressFill = box(*content, accentColor, 1.5f);
             progressFill->setHitTestVisible(false);
             place(*progressFill, trackX, trackTop + trackH, 3, 0);
             progressFill->setVisible(false);
@@ -494,7 +495,7 @@ class BarScene {
                 ->setPosition(x + 6, mid - 12);
             place(*box(*content, withAlpha(sub, .35f)), x + 32, mid - 10, 3, 20);
             float level = d && !d->muted ? 20 * unit(d->volume / 100.f) : 0;
-            place(*box(*content, accent), x + 32, mid + 10 - level, 3, level);
+            place(*box(*content, accentColor), x + 32, mid + 10 - level, 3, level);
         } else if (id == "tray") {
             auto &items = host.controls.tray->items;
             size_t slots = w / 32;
@@ -619,10 +620,19 @@ class BarScene {
         mid = round(h / 2);
         root.setSize(w, h);
         content->setSize(w, h);
-        auto bg = light ? barLight : barDark;
+        if (host.controls.themeAdapt && host.controls.hostLook) {
+            text = host.controls.hostLook->ink;
+            sub = host.controls.hostLook->muted;
+            accentColor = host.controls.hostLook->accent;
+            inactiveColor = host.controls.hostLook->inactive;
+        }
+        const Color surface = host.controls.themeAdapt && host.controls.themeSurface
+                                  ? *host.controls.themeSurface
+                                  : (light ? barLight : barDark);
+        auto bg = surface;
         bg.a = config.opacity;
         place(*box(*content, bg), 0, 0, w, h);
-        edgeHint = box(root, light ? barLight : barDark, 0);
+        edgeHint = box(root, surface, 0);
         place(*edgeHint, 0, config.bottom ? max(0.f, h - float(FullscreenReveal::stripHeight)) : 0.f, w,
               min(float(FullscreenReveal::stripHeight), h));
         edgeHint->setOpacity(bar.reveal.hintOpacity);
@@ -692,7 +702,7 @@ class BarScene {
         // The two outer edge rules belong to BarContent, not to the widgets.
         for (int i : {0, 2})
             if (!groups[i].empty())
-                place(*box(*content, accent, 1.75f), i ? w - 10.5f : 7.f, 7, 3.5f, h - 14);
+                place(*box(*content, accentColor, 1.75f), i ? w - 10.5f : 7.f, 7, 3.5f, h - 14);
         // Shared screen corner bezel (ScreenCornerMask.js barCornerMask): painted on root
         // after content so wedges stay locked at the display corners during fullscreen hide
         // and sit above the translucent bar fill.
@@ -774,10 +784,13 @@ class BarScene {
             if (config.brightnessReadout == "transient")
                 dirty = true;
         }
-        if (lastTime == stamp && lastSeconds == config.seconds && status == next && !dirty)
+        const uint32_t themeRev = host.controls.themeRevision;
+        if (lastTime == stamp && lastSeconds == config.seconds && status == next && !dirty &&
+            themeRev == lastThemeRevision)
             return;
         lastTime = stamp;
         lastSeconds = config.seconds;
+        lastThemeRevision = themeRev;
         g_autoptr(GDateTime) dt = g_date_time_new_from_unix_local(now);
         g_autofree auto time = g_date_time_format(dt, config.seconds ? "%H:%M:%S" : "%H:%M");
         g_autofree auto day = g_date_time_format(dt, "%Y.%m.%d");
@@ -785,8 +798,17 @@ class BarScene {
         bool themeOrDay = nextLight != light || date != day;
         dirty |= light != nextLight;
         light = nextLight;
-        text = light ? hex("#1D1B20") : ink;
-        sub = light ? hex("#625D70") : muted;
+        if (host.controls.themeAdapt && host.controls.hostLook) {
+            text = host.controls.hostLook->ink;
+            sub = host.controls.hostLook->muted;
+            accentColor = host.controls.hostLook->accent;
+            inactiveColor = host.controls.hostLook->inactive;
+        } else {
+            text = light ? hex("#1D1B20") : ink;
+            sub = light ? hex("#625D70") : muted;
+            accentColor = accent;
+            inactiveColor = inactive;
+        }
         clockTime = time;
         date = day;
         dirty |= (status.battery < 0) != (next.battery < 0) || batteryGlyph(status) != batteryGlyph(next) ||
@@ -860,7 +882,9 @@ class BarScene {
             const Color accentColor = look ? look->accent : lazer::accent;
             const Color flashWash = look ? look->tick : lazer::ink;
             const bool glowEnabled = look ? look->halo.a > 0.f : config.flashGlow;
-            const Color surface = light ? barLight : barDark;
+            const Color surface = controls.themeAdapt && controls.themeSurface
+                                      ? *controls.themeSurface
+                                      : (light ? barLight : barDark);
             const Color flashGlow =
                 look ? look->halo : spectrumGlowFor(light ? accentColor : ink, transparent, light, glowEnabled);
             const Color beatTrackWash =

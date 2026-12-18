@@ -37,6 +37,7 @@ struct Control {
 };
 
 class Flyout;
+class MusicOverlay;
 class ToastStack;
 
 // Shared lifecycle for non-grabbing previews and click-pinned system panels.
@@ -44,6 +45,8 @@ class Controls {
     WaylandConnection &wayland;
     RenderContext &context;
     std::unique_ptr<Flyout> flyout;
+    std::unique_ptr<MusicOverlay> overlay;
+    float musicAnchor = 0;
     Control hovered;
     wl_output *hoverOutput = nullptr;
     float anchor = 0;
@@ -77,14 +80,20 @@ class Controls {
     CalendarState calendar;
     std::function<void(uint64_t)> onFocusWindow;
     std::optional<lazer::Look> hostLook;
+    // Wallpaper-derived surface/adapt tokens; empty until a palette arrives.
+    std::optional<Color> themeSurface;
+    bool themeAdapt = false;
+    uint32_t themeRevision = 0;
     bool light = false;
     int bluetoothState = 0, bluetoothSignal = 0, bluetoothCharge = -1;
     bool remoteDnd = false, remoteUnread = false, remoteNotices = false;
+    bool musicShuffle = false;
     bool suppressed = false;
     // Managed snapshot from the Quick host: metadata, cover fallback and
     // current/next lyric lines. Progress remains on Media's local clock.
     struct RemoteMedia {
         bool known = false, present = false, playing = false;
+        bool capsKnown = false, canPrev = false, canToggle = false, canNext = false;
         std::string title, artist, album, art, lyric, nextLyric, identity;
     } remoteMedia;
     Controls(WaylandConnection &, RenderContext &, const BarSettings &, AppIndex &);
@@ -100,6 +109,9 @@ class Controls {
     const Tray::Item *item(const std::string &key) const;
     void hover(Control, float x, wl_output *output = nullptr);
     void click(Control, float x, uint32_t button, wl_output *output = nullptr);
+    void showMusicOverlay(wl_output *output, float anchorX);
+    void closeMusicOverlay(bool immediate = false);
+    void openMusicPanel(wl_output *output = nullptr, float anchorX = 0);
     void wheel(Control, const PointerEvent &);
     void dismiss(bool immediate = false);
     void outputRemoved(wl_output *output);

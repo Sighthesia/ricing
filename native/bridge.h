@@ -63,7 +63,8 @@ class HostBridge {
                                      body.starts_with("bar-layout:") || body.starts_with("bar-fullscreen:") ||
                                      body.starts_with("bar-devices:") || body.starts_with("bar-hint:") ||
                                      body.starts_with("bar-notices:") || body.starts_with("bar-calendar:") ||
-                                     body.starts_with("bar-media:") || body.starts_with("wallpaper:") ? 64 * 1024 :
+                                     body.starts_with("bar-media:") || body.starts_with("wallpaper:") ||
+                                     body.starts_with("palette:") ? 64 * 1024 :
                                      body.starts_with("commands:") ? 32 * 1024 :
                                      body.starts_with("cover:") ? 4096 : 256;
                 if (pending.size() > limit) {

@@ -29,10 +29,16 @@ inline const std::string &shortcutsHelper() {
     return path;
 }
 
+inline const std::string &themingScript() {
+    static const auto path = (root() / "scripts/theming/template-processor.py").string();
+    return path;
+}
+
 inline void requireBundle() {
     for (const auto &file : {icons() + "/apps.svg", icons() + "/launcher.svg",
                              assets() + "/fonts/noctalia-tabler.ttf", assets() + "/fonts/tabler.json",
-                             shortcutsHelper()}) {
+                             shortcutsHelper(), themingScript(),
+                             (root() / "scripts/theming/lib/__init__.py").string()}) {
         if (!fs::is_regular_file(file))
             throw std::runtime_error("incomplete native release: missing " + file);
     }

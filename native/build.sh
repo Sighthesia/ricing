@@ -26,5 +26,6 @@ meson setup build
 # Match the unpacked release layout for development without embedding paths.
 link_source "$src/../modules" build/modules
 link_source "$src/../scripts" build/scripts
+link_source "$src/../Assets" build/Assets
 link_source "$upstream/lib/assets" build/noctalia-assets
 meson compile -C build -j "${JOBS:-4}"

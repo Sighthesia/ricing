@@ -26,7 +26,7 @@ constexpr float kBootRevealMs = 3000.f;
 constexpr float kSwapMs = 480.f;
 constexpr float kFloorMs = 100.f;
 
-Color floorFor(bool light) { return light ? hex("#F2F0F5") : hex("#1c1b1f"); }
+Color floorFor(const WallpaperConfig &config) { return config.light ? config.floorLight : config.floorDark; }
 
 int modeIndex(string_view mode) {
     if (mode == "fit")
@@ -306,7 +306,7 @@ struct WallpaperSurface::Impl {
 
     Impl(WallpaperSurface &s, RenderContext &renderer, const WallpaperConfig &initial, bool takeover)
         : surface(s), cache(renderer.asyncTextureCache()), config(initial), takeoverOnStart(takeover) {
-        floorCurrent = floorFrom = floorTo = floorFor(config.light);
+        floorCurrent = floorFrom = floorTo = floorFor(config);
         floorBox = box(root, floorCurrent, 0);
         settledLayer = child<WallpaperLayerNode>(root);
         revealLayer = child<WallpaperLayerNode>(root);
@@ -530,9 +530,10 @@ struct WallpaperSurface::Impl {
             return;
         const bool pathChanged = next.path != config.path;
         const bool lightChanged = next.light != config.light;
+        const Color previousFloor = floorFor(config);
         config = next;
-        if (lightChanged)
-            animateFloor(config.light);
+        if (lightChanged || !(floorFor(config) == previousFloor))
+            animateFloor();
         if (!configured)
             return;
         if (pathChanged) {
@@ -564,8 +565,8 @@ struct WallpaperSurface::Impl {
         settleDirectly(config.path);
     }
 
-    void animateFloor(bool light) {
-        const Color target = floorFor(light);
+    void animateFloor() {
+        const Color target = floorFor(config);
         if (target == floorTo && !floorAnimating)
             return;
         floorFrom = floorCurrent;

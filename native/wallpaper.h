@@ -1,6 +1,7 @@
 #pragma once
 
 #include "panel.h"
+#include "render/core/color.h"
 #include <memory>
 #include <string>
 
@@ -9,6 +10,9 @@ struct WallpaperConfig {
     std::string mode = "crop";
     bool light = false;
     bool reducedMotion = false;
+    // Theme floor fallbacks; a wallpaper palette replaces these with mSurface.
+    Color floorDark = hex("#1c1b1f");
+    Color floorLight = hex("#F2F0F5");
     bool operator==(const WallpaperConfig &) const = default;
 };
 
