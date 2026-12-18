@@ -746,6 +746,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         if (managed && !reported && (!barHost || allBarsPresented())) {
             reported = true;
             puts("mounted");
+            puts("config-lease:1");
             puts("cover:1");
             puts("catalog:1");
             puts("prefs:2");
@@ -853,6 +854,9 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                     fflush(stdout);
                 } else if (cmd == "rail:1" || cmd == "rail:0") {
                     index.railExpanded = cmd.back() == '1';
+                } else if (cmd == "config-lease:1") {
+                    index.configLease = true;
+                    trace("config_lease", "granted=1");
                 } else if (cmd.starts_with("inset:")) {
                     hostReservation = clamp<gint64>(g_ascii_strtoll(cmd.c_str() + 6, nullptr, 10), -88, 88);
                     if (panel && !barHost)

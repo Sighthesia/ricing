@@ -114,6 +114,7 @@ Singleton {
     property bool barMediaRequested: false
     property bool wallpaperRequested: false
     property bool paletteRequested: false
+    property bool configLeaseActive: false
     property bool _noticeHoldActive: false
     property var hostPinnedOutputs: ({})
     function setHostPinned(screenName, pinned) {
@@ -775,8 +776,16 @@ Singleton {
         }
         send(line)
     }
+    function releaseConfigLease() {
+        if (!configLeaseActive)
+            return
+        configLeaseActive = false
+        Services.LauncherService.railExternalWriter = false
+        console.info("[native] config lease released", generation)
+    }
     function reconcile() {
         if (!wanted) {
+            releaseConfigLease()
             if (child.running && !stopping) {
                 stopping = true
                 child.signal(15)
@@ -784,6 +793,7 @@ Singleton {
             return
         }
         if (!child.running && !stopping) {
+            releaseConfigLease()
             missed = 0
             generation++
             coverCapable = false
@@ -800,6 +810,7 @@ Singleton {
             barMediaRequested = false
             wallpaperRequested = false
             paletteRequested = false
+            configLeaseActive = false
             setNoticeHold(false)
             preferencesRequested = false
             preferencesExpanded = false
@@ -1062,6 +1073,13 @@ Singleton {
                         root.paletteRequested = true
                         console.info("[native] palette subscribed", root.generation)
                     }
+                } else if (root.mounted && line === "config-lease:1") {
+                    if (!root.configLeaseActive && root.active) {
+                        root.configLeaseActive = true
+                        Services.LauncherService.railExternalWriter = true
+                        console.info("[native] config lease granted", root.generation)
+                        root.send("config-lease:1")
+                    }
                 } else if (root.mounted && line === "bluetooth:1") {
                     // One subscription per mount. A reconnect gets nothing
                     // replayed until the new child asks again.
@@ -1173,6 +1191,7 @@ Singleton {
         }
         onExited: (code, status) => {
             const unexpected = !root.stopping
+            root.releaseConfigLease()
             root.yielded = false
             root.mounted = false
             root.stopping = false

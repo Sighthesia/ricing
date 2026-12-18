@@ -30,7 +30,7 @@ class AppIndex {
     void collect();
     int fd;
     uint64_t revision = 0;
-    bool loaded = false, failed = false, managed = false, railExpanded = true;
+    bool loaded = false, failed = false, managed = false, railExpanded = true, configLease = false;
     void recordLaunch(App &app);
     bool setRanks(const std::string &snapshot);
     bool setCommands(const std::string &snapshot);

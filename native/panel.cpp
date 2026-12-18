@@ -1,4 +1,5 @@
 #include "style.h"
+#include "config_store.h"
 #include "confirmation.h"
 #include "launcher_motion.h"
 #include "launcher_prime.h"
@@ -1076,6 +1077,16 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
                 else if (id == -3) {
                     index.railExpanded = !index.railExpanded;
                     sidebar.target(index.railExpanded ? 170 : 70);
+                    if (!index.managed || index.configLease) {
+                        const bool expanded = index.railExpanded;
+                        const auto written = ConfigStore::update("launcher", [expanded](nlohmann::ordered_json &doc) {
+                            doc["railExpanded"] = expanded;
+                        });
+                        trace("rail_write", "ok=%d created=%d backup=%d", written.ok ? 1 : 0,
+                              written.created ? 1 : 0, written.backup.empty() ? 0 : 1);
+                        if (!written.ok)
+                            trace("rail_write_failed", "error=%s", written.error.c_str());
+                    }
                     if (index.managed) {
                         puts(index.railExpanded ? "rail:1" : "rail:0");
                         fflush(stdout);

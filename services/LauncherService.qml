@@ -366,6 +366,10 @@ Singleton {
     // rather than through a debounced queue.
     property bool railExpanded: true
     property bool _railAdopted: false
+    // While a managed native panel holds the launcher.json write lease it
+    // merges railExpanded itself (preserving unknown keys); Quick keeps the
+    // live property in sync from rail:0/1 but does not overwrite the file.
+    property bool railExternalWriter: false
 
     function _adoptRailState(text) {
         if (root._railAdopted)
@@ -386,7 +390,7 @@ Singleton {
     }
 
     onRailExpandedChanged: {
-        if (root._railAdopted)
+        if (root._railAdopted && !root.railExternalWriter)
             railStateFile.setText(JSON.stringify({ railExpanded: root.railExpanded }))
     }
 
