@@ -1,0 +1,182 @@
+CONFIG HANDOFF (settings.json / layout.json) STATE MACHINE TRACE
+(isolated Niri/Xvfb 1280x800, private D-Bus, isolated HOME/XDG and buckets)
+
+BUILD / REPO CHECKS
+  cd source && source ../env.sh && meson compile -C ../neon-build/build -j 2 -> exit 0
+  bash scripts/check-theme-tokens.sh -> exit 0
+    check-theme-tokens: every LazerTheme reference names a declared member
+  python3 scripts/native-inventory.py | cmp - .specs/native-migration-inventory.md -> exit 0
+  git diff --check -> exit 0
+
+IMPLEMENTATION
+  bridge protocol config-lease:2 (parallel to launcher config-lease:1):
+    native -> quick  config-lease:2                      capability after mounted
+    quick  -> native config-lease:2:ready                host supports v2 handoff
+    native -> quick  config-lease:2:acquire:<domain>     settings | layout
+    quick  -> native config-lease:2:granted:<domain>     writer paused + flushed
+    quick  -> native config-lease:2:denied:<domain>      service not ready
+    native -> quick  config-lease:2:release:<domain>     write finished (ok or fail)
+    native -> quick  config-lease:2:cancel:<domain>      800 ms timeout, no write
+  native/config_lease.{h,cpp}: per-domain idle/requesting state, queue <= 8,
+    TimerManager 800 ms one-shot timeout, stale_grant -> immediate release.
+  native/apps.{h,cpp}: Preference gains optional path + json[] write descriptor
+    (string <= 160, chars [A-Za-z0-9_.:-], json[] == labels length <= 96 bytes).
+  services/NativePreferences.js: prefs:2 rows add path/json for the initial
+    allowlist (bar.*, appearance panelOpacity/screenRoundedCorners/
+    screenCornerRadius/flashGlowEnabled, notifications dnd/maxVisible/position,
+    controls volumeStep/brightnessStep, power lidScreenOff/chargeLimitPercent,
+    widgetSettings clock.showDate/showDateWhenSimplified activeWindow.showIcon/
+    maxWidth, widgetInstanceSettings brightness:0/volume:0/network:0/battery:0/
+    media:0 rows). prefs:1 (old children) adds nothing.
+  native/preferences.cpp: commit() with managed+ready+path uses ConfigLease::
+    request(Settings, ConfigStore::set("settings", path, json[next]),
+    fallback = old adjust:<revision>:<row>:<value>); no optimistic value change.
+  native/panel.h / controls.h: public ConfigLease* injected by main.cpp.
+  native/layout_edit.{h,cpp}: widgets-model precheck + apply for move-left /
+    move-right / move-section replicating Quick visible order (order,instanceKey);
+    only visible entries' section/order change; unknown fields, disabled entries,
+    array order and duplicates stay; legacy/invalid => fallback to bar-context.
+  native/controls.cpp: ContextAction move-* uses ConfigLease request(Layout,
+    ConfigStore::update("layout", applyLayoutAction), fallback = old bar-context);
+    remove/layout-mode/shell-settings still send bar-context directly.
+  native/config_store.{h,cpp}: MutationRejected -> Result.code=2, short reason.
+  native/main.cpp: config-lease:2 emitted after config-lease:1; stdin handles
+    ready / granted / denied; lease injected into BarHost.controls and Panel;
+    native/meson.build adds config_lease.cpp and layout_edit.cpp.
+  services/SettingsService.qml: externalWriter, _suppressSave, _dirty;
+    pauseFileWriter() stops debounce + flushes pending writeAdapter() +
+    watchChanges=false, returns false while settingsReady=false or reloading;
+    resumeFileWriter() restores watchChanges=true + suppress 300 ms + reload();
+    save()/onAdapterUpdated/onFileChanged/onLoadFailed guarded; debounce writes
+    only when !externalWriter && !_suppressSave.
+  services/BarLayoutService.qml: externalWriter, _suppressWrite,
+    pause/resumeFileWriter() same pattern; save/resetLayoutModel refused during
+    lease with warn; onLoaded writes normalized model only for legacy (no
+    widgets key) or missing file, keeps raw widgets model untouched on reload.
+  services/NativeBridge.qml: configLeaseV2/settingsLeaseActive/layoutLeaseActive,
+    50 ms retry timer (max 10) for deferred grants, release/cancel handling,
+    releaseConfigLease() releases launcher + both domains, reconcile resets.
+
+LAB (temporary, .agent-workflow/tasks/native-migration/lab-handoff, not committed)
+  lab.py   managed / timeout / compat scenarios, real keyboard and right-click
+           input, grim captures; checks.txt + timeline.txt + gate.txt
+  sheet.py composes runs/out-config-handoff.png (copied to docs)
+
+SEED (isolated -c afloat bucket)
+  settings.json: full Quick default domains + unknownTopLevel {keep,list,nested}
+    + hugeNumber 1234567890123456789 appended at end; layout.json: v1
+    layoutModel.widgets (launcher, active-window, media, workspaces, tray,
+    volume, brightness, notifications, settings, clock, disabled divider:0) +
+    unknownModelField + unknownEntryField + unknownTopLayout.
+  Quick boot no longer rewrites either seed (B-00 layouts/A-00b settings).
+
+A MANAGED REAL QUICK HOST (runs/managed7, 17/17)
+  PASS A-00 host and native confirm config lease v2 capability
+  PASS A-00b settings seed kept unknown top-level and big integer after Quick boot
+  PASS B-00 layout seed kept unknown model/entry fields after Quick boot
+  PASS A-01 native writes bar.height through settings lease height=49
+  PASS A-02 native merge keeps unknown keys/order and big integer
+  PASS A-03 first settings backup keeps exact pre-write bytes
+           backups=['settings.json.v0001.bak']
+  PASS A-04 native trace records lease request/grant/write/release in order
+  PASS A-05 external write after release reaches Quick listener and bar height=52
+  PASS A-06 Quick did not overwrite external write with stale memory
+  PASS B-01 native move-left swaps clock and settings orders in layout.json
+           [["tray:0",0],["volume:0",1],["brightness:0",2],["notifications:0",3],
+            ["settings:0",5],["clock:0",4],["divider:0",10]]
+  PASS B-02 native layout write keeps unknown model/entry fields and disabled entry
+  PASS B-03 first layout backup keeps exact pre-write bytes
+           backups=['layout.json.v0001.bak']
+  PASS B-04 native trace records layout move via lease
+  PASS B-06 native move-section moves clock to next section end and renumbers
+           visible entries: clock left order 3; right tray..settings order 0..4
+  PASS B-05 remove still goes through Quick legacy writer without layout lease
+           keys=['launcher:0','tray:0','workspaces:0','active-window:0','volume:0',
+                 'brightness:0','media:0','notifications:0','clock:0','divider:0']
+  PASS G-01 check-shell --all exit 0
+  PASS G-02 host log has zero rejects
+  native.log excerpt:
+    event=config_lease granted=1
+    event=config_lease_v2 ready=1
+    event=config_lease request domain=settings
+    event=preferences_adjust revision=15 row=33 index=9 via=lease
+    event=config_lease granted domain=settings
+    event=config_write domain=settings ok=1 created=0 backup=1 row=33
+    event=config_lease released domain=settings
+    event=config_lease request domain=layout
+    event=config_lease granted domain=layout
+    event=config_write domain=layout ok=1 created=0 backup=1 action=move-left
+    event=config_lease released domain=layout
+    event=config_lease request domain=layout
+    event=config_lease granted domain=layout
+    event=config_write domain=layout ok=1 created=0 backup=1 action=move-section
+    event=config_lease released domain=layout
+  host log excerpt:
+    [native] mounted desktop v1 1
+    [native] config lease granted 1
+    [native] config lease v2 ready 1
+    [native] palette subscribed 1
+    [native] config lease granted settings 1
+    [native] config lease released settings 1
+    [native] config lease granted layout 1
+    [native] config lease released layout 1
+    [native] config lease granted layout 1
+    [native] config lease released layout 1
+  gate.txt:
+    no QML errors, no service failures  (478 environment line(s) ignored)
+  visuals reviewed: 02 search height row (48), 03 applied row (49 + reset icon),
+    04 taller bar, 06 context menu on clock, 07 clock moved before gear,
+    07c clock moved to left section, 08 settings menu, 09 gear removed.
+
+B TIMEOUT DRILL, QUICK SIGSTOP (runs/timeout2, 5/5)
+  PASS T-01 timeout cancels without writing settings or emitting adjust fallback
+  PASS T-02 late grant is released and settings stay unchanged
+  PASS T-03 next adjustment succeeds after recovery
+  PASS G-01 check-shell --all exit 0
+  PASS G-02 host log has zero rejects
+  native.log excerpt:
+    event=config_lease request domain=settings
+    event=preferences_adjust revision=9 row=33 index=9 via=lease
+    event=config_lease timeout domain=settings
+    event=config_lease stale_grant domain=settings
+    event=config_lease request domain=settings
+    event=preferences_adjust revision=10 row=33 index=9 via=lease
+    event=config_lease granted domain=settings
+    event=config_write domain=settings ok=1 created=0 backup=1 row=33
+    event=config_lease released domain=settings
+  host log excerpt (after SIGCONT):
+    [native] config lease granted settings 1
+    [native] config lease released settings 1
+    [native] config lease granted settings 1
+    [native] config lease released settings 1
+  gate.txt:
+    no QML errors, no service failures  (478 environment line(s) ignored)
+  visuals reviewed: 01 after timeout still shows Bar height 48 selected.
+
+C LEGACY BINARY 1a72bba6 (runs/compat4, 6/6)
+  PASS L-00 old binary does not announce v2 lease capability
+  PASS L-01 old binary still writes settings via legacy adjust path height=49
+  PASS L-02 no v2 lease grant in compat run
+  PASS L-03 old binary boot keeps Quick layout raw widgets model with unknown
+           fields
+  PASS G-01 check-shell --all exit 0
+  PASS G-02 host log has zero rejects
+  native.log: preferences_adjust revision=17 row=33 index=9 (no via=lease)
+  host log: [native] mounted desktop v1 1 / bar layout subscribed 1 /
+            preference applied 33
+  gate.txt:
+    no QML errors, no service failures  (468 environment line(s) ignored)
+  visuals reviewed: 01 old binary prefs:1 search, 02 height 49 with legacy
+    three-page sidebar and reset icon (Quick adjust path).
+  note: 1a72bba6 predates the native top-bar context menu (right-click opens
+    Quick calendar), so legacy bar-context compatibility is covered by B-05
+    remove via the new child in managed mode.
+
+BOUNDARIES
+  No changes to scripts/afloat-ipc, scripts/afloat-session, qs -c afloat
+  launch path, binds.kdl/misc.kdl/Afloat/Native/mode, lock-test.qml, real
+  config buckets, or host hardware. Leases are per-action and short-lived;
+  Quick-side local saves during a lease window are ignored and the release
+  reload uses the file as truth (documented limit). Denied/legacy-layout
+  fallbacks are code-guarded but not forced live. No automated test suite
+  added or run.

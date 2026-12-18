@@ -17,6 +17,7 @@
 - [壁纸背景层、双槽解码与圆形揭示](../wallpaper/README.md)（`wallpaper:1` 接管首帧、五种填充模式、启动/实时圆形揭示、清空淡出与失败回退）
 - [配置合并写入器与版本备份](config-store.md)（`native/config_store` 与 `--config-set`：未知 key/顺序/重复实例/大整数保真、版本化原字节备份、`flock` 单写者、原子替换与失败回退；隔离私有桶保真演练与写入→重启回读→回滚实拍）
 - [配置单写者租约与启动器 rail 写回](config-lease.md)（`config-lease:1` 双向握手：托管租约授予/Quick 暂停写 `launcher.json`/停止释放；独立与托管均以 `ConfigStore` 合并写回 `railExpanded` 保留未知 key 与版本备份，旧版 `1a72bba6` 不请求租约继续走 Quick 旧路径）
+- [settings.json / layout.json 写入交接与监听暂停/恢复](config-handoff.md)（`config-lease:2` 分域状态机：Native 设置中心首批白名单行与顶栏移动动作经租约合并写回，Quick 停监听/停写/flush 后授予、释放后抑制写回并显式 reload；含超时放弃与旧版兼容实拍）
 - [独立模式 IPC v2 与原生控制面](ipc-standalone.md)（`v2` 带参帧/回执、媒体/音量/亮度/全屏诊断 21 条路由、托管模式下旧式裸 datagram 封堵；私有 PipeWire、MPRIS 桩与 `brightnessctl` 假桩实拍，旧版 `1a72bba6` 客户端/服务器双向兼容）
 - [独立模式设备后端](../standalone-devices/README.md)（M4 独立 `--shell`：亮度、UPower/logind、NetworkManager、BlueZ 只读采样与动作回读；托管模式保持 `bar-devices:1`）
 
