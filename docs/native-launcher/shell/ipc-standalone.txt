@@ -1,0 +1,186 @@
+NATIVE IPC V2 / STANDALONE CONTROL PLANE TRACE
+(isolated Niri/Xvfb 1280x800 1x, private D-Bus, private PipeWire, private MPRIS stub)
+
+BUILD / REPO CHECKS
+  cd source && source ../env.sh && meson compile -C ../neon-build/build -j 2 -> exit 0
+  bash scripts/check-theme-tokens.sh -> exit 0
+  python3 scripts/native-inventory.py | cmp - .specs/native-migration-inventory.md -> exit 0
+  git diff --check -> exit 0
+
+LAB (temporary, .agent-workflow/tasks/native-migration/lab-ipc, not committed)
+  ipc_lab.py   scenarios:
+                 standalone  --shell under controls-session.sh private PipeWire
+                             (studio null-sink 62%, headset 38%, mic remap-source,
+                              pacat Player stream), mpris.py stub (Aurora Lane ->
+                             Paper Moons), mock-bin/brightnessctl stub (initial 53%),
+                             raw AF_UNIX datagram injection + afloat-native-ipc client
+                 noaudio     --shell without sound server; VolumeService routes
+                 launcher    plain afloat-native (no barHost)
+                 oldserver   old 1a72bba6 server; new client sends v2
+  host.py      real Quick host (`qs -c afloat`, AFLOAT_NATIVE_MODE=desktop) hosting
+               native via native-wrap.sh; scenarios managed, compat (old 1a72bba6)
+  sheet.py     composes runs/out-ipc.png (copied to docs)
+  mpris.py     private org.mpris.MediaPlayer2.lab fixture
+
+I1 FRAME / ROUTE / COMPATIBILITY (standalone 60/60, launcher 9/9, oldserver 4/4)
+
+client `afloat-native-ipc native status` -> rc 0, "desktop"
+client `native capabilities` -> "v1 native.status native.capabilities
+  MediaService.playPause MediaService.previous MediaService.next
+  MediaService.debugState VolumeService.setSinkVolume VolumeService.stepVolumeUp
+  VolumeService.stepVolumeDown VolumeService.toggleSinkMute
+  VolumeService.toggleSourceMute BrightnessService.setBrightness
+  BrightnessService.stepBrightnessUp BrightnessService.stepBrightnessDown
+  debugFullscreenBar.state" + 8 launcher/island routes (24 tokens total)
+
+raw datagram probes (bound abstract/path client, recvfrom reply):
+  "v9 21 native status"                 -> "v1 21 error version"
+  "v1 22 Foo bar"                       -> "v1 22 error unsupported"
+  "v1 23 VolumeService setSinkVolume 0.1" -> "v1 23 error unsupported" (legacy v1 shape)
+  "v1 24 island toggle"                 -> "v1 24 ok" (opens launcher panel)
+  "v2 25 VolumeService setSinkVolume"   -> "v2 25 error invalid-argument" (missing arg)
+  "v2 26 MediaService playPause extra"  -> "v2 26 error invalid-argument" (extra arg)
+  "v2 27 VolumeService setSinkVolume nan" -> "v2 27 error invalid-argument"
+  "v2 28 BrightnessService setBrightness abc" -> "v2 28 error invalid-argument"
+  "v2 29 VolumeService setSinkVolume "  -> "v2 29 error unsupported" (empty trailing token)
+  "v2 30 VolumeService setSinkVolume aaaa...65" -> "v2 30 error invalid-argument"
+  "v2 31 " + 1020 x 'x' (>1024 bytes)  -> no reply (dropped)
+  "v2 32 native status" after oversize -> "v2 32 ok desktop"
+
+client validation:
+  `VolumeService setSinkVolume "bad arg"` -> rc 64 (local reject)
+  `VolumeService setSinkVolume <65 bytes>` -> rc 64, "afloat-native-ipc: invalid argument"
+old 1a72bba6 client `MediaService playPause` -> rc 0, reply ok; MPRIS paused
+new client v2 against old 1a72bba6 server:
+  `VolumeService setSinkVolume 0.1` -> rc 76,
+  stderr "afloat-native-ipc: server does not support v2 arguments"
+  old client `native status` still rc 0 "desktop"
+scripts/afloat-ipc explicit backend (AFLOAT_IPC_BACKEND=native AFLOAT_NATIVE=<abs>):
+  `native status` -> "launcher" (plain launcher host), rc 0
+  `VolumeService setSinkVolume 0.1` -> rc 76 "unavailable" (arg forwarded)
+  default quick backend unchanged.
+
+standalone trace excerpts:
+  event=ipc command=toggle transport=v1
+  event=panel_setup scene_us=461 surface_us=6 role_us=4
+  event=opening input=1
+  event=ipc command=MediaService.playPause transport=v1
+  event=media_state players=1 playing=0
+  event=ipc command=MediaService.next transport=v1
+  event=ipc command=VolumeService.setSinkVolume transport=v2
+  event=ipc command=BrightnessService.setBrightness transport=v2
+  event=ipc command=volume transport=legacy (bare bare-command path unchanged)
+
+launcher-only (plain process, barHost null):
+  native status -> "launcher"
+  MediaService.playPause / VolumeService.stepVolumeUp /
+  VolumeService.setSinkVolume 0.1 / BrightnessService.setBrightness 0.1 /
+  debugFullscreenBar.state -> rc 76 "afloat-native-ipc: error unavailable"
+  launcher toggle -> rc 0, opens panel (screenshot launcher-only.png)
+
+I2 MEDIA / VOLUME (private PipeWire, pactl readback)
+
+MediaService debugState ->
+  {"active":"org.mpris.MediaPlayer2.lab","backend":"native","pinned":"",
+   "players":[{"key":"org.mpris.MediaPlayer2.lab","playing":true,
+               "title":"Aurora Lane"}]}
+mpris.log:
+  call PlayPause -> paused
+  call PlayPause -> playing
+  call Next track=2 title=Paper Moons   (debugState title -> Paper Moons)
+  call Previous track=1 title=Aurora Lane
+
+volume (studio sink, pactl get-sink-volume / get-sink-mute readback):
+  initial                                   62% unmuted
+  stepVolumeUp                              -> 67%  (step = config.volumeStep 5%)
+  stepVolumeDown                            -> 62%
+  setSinkVolume 0.1                         -> 72%
+  setSinkVolume -0.02                       -> 70%
+  pactl set-sink-mute studio 1 (pre-muted)
+  setSinkVolume 0.05                        -> 75% and unmuted (mute cleared)
+  toggleSinkMute                            -> mute yes ; again -> mute no
+  toggleSourceMute (mic)                    -> mute yes ; again -> mute no
+  setSinkVolume 5                           -> clamp 100%
+  setSinkVolume -5                          -> clamp 0%
+  setSinkVolume 0.62                        -> 62%
+
+native trace:
+  event=volume_request percent=67 muted=0 source=ipc action=set
+  event=volume_request percent=72 muted=0 source=ipc action=set
+  event=volume_request percent=75 muted=0 source=ipc action=set
+  event=volume_request percent=75 muted=1 source=ipc action=toggleSinkMute
+  event=volume_request percent=75 muted=0 source=ipc action=toggleSinkMute
+  event=volume_request source=ipc action=toggleSourceMute
+  event=volume_request percent=100 muted=0 source=ipc action=set
+  event=volume_request percent=0 muted=0 source=ipc action=set
+  event=volume_request percent=62 muted=0 source=ipc action=set
+
+screenshot 02-volume-panel.png: Studio 62%, Headphones 38%,
+Microphone 100%, Player 100% (matches pactl readback, bar icon unmuted)
+
+no sound server (noaudio):
+  event=audio_state never connected; VolumeService stepVolumeUp /
+  toggleSinkMute / toggleSourceMute -> rc 76 "error unavailable"
+  MediaService debugState -> rc 0 {"active":"","backend":"native","pinned":"","players":[]}
+
+I3 BRIGHTNESS / FULLSCREEN DIAGNOSTICS
+
+mock-bin/brightnessctl state + mock-calls.log:
+  initial bright-state = 53
+  BrightnessService stepBrightnessUp      -> brightnessctl set 58%
+  BrightnessService stepBrightnessDown    -> brightnessctl set 53%
+  BrightnessService setBrightness 0.1     -> brightnessctl set 63%
+  BrightnessService setBrightness -2      -> clamp to brightnessctl set 1%
+  BrightnessService stepBrightnessDown at 1% -> stays brightnessctl set 1%
+  BrightnessService setBrightness 0.52    -> brightnessctl set 53%
+  raw "v2 40 BrightnessService setBrightness 1e" -> "v2 40 error invalid-argument"
+native trace:
+  event=brightness_request percent=58 backend=standalone
+  event=brightness_request percent=53 backend=standalone
+  event=brightness_request percent=63 backend=standalone
+  event=brightness_request percent=1 backend=standalone
+  event=brightness_request percent=1 backend=standalone
+  event=brightness_request percent=53 backend=standalone
+debugFullscreenBar state -> {"enabled":true,"outputs":{}}
+screenshot 03-brightness-panel.png: amdgpu_bl1 53% (bar readout 53%)
+screenshot 04-bar-after-ipc.png: media Aurora Lane, volume icon unmuted,
+brightness 53%
+
+I4 MANAGED HOST (real Quick host + NativeBridge, host.py managed: 16/16)
+
+Quick host log:
+  wallpaper.started; [native] mounted desktop v1 1
+  [native] palette subscribed 1; [native] bar media subscribed 1
+native status -> desktop; native capabilities -> "v1 native.status native.capabilities"
+raw probes:
+  v1 MediaService playPause                  -> v1 51 error managed-by-quick
+  v2 VolumeService setSinkVolume 0.1         -> v2 52 error managed-by-quick
+  v1 launcher toggle                         -> v1 53 error managed-by-quick
+  v1 MediaService debugState                 -> v1 54 error managed-by-quick
+  v2 BrightnessService setBrightness 0.1     -> v2 55 error managed-by-quick
+  v2 debugFullscreenBar state                -> v2 56 error managed-by-quick
+  v2 native status                           -> v2 57 ok desktop
+  v2 Foo bar                                 -> v2 58 error unsupported
+  v2 native capabilities                     -> v2 59 ok v1 native.status native.capabilities
+legacy bare datagrams sendto: "toggle", "media", "quit":
+  event=ipc transport=legacy managed=1 ignored (x3)
+  child still answers native status -> desktop (not exited)
+  no event=opening / panel_setup / music_overlay_open / popup_open
+  screenshot 02-managed-after.png: desktop normal, no overlay/panel
+Quick host log reject count: 0
+gate: scripts/check-shell.sh --all -> exit 0
+  whole log: no QML errors, no service failures (478 environment line(s) ignored)
+
+I4 LEGACY 1a72bba6 COMPAT (current Quick host, old native binary: 3/3)
+  Quick log: [native] mounted desktop v1 1 only; no palette/bar-media extras needed
+  reject count: 0
+  screenshot compat/old-host.png: Quick desktop renders normally
+  gate: scripts/check-shell.sh --all -> exit 0
+    whole log: no QML errors, no service failures (468 environment line(s) ignored)
+
+ISOLATION / CONTRACT
+  All runs used isolated HOME/XDG/cache/state, private D-Bus, private Niri/Xvfb,
+  private PipeWire and mock-bin; no host sound server / sysfs backlight / real
+  MPRIS / ~/.config/afloat touched. No automated test suite added or run.
+  Daily launch entries (qs -c afloat, binds.kdl, misc.kdl, Afloat/Native/mode),
+  lock-test.qml and scripts/afloat-ipc default backend were not modified.
