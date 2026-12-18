@@ -33,6 +33,7 @@ class LayerShell final : public WaylandExtension {
 class Scene;
 namespace lazer {
 struct Look;
+class ConfigLease;
 }
 class Panel final : public Surface {
   public:
@@ -64,6 +65,7 @@ class Panel final : public Surface {
     bool coverActive() const;
     bool open = false, finished = false;
     std::string hostRequest;
+    lazer::ConfigLease *configLease = nullptr;
 
   private:
     int insetTop = 48, insetBottom = 0;

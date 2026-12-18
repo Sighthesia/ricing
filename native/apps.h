@@ -39,6 +39,9 @@ class AppIndex {
         int changedAt = 0;
         std::string key, title, kind, note, text;
         std::vector<std::string> labels;
+        // Optional direct-write descriptor granted by a new host (config lease v2).
+        std::string path;
+        std::vector<std::string> json;
         bool enabled, changed;
     };
     struct Preferences {

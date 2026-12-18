@@ -366,6 +366,57 @@ function project(s, tr, fonts, colors, expanded) {
                     opacityValues, opacityLabels, true, "")
     }
 
+    // Rows that may be written directly by a new native child while it holds
+    // the settings write lease. Only plain fields with JSON values qualify;
+    // text and linked theme/wallpaper fields keep the host intent path.
+    function nativeWritePath(row) {
+        if (row.kind === "text")
+            return ""
+        if (row.scope === "domain") {
+            const allowed = {
+                appearance: ["panelOpacity", "screenRoundedCorners", "screenCornerRadius", "flashGlowEnabled"],
+                bar: ["height", "position", "floating", "floatingMargin"],
+                notifications: ["dnd", "maxVisible", "position"],
+                controls: ["volumeStep", "brightnessStep"],
+                power: ["lidScreenOff", "chargeLimitPercent"],
+            }
+            const keys = allowed[row.domain]
+            if (keys && keys.indexOf(row.settingKey) >= 0)
+                return row.domain + "." + row.settingKey
+            return ""
+        }
+        if (row.scope === "widget") {
+            const key = Widgets.settingsKey(row.widgetId) || row.widgetId
+            if (row.widgetId === "clock" && ["showDate", "showDateWhenSimplified"].indexOf(row.settingKey) >= 0)
+                return "widgetSettings." + key + "." + row.settingKey
+            if (row.widgetId === "active-window" && ["showIcon", "maxWidth"].indexOf(row.settingKey) >= 0)
+                return "widgetSettings." + key + "." + row.settingKey
+            return ""
+        }
+        if (row.scope === "instance") {
+            const allowed = {
+                "brightness:0": ["levelReadout"],
+                "volume:0": ["deviceReadout"],
+                "network:0": ["showTraffic"],
+                "battery:0": ["showStateLabel"],
+                "media:0": ["minWidth"],
+            }
+            const keys = row.instanceKey ? allowed[row.instanceKey] : null
+            if (keys && keys.indexOf(row.settingKey) >= 0)
+                return "widgetInstanceSettings." + row.instanceKey + "." + row.settingKey
+        }
+        return ""
+    }
+    if (expanded === true) {
+        for (const row of rows) {
+            const path = nativeWritePath(row)
+            if (path && Array.isArray(row.values) && row.values.length > 0 && row.values.length <= 512) {
+                row.path = path
+                row.json = row.values.map(v => JSON.stringify(v))
+            }
+        }
+    }
+
     return {sections, icons, rows, colors, title: tr.q("context.shellSettings"), empty: q("noMatches"),
             placeholder: q("searchPlaceholder")}
 }

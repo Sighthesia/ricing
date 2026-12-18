@@ -323,7 +323,44 @@ QtObject {
         }))
     }
 
+    // Short-lived single-writer handoff: a native child holding the settings
+    // lease becomes the only writer. Quick stops watching/writing, flushes any
+    // pending debounce before granting, and reloads from disk on release.
+    property bool externalWriter: false
+    property bool _suppressSave: false
+    property bool _dirty: false
+    property Timer _suppressReset: Timer {
+        interval: 300
+        onTriggered: root._suppressSave = false
+    }
+    function pauseFileWriter() {
+        if (root.externalWriter)
+            return true
+        if (!root.settingsReady || root._suppressSave)
+            return false
+        const pending = root._dirty || debounce.running
+        debounce.stop()
+        root._dirty = false
+        settingsFile.watchChanges = false
+        root.externalWriter = true
+        if (pending)
+            settingsFile.writeAdapter()
+        return true
+    }
+    function resumeFileWriter() {
+        if (!root.externalWriter)
+            return
+        root.externalWriter = false
+        root._suppressSave = true
+        root._suppressReset.restart()
+        settingsFile.watchChanges = true
+        settingsFile.reload()
+    }
+
     function save() {
+        if (root.externalWriter || root._suppressSave)
+            return
+        root._dirty = true
         debounce.restart()
     }
 
@@ -560,7 +597,11 @@ QtObject {
 
     property Timer debounce: Timer {
         interval: 500
-        onTriggered: settingsFile.writeAdapter()
+        onTriggered: {
+            root._dirty = false
+            if (!root.externalWriter && !root._suppressSave)
+                settingsFile.writeAdapter()
+        }
     }
 
     property Timer themeClock: Timer {
@@ -574,8 +615,14 @@ QtObject {
         path: Quickshell.statePath("settings.json")
         watchChanges: true
         blockLoading: true
-        onFileChanged: reload()
-        onAdapterUpdated: root.save()
+        onFileChanged: {
+            if (!root.externalWriter)
+                reload()
+        }
+        onAdapterUpdated: {
+            if (!root.externalWriter && !root._suppressSave)
+                root.save()
+        }
         onLoaded: {
             root.settingsReady = true
             root.ensureWidgetSettingDefaults("clock")
@@ -590,7 +637,8 @@ QtObject {
         onLoadFailed: error => {
             root.settingsReady = true
             if (error === FileViewError.FileNotFound) {
-                settingsFile.writeAdapter()
+                if (!root.externalWriter && !root._suppressSave)
+                    settingsFile.writeAdapter()
             } else {
                 console.warn("SettingsService: failed to load settings.json, error =", error)
             }

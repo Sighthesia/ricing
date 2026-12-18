@@ -442,6 +442,33 @@ bool AppIndex::setPreferences(const string &snapshot) {
             item.at("reset").get_to(f.reset);
             item.at("enabled").get_to(f.enabled);
             item.at("changed").get_to(f.changed);
+            if (item.contains("path")) {
+                if (!item.at("path").is_string())
+                    return false;
+                const auto &path = item.at("path").get_ref<const string &>();
+                if (!path.empty()) {
+                    if (path.size() > 160 || path.front() == '.' || path.back() == '.' ||
+                        path.find("..") != string::npos)
+                        return false;
+                    for (char c : path) {
+                        const bool safe = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                                          c == '_' || c == '.' || c == ':' || c == '-';
+                        if (!safe)
+                            return false;
+                    }
+                    if (!item.contains("json") || !item.at("json").is_array())
+                        return false;
+                    const auto &values = item.at("json");
+                    if (values.size() != f.labels.size())
+                        return false;
+                    for (const auto &value : values) {
+                        if (!value.is_string() || value.get_ref<const string &>().size() > 96)
+                            return false;
+                        f.json.push_back(value.get<string>());
+                    }
+                    f.path = path;
+                }
+            }
             if (f.group < 0 || f.group >= int(next.sections.size()) || f.labels.empty() || f.labels.size() > 8193 ||
                 f.value < 0 || f.value >= int(f.labels.size()) || f.reset < -1 || f.reset >= int(f.labels.size()) ||
                 (f.kind == "toggle" ? f.labels.size() != 2 :

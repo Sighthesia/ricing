@@ -115,6 +115,24 @@ Singleton {
     property bool wallpaperRequested: false
     property bool paletteRequested: false
     property bool configLeaseActive: false
+    // Per-domain config handoff (config-lease:2): settings.json and layout.json.
+    property bool configLeaseV2: false
+    property bool settingsLeaseActive: false
+    property bool layoutLeaseActive: false
+    property bool _pendingSettingsGrant: false
+    property bool _pendingLayoutGrant: false
+    property int _pendingSettingsTries: 0
+    property int _pendingLayoutTries: 0
+    property Timer _settingsGrantTimer: Timer {
+        interval: 50
+        repeat: true
+        onTriggered: root.tryGrantFileLease("settings")
+    }
+    property Timer _layoutGrantTimer: Timer {
+        interval: 50
+        repeat: true
+        onTriggered: root.tryGrantFileLease("layout")
+    }
     property bool _noticeHoldActive: false
     property var hostPinnedOutputs: ({})
     function setHostPinned(screenName, pinned) {
@@ -776,7 +794,138 @@ Singleton {
         }
         send(line)
     }
+    function stopGrant(domain) {
+        if (domain === "settings") {
+            root._settingsGrantTimer.stop()
+            root._pendingSettingsGrant = false
+            root._pendingSettingsTries = 0
+        } else {
+            root._layoutGrantTimer.stop()
+            root._pendingLayoutGrant = false
+            root._pendingLayoutTries = 0
+        }
+    }
+    function tryGrantFileLease(domain) {
+        if (!root.active || !root.mounted) {
+            root.stopGrant(domain)
+            return
+        }
+        if (domain === "settings") {
+            if (root.settingsLeaseActive || !root._pendingSettingsGrant) {
+                root.stopGrant(domain)
+                return
+            }
+            if (Services.SettingsService.pauseFileWriter()) {
+                root.stopGrant(domain)
+                root.settingsLeaseActive = true
+                console.info("[native] config lease granted settings", root.generation)
+                root.send("config-lease:2:granted:settings")
+                return
+            }
+            if (!Services.SettingsService.settingsReady || ++root._pendingSettingsTries > 10) {
+                root.stopGrant(domain)
+                console.info("[native] config lease denied settings", root.generation)
+                root.send("config-lease:2:denied:settings")
+            }
+        } else if (domain === "layout") {
+            if (root.layoutLeaseActive || !root._pendingLayoutGrant) {
+                root.stopGrant(domain)
+                return
+            }
+            if (Services.BarLayoutService.pauseFileWriter()) {
+                root.stopGrant(domain)
+                root.layoutLeaseActive = true
+                console.info("[native] config lease granted layout", root.generation)
+                root.send("config-lease:2:granted:layout")
+                return
+            }
+            if (!Services.BarLayoutService.layoutReady || ++root._pendingLayoutTries > 10) {
+                root.stopGrant(domain)
+                console.info("[native] config lease denied layout", root.generation)
+                root.send("config-lease:2:denied:layout")
+            }
+        }
+    }
+    function acquireFileLease(domain) {
+        if (!root.active || !root.mounted || !root.configLeaseV2)
+            return
+        if (domain === "settings") {
+            if (root.settingsLeaseActive) {
+                root.send("config-lease:2:granted:settings")
+                return
+            }
+            if (root._pendingSettingsGrant)
+                return
+            if (Services.SettingsService.pauseFileWriter()) {
+                root.settingsLeaseActive = true
+                console.info("[native] config lease granted settings", root.generation)
+                root.send("config-lease:2:granted:settings")
+                return
+            }
+            if (!Services.SettingsService.settingsReady) {
+                console.info("[native] config lease denied settings", root.generation)
+                root.send("config-lease:2:denied:settings")
+                return
+            }
+            root._pendingSettingsGrant = true
+            root._pendingSettingsTries = 0
+            root._settingsGrantTimer.restart()
+        } else if (domain === "layout") {
+            if (root.layoutLeaseActive) {
+                root.send("config-lease:2:granted:layout")
+                return
+            }
+            if (root._pendingLayoutGrant)
+                return
+            if (Services.BarLayoutService.pauseFileWriter()) {
+                root.layoutLeaseActive = true
+                console.info("[native] config lease granted layout", root.generation)
+                root.send("config-lease:2:granted:layout")
+                return
+            }
+            if (!Services.BarLayoutService.layoutReady) {
+                console.info("[native] config lease denied layout", root.generation)
+                root.send("config-lease:2:denied:layout")
+                return
+            }
+            root._pendingLayoutGrant = true
+            root._pendingLayoutTries = 0
+            root._layoutGrantTimer.restart()
+        }
+    }
+    function releaseFileLease(domain) {
+        if (domain === "settings") {
+            root.stopGrant(domain)
+            if (!root.settingsLeaseActive)
+                return
+            root.settingsLeaseActive = false
+            Services.SettingsService.resumeFileWriter()
+            console.info("[native] config lease released settings", root.generation)
+        } else if (domain === "layout") {
+            root.stopGrant(domain)
+            if (!root.layoutLeaseActive)
+                return
+            root.layoutLeaseActive = false
+            Services.BarLayoutService.resumeFileWriter()
+            console.info("[native] config lease released layout", root.generation)
+        }
+    }
+    function cancelFileLease(domain) {
+        if (domain === "settings" && root._pendingSettingsGrant) {
+            root.stopGrant(domain)
+            console.info("[native] config lease cancelled settings", root.generation)
+            return
+        }
+        if (domain === "layout" && root._pendingLayoutGrant) {
+            root.stopGrant(domain)
+            console.info("[native] config lease cancelled layout", root.generation)
+            return
+        }
+        root.releaseFileLease(domain)
+    }
     function releaseConfigLease() {
+        root.releaseFileLease("settings")
+        root.releaseFileLease("layout")
         if (!configLeaseActive)
             return
         configLeaseActive = false
@@ -811,6 +960,11 @@ Singleton {
             wallpaperRequested = false
             paletteRequested = false
             configLeaseActive = false
+            configLeaseV2 = false
+            settingsLeaseActive = false
+            layoutLeaseActive = false
+            _pendingSettingsGrant = false
+            _pendingLayoutGrant = false
             setNoticeHold(false)
             preferencesRequested = false
             preferencesExpanded = false
@@ -1080,6 +1234,24 @@ Singleton {
                         console.info("[native] config lease granted", root.generation)
                         root.send("config-lease:1")
                     }
+                } else if (root.mounted && line === "config-lease:2") {
+                    if (!root.configLeaseV2 && root.active) {
+                        root.configLeaseV2 = true
+                        console.info("[native] config lease v2 ready", root.generation)
+                        root.send("config-lease:2:ready")
+                    }
+                } else if (root.mounted && root.configLeaseV2 && line === "config-lease:2:acquire:settings") {
+                    root.acquireFileLease("settings")
+                } else if (root.mounted && root.configLeaseV2 && line === "config-lease:2:acquire:layout") {
+                    root.acquireFileLease("layout")
+                } else if (root.mounted && root.configLeaseV2 && line === "config-lease:2:release:settings") {
+                    root.releaseFileLease("settings")
+                } else if (root.mounted && root.configLeaseV2 && line === "config-lease:2:release:layout") {
+                    root.releaseFileLease("layout")
+                } else if (root.mounted && root.configLeaseV2 && line === "config-lease:2:cancel:settings") {
+                    root.cancelFileLease("settings")
+                } else if (root.mounted && root.configLeaseV2 && line === "config-lease:2:cancel:layout") {
+                    root.cancelFileLease("layout")
                 } else if (root.mounted && line === "bluetooth:1") {
                     // One subscription per mount. A reconnect gets nothing
                     // replayed until the new child asks again.

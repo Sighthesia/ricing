@@ -1,5 +1,8 @@
 #include "controls.h"
 #include "cards.h"
+#include "config_lease.h"
+#include "config_store.h"
+#include "layout_edit.h"
 #include "style.h"
 #include "spectrum_view.h"
 #include "core/ui_phase.h"
@@ -1530,7 +1533,29 @@ class Flyout final : public Surface {
         case Action::ContextAction:
             if (host.config.managed && !a.key.empty()) {
                 host.dismiss();
-                sendHost("bar-context:" + a.key + ":" + to_string(a.id) + ":" + to_string(a.device));
+                const string line = "bar-context:" + a.key + ":" + to_string(a.id) + ":" + to_string(a.device);
+                const bool move = a.key == "move-left" || a.key == "move-right" || a.key == "move-section";
+                if (move && host.configLease && host.configLease->ready() &&
+                    layoutActionPossible(a.id, int(a.device), a.key)) {
+                    const int section = a.id, index = int(a.device);
+                    const string action = a.key;
+                    if (host.configLease->request(
+                            ConfigLease::Domain::Layout,
+                            [section, index, action] {
+                                const auto written = ConfigStore::update("layout", [&](nlohmann::ordered_json &doc) {
+                                    applyLayoutAction(doc, section, index, action);
+                                });
+                                if (written.ok)
+                                    trace("config_write", "domain=layout ok=1 created=%d backup=%d action=%s",
+                                          written.created ? 1 : 0, written.backup.empty() ? 0 : 1, action.c_str());
+                                else
+                                    trace("config_write_failed", "domain=layout error=%s", written.error.c_str());
+                                return written.ok;
+                            },
+                            [line] { sendHost(line); }))
+                        break;
+                }
+                sendHost(line);
             }
             break;
         case Action::FocusWindow:

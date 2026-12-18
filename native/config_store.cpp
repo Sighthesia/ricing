@@ -356,6 +356,8 @@ ConfigStore::Result ConfigStore::update(std::string_view file,
                 mutate(document);
             } catch (const Failure &) {
                 throw;
+            } catch (const MutationRejected &rejected) {
+                throw Failure{rejected.reason.empty() ? "mutation rejected" : rejected.reason, 2};
             } catch (...) {
                 throw Failure{"mutation failed", 1};
             }

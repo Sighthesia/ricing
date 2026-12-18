@@ -10,6 +10,10 @@
 // mode still has Quick as the only writer; this is for standalone/offline use.
 class ConfigStore {
   public:
+    // Thrown by a mutator to reject the write with a short stable reason.
+    struct MutationRejected {
+        std::string reason;
+    };
     struct Result {
         bool ok = false;
         int code = 0;

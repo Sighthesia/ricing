@@ -1,4 +1,6 @@
 #include "preferences.h"
+#include "config_lease.h"
+#include "config_store.h"
 #include "editor_feedback.h"
 #include "launcher_motion.h"
 #include "core/ui_phase.h"
@@ -77,13 +79,14 @@ struct PreferencesPage::Impl {
     int wheelDetent = 0;
     uint32_t wheelTime = 0;
     Hit down;
+    bool managed = false;
     bool expanded = true, returning = false, back = false, editing = false;
     bool dirty = true, snap = true, mounted = false, pinned = false;
     string query, prefix;
     Color sectionColor, inactive, warning, off, track, thumbColor, fieldColor, resetColor, resetHover;
 
     Impl(Node &root, Panel &p, InputDispatcher &d, const AppIndex &apps, const Look &l)
-        : panel(p), dispatch(d), model(apps.preferences), look(l), rows(model.rows.size()) {
+        : panel(p), dispatch(d), model(apps.preferences), look(l), rows(model.rows.size()), managed(apps.managed) {
         // Freeze one consistent theme per surface, as the launcher does.
         auto role = [&](int i) {
             const auto &c = model.colors[i];
@@ -295,16 +298,47 @@ struct PreferencesPage::Impl {
         auto &f = model.rows[i];
         if (!f.enabled || (value >= 0 && value == f.value))
             return;
+        auto feedback = [&] {
+            auto &row = rows[i];
+            if (row.root && !look.reduce) {
+                if (row.tick.track)
+                    row.tick.start = micros();
+                else
+                    row.flash.restart(false);
+            }
+        };
+        const int target = value == -1 ? f.reset : value;
+        if (managed && panel.configLease && panel.configLease->ready() && !f.path.empty() && target >= 0 &&
+            target < int(f.json.size())) {
+            const auto path = f.path;
+            const auto next = f.json[target];
+            const int revision = model.revision;
+            const int adjusted = value;
+            if (panel.configLease->request(
+                    lazer::ConfigLease::Domain::Settings,
+                    [path, next, i] {
+                        const auto written = ConfigStore::set("settings", path, next);
+                        if (written.ok)
+                            trace("config_write", "domain=settings ok=1 created=%d backup=%d row=%d",
+                                  written.created ? 1 : 0, written.backup.empty() ? 0 : 1, i);
+                        else
+                            trace("config_write_failed", "domain=settings error=%s row=%d", written.error.c_str(), i);
+                        return written.ok;
+                    },
+                    [revision, i, adjusted] {
+                        printf("adjust:%d:%d:%d\n", revision, i, adjusted);
+                        fflush(stdout);
+                        trace("preferences_adjust", "revision=%d row=%d index=%d fallback=1", revision, i, adjusted);
+                    })) {
+                trace("preferences_adjust", "revision=%d row=%d index=%d via=lease", model.revision, i, value);
+                feedback();
+                return;
+            }
+        }
         printf("adjust:%d:%d:%d\n", model.revision, i, value);
         fflush(stdout);
         trace("preferences_adjust", "revision=%d row=%d index=%d", model.revision, i, value);
-        auto &row = rows[i];
-        if (row.root && !look.reduce) {
-            if (row.tick.track)
-                row.tick.start = micros();
-            else
-                row.flash.restart(false);
-        }
+        feedback();
     }
 
     void endEdit(bool commitText) {

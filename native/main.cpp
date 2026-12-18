@@ -1,5 +1,6 @@
 #include "bar.h"
 #include "bridge.h"
+#include "config_lease.h"
 #include "config_snapshot.h"
 #include "config_store.h"
 #include "palette.h"
@@ -398,6 +399,9 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             throw runtime_error("missing shell handoff");
     }
     HostBridge bridge;
+    lazer::ConfigLease configLease;
+    if (barHost)
+        barHost->controls.configLease = &configLease;
     int hostReservation = 48;
     lazer::Look look;
     bool reported = false;
@@ -448,6 +452,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         if (show && !panel) {
             panel = make_unique<Panel>(wayland, renderer, ime, index, sources, look,
                                        resolveTargetOutput(preferredOutput));
+            panel->configLease = &configLease;
             if (barHost)
                 panel->setInsets(barHost->topInset(), barHost->bottomInset());
             else if (managed)
@@ -747,6 +752,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             reported = true;
             puts("mounted");
             puts("config-lease:1");
+            puts("config-lease:2");
             puts("cover:1");
             puts("catalog:1");
             puts("prefs:2");
@@ -857,6 +863,16 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 } else if (cmd == "config-lease:1") {
                     index.configLease = true;
                     trace("config_lease", "granted=1");
+                } else if (cmd == "config-lease:2:ready") {
+                    configLease.enableV2();
+                } else if (cmd == "config-lease:2:granted:settings") {
+                    configLease.handleGranted(lazer::ConfigLease::Domain::Settings);
+                } else if (cmd == "config-lease:2:granted:layout") {
+                    configLease.handleGranted(lazer::ConfigLease::Domain::Layout);
+                } else if (cmd == "config-lease:2:denied:settings") {
+                    configLease.handleDenied(lazer::ConfigLease::Domain::Settings);
+                } else if (cmd == "config-lease:2:denied:layout") {
+                    configLease.handleDenied(lazer::ConfigLease::Domain::Layout);
                 } else if (cmd.starts_with("inset:")) {
                     hostReservation = clamp<gint64>(g_ascii_strtoll(cmd.c_str() + 6, nullptr, 10), -88, 88);
                     if (panel && !barHost)

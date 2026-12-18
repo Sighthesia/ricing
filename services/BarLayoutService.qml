@@ -110,7 +110,37 @@ QtObject {
     }
 
     // --- Mutations ---
+    // Short-lived single-writer handoff for layout.json. Quick never writes
+    // while a native child holds the lease and reloads from disk on release.
+    property bool externalWriter: false
+    property bool _suppressWrite: false
+    property Timer _suppressReset: Timer {
+        interval: 300
+        onTriggered: root._suppressWrite = false
+    }
+    function pauseFileWriter() {
+        if (root.externalWriter)
+            return true
+        if (!root.layoutReady || root._suppressWrite)
+            return false
+        layoutFile.watchChanges = false
+        root.externalWriter = true
+        return true
+    }
+    function resumeFileWriter() {
+        if (!root.externalWriter)
+            return
+        root.externalWriter = false
+        root._suppressWrite = true
+        root._suppressReset.restart()
+        layoutFile.watchChanges = true
+        layoutFile.reload()
+    }
     function saveLayoutModel(nextLayoutModel) {
+        if (root.externalWriter) {
+            console.warn("[native] layout write skipped during lease")
+            return
+        }
         layoutAdapter.layoutModel = BarLayoutModel.normalizeLayoutModel(nextLayoutModel)
         layoutFile.writeAdapter()
     }
@@ -129,6 +159,10 @@ QtObject {
     }
 
     function resetLayoutModel() {
+        if (root.externalWriter) {
+            console.warn("[native] layout write skipped during lease")
+            return
+        }
         layoutAdapter.layoutModel = BarLayoutModel.defaultLayoutModel()
         layoutFile.writeAdapter()
     }
@@ -251,19 +285,29 @@ QtObject {
         path: Quickshell.statePath(BarLayoutPersistence.defaultLayoutPath())
         watchChanges: true
         blockLoading: true
-        onFileChanged: reload()
+        onFileChanged: {
+            if (!root.externalWriter)
+                reload()
+        }
         onLoaded: {
-            var normalizedLayout = BarLayoutModel.normalizeLayoutModel(layoutAdapter.layoutModel)
-            if (JSON.stringify(normalizedLayout) !== JSON.stringify(layoutAdapter.layoutModel)) {
+            var raw = layoutAdapter.layoutModel
+            var legacy = !(raw && typeof raw === "object" && raw.widgets !== undefined)
+            var normalizedLayout = BarLayoutModel.normalizeLayoutModel(raw)
+            if (JSON.stringify(normalizedLayout) !== JSON.stringify(raw)) {
                 layoutAdapter.layoutModel = normalizedLayout
-                writeAdapter()
+                // Only migrate the legacy section arrays or seed a new file.
+                // A widgets model keeps its raw bytes so unknown fields survive
+                // native handoff reloads and restarts.
+                if (legacy && !root.externalWriter && !root._suppressWrite)
+                    writeAdapter()
             }
             seedInstanceSettingDefaults()
         }
         onLoadFailed: error => {
             if (error === FileViewError.FileNotFound) {
                 layoutAdapter.layoutModel = BarLayoutModel.defaultLayoutModel()
-                writeAdapter()
+                if (!root.externalWriter && !root._suppressWrite)
+                    writeAdapter()
             }
             seedInstanceSettingDefaults()
         }
