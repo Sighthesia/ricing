@@ -7,9 +7,8 @@
 
 namespace fs = std::filesystem;
 using Json = nlohmann::ordered_json;
-namespace {
 // Use the registered entry path, not the resolved symlink or working directory.
-fs::path stateDir() {
+fs::path ConfigSnapshot::directory() {
     if (const char *dir = g_getenv("AFLOAT_STATE_DIR"); dir && *dir)
         return dir;
     auto file = fs::path(g_get_user_config_dir()) / "quickshell/afloat/shell.qml";
@@ -17,6 +16,7 @@ fs::path stateDir() {
     return fs::path(g_get_user_state_dir()) / "quickshell/by-shell" / id;
 }
 
+namespace {
 ConfigSnapshot::Document readDocument(const fs::path &file) {
     using Doc = ConfigSnapshot::Document;
     std::error_code error;
@@ -40,14 +40,14 @@ const char *ConfigSnapshot::Document::status() const {
 }
 
 ConfigSnapshot ConfigSnapshot::read() {
-    const auto dir = stateDir();
+    const auto dir = ConfigSnapshot::directory();
     return {readDocument(dir / "settings.json"), readDocument(dir / "layout.json"), readDocument(dir / "launcher.json")};
 }
 
 // Offline transfer only. Copy the original bytes, not the lossy bar
 // projection or even a re-encoded JSON number. Publish only a complete set.
 int ConfigSnapshot::stage(const char *destination) {
-    const auto source = stateDir();
+    const auto source = ConfigSnapshot::directory();
     const auto target = fs::absolute(destination);
     if (fs::exists(target) || fs::is_symlink(target))
         throw std::runtime_error("configuration destination already exists");
@@ -84,7 +84,7 @@ int ConfigSnapshot::stage(const char *destination) {
 
 bool ConfigSnapshot::readRail() {
     ConfigSnapshot snapshot;
-    snapshot.launcher = readDocument(stateDir() / "launcher.json");
+    snapshot.launcher = readDocument(ConfigSnapshot::directory() / "launcher.json");
     return snapshot.railExpanded();
 }
 

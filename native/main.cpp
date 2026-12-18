@@ -1,6 +1,7 @@
 #include "bar.h"
 #include "bridge.h"
 #include "config_snapshot.h"
+#include "config_store.h"
 #include "palette.h"
 #include "ipc_protocol.h"
 #include "style.h"
@@ -1131,6 +1132,13 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
 } // namespace
 
 int main(int argc, char **argv) try {
+    if (argc >= 2 && string_view(argv[1]) == "--config-set") {
+        if (argc != 5) {
+            fputs("usage: afloat-native --config-set <settings|layout|launcher> <path> <json>\n", stderr);
+            return 2;
+        }
+        return ConfigStore::cli(argv[2], argv[3], argv[4]);
+    }
     if (argc == 3 && string_view(argv[1]) == "--stage-config")
         return ConfigSnapshot::stage(argv[2]);
     if (argc == 2 && string_view(argv[1]) == "--inspect-config")
@@ -1153,7 +1161,7 @@ int main(int argc, char **argv) try {
     if (argc == 2)
         return ipc.send(argv[1]);
     if (argc != 1)
-        throw runtime_error("afloat-native [--shell|open|close|toggle|quit|warm]");
+        throw runtime_error("afloat-native [--shell|open|close|toggle|quit|warm|--inspect-config|--config-set]");
     return serve(&ipc);
 } catch (const exception &error) {
     fprintf(stderr, "afloat-native: %s\n", error.what());
