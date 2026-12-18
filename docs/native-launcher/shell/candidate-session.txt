@@ -1,0 +1,288 @@
+M7 STANDALONE DESKTOP CANDIDATE TRACE
+(isolated Niri/Xvfb 1280x800 and isolated KWin virtual dual-output,
+ private D-Bus/PipeWire/MPRIS/tray fixtures, isolated HOME/XDG and buckets)
+
+BUILD / REPO CHECKS
+  cd source && source ../env.sh && meson compile -C ../neon-build/build -j 2 -> exit 0
+  bash scripts/check-theme-tokens.sh -> exit 0
+    check-theme-tokens: every LazerTheme reference names a declared member
+  python3 scripts/native-inventory.py | cmp - .specs/native-migration-inventory.md -> exit 0
+  git diff --check -> exit 0
+
+IMPLEMENTATION
+  scripts/afloat-native-session (candidate session entry, bash):
+    isolated only (AFLOAT_ISOLATED_NIRI=1, XDG_RUNTIME_DIR=/tmp/afloat-niri.*/runtime,
+    -S $runtime/$WAYLAND_DISPLAY, -n NIRI_SOCKET) else exit 2; explicit
+    AFLOAT_DEPLOY_ROOT (existing dir, not symlink); reads <root>/mode (missing
+    => quick) and <root>/current; mode=quick => exec scripts/afloat-session --quick;
+    mode=native => "$current/afloat-native" or event=candidate_fallback ... target=quick.
+    Single-host flock -n on $runtime/afloat-native-session.lock (exit 1).
+    Writes $HOME/.config/niri/afloat-hotkeys.kdl atomically (mktemp + rename):
+      // Managed by Afloat native session
+      environment { AFLOAT_IPC_BACKEND "native"; AFLOAT_NATIVE "<release>/afloat-native"; }
+      binds: Super+Shift+Space island toggle; Super+Shift+V island openClipboard;
+             Super+Shift+Slash island openShortcuts; Super+Shift+D settings toggle
+        each spawn: "env" "AFLOAT_IPC_BACKEND=native" "AFLOAT_NATIVE=<...>" "sh"
+                    <root>/scripts/afloat-ipc <target> <action>
+      layer-rule overview-backdrop.
+    Appends include "./afloat-hotkeys.kdl" to config.kdl when absent.
+    Exports AFLOAT_IPC_BACKEND/AFLOAT_NATIVE; stderr event=candidate_start
+    mode=native release=<id> pid=<pid>; runs "$program" --shell in background,
+    forwards TERM/INT/HUP, waits, prints event=candidate_exit code=<n> signal=<n>.
+  native/deploy.py (--root DIR; mode/current/previous/releases):
+    verify_bundle: SHA256SUMS entries "digest  relative" only; rejects .., absolute,
+      duplicates, symlinks, unlisted files, missing afloat-native / afloat-native-ipc /
+      VERSION; per-file sha256; VERSION must carry afloat (>=8 hex) + noctalia;
+      id = <afloat[:8]>-<binary_sha[:8]>.
+    copy_release: copy into releases/.tmp-* -> re-verify -> os.rename to releases/<id>;
+      same id + same content idempotent, different content refused; staging cleaned.
+    probe_config: AFLOAT_STATE_DIR=<config dir> <binary> --inspect-config (15 s timeout).
+    config_directory: AFLOAT_STATE_DIR else $XDG_STATE_HOME/quickshell/by-shell/
+      <md5(config/quickshell/afloat/shell.qml)>.
+    install/use: verified target + probe; on failure prints
+      "refused <id>: configuration is not readable by target binary (...);
+       keeping current=..., mode=..." exit 1 without touching pointers/mode/config;
+      on success previous=old current (if different), current symlink replaced via
+      temp name + os.replace, mode=native fsynced temp + os.replace;
+      prints "active: current=... previous=... mode=native".
+    rollback-native: previous must exist and differ; switch_to(previous) (swap).
+    rollback-quick: writes mode=quick only, keeps every release/pointer/config/backup.
+    Never deletes releases, configuration or backups.
+  native/standalone_prefs.{h,cpp}: refreshStandalonePreferences(AppIndex&, const Look&)
+    projects ConfigSnapshot into prefs:2-shaped snapshot, 6 pages / 29 rows
+    (appearance 7, bar 6, notifications 6, controls 2, power 2, widgets 8) each with
+    dotted path + json descriptor for ConfigStore::set; defaults and neighbour-step
+    slider semantics match services/NativePreferences.js fields; title 壳层设置,
+    empty 无匹配项, placeholder 搜索设置; colours approximated from current Look;
+    snapshot text "<revision+1>:<view json>" -> AppIndex::setPreferences(snapshot, true).
+  native/apps.{h,cpp}: setPreferences(snapshot, local=false); guard rejects only
+    (!managed && !local) || (managed && local). Row validation unchanged.
+  native/preferences.cpp: standalone (unmanaged) commit with non-empty path and
+    in-range json target -> ConfigStore::set("settings", path, json[target]);
+    trace config_write domain=settings ok=1 created=... backup=... row=...
+    via=standalone, preferences_adjust ... via=standalone; feedback(); calls
+    panel.onConfigChanged; failure -> config_write_failed ... via=standalone.
+    Managed lease path unchanged. Standalone no longer prints adjust:/edit: lines.
+  native/panel.h: onConfigChanged callback.
+  native/notices.{h,cpp}: Notices::configure(Config); Operation::Config command
+    updates dnd/maxVisible/historyLimit/timeouts via worker, dirty=1 on change.
+  native/bar.{h,cpp}: BarHost::applyStandalone(next, moved, sectionsChanged,
+    visualChanged): forces managed=false, claimBus=true; notifies
+    controls.notices->configure when notice settings change; on moved/sections
+    calls controls.dismiss(false) (deferred, avoids destroying the active flyout
+    inside its own invoke callback); syncSources/configure/syncSpectrum/refresh;
+    trace bar_layout. ideal("settings") always 36; right-click context menu
+    enabled standalone too.
+  native/controls.{h,cpp}: onOpenPreferences / onStandaloneConfigChanged hooks;
+    Settings click -> dismiss + onOpenPreferences; standalone context menu rows:
+    move-left/move-right/move-section + shell-settings (managed keeps layout-mode
+    and remove); standalone invoke: dismiss, shell-settings -> onOpenPreferences,
+    move-* -> layoutActionPossible + ConfigStore::update("layout", applyLayoutAction)
+    with trace config_write domain=layout ok=1 created=... backup=... action=...
+    via=standalone then onStandaloneConfigChanged; failure config_write_failed.
+  native/niri.{h,cpp}: Window gains tileWidth/tileHeight (layout.tile_size,
+    updated by WindowLayoutsChanged); trace niri_connected / niri_disconnected
+    retry_ms=2000 on real transitions only.
+  native/ipc_protocol.h: routes 21 -> 23, added settings.toggle and
+    native.preferences (capability string follows automatically).
+  native/main.cpp: recomputeStandaloneFullscreen (active workspace window:
+    activeWindow else focused else sole window; |tile - output logical| <=
+    3/scale + 0.5 per axis) -> fullscreen_state output=... fullscreen=... enabled=...
+    + applyBarFullscreen; togglePreferences (toggle native settings page);
+    reloadStandalone (snapshot -> BarSettings -> applyStandalone -> wallpaper/theme
+    change -> PaletteService::startStandalone or selectLight -> applyPalette ->
+    bars onLayoutChanged/invalidate/applyFullscreenToBar -> panel insets ->
+    controls.refresh -> refreshStandalonePreferences -> panel.preferencesChanged;
+    trace standalone_reload moved=... sections=... visual=... theme=... prefs_rev=...);
+    handleIpc settings.toggle / native.preferences (managed -> unavailable);
+    debugFullscreenBar reports real per-output state; hotplug/removal callbacks
+    dirty flags; new bars get setOutputName(connectorName) so bar_output_added
+    carries the output name on KWin hotplug rebuild.
+  native/meson.build: adds src/standalone_prefs.cpp.
+
+LAB (temporary, .agent-workflow/tasks/native-migration/lab-m7, not committed)
+  lab.py        candidate / scale / reconnect / idle / crash / rollback / late
+  multioutput.py  private kwin_wayland --virtual --output-count 2 (1024x640)
+  late_sni.py   late SNI tray item registering to the native watcher
+  sheet.py      composes runs/out-candidate-session.png (copied to docs)
+  All commands run inside scripts/isolated-session.sh + isolated-niri-run.sh
+  --command with scripts/native-lab/controls-session.sh (private PipeWire etc.);
+  lab builds the -c afloat symlink, state bucket and seeds itself.
+  (fsauto uses the same harness.)
+
+SEED (isolated bucket)
+  settings.json: Quick default domains + unknownTopLevel + hugeNumber
+    1234567890123456789; layout.json: 11 widgets incl. disabled divider:0 +
+    unknownEntryField / unknownModelField / unknownTopLayout;
+    launcher.json: unknownRail.
+
+C CANDIDATE SESSION (runs/candidate6, 17/17)
+  C1-01 PASS no Quick/Qt process in tree           native_pid=1731416
+  C1-02 PASS niri layers: afloat-native-bar, afloat-native-wallpaper
+  C1-03 PASS IPC status=desktop, capabilities include settings.toggle,
+           native.preferences
+  C1-04 PASS generated include passes niri validate (environment + hotkeys)
+  C1-05 PASS parsed spawn (env stripped of AFLOAT_*) opens/toggles launcher,
+           focus entered editable rc=0
+  C1-05b PASS second candidate refused by single-host lock rc=1
+  C1-06 PASS generated settings hotkey opens native preferences
+  C1-07 PASS org.freedesktop.Notifications owner == native pid
+  C2-01 PASS settings row writes settings.json via ConfigStore height=49,
+           backups=['settings.json.v0001.bak']
+  C2-02 PASS merge keeps unknown keys/order, big integer, exact backup bytes
+           keys=[appearance, bar, controls, media, notifications, power, tray,
+                 ui, widgetInstanceSettings, widgetSettings, unknownTopLevel,
+                 hugeNumber]
+  C2-03 PASS notification dnd toggle writes and reloads dnd=True
+  C2-04 PASS live reload updates bar geometry to height 49 (inspect config)
+  C2-05 PASS standalone context move-left writes layout, keeps unknown fields
+           [["tray:0",0],["volume:0",1],["brightness:0",2],["notifications:0",3],
+            ["settings:0",5],["clock:0",4],["divider:0",10]]
+  C2-06 PASS layout backup keeps pre-write bytes; live bar reorders visibly
+  C3-01 PASS fullscreen detection collapses bar; debugFullscreenBar
+           {"enabled":true,"outputs":{"winit":{"fullscreen":true,"pinned":false}}}
+  C3-02 PASS leaving fullscreen restores bar
+  C5-01 PASS SIGTERM -> event=exit, candidate_exit code=0 signal=0
+  native.log excerpt:
+    event=candidate_start mode=native release=9b24517f-919213a3 pid=1731380
+    event=fullscreen_state output=winit fullscreen=0 enabled=1
+    event=niri_connected
+    event=bar_configure output=winit width=1280 height=48 scale=1.000 bottom=0 margin=0
+    event=preferences_open target=-1 return=0
+    event=config_write domain=settings ok=1 created=0 backup=1 row=7 via=standalone
+    event=standalone_reload moved=1 sections=0 visual=0 theme=0 prefs_rev=4
+    event=bar_configure output=winit width=1280 height=49 scale=1.000 bottom=0 margin=0
+    event=config_write domain=settings ok=1 created=0 backup=1 row=13 via=standalone
+    event=standalone_reload moved=0 sections=0 visual=1 theme=0 prefs_rev=6
+    event=config_write domain=settings ok=1 created=0 backup=1 row=13 via=standalone
+    event=standalone_reload moved=0 sections=0 visual=1 theme=0 prefs_rev=8
+    event=config_write domain=layout ok=1 created=0 backup=1 action=move-left via=standalone
+    event=standalone_reload moved=0 sections=1 visual=0 theme=0 prefs_rev=10
+    event=fullscreen_state output=winit fullscreen=1 enabled=1
+    event=bar_reveal output=winit reason=host enabled=1 fullscreen=1 revealed=0
+    event=fullscreen_state output=winit fullscreen=0 enabled=1
+    event=bar_reveal output=winit reason=host enabled=1 fullscreen=0 revealed=1
+    event=exit
+    event=candidate_exit code=0 signal=0
+  visuals reviewed: 00 desktop (native bar, no Quick), 01 launcher opened by
+    generated hotkey spawn, 02 six-page settings, 03 search height 48,
+    04 height row 49 with reset icon, 05 taller bar 49, 06 standalone context
+    menu on clock (move-left/right/section/shell-settings), 06b gear right of
+    clock, 07 fullscreen terminal hides bar, 08 restored.
+
+C5 CRASH AND RESTART (runs/crash2, 5/5)
+  C5-02 PASS SIGKILL leaves no layers, process or notification owner
+           owner_after=None layers=[]
+  C5-03 PASS IPC endpoint refuses (rc=69 "unavailable: Connection refused")
+           while orphan socket remains recoverable
+  C5-04 PASS crash leaves configuration files byte-identical
+  C5-05 PASS restart reclaims IPC socket, status=desktop (layers restored)
+  C5-06 PASS graceful supervisor exit cleans layers
+  candidate.log (crashed): candidate_exit code=137 signal=9
+  visuals reviewed: 00 before kill, 01 black after kill, 02 bar restored.
+
+S FRACTIONAL SCALE 1.25x (runs/scale2, 2/2)
+  S-01 PASS bar_configure output=winit width=1024 height=48 scale=1.250
+  S-02 PASS launcher opens without layout errors
+  visuals reviewed: 00 scaled bar, 01 launcher at 1.25x.
+
+N NIRI STREAM RECONNECT (runs/reconnect2, 1/1)
+  N-01 PASS disconnect detected, reconnects, no replay: proxy dropped 1
+           connections; trace niri_disconnected retry_ms=2000 ->
+           niri_connected (2nd) -> event=bar_state connected=1; launcher works
+  visuals reviewed: 00 bar after reconnect, 01 launcher opened post-reconnect.
+
+L LATE DEPENDENCIES (runs/late5, 4/4; no controls-session)
+  L-01 PASS before deps: media players=[], volume IPC rc=76
+  L-02 PASS after late PipeWire/MPRIS: volume set 67% (IPC readback),
+           media players=1
+  L-03 PASS spectrum reconnects after PipeWire appears late
+           (spectrum_source mode=pipewire, spectrum_reconnect reason=connect)
+  L-04 PASS late tray item registered and rendered (tray_state items=1)
+  visuals reviewed: 00 without media, 01 with media capsule "Aurora Lane".
+
+I IDLE / DPMS / STOP-CONT (runs/idle2, 1/1; 120 s idle)
+  I-01 PASS candidate survives idle/DPMS/STOP-CONT and answers IPC after wake
+           status=desktop; launcher opened after wake
+  visuals reviewed: 00 before idle, 01 launcher after wake.
+
+R1 RELEASE AND ROLLBACK (runs/rollback2, 10/10)
+  R1-01 PASS install old 1a72bba6-6cf31aa4 atomically, current=old
+  R1-02 PASS tampered bundle refused: "checksum mismatch: afloat-native";
+           staging=[] current unchanged
+  R1-03 PASS installing candidate -> current=9b24517f-919213a3
+           previous=1a72bba6-6cf31aa4
+  R1-04 PASS rollback-native -> current=1a72bba6-6cf31aa4 prev=candidate,
+           old --inspect-config reads current config (height 52, probe rc=0),
+           config bytes untouched
+  R1-05 PASS both releases valid; user-added settings/layout fields and
+           unknown keys intact, backups kept
+  R1-06 PASS incompatible config (unknown widget) + future bundle
+           (ffffffff-919213a3): "installed ... but refused to activate:
+           configuration unreadable (bar: 1 unsupported enabled widget(s));
+           keeping current=..., mode=native" rc=1, pointers/config untouched
+  R1-07 PASS rollback to unreadable target refused without swapping pointers
+           or deleting config rc=1
+  R1-08 PASS rollback-quick writes mode=quick only; releases/pointers kept
+  R1-09 PASS mode=quick candidate entry execs Quick session entry
+           (event=candidate_fallback mode=quick target=quick; qs seen, native
+           not started)
+  R1-10 PASS whole-Quick fallback retains userAdded {'field':'keep-me'} and
+           release directories
+  visuals reviewed: 00-quick-fallback shows the Quick bar style during the
+    isolated startup-lock phase (black desktop; Quick lock not released in
+    isolation, so this is not a full Quick desktop screenshot).
+
+M MULTI-OUTPUT (runs/multi6, 4/4; private KWin virtual dual output, 1024x640)
+  M-01 PASS two outputs create two independent bars:
+           bar_output_added Virtual-0 total=1 / Virtual-1 total=2
+  M-02 PASS kscreen scale 1.25 on Virtual-0 only:
+           bar_scale output=Virtual-0 scale=1.250 ->
+           bar_configure output=Virtual-0 width=819 height=48 scale=1.250
+           (other bar unchanged)
+  M-03 PASS hot-unplug removes one bar (bar_output_removed reason=hotplug
+           remaining=1 + wallpaper_output_removed) and hotplug recreates it
+           (bar_output_added output=Virtual-0 total=2, bar_frame_callback)
+  M-04 PASS native remains status=desktop after hotplug
+
+REGRESSION (managed Quick host and legacy binary)
+  runs/managed-m7: 17/17 passed, gate G-01 check-shell --all exit 0,
+    G-02 host rejects=0 (settings/layout lease handoff unchanged; includes
+    seed preservation A-00b/B-00 and legacy remove via bar-context B-05).
+  runs/compat-m7: 6/6 passed, legacy 1a72bba6 still uses adjust: path,
+    no v2 lease grant, keeps raw layout widgets on boot; gate exit 0,
+    rejects=0.
+  Candidate-only gate equivalence: candidate/scale/reconnect/idle/crash/
+    late/multi/rollback logs contain zero ERROR/failed and zero rejects.
+
+F AUTO-HIDE TOGGLE DRILL (runs/fsauto3, 2/2)
+  F-01 PASS standalone settings toggle disables bar.autoHideFullscreen through
+           ConfigStore: config_write domain=settings ok=1 created=0 backup=1
+           row=12 via=standalone, standalone_reload prefs_rev=4
+  F-02 PASS fullscreen keeps bar visible when auto-hide is disabled:
+           fullscreen_state output=winit fullscreen=1 enabled=0;
+           bar_reveal reason=host enabled=0 fullscreen=1 revealed=1;
+           debugFullscreenBar {"enabled":false,
+             "outputs":{"winit":{"fullscreen":true,"pinned":false}}}
+  native.log excerpt:
+    event=config_write domain=settings ok=1 created=0 backup=1 row=12 via=standalone
+    event=bar_reveal output=winit reason=host enabled=0 fullscreen=0 ... revealed=1
+    event=standalone_reload moved=0 sections=0 visual=0 theme=0 prefs_rev=4
+    event=fullscreen_state output=winit fullscreen=1 enabled=0
+    event=bar_reveal output=winit reason=host enabled=0 fullscreen=1 ... revealed=1
+  visuals reviewed: 02-selected-row highlights 全屏时自动隐藏 toggle, 04 shows the
+    native bar still drawn over the fullscreen kitty window.
+
+BOUNDARIES
+  No changes to scripts/afloat-session, scripts/afloat-ipc, qs -c afloat,
+  binds.kdl/misc.kdl/Afloat/Native/mode, lock-test.qml, real ~/.config/afloat
+  or host hardware; no second real-display qs; no real clipboard or secrets
+  written to repo/logs; no automated test suite added or run.
+  Standalone settings page exposes 29 direct-write rows over 6 pages; remaining
+  fields (text rows, colour scheme linkage, language, wallpaper picker, etc.)
+  are not exposed standalone yet. Standalone context menu offers move-left /
+  move-right / move-section / shell-settings only (no remove / layout-mode).
+  Quick rollback R1-09/R1-10 verified entry exec and config retention; the
+  isolated Quick session stayed in its startup-lock phase (no full desktop
+  screenshot). Real physical multi-monitor, real GPU/display, real PAM lock
+  screen and login entry were not exercised.

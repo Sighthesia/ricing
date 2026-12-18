@@ -20,6 +20,7 @@
 - [settings.json / layout.json 写入交接与监听暂停/恢复](config-handoff.md)（`config-lease:2` 分域状态机：Native 设置中心首批白名单行与顶栏移动动作经租约合并写回，Quick 停监听/停写/flush 后授予、释放后抑制写回并显式 reload；含超时放弃与旧版兼容实拍）
 - [独立模式 IPC v2 与原生控制面](ipc-standalone.md)（`v2` 带参帧/回执、媒体/音量/亮度/全屏诊断 21 条路由、托管模式下旧式裸 datagram 封堵；私有 PipeWire、MPRIS 桩与 `brightnessctl` 假桩实拍，旧版 `1a72bba6` 客户端/服务器双向兼容）
 - [独立模式设备后端](../standalone-devices/README.md)（M4 独立 `--shell`：亮度、UPower/logind、NetworkManager、BlueZ 只读采样与动作回读；托管模式保持 `bar-devices:1`）
+- [独立桌面候选：会话入口、配置直写、全屏与发布回退](candidate-session.md)（M7 隔离候选：`scripts/afloat-native-session` 单宿主会话入口与热键生成、`native/deploy.py` 不可变发布/`rollback-native`/`rollback-quick`；独立设置页 29 行直写、右键布局直写、独立全屏判定与 `autoHideFullscreen` 热改、1.25×/Niri 重连/依赖晚到/崩溃重启/闲置唤醒/双输出实拍；仍不接管真实登录与锁屏）
 
 ## 托管模式 · 1a72bba6
 

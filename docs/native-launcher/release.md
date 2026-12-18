@@ -67,3 +67,23 @@ cd /tmp/afloat-r1; and sha256sum -c SHA256SUMS
 - 实跑具名私有 Shell：launcher → stop → quick → start → launcher，收到代次 1、2 首次回执。重映射前后采帧，第二次打开有图标、分类和实际结果。重新绑定的 rail、inset、ranks、look、bell 只跟随当前状态；不重发动作。旧子进程走 legacy。非预期退出保持 Quick，不自动循环重启。
 - 私有管道观测：1 万条构造排名跨多次 8192 字节读取；旧序号被丢弃、无效 JSON 收到 reject，超过 4 MiB 的行只丢本行，后续心跳与退出正常。用临时行转发在真实子进程首个 ack 前插入旧代回执，宿主忽略后接收正常 ack；将 hello 替换为未知版本时保持 Quick。这两处是人为注入，不是生产环境故障。四次隔离日志门槛通过。
 - 离线执行 `afloat-native --stage-config 新目录` 只复制 settings.json、layout.json、launcher.json 中存在的文件。待写入方静止后再取，不能把多文件读取视为跨文件事务。临时目录为 0700，验证可解析，整目录不覆盖发布。以 AFLOAT_STATE_DIR 指向私有临时目录，两次搬移后未知字段、禁用项、旧分区、重复时钟和实例设置逐字节一致；已有目的地、损坏输入均拒绝发布。不替换真实数据桶、不包含剪贴板与排名、不能当全桌面备份。
+
+## M7 · 独立桌面候选与发布回退（隔离演练）
+
+隔离私有会话中的完整原生桌面候选（`afloat-native --shell`，不启动 `qs`/QML）及其发布、回退演练，证据见[独立桌面候选](shell/candidate-session.md)。仍不接管真实登录入口、锁屏与会话认证；日用启动入口、用户快捷键与真实配置桶未改。
+
+```fish
+# 候选会话入口（仅隔离会话；必须提供发布根）
+env AFLOAT_DEPLOY_ROOT=<deploy-root> \
+  scripts/isolated-session.sh scripts/isolated-niri-run.sh --command \
+  scripts/afloat-native-session
+# 发布根管理（只用 /usr/bin/python3，root 为普通目录）
+/usr/bin/python3 native/deploy.py --root <deploy-root> status --json
+/usr/bin/python3 native/deploy.py --root <deploy-root> install <bundle-dir>
+/usr/bin/python3 native/deploy.py --root <deploy-root> rollback-native
+/usr/bin/python3 native/deploy.py --root <deploy-root> rollback-quick
+```
+
+- `scripts/afloat-native-session` 仅接受隔离 Niri 会话（否则退出 2），按 `<root>/mode` 决定：`native` 启动 `current` 指向的 `afloat-native --shell`（写 `~/.config/niri/afloat-hotkeys.kdl` 与 include，`flock` 单宿主锁），`quick` 直接 `exec scripts/afloat-session --quick`。不循环重启，异常退出返回子进程状态供重启恢复。
+- `native/deploy.py` 把校验过 `SHA256SUMS` 的发行包原子装入 `releases/<id>`，`current`/`previous` 与 `mode` 均临时名+`os.replace`。激活前用目标二进制 `--inspect-config` 只读探测配置：不兼容时保留原 `current`/`mode` 与配置（退出 1），不删除任何 release 或配置/备份。`rollback-native` 校验并交换到 `previous`；`rollback-quick` 仅写 `mode=quick`，全部 release、指针、配置、备份与用户新增字段保留。回退不是删配置。
+- 实测（隔离）：旧版 `1a72bba6` 与候选互相切换，旧版可读新版写入的配置，配置字节在回退前后一致；篡改包、不可读配置、future bundle 均拒绝激活且 `current`/`mode` 不变；`rollback-quick` 后候选入口执行 Quick 会话入口。真实物理多屏、实屏与 PAM 锁屏未在本轮验证。
