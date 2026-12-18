@@ -20,6 +20,7 @@ class Niri {
         std::string title, appId;
         bool focused;
         std::pair<unsigned, unsigned> position;
+        double tileWidth = 0, tileHeight = 0;
         bool operator==(const Window &) const = default;
     };
     std::vector<Workspace> workspaces;

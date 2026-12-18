@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# Isolated native desktop candidate session entry.
+#
+# This is an explicit candidate entry for private Niri/Xvfb sessions only. It
+# never touches the daily Quick login path or a live user's niri config: it
+# refuses to run outside the isolated-session runtime. Session mode and release
+# selection come from an explicit deployment root managed by native/deploy.py.
+set -euo pipefail
+root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
+runtime=${XDG_RUNTIME_DIR:-}
+if [[ ${AFLOAT_ISOLATED_NIRI:-} != 1 || ! $runtime =~ ^/tmp/afloat-niri\.[^/]+/runtime$ ||
+      ! -S $runtime/${WAYLAND_DISPLAY:-} || -z ${NIRI_SOCKET:-} ]]; then
+    printf 'afloat-native-session: only runs inside isolated-session.sh + isolated-niri-run.sh --command\n' >&2
+    exit 2
+fi
+if [[ -z ${AFLOAT_DEPLOY_ROOT:-} || ! -d $AFLOAT_DEPLOY_ROOT || -L $AFLOAT_DEPLOY_ROOT ]]; then
+    printf 'afloat-native-session: AFLOAT_DEPLOY_ROOT must name an existing private deployment directory\n' >&2
+    exit 2
+fi
+deploy_root=$(cd -- "$AFLOAT_DEPLOY_ROOT" && pwd -P)
+mode=quick
+if [[ -f $deploy_root/mode ]]; then
+    mode=$(tr -d '[:space:]' <"$deploy_root/mode")
+fi
+if [[ $mode != native ]]; then
+    printf 'event=candidate_fallback mode=quick target=quick\n' >&2
+    exec "$root/scripts/afloat-session" --quick
+fi
+current=
+if [[ -L $deploy_root/current ]]; then
+    current=$(readlink -f "$deploy_root/current" 2>/dev/null || true)
+fi
+program=$current/afloat-native
+if [[ -z $current || ! -x $program || ! -x $current/afloat-native-ipc ]]; then
+    printf 'event=candidate_fallback mode=native reason=missing_release target=quick\n' >&2
+    exec "$root/scripts/afloat-session" --quick
+fi
+
+# Single-host mutual exclusion for this runtime: a live candidate or a second
+# invocation must not paint another set of layer surfaces.
+exec 9>"$runtime/afloat-native-session.lock"
+if ! flock -n 9; then
+    printf 'afloat-native-session: another Afloat native session is already active in %s\n' "$runtime" >&2
+    exit 1
+fi
+
+kdl_quote() {
+    local value=$1
+    value=${value//\\/\\\\}
+    value=${value//\"/\\\"}
+    printf '"%s"' "$value"
+}
+helper=$root/scripts/afloat-ipc
+niri_dir=$HOME/.config/niri
+mkdir -p "$niri_dir"
+hotkeys=$niri_dir/afloat-hotkeys.kdl
+temp=$(mktemp "$niri_dir/.afloat-hotkeys.XXXXXX")
+bind_hotkey() {
+    local sequence=$1 title=$2 target=$3 action=$4
+    printf '    %s hotkey-overlay-title=%s { spawn "env" "AFLOAT_IPC_BACKEND=native" %s "sh" %s %s %s; }\n' \
+        "$sequence" "$(kdl_quote "$title")" "$(kdl_quote "AFLOAT_NATIVE=$program")" \
+        "$(kdl_quote "$helper")" "$(kdl_quote "$target")" "$(kdl_quote "$action")"
+}
+{
+    printf '%s\n' '// Managed by the afloat native candidate session.'
+    printf '%s\n' 'environment {'
+    printf '    AFLOAT_IPC_BACKEND "native"\n'
+    printf '    AFLOAT_NATIVE %s\n' "$(kdl_quote "$program")"
+    printf '%s\n' '}'
+    printf '%s\n' 'binds {'
+    bind_hotkey "Super+Shift+Space" "Launcher: afloat" "island" "toggle"
+    bind_hotkey "Super+Shift+V" "Clipboard: afloat" "island" "openClipboard"
+    bind_hotkey "Super+Shift+Slash" "Shortcuts: afloat" "island" "openShortcuts"
+    bind_hotkey "Super+Shift+D" "Settings: afloat" "settings" "toggle"
+    printf '%s\n' '}'
+    printf '%s\n' 'layer-rule {'
+    printf '%s\n' '    match namespace="^afloat-overview-backdrop$"'
+    printf '%s\n' '    place-within-backdrop true'
+    printf '%s\n' '}'
+} >"$temp"
+mv "$temp" "$hotkeys"
+config_file=$niri_dir/config.kdl
+include_line='include "./afloat-hotkeys.kdl"'
+if [[ -f $config_file ]]; then
+    if ! grep -Fqx "$include_line" "$config_file"; then
+        printf '\n%s\n' "$include_line" >>"$config_file"
+    fi
+else
+    printf '%s\n' "$include_line" >"$config_file"
+fi
+
+export AFLOAT_IPC_BACKEND=native
+export AFLOAT_NATIVE=$program
+printf 'event=candidate_start mode=native release=%s pid=%d\n' "$(basename "$current")" "$$" >&2
+child=
+trap 'if [[ -n $child ]]; then kill -TERM "$child" 2>/dev/null || true; fi' TERM INT HUP
+"$program" --shell &
+child=$!
+status=0
+set +e
+wait "$child"
+status=$?
+while kill -0 "$child" 2>/dev/null; do
+    wait "$child"
+    status=$?
+done
+set -e
+signal=0
+if ((status > 128)); then
+    signal=$((status - 128))
+fi
+printf 'event=candidate_exit code=%d signal=%d\n' "$status" "$signal" >&2
+exit "$status"

@@ -1,4 +1,5 @@
 #include "niri.h"
+#include "panel.h"
 #include <algorithm>
 #include <cerrno>
 #include <cstdlib>
@@ -86,6 +87,7 @@ void Niri::disconnect() {
         windows.clear();
         workspaces.clear();
         ++revision;
+        trace("niri_disconnected", "retry_ms=2000");
     }
 }
 
@@ -167,10 +169,20 @@ std::pair<unsigned, unsigned> position(const Json &layout) {
     return {it->at(0).get<unsigned>(), it->at(1).get<unsigned>()};
 }
 
+std::pair<double, double> tileSize(const Json &layout) {
+    auto it = layout.find("tile_size");
+    if (it == layout.end() || !it->is_array() || it->size() != 2 || !it->at(0).is_number() ||
+        !it->at(1).is_number())
+        return {0, 0};
+    return {it->at(0).get<double>(), it->at(1).get<double>()};
+}
+
 Niri::Window window(const Json &row) {
     const auto &ws = row.at("workspace_id");
+    const auto &layout = row.at("layout");
+    const auto [tileWidth, tileHeight] = tileSize(layout);
     return {row.at("id").get<uint64_t>(), ws.is_null() ? 0 : ws.get<uint64_t>(), text(row, "title"),
-            text(row, "app_id"), row.at("is_focused").get<bool>(), position(row.at("layout"))};
+            text(row, "app_id"), row.at("is_focused").get<bool>(), position(layout), tileWidth, tileHeight};
 }
 
 void replaceWindows(Niri &state, const Json &rows) {
@@ -202,6 +214,7 @@ bool Niri::receive(Channel &ch) try {
                 return false;
             connected = true;
             stream.deadline = Clock::time_point::max();
+            trace("niri_connected", "");
         } else if (msg.contains("WorkspacesChanged")) {
             std::vector<Workspace> next;
             for (const auto &ws :
@@ -223,10 +236,15 @@ bool Niri::receive(Channel &ch) try {
             bool moved = false;
             for (auto &change : msg.at("WindowLayoutsChanged").at("changes")) {
                 auto it = std::ranges::find(windows, change.at(0).get<uint64_t>(), &Window::id);
+                if (it == windows.end())
+                    continue;
                 auto pos = position(change.at(1));
-                if (it != windows.end() && it->position != pos) {
+                const auto [w, h] = tileSize(change.at(1));
+                if (it->position != pos || it->tileWidth != w || it->tileHeight != h) {
                     moved = true;
                     it->position = pos;
+                    it->tileWidth = w;
+                    it->tileHeight = h;
                 }
             }
             if (!moved)

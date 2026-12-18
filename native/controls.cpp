@@ -667,14 +667,16 @@ class Flyout final : public Surface {
             int block;
         };
         vector<ItemRow> rows;
-        rows.push_back({"layout-mode", "布局编辑模式", "layout-grid", 0});
+        if (host.config.managed)
+            rows.push_back({"layout-mode", "布局编辑模式", "layout-grid", 0});
         if (hasWidget) {
             rows.push_back({"move-left", "向左移动", "chevron-left", 0});
             rows.push_back({"move-right", "向右移动", "chevron-right", 0});
             rows.push_back({"move-section", "移至下一分区", "arrows-exchange", 0});
-            rows.push_back({"remove", "移除组件", "trash", 1});
+            if (host.config.managed)
+                rows.push_back({"remove", "移除组件", "trash", 1});
         }
-        rows.push_back({"shell-settings", "壳层设置", "settings", 2});
+        rows.push_back({"shell-settings", "壳层设置", "settings", host.config.managed ? 2 : 1});
         float h = 12;
         int prevBlock = -1;
         for (const auto &row : rows) {
@@ -1556,6 +1558,30 @@ class Flyout final : public Surface {
                         break;
                 }
                 sendHost(line);
+            } else if (!host.config.managed && !a.key.empty()) {
+                host.dismiss();
+                if (a.key == "shell-settings") {
+                    if (host.onOpenPreferences)
+                        host.onOpenPreferences();
+                    break;
+                }
+                const bool move = a.key == "move-left" || a.key == "move-right" || a.key == "move-section";
+                if (move && layoutActionPossible(a.id, int(a.device), a.key)) {
+                    const int section = a.id, index = int(a.device);
+                    const string action = a.key;
+                    const auto written = ConfigStore::update("layout", [&](nlohmann::ordered_json &doc) {
+                        applyLayoutAction(doc, section, index, action);
+                    });
+                    if (written.ok) {
+                        trace("config_write", "domain=layout ok=1 created=%d backup=%d action=%s via=standalone",
+                              written.created ? 1 : 0, written.backup.empty() ? 0 : 1, action.c_str());
+                        if (host.onStandaloneConfigChanged)
+                            host.onStandaloneConfigChanged();
+                    } else {
+                        trace("config_write_failed", "domain=layout error=%s action=%s via=standalone",
+                              written.error.c_str(), action.c_str());
+                    }
+                }
             }
             break;
         case Action::FocusWindow:
@@ -2536,6 +2562,12 @@ void Controls::click(Control c, float x, uint32_t button, wl_output *output) {
         dismiss();
         puts(c.type == Control::Settings ? "settings" : button == BTN_LEFT ? "notifications" : "dnd");
         fflush(stdout);
+        return;
+    }
+    if (c.type == Control::Settings) {
+        dismiss();
+        if (onOpenPreferences)
+            onOpenPreferences();
         return;
     }
     if (c.type == Control::Center && (button == BTN_MIDDLE || button == BTN_RIGHT)) {

@@ -363,9 +363,9 @@ string AppIndex::iconPath(const string &name) const {
 
 // Decode atomically. Search entries borrow no JSON storage and are only
 // offered for a nonempty application query, never in recents or launch stats.
-bool AppIndex::setPreferences(const string &snapshot) {
+bool AppIndex::setPreferences(const string &snapshot, bool local) {
     const auto sep = snapshot.find(':');
-    if (!managed || sep == string::npos)
+    if ((!managed && !local) || (managed && local) || sep == string::npos)
         return false;
     const auto serial = snapshot.substr(0, sep);
     if (serial.empty() || serial.size() > 9 || serial.find_first_not_of("0123456789") != string::npos)

@@ -66,6 +66,7 @@ class Panel final : public Surface {
     bool open = false, finished = false;
     std::string hostRequest;
     lazer::ConfigLease *configLease = nullptr;
+    std::function<void()> onConfigChanged;
 
   private:
     int insetTop = 48, insetBottom = 0;

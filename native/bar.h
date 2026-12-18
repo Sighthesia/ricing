@@ -20,6 +20,7 @@ class BarHost {
     bool hasBluetooth() const;
     bool updateBluetooth(std::string_view);
     bool reconfigure(std::string_view body, bool &moved, bool &sectionsChanged, bool &visualChanged);
+    bool applyStandalone(const BarSettings &next, bool &moved, bool &sectionsChanged, bool &visualChanged);
     bool tick();
     int timeoutMs() const;
     int topInset() const { return settings.bottom ? 0 : settings.height + settings.margin; }

@@ -137,13 +137,14 @@ struct Snapshot {
     std::uint64_t revision = 0;
 };
 
-enum class Operation { Dnd, Suppress, Dismiss, Remove, Invoke, ToggleSticky, MarkRead, Clear, Hover };
+enum class Operation { Dnd, Suppress, Dismiss, Remove, Invoke, ToggleSticky, MarkRead, Clear, Hover, Config };
 enum class CloseReason : guint32 { Expired = 1, Dismissed = 2, Client = 3, Undisplayed = 4 };
 struct Command {
     Operation operation;
     std::uint32_t id = 0;
     bool enabled = false;
     std::string action = {};
+    Notices::Config config = {};
 };
 } // namespace
 
@@ -387,6 +388,20 @@ struct Notices::Worker {
 
     void execute(const Command &command) {
         switch (command.operation) {
+        case Operation::Config: {
+            const bool changed = config.dnd != command.config.dnd || config.maxVisible != command.config.maxVisible ||
+                                 config.timeoutLow != command.config.timeoutLow ||
+                                 config.timeout != command.config.timeout ||
+                                 config.timeoutCritical != command.config.timeoutCritical;
+            config.dnd = command.config.dnd;
+            config.maxVisible = std::clamp(command.config.maxVisible, 0, historyLimit);
+            config.timeoutLow = command.config.timeoutLow;
+            config.timeout = command.config.timeout;
+            config.timeoutCritical = command.config.timeoutCritical;
+            if (changed)
+                dirty = true;
+            return;
+        }
         case Operation::Dnd:
             if (config.dnd != command.enabled) {
                 config.dnd = command.enabled;
@@ -675,6 +690,13 @@ void Notices::setDnd(bool enabled) {
         return;
     }
     worker->send({Operation::Dnd, 0, enabled});
+}
+void Notices::configure(const Config &next) {
+    if (remoteMode)
+        return;
+    Command command{Operation::Config};
+    command.config = next;
+    worker->send(std::move(command));
 }
 void Notices::suppress(bool enabled) {
     if (remoteMode) {

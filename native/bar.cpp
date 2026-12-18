@@ -318,7 +318,7 @@ class BarScene {
         return true;
     }
     float ideal(const string &id) const {
-        if (id == "settings" && config.managed)
+        if (id == "settings")
             return 36;
         if (id == "bluetooth" && (config.managed || host.controls.devices.bluetooth.known)) {
             const auto &bt = host.controls.devices.bluetooth;
@@ -990,7 +990,7 @@ class BarScene {
             host.controls.hover(t.control, anchor, bar.targetOutput());
         if (e.type == P::Axis && e.axis == WL_POINTER_AXIS_VERTICAL_SCROLL && t.kind == Target::Popup)
             host.controls.wheel(t.control, e);
-        if (e.type == P::Button && e.button == BTN_RIGHT && config.managed &&
+        if (e.type == P::Button && e.button == BTN_RIGHT &&
             !(t.kind == Target::Popup && t.control.type == Control::Item)) {
             if (!e.pressed && !host.controls.suppressed) {
                 Control ctx{Control::Context};
@@ -1112,6 +1112,55 @@ bool BarHost::reconfigure(string_view body, bool &moved, bool &sectionsChanged, 
     trace("bar_layout", "height=%d bottom=%d margin=%d floating=%d corner=%d opacity=%.2f groups=%zu/%zu/%zu",
           settings.height, settings.bottom, settings.margin, settings.floating, settings.cornerRadius, settings.opacity,
           settings.sections[0].size(), settings.sections[1].size(), settings.sections[2].size());
+    return true;
+}
+
+bool BarHost::applyStandalone(const BarSettings &nextInput, bool &moved, bool &sectionsChanged, bool &visualChanged) {
+    BarSettings next = nextInput;
+    next.managed = false;
+    next.notifications.claimBus = true;
+    const auto oldHeight = settings.height, oldMargin = settings.margin;
+    const bool oldBottom = settings.bottom, oldFloating = settings.floating;
+    const auto oldCornerRadius = settings.cornerRadius;
+    const auto oldOpacity = settings.opacity;
+    const bool oldSeconds = settings.seconds, oldShowDate = settings.showDate;
+    const bool oldShowActiveIcon = settings.showActiveIcon, oldShowBatteryState = settings.showBatteryState;
+    const int oldActiveMaxWidth = settings.activeMaxWidth;
+    const auto oldBrightnessReadout = settings.brightnessReadout;
+    const bool oldShowSpectrum = settings.showAudioSpectrum;
+    const int oldMediaMinWidth = settings.mediaMinWidth;
+    const auto oldSections = settings.sections;
+    const auto oldNotifications = settings.notifications;
+    settings = std::move(next);
+    moved = oldHeight != settings.height || oldBottom != settings.bottom || oldMargin != settings.margin;
+    sectionsChanged = oldSections != settings.sections;
+    visualChanged = oldFloating != settings.floating || oldCornerRadius != settings.cornerRadius ||
+                    fabs(oldOpacity - settings.opacity) > 0.001f || oldSeconds != settings.seconds ||
+                    oldShowDate != settings.showDate || oldShowActiveIcon != settings.showActiveIcon ||
+                    oldActiveMaxWidth != settings.activeMaxWidth || oldShowBatteryState != settings.showBatteryState ||
+                    oldBrightnessReadout != settings.brightnessReadout ||
+                    oldShowSpectrum != settings.showAudioSpectrum || oldMediaMinWidth != settings.mediaMinWidth;
+    const auto &n = settings.notifications;
+    if (oldNotifications.dnd != n.dnd || oldNotifications.maxVisible != n.maxVisible ||
+        oldNotifications.timeoutLow != n.timeoutLow || oldNotifications.timeout != n.timeout ||
+        oldNotifications.timeoutCritical != n.timeoutCritical) {
+        controls.notices->configure(n);
+        visualChanged = true;
+    }
+    if (moved || sectionsChanged)
+        controls.dismiss(false);
+    if (sectionsChanged) {
+        controls.syncSources();
+        source.configure(settings);
+    }
+    controls.syncSpectrum();
+    if (moved || sectionsChanged || visualChanged) {
+        controls.refresh();
+        trace("bar_layout", "height=%d bottom=%d margin=%d floating=%d corner=%d opacity=%.2f groups=%zu/%zu/%zu",
+              settings.height, settings.bottom, settings.margin, settings.floating, settings.cornerRadius,
+              settings.opacity, settings.sections[0].size(), settings.sections[1].size(),
+              settings.sections[2].size());
+    }
     return true;
 }
 

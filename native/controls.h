@@ -79,6 +79,8 @@ class Controls {
     WindowHintState hint;
     CalendarState calendar;
     std::function<void(uint64_t)> onFocusWindow;
+    std::function<void()> onOpenPreferences;
+    std::function<void()> onStandaloneConfigChanged;
     std::optional<lazer::Look> hostLook;
     // Wallpaper-derived surface/adapt tokens; empty until a palette arrives.
     std::optional<Color> themeSurface;

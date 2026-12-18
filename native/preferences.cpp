@@ -308,6 +308,21 @@ struct PreferencesPage::Impl {
             }
         };
         const int target = value == -1 ? f.reset : value;
+        if (!managed && !f.path.empty() && target >= 0 && target < int(f.json.size())) {
+            const auto written = ConfigStore::set("settings", f.path, f.json[target]);
+            if (written.ok) {
+                trace("config_write", "domain=settings ok=1 created=%d backup=%d row=%d via=standalone",
+                      written.created ? 1 : 0, written.backup.empty() ? 0 : 1, i);
+                trace("preferences_adjust", "revision=%d row=%d index=%d via=standalone", model.revision, i, value);
+                feedback();
+                if (panel.onConfigChanged)
+                    panel.onConfigChanged();
+            } else {
+                trace("config_write_failed", "domain=settings error=%s row=%d via=standalone",
+                      written.error.c_str(), i);
+            }
+            return;
+        }
         if (managed && panel.configLease && panel.configLease->ready() && !f.path.empty() && target >= 0 &&
             target < int(f.json.size())) {
             const auto path = f.path;
@@ -335,6 +350,8 @@ struct PreferencesPage::Impl {
                 return;
             }
         }
+        if (!managed)
+            return;
         printf("adjust:%d:%d:%d\n", model.revision, i, value);
         fflush(stdout);
         trace("preferences_adjust", "revision=%d row=%d index=%d", model.revision, i, value);

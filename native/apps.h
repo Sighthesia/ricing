@@ -52,7 +52,7 @@ class AppIndex {
         std::vector<Preference> rows;
         std::vector<App> entries;
     } preferences;
-    bool setPreferences(const std::string &snapshot);
+    bool setPreferences(const std::string &snapshot, bool local = false);
     struct CoverStyle {
         std::array<std::string, 9> labels;
         std::array<std::array<float, 4>, 4> colors{};

@@ -4,6 +4,7 @@
 #include "config_snapshot.h"
 #include "config_store.h"
 #include "palette.h"
+#include "standalone_prefs.h"
 #include "ipc_protocol.h"
 #include "style.h"
 #include "wallpaper.h"
@@ -259,6 +260,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     bool barsStarted = false;
     bool wallpapersAllowed = !managed;
     bool outputsDirty = true;
+    bool fullscreenDirty = true;
+    uint64_t lastNiriRevision = ~0ULL;
     auto syncWallpapers = [&] {
         if (!shell || !wallpapersAllowed || !barsStarted)
             return;
@@ -318,6 +321,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 trace("bar_output_failed", "output=%s", wo.connectorName.c_str());
                 continue;
             }
+            created->setOutputName(wo.connectorName);
             applyFullscreenToBar(*created);
             trace("bar_output_added", "output=%s total=%zu", created->outputName().c_str(), bars.size() + 1);
             bars.push_back(std::move(created));
@@ -325,9 +329,79 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         syncWallpapers();
         syncPanelPin();
     };
+    auto recomputeStandaloneFullscreen = [&] {
+        if (managed || !barHost)
+            return;
+        unordered_map<string, OutputFullscreen> next;
+        for (const auto &wo : wayland.outputs()) {
+            if (!wo.output || wo.connectorName.empty())
+                continue;
+            const string name = wo.connectorName;
+            bool full = false;
+            const double ow = wo.logicalWidth > 0 ? wo.logicalWidth : wo.effectiveLogicalWidth();
+            const double oh = wo.logicalHeight > 0 ? wo.logicalHeight : wo.effectiveLogicalHeight();
+            const double slack = 3.0 / max(0.5f, wo.configuredScale()) + 0.5;
+            if (ow > 0 && oh > 0) {
+                for (const auto &ws : niri.workspaces) {
+                    if (!ws.active || ws.output != name)
+                        continue;
+                    const Niri::Window *target = nullptr, *sole = nullptr;
+                    int count = 0;
+                    for (const auto &w : niri.windows) {
+                        if (w.workspace != ws.id)
+                            continue;
+                        ++count;
+                        sole = &w;
+                        if (ws.activeWindow && w.id == ws.activeWindow)
+                            target = &w;
+                    }
+                    if (!target) {
+                        for (const auto &w : niri.windows)
+                            if (w.workspace == ws.id && w.focused) {
+                                target = &w;
+                                break;
+                            }
+                    }
+                    if (!target && count == 1)
+                        target = sole;
+                    if (target && target->tileWidth > 0 && target->tileHeight > 0 &&
+                        fabs(target->tileWidth - ow) <= slack && fabs(target->tileHeight - oh) <= slack) {
+                        full = true;
+                        break;
+                    }
+                }
+            }
+            next[name] = {full, false};
+        }
+        bool changed = next.size() != outputFullscreen.size();
+        if (!changed) {
+            for (const auto &[name, state] : next) {
+                auto it = outputFullscreen.find(name);
+                if (it == outputFullscreen.end() || it->second.fullscreen != state.fullscreen)
+                    changed = true;
+            }
+        }
+        outputFullscreen = std::move(next);
+        if (changed) {
+            for (const auto &[name, state] : outputFullscreen)
+                trace("fullscreen_state", "output=%s fullscreen=%d enabled=%d", name.c_str(),
+                      state.fullscreen ? 1 : 0, fullscreenAutoHide ? 1 : 0);
+            applyBarFullscreen();
+        }
+    };
+    std::function<void()> togglePreferences;
+    std::function<void()> reloadStandalone;
     if (shell) {
         barHost = make_unique<BarHost>(wayland, renderer, index, managed);
         barHost->controls.onFocusWindow = [&](uint64_t id) { niri.focusWindow(id); };
+        barHost->controls.onOpenPreferences = [&] {
+            if (togglePreferences)
+                togglePreferences();
+        };
+        barHost->controls.onStandaloneConfigChanged = [&] {
+            if (reloadStandalone)
+                reloadStandalone();
+        };
         barHost->controls.onVisualUpdate = [&] {
             for (auto &b : bars)
                 b->requestUpdate();
@@ -348,12 +422,19 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                                       presetActive ? settings.presetScheme : std::string{});
         }
     }
-    wayland.setOutputChangeCallback([&] { outputsDirty = true; });
+    wayland.setOutputChangeCallback([&] {
+        outputsDirty = true;
+        fullscreenDirty = true;
+    });
     wayland.setOutputLifecycleCallbacks(
-        [&](wl_output *) { outputsDirty = true; },
+        [&](wl_output *) {
+            outputsDirty = true;
+            fullscreenDirty = true;
+        },
         [&](wl_output *out) {
             if (!out)
                 return;
+            fullscreenDirty = true;
             if (barHost)
                 barHost->controls.outputRemoved(out);
             if (panel && panel->targetOutput() == out) {
@@ -453,6 +534,10 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             panel = make_unique<Panel>(wayland, renderer, ime, index, sources, look,
                                        resolveTargetOutput(preferredOutput));
             panel->configLease = &configLease;
+            panel->onConfigChanged = [&] {
+                if (reloadStandalone)
+                    reloadStandalone();
+            };
             if (barHost)
                 panel->setInsets(barHost->topInset(), barHost->bottomInset());
             else if (managed)
@@ -535,9 +620,78 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         next.outlineVariant = p.outline;
         next.shadow = p.shadow;
         setPalette(next);
+        if (!managed && barHost)
+            refreshStandalonePreferences(index, barHost->controls.hostLook.value_or(look));
     };
     if (palettes && palettes->valid())
         applyPalette();
+    if (!managed && barHost && !index.preferences.revision)
+        refreshStandalonePreferences(index, barHost->controls.hostLook.value_or(look));
+    togglePreferences = [&] {
+        if (!barHost || !shell || managed)
+            return;
+        if (panel && panel->open && panel->editingPreferences()) {
+            launch("close");
+            return;
+        }
+        if (!index.preferences.revision)
+            refreshStandalonePreferences(index, barHost->controls.hostLook.value_or(look));
+        if (!panel)
+            launch("open");
+        if (panel)
+            panel->openPreferences();
+    };
+    reloadStandalone = [&] {
+        if (!barHost || managed)
+            return;
+        const BarSettings old = barHost->settings;
+        const auto snapshot = ConfigSnapshot::read();
+        BarSettings next = BarSettings::project(snapshot);
+        GDateTime *dt = g_date_time_new_now_local();
+        const bool newLight = next.isLight(g_date_time_get_hour(dt) * 60 + g_date_time_get_minute(dt));
+        g_date_time_unref(dt);
+        const bool oldLight = wallpaperConfig.light;
+        bool moved = false, sectionsChanged = false, visualChanged = false;
+        barHost->applyStandalone(next, moved, sectionsChanged, visualChanged);
+        const bool wallpaperChanged =
+            old.wallpaperPath != next.wallpaperPath || old.wallpaperMode != next.wallpaperMode || oldLight != newLight;
+        const bool themeChanged = old.themeScheme != next.themeScheme || old.presetScheme != next.presetScheme ||
+                                  old.themeAdaptation != next.themeAdaptation || old.flashGlow != next.flashGlow ||
+                                  oldLight != newLight || wallpaperChanged;
+        wallpaperConfig.light = newLight;
+        if (wallpaperChanged) {
+            wallpaperConfig.path = next.wallpaperPath;
+            wallpaperConfig.mode = next.wallpaperMode;
+            for (auto &w : wallpapers)
+                w->setConfig(wallpaperConfig);
+        }
+        fullscreenAutoHide = next.autoHideFullscreen;
+        if (palettes && themeChanged) {
+            const bool presetActive = !next.themeAdaptation && !next.presetScheme.empty();
+            palettes->startStandalone(wallpaperConfig.path, next.themeScheme, newLight,
+                                      next.themeAdaptation || !next.presetScheme.empty(),
+                                      presetActive ? next.presetScheme : std::string{});
+        } else if (palettes && oldLight != newLight) {
+            palettes->selectLight(newLight);
+        }
+        if (palettes && palettes->valid())
+            applyPalette();
+        for (auto &b : bars) {
+            if (moved || sectionsChanged)
+                b->onLayoutChanged(moved);
+            else if (visualChanged)
+                b->invalidate();
+            applyFullscreenToBar(*b);
+        }
+        if (panel)
+            panel->setInsets(barHost->topInset(), barHost->bottomInset());
+        barHost->controls.refresh();
+        refreshStandalonePreferences(index, barHost->controls.hostLook.value_or(look));
+        if (panel)
+            panel->preferencesChanged();
+        trace("standalone_reload", "moved=%d sections=%d visual=%d theme=%d prefs_rev=%d", moved, sectionsChanged ? 1 : 0,
+              visualChanged ? 1 : 0, themeChanged ? 1 : 0, index.preferences.revision);
+    };
     auto parseIpcReal = [](string_view text, double &out) {
         string buffer(text);
         char *end = nullptr;
@@ -662,6 +816,14 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 outputs[name] = {{"fullscreen", state.fullscreen}, {"pinned", state.pinned}};
             nlohmann::json result = {{"enabled", fullscreenAutoHide}, {"outputs", std::move(outputs)}};
             return "ok " + result.dump();
+        }
+        if ((request.target == "settings" && request.method == "toggle") ||
+            (request.target == "native" && request.method == "preferences")) {
+            if (managed || !barHost)
+                return "error unavailable";
+            if (togglePreferences)
+                togglePreferences();
+            return "ok";
         }
         return "error unsupported";
     };
@@ -1098,6 +1260,11 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         if (barHost) {
             niri.dispatch(fds);
             barHost->controls.dispatch(fds);
+            if (!managed && (fullscreenDirty || niri.revision != lastNiriRevision)) {
+                fullscreenDirty = false;
+                lastNiriRevision = niri.revision;
+                recomputeStandaloneFullscreen();
+            }
         }
         if (palettes && palettes->fd() >= 0) {
             bool ready = false;

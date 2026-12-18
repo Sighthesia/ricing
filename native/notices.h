@@ -46,6 +46,7 @@ class Notices {
     bool applyRemoteSnapshot(std::string_view json, std::string &outPosition);
     void drain();
     void setDnd(bool enabled);
+    void configure(const Config &);
     void suppress(bool enabled);
     void dismiss(std::uint32_t id); // Retire the popup; keep the history row.
     void remove(std::uint32_t id);
