@@ -16,6 +16,8 @@
 #include "render/render_context.h"
 #include "ui/palette.h"
 #include <GLES2/gl2.h>
+#include <cerrno>
+#include <cmath>
 #include <clocale>
 #include <csignal>
 #include <future>
@@ -73,10 +75,12 @@ class Endpoint {
         if (lockFd >= 0)
             close(lockFd);
     }
-    // An addressed v1 datagram gets a receipt. A legacy one-way datagram
-    // returns its bare command to the existing dispatcher, never to both.
-    string receive(bool managed, bool bar, auto &&launch) {
-        char msg[256];
+    // An addressed v1/v2 datagram gets a receipt from invoke(). A legacy
+    // one-way datagram returns its bare command to the existing dispatcher,
+    // never to both.
+    template <class Invoke>
+    string receive(bool managed, bool bar, Invoke &&invoke) {
+        char msg[ipc::maxPacket];
         sockaddr_un peer{};
         socklen_t size = sizeof(peer);
         const auto n = recvfrom(fd, msg, sizeof(msg), MSG_TRUNC, reinterpret_cast<sockaddr *>(&peer), &size);
@@ -87,11 +91,7 @@ class Endpoint {
             return string(packet);
         if (size <= sizeof(sa_family_t) || size > sizeof(peer))
             return {};
-        const auto reply = ipc::reply(packet, managed, bar, [&](string_view method) {
-            // Only accepted, named launcher methods reach this callback.
-            trace("ipc", "command=%.*s transport=v1", int(method.size()), method.data());
-            launch(method);
-        });
+        const auto reply = ipc::reply(packet, managed, bar, invoke);
         if (!reply.empty())
             sendto(fd, reply.data(), reply.size(), 0, reinterpret_cast<sockaddr *>(&peer), size);
         return {};
@@ -532,6 +532,133 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     };
     if (palettes && palettes->valid())
         applyPalette();
+    auto parseIpcReal = [](string_view text, double &out) {
+        string buffer(text);
+        char *end = nullptr;
+        errno = 0;
+        const double value = g_ascii_strtod(buffer.c_str(), &end);
+        if (!end || end != buffer.c_str() + buffer.size() || errno == ERANGE || !std::isfinite(value))
+            return false;
+        out = value;
+        return true;
+    };
+    auto handleIpc = [&](const ipc::Request &request) -> string {
+        if (request.route && request.route->launch) {
+            trace("ipc", "command=%.*s transport=%.*s", int(request.method.size()), request.method.data(),
+                  int(request.version.size()), request.version.data());
+            launch(request.method);
+            return "ok";
+        }
+        trace("ipc", "command=%.*s.%.*s transport=%.*s", int(request.target.size()), request.target.data(),
+              int(request.method.size()), request.method.data(), int(request.version.size()), request.version.data());
+        if (!barHost)
+            return "error unavailable";
+        auto &controls = barHost->controls;
+        if (request.target == "MediaService") {
+            if (request.method == "playPause" || request.method == "previous" || request.method == "next") {
+                controls.command(request.method);
+                return "ok";
+            }
+            if (request.method == "debugState") {
+                nlohmann::json players = nlohmann::json::array();
+                if (controls.media)
+                    for (const auto &p : controls.media->players) {
+                        auto clip = [](const string &value) {
+                            constexpr size_t limit = 128;
+                            return value.size() <= limit ? value : value.substr(0, limit);
+                        };
+                        players.push_back(
+                            {{"key", clip(p.key)}, {"title", clip(p.title)}, {"playing", p.playing}});
+                    }
+                nlohmann::json result = {{"backend", "native"},
+                                         {"active", controls.media ? controls.media->selected : string{}},
+                                         {"pinned", ""},
+                                         {"players", std::move(players)}};
+                return "ok " + result.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+            }
+            return "error unsupported";
+        }
+        if (request.target == "VolumeService") {
+            if (!controls.audio)
+                controls.audio = make_unique<Audio>();
+            if (request.method == "toggleSourceMute") {
+                bool found = false;
+                for (auto &d : controls.audio->devices)
+                    if (d.active && d.kind == Audio::Input) {
+                        controls.audio->setMuted(d.kind, d.id, !d.muted);
+                        found = true;
+                    }
+                if (!found)
+                    return "error unavailable";
+                trace("volume_request", "source=ipc action=toggleSourceMute");
+                return "ok";
+            }
+            const auto *sink = controls.sink();
+            if (!sink)
+                return "error unavailable";
+            if (request.method == "toggleSinkMute") {
+                controls.audio->setMuted(sink->kind, sink->id, !sink->muted);
+                trace("volume_request", "percent=%d muted=%d source=ipc action=toggleSinkMute", sink->volume,
+                      !sink->muted);
+                return "ok";
+            }
+            auto applyFraction = [&](double fraction) {
+                const double next = clamp(fraction, 0.0, 1.0);
+                const int pct = int(lround(next * 100.0));
+                if (sink->muted)
+                    controls.audio->setMuted(sink->kind, sink->id, false);
+                controls.audio->setVolume(sink->kind, sink->id, pct);
+                trace("volume_request", "percent=%d muted=0 source=ipc action=set", pct);
+            };
+            if (request.method == "setSinkVolume") {
+                double delta = 0;
+                if (!parseIpcReal(request.argument, delta))
+                    return "error invalid-argument";
+                applyFraction(sink->volume / 100.0 + delta);
+                return "ok";
+            }
+            if (request.method == "stepVolumeUp" || request.method == "stepVolumeDown") {
+                const double step = controls.config.volumeStep / 100.0;
+                applyFraction(sink->volume / 100.0 + (request.method == "stepVolumeUp" ? step : -step));
+                return "ok";
+            }
+            return "error unsupported";
+        }
+        if (request.target == "BrightnessService") {
+            auto currentPercent = [&]() {
+                if (controls.devices.brightness.known && controls.devices.brightness.percent >= 0)
+                    return controls.devices.brightness.percent;
+                if (controls.status.brightness >= 0)
+                    return controls.status.brightness;
+                return 100;
+            };
+            auto applyFraction = [&](double fraction) {
+                const double next = clamp(fraction, 0.01, 1.0);
+                controls.setBrightnessPercent(int(lround(next * 100.0)));
+            };
+            if (request.method == "setBrightness") {
+                double delta = 0;
+                if (!parseIpcReal(request.argument, delta))
+                    return "error invalid-argument";
+                applyFraction(currentPercent() / 100.0 + delta);
+                return "ok";
+            }
+            if (request.method == "stepBrightnessUp" || request.method == "stepBrightnessDown") {
+                const double step = controls.config.brightnessStep / 100.0;
+                applyFraction(currentPercent() / 100.0 + (request.method == "stepBrightnessUp" ? step : -step));
+                return "ok";
+            }
+            return "error unsupported";
+        }
+        if (request.target == "debugFullscreenBar" && request.method == "state") {
+            nlohmann::json outputs = nlohmann::json::object();
+            for (const auto &[name, state] : outputFullscreen)
+                outputs[name] = {{"fullscreen", state.fullscreen}, {"pinned", state.pinned}};
+            nlohmann::json result = {{"enabled", fullscreenAutoHide}, {"outputs", std::move(outputs)}};
+            return "ok " + result.dump();
+        }
+        return "error unsupported";
+    };
     wayland.setKeyboardEventCallback([&](auto &event) {
         if (panel && panel->open)
             panel->keyboard(event);
@@ -907,25 +1034,33 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             });
         }
         if (fds[1].revents) {
-            const auto cmd = ipc->receive(managed, bool(barHost), [&](string_view m) { launch(m); });
-            if (accepts(launcherCommands, cmd) || accepts(serviceCommands, cmd) || cmd == "quit")
-                trace("ipc", "command=%s", cmd.c_str());
-            if (cmd == "quit")
-                done = true;
-            else if (accepts(launcherCommands, cmd)) {
-                launch(cmd);
-            } else if (barHost && accepts(serviceCommands, cmd)) {
-                if (cmd == "notifications" || cmd == "volume" || cmd == "media") {
-                    if (panel) {
-                        panel->setOpen(false);
-                        panel.reset();
-                        if (sources.mode != Sources::Apps)
-                            sources.load(Sources::Apps);
+            const auto cmd = ipc->receive(managed, bool(barHost), handleIpc);
+            if (!cmd.empty()) {
+                const bool known = accepts(launcherCommands, cmd) || accepts(serviceCommands, cmd) || cmd == "quit";
+                if (managed) {
+                    // Legacy bare datagrams could bypass the parent's single-owner
+                    // arbitration; only the stdin bridge may drive a managed child.
+                    trace("ipc", "transport=legacy managed=1 ignored");
+                } else if (known) {
+                    trace("ipc", "command=%s transport=legacy", cmd.c_str());
+                    if (cmd == "quit")
+                        done = true;
+                    else if (accepts(launcherCommands, cmd))
+                        launch(cmd);
+                    else if (barHost) {
+                        if (cmd == "notifications" || cmd == "volume" || cmd == "media") {
+                            if (panel) {
+                                panel->setOpen(false);
+                                panel.reset();
+                                if (sources.mode != Sources::Apps)
+                                    sources.load(Sources::Apps);
+                            }
+                            barHost->controls.suppressed = false;
+                            syncPanelPin();
+                        }
+                        barHost->controls.command(cmd, resolveTargetOutput());
                     }
-                    barHost->controls.suppressed = false;
-                    syncPanelPin();
                 }
-                barHost->controls.command(cmd, resolveTargetOutput());
             }
         }
         if (fds[5].revents) {

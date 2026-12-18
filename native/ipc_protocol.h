@@ -10,6 +10,10 @@
 #include <sys/socket.h>
 
 namespace ipc {
+inline constexpr size_t maxPacket = 1024;
+inline constexpr size_t maxArgument = 64;
+inline constexpr size_t maxLegacyPacket = 256;
+
 inline sockaddr_un endpoint() {
     const char *dir = std::getenv("XDG_RUNTIME_DIR");
     if (!dir || *dir != '/')
@@ -23,49 +27,135 @@ inline sockaddr_un endpoint() {
     return address;
 }
 
-// One connected client socket per request. Unknown methods (including methods
-// with arguments) are rejected rather than silently losing their arguments.
-inline constexpr std::array<std::string_view, 8> routes = {
-    "launcher toggle", "launcher openClipboard", "launcher openShortcuts",
-    "island toggle", "island open", "island close", "island openClipboard", "island openShortcuts"
+struct Route {
+    std::string_view target;
+    std::string_view method;
+    bool takesArgument = false;
+    bool launch = false;
 };
 
-inline std::string dispatch(std::string_view method, bool managed, bool bar, auto &&launch) {
-    if (method == "native status")
-        return bar ? "ok desktop" : "ok launcher";
-    if (method == "native capabilities") {
-        std::string result = "ok v1 native.status native.capabilities";
-        if (!managed)
-            for (auto route : routes) {
-                result += ' ';
-                result += route.substr(0, route.find(' '));
-                result += '.';
-                result += route.substr(route.find(' ') + 1);
-            }
-        return result;
-    }
-    if (std::ranges::find(routes, method) == routes.end())
-        return "error unsupported";
-    // The parent still arbitrates classic mode, overlays and lock state.
-    if (managed)
-        return "error managed-by-quick";
-    launch(method.substr(method.find(' ') + 1));
-    return "ok";
+// The original eight launcher/island routes come first so the capabilities
+// tokens stay stable. Newer standalone control routes are appended.
+inline constexpr std::array<Route, 21> routes = {{
+    {"launcher", "toggle", false, true},
+    {"launcher", "openClipboard", false, true},
+    {"launcher", "openShortcuts", false, true},
+    {"island", "toggle", false, true},
+    {"island", "open", false, true},
+    {"island", "close", false, true},
+    {"island", "openClipboard", false, true},
+    {"island", "openShortcuts", false, true},
+    {"MediaService", "playPause", false, false},
+    {"MediaService", "previous", false, false},
+    {"MediaService", "next", false, false},
+    {"MediaService", "debugState", false, false},
+    {"VolumeService", "setSinkVolume", true, false},
+    {"VolumeService", "stepVolumeUp", false, false},
+    {"VolumeService", "stepVolumeDown", false, false},
+    {"VolumeService", "toggleSinkMute", false, false},
+    {"VolumeService", "toggleSourceMute", false, false},
+    {"BrightnessService", "setBrightness", true, false},
+    {"BrightnessService", "stepBrightnessUp", false, false},
+    {"BrightnessService", "stepBrightnessDown", false, false},
+    {"debugFullscreenBar", "state", false, false},
+}};
+
+struct Request {
+    std::string_view version;
+    std::string_view target;
+    std::string_view method;
+    std::string_view argument;
+    const Route *route = nullptr;
+};
+
+inline const Route *findRoute(std::string_view target, std::string_view method) {
+    for (const auto &route : routes)
+        if (route.target == target && route.method == method)
+            return &route;
+    return nullptr;
 }
 
-// v1 <request-id> <target> <method>. Echo the id, never arbitrary payload.
-inline std::string reply(std::string_view packet, bool managed, bool bar, auto &&launch) {
-    const auto version = packet.find(' ');
-    if (version == std::string_view::npos)
+inline bool validToken(std::string_view token, size_t limit) {
+    if (token.empty() || token.size() > limit)
+        return false;
+    return std::all_of(token.begin(), token.end(), [](unsigned char c) { return c > 0x20 && c < 0x7f; });
+}
+
+// v1 <request-id> <target> <method>
+// v2 <request-id> <target> <method> [argument]
+// Echo the version and numeric id only; invoke() returns "ok", "ok <text>"
+// or "error <code>".
+template <class Invoke>
+inline std::string reply(std::string_view packet, bool managed, bool bar, Invoke &&invoke) {
+    if (packet.size() > maxPacket)
         return {};
-    const bool compatible = packet.substr(0, version) == "v1";
-    packet.remove_prefix(version + 1);
-    const auto end = packet.find(' ');
-    if (!end || end == std::string_view::npos || end > 20 || packet.find_first_not_of("0123456789") != end)
+    const auto versionEnd = packet.find(' ');
+    if (versionEnd == std::string_view::npos)
         return {};
-    std::string prefix = "v1 " + std::string(packet.substr(0, end + 1));
+    const auto version = packet.substr(0, versionEnd);
+    packet.remove_prefix(versionEnd + 1);
+    const auto idEnd = packet.find(' ');
+    if (idEnd == std::string_view::npos || idEnd == 0 || idEnd > 20 ||
+        packet.find_first_not_of("0123456789") != idEnd)
+        return {};
+    const bool compatible = version == "v1" || version == "v2";
+    const std::string prefix =
+        (compatible ? std::string(version) : std::string("v1")) + " " + std::string(packet.substr(0, idEnd)) + " ";
     if (!compatible)
         return prefix + "error version";
-    return prefix + dispatch(packet.substr(end + 1), managed, bar, launch);
+    packet.remove_prefix(idEnd + 1);
+
+    std::array<std::string_view, 3> tokens{};
+    size_t count = 0;
+    size_t start = 0;
+    while (start <= packet.size()) {
+        const auto space = packet.find(' ', start);
+        const auto token =
+            packet.substr(start, space == std::string_view::npos ? packet.size() - start : space - start);
+        if (token.empty() || count == tokens.size())
+            return prefix + "error unsupported";
+        tokens[count++] = token;
+        if (space == std::string_view::npos)
+            break;
+        start = space + 1;
+    }
+    if (count < 2)
+        return prefix + "error unsupported";
+
+    Request request{version, tokens[0], tokens[1], count > 2 ? tokens[2] : std::string_view{}, nullptr};
+    const bool hasArgument = count > 2;
+    if (request.target == "native" && (request.method == "status" || request.method == "capabilities")) {
+        if (hasArgument)
+            return prefix + "error unsupported";
+        if (request.method == "status")
+            return prefix + (bar ? "ok desktop" : "ok launcher");
+        std::string result = "ok v1 native.status native.capabilities";
+        if (!managed)
+            for (const auto &route : routes) {
+                result += ' ';
+                result += route.target;
+                result += '.';
+                result += route.method;
+            }
+        return prefix + result;
+    }
+
+    request.route = findRoute(request.target, request.method);
+    if (!request.route)
+        return prefix + "error unsupported";
+    // The parent still arbitrates classic mode, overlays, devices and lock state.
+    if (managed)
+        return prefix + "error managed-by-quick";
+    if (version == "v1" && hasArgument)
+        return prefix + "error unsupported";
+    if (version == "v2" && hasArgument != request.route->takesArgument)
+        return prefix + "error invalid-argument";
+    if (version == "v1" && request.route->takesArgument)
+        return prefix + "error invalid-argument";
+    if (request.route->takesArgument && !validToken(request.argument, maxArgument))
+        return prefix + "error invalid-argument";
+
+    const auto payload = invoke(request);
+    return prefix + (payload.empty() ? std::string("error unavailable") : payload);
 }
 } // namespace ipc
