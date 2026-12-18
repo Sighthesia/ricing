@@ -1,0 +1,156 @@
+NATIVE MUSIC OVERLAY TRACE (isolated Niri/Xvfb, private D-Bus, private MPRIS stub)
+
+BUILD
+  cd source && source ../env.sh && meson compile -C ../neon-build/build -j 2
+  -> [2/2] Linking target afloat-native (exit 0)
+
+LAB (temporary, .agent-workflow/tasks/native-migration/lab-cm, not committed)
+  mpris.py        private org.mpris.MediaPlayer2.lab on the isolated session bus:
+                  Playing, Aurora Lane / Lab Ensemble; Next -> Paper Moons track 2;
+                  Previous -> Aurora Lane track 1; PlayPause toggles status;
+                  Position advances every second; logs each method call
+  standalone.py   launches `afloat-native --shell` in the isolated Niri session,
+                  xdotool clicks/keys on the Xvfb display, grim screenshots,
+                  waits on native stderr trace lines; scenarios:
+                    music-dark       dark scheme, wallB, reduced off
+                    music-light      colorScheme=light
+                    music-reduced    AFLOAT_REDUCED_MOTION=1
+                    music-125        AFLOAT_LAB_SCALE=1.25
+                    music-nomedia    MPRIS stub stopped -> players=0
+  managed.py      real Quick host (`qs -c afloat`, AFLOAT_NATIVE_MODE=desktop)
+                  hosting the native binary; music-remote uses host media
+  sheet.py        composes runs/out-music-overlay.png (copied to docs)
+  quick-overlay.qml  loads original modules/lazerbar/OsuMusicOverlay.qml via
+                  `qs -p` in the isolated session for same-region comparison
+                  (source/.afloat-music-probe.qml was moved out of the repo)
+
+C1 OPEN / CLOSE / GEOMETRY
+
+music-dark2 (1280x800, 1x, bar height 48, margin 0)
+  event=music_overlay_open bottom=0 can_prev=1 can_play=1 can_next=1
+  event=music_overlay_configure width=340 height=130 scale=1.000
+  card box from screenshot: x=928..1268, y=52..182 (right margin 12, gap 4)
+  cover 92x126 accent (wallB derived), centered "osu!" 22 bold white
+  title 16 bold white at y=13 width 220 ellipsized; artist 12 muted
+  5 buttons centers x=127/169/216/263/305; small y=73..103; play y=73..113
+    (play 40px with 2px white outline, others borderless)
+  bottom progress track y=126..130 4px, gold fill ~40% (Aurora Lane)
+  close: music_overlay_close -> music_overlay_unmapped (100ms out)
+  reopen via pill, Esc: music_overlay_close -> music_overlay_unmapped
+
+music-light2 (colorScheme=light)
+  event=music_overlay_open bottom=0 can_prev=1 can_play=1 can_next=1
+  card background fixed dark #191A20F0 (RGBA), cover = light accent,
+  gold = #8A7000 (progress fill / shuffle active), artist muted readable
+
+music-reduced2 (AFLOAT_REDUCED_MOTION=1)
+  event=music_overlay_open bottom=0 can_prev=1 can_play=1 can_next=1
+  event=music_overlay_configure width=340 height=130 scale=1.000
+  open settles immediately (no -4px travel, no fade); same control flow
+
+music-1252 (AFLOAT_LAB_SCALE=1.25, logical 1024x640, physical 1280x800)
+  event=bar_configure output=winit width=1024 height=48 scale=1.250 bottom=0 margin=0
+  event=music_overlay_open bottom=0 can_prev=1 can_play=1 can_next=1
+  event=music_overlay_configure width=340 height=130 scale=1.250
+  physical card 425x162 at right 15 / top 65 physical (12/52 logical)
+  text crisp, no clipping or overlap
+
+Quick original comparison (quick-overlay.qml, isolated session)
+  `qs -p quick-overlay.qml`: original OsuMusicOverlay.qml + MusicControlButton
+  same 340x130 box at 928..1268 x 52..182, title Aurora Lane / Lab Ensemble,
+  cover #EB1C60 (Quick default LazerTheme, adapt=false), same 5 buttons,
+  play outlined 2px, bottom gold progress. Layout matches Native crop.
+
+C2 CONTROLS / STATE
+
+music-dark2 + private MPRIS stub log
+  click play:
+    event=music_overlay_action action=playpause
+    event=media_state players=1 playing=0
+    mpris: call PlayPause -> paused
+    screenshot 06-paused: icon is play triangle inside the outlined circle
+  click play again:
+    event=music_overlay_action action=playpause
+    event=media_state players=1 playing=1
+    mpris: call PlayPause -> playing
+  click next:
+    event=music_overlay_action action=next
+    mpris: call Next track=2 title=Paper Moons
+    screenshot 07-next-track: title "Paper Moons", progress reset to 0
+  click previous:
+    event=music_overlay_action action=previous
+    mpris: call Previous track=1 title=Aurora Lane
+  click shuffle:
+    event=music_overlay_action action=shuffle active=1
+    screenshot 04-shuffle-on: shuffle icon+border gold, others white
+    no MPRIS call logged for shuffle (local-only)
+  music-nomedia2 (player stopped):
+    event=media_state players=0 playing=0
+    event=music_overlay_open bottom=0 can_prev=1 can_play=1 can_next=1
+    (then refreshed to disabled state while open)
+    screenshot: title "暂无播放内容", no artist, previous/play/next dimmed
+    at 0.45 opacity and non-interactive; shuffle/playlist stay bright
+
+C3 KEYBOARD / FOCUS / HOVER / CLICK FLASH
+
+music-dark2
+  open -> focus on shuffle (always enabled)
+  Right: event=music_overlay_focus index=1 -> 1px white focus ring on previous
+  Right: event=music_overlay_focus index=2 -> focus ring on play
+  Return/Space: event=music_overlay_action action=playpause
+  Esc: event=music_overlay_close -> music_overlay_unmapped
+  hover previous: subtle circular #FFFFFF16 fill (03-hover-previous)
+  click play: xdotool click then immediate grim; zoom shows white circular
+    flash at 0.6 opacity fading to 0 over 160ms (reduced: 100ms)
+
+C4 MUTEX / ENTRY POINTS
+
+music-dark2
+  pill open -> hover disabled (no flyout preview while overlay open)
+  click volume icon:
+    event=music_overlay_close
+    event=popup_open type=7 pinned=1 anchor=393
+    event=music_overlay_unmapped
+  click overlay playlist:
+    event=music_overlay_action action=playlist
+    event=music_overlay_close
+    event=popup_open type=7 pinned=1 anchor=393
+    event=music_overlay_unmapped
+    screenshot 12-playlist-flyout: full media flyout open (cover/title/
+    transport/progress/lyrics), no overlay card
+  pill click toggles open -> close; isOpenOn counts overlay for bar pin
+
+managed real Quick host (music-remote)
+  Quick log:
+    [native] mounted desktop v1 1
+    [native] palette subscribed 1
+  native log:
+    event=media_remote present=1 playing=1 lyric=0 next=0 art=0
+    event=palette_applied source=host light=0 adapt=1
+    event=palette_host light=0 adapt=1
+    event=music_overlay_open bottom=0 can_prev=1 can_play=1 can_next=1
+    event=music_overlay_configure width=340 height=130 scale=1.000
+    event=music_overlay_action action=playpause
+    event=media_remote present=1 playing=1 ... (host snapshot updated)
+    event=music_overlay_action action=next
+    event=media_remote present=1 playing=0 ... -> playing=1 ...
+    event=music_overlay_close -> music_overlay_unmapped
+  screenshot: overlay below bar at top right, cover uses host-derived accent
+  capabilities come from bar-media JSON optional keys
+    canGoPrevious / canTogglePlayback / canGoNext; when a host omits them
+    capsKnown=false and remote transport buttons are disabled (compat)
+
+C5 GATE / BUILD / LEGACY
+  compile: exit 0
+  real host gate: scripts/check-shell.sh --all -> exit 0
+    whole log: no QML errors, no service failures (env lines ignored)
+  legacy 1a72bba6 binary under same host: mounted, 0 reject,
+    scripts/check-shell.sh --all -> exit 0
+  no new bridge command; only optional keys added to bar-media: JSON
+  no automated test suite added or run
+
+ISOLATION / CLEANLINESS
+  All runs: temporary HOME, XDG dirs, private D-Bus, private Niri+Xvfb,
+  private MPRIS stub, temporary state. Live session untouched; daily launch
+  entries, binds.kdl, misc.kdl, Afloat/Native/mode, lock-test.qml and
+  ~/.config/afloat/* were not modified.

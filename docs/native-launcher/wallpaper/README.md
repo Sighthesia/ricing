@@ -1,6 +1,6 @@
 # 壁纸背景层、双槽解码与圆形揭示验证记录
 
-对应规格：`.specs/native-wallpaper.md`（AC-14 壁纸部分）。
+对应规格：`.specs/native-wallpaper.md`（AC-14 壁纸部分）。取色与主题同步另见[壁纸取色与主题同步](color.md)。
 
 ## 验证环境与命令
 
@@ -42,7 +42,7 @@ AFLOAT_LAB_SCALE=1.25 AFLOAT_NATIVE=../neon-build/build/afloat-native \
 - **W4 托管热同步与模式（1× 与 1.25×）**：真实宿主修改 `settings.json` 后 Quick `NativeBridge` 重发快照，`host-switch-B` 触发 480ms 圆盘并落定 B；`mode=fit` 原地生效（B 画面上下留出地板条、无重解码/无揭示）；`wallA tile` 触发揭示并呈现按原图逻辑尺寸平铺的 A；`mode=bogus` 归一为 `crop`，`host-bogus-mode.png` 与 `host-initial.png` 栏下区域 RMSE 为 0。1.25× 同流程日志 `bar_configure width=1024 height=48 scale=1.250`、`wallpaper_reveal_start ... radius=604`，四态实拍正常。
 - **W5 旧宿主/旧二进制兼容**：伪宿主在 `wallpaper:1` 后不回应 `wallpaper:` 时，native 不创建壁纸表面（日志无 `wallpaper_output_added` / `event=wallpaper_*`，`silent-no-takeover.png`）；旧版 `1a72bba6` 二进制在新宿主下正常挂载（`[native] mounted desktop v1 1`），不订阅 `wallpaper:1`、收不到 `wallpaper:` 命令，Quick 自有壁纸正常显示（`old-quick-wallpaper.png`），`scripts/check-shell.sh --all` 退出码 `0`。
 - **W6 整洁门禁**：新二进制真实宿主全流程与旧版兼容运行中，`scripts/check-shell.sh --all` 均退出码 `0`（`no QML errors, no service failures`，见 [`gate.txt`](gate.txt) / [`old-gate.txt`](old-gate.txt)）。
-- **W7 隔离与边界**：全程临时 `HOME`/私有会话/私有总线，未修改日用入口、`binds.kdl`、`misc.kdl`、`Afloat/Native/mode`、`lock-test.qml` 或真实配置；壁纸取色/`colors.json`、点击原点、频谱/节拍与音乐覆盖层仍留待后续（地板仍为固定回退色）。
+- **W7 隔离与边界**：全程临时 `HOME`/私有会话/私有总线，未修改日用入口、`binds.kdl`、`misc.kdl`、`Afloat/Native/mode`、`lock-test.qml` 或真实配置；点击原点仍留待后续。壁纸取色与主题同步已由[壁纸取色与主题同步](color.md)（`native/palette.*`、`palette:1` 桥、独立 `--shell` 提取/预设/缓存与托管真实宿主）补齐；频谱/节拍与音乐覆盖层见 shell 目录的 [spectrum-beat](../shell/spectrum-beat.md) 与 [music-overlay](../shell/music-overlay.md)。
 
 ![真实 Quick 宿主：接管首帧、B 揭示、B fit、A tile、非法 mode 回退](realhost-full.png)
 

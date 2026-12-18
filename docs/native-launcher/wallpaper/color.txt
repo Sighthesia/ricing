@@ -1,0 +1,172 @@
+WALLPAPER-DERIVED PALETTE TRACE (isolated Niri/Xvfb, private D-Bus, isolated HOME/cache)
+
+BUILD
+  cd source && source ../env.sh && meson compile -C ../neon-build/build -j 2
+  -> [2/2] Linking target afloat-native (exit 0)
+  check-theme-tokens.sh -> exit 0
+  native-inventory.py | cmp - .specs/native-migration-inventory.md -> exit 0
+
+REFERENCE VALUES (scripts/theming/template-processor.py --both --scheme-type faithful)
+  wallA.png: dark surface #0d2f30 primary #67e4d5 | light surface #d7f4f1 primary #1ea998
+  wallB.png: dark surface #191d24 primary #6795e4 | light surface #e1e4ea primary #225dc3
+  Assets/ColorScheme/Nord: dark surface #2e3440 primary #8fbcbb
+  default fallback (Color.qml): surface #1c1b1f primary #c8bfff
+  fixed bar fallbacks (no adapt): bar dark #18171C / light #F2F0F5
+
+LAB (temporary, .agent-workflow/tasks/native-migration/lab-cm, not committed)
+  standalone.py   launches `afloat-native --shell` with isolated settings.json:
+                    appearance{colorScheme, themeScheme, themeAdaptation,
+                    presetScheme, wallpaperPath}; waits on native trace;
+                    grim screenshots; xdotool opens overlay/flyout/launcher
+                    scenarios: faithful-A, faithful-B, light, reduced, noadapt,
+                    preset, missing, cache, music-*
+  managed.py      real Quick host (`qs -c afloat`, AFLOAT_NATIVE_MODE=desktop)
+                  hosting native; scenarios palette-dark, palette-light,
+                  palette-noadapt, palette-update, music-remote, compat
+  sheet.py        composes runs/out-color.png (copied to docs)
+  cache/          two sequential `--shell` launches reusing the same isolated
+                  XDG_CACHE_HOME (native1.log, native2.log)
+
+C1 STANDALONE EXTRACTION / TWO WALLPAPERS / CACHE / FAILURE
+
+faithful-A4 (wallA, colorScheme dark, themeScheme faithful)
+  event=palette_extract_start scheme=faithful cached=0
+  event=bar_configure output=winit width=1280 height=48 scale=1.000 ...
+  event=palette_applied source=python light=0 adapt=1
+  (extraction ~0.45 s in worker thread; bar/first frame already up)
+  screenshots: floor/bar teal (mSurface #0d2f30), bar edge accents and media
+  progress in derived primary, overlay cover block teal-ish accent, flyout
+  paper = look.face dark teal, launcher card follows Look; readable text
+
+faithful-B (wallB, colorScheme dark, themeScheme faithful)
+  event=palette_extract_start scheme=faithful cached=0
+  event=palette_applied source=python light=0 adapt=1
+  screenshots: floor/bar blue-gray (mSurface #191d24), accents/cover blue
+  (#6795e4) clearly different from wallA; layout identical
+
+cache (two launches sharing isolated XDG_CACHE_HOME, wallA faithful)
+  run 1 (native1.log):
+    event=palette_extract_start scheme=faithful cached=0
+    event=palette_applied source=python light=0 adapt=1
+  run 2 (native2.log):
+    event=palette_extract_start scheme=faithful cached=1
+    event=palette_applied source=cache light=0 adapt=1
+    (cache hit accepted from source.path+scheme match; <1 ms between lines,
+     no python spawn)
+
+missing (non-existent wallpaper path)
+  event=palette_extract_start scheme=faithful cached=0
+  event=palette_failed reason=status
+  no palette_applied; floor and bar remain fixed fallbacks (#1c1b1f / #18171C),
+  UI intact, no crash, no reject; placeholder floor drawn
+
+C2 LIGHT / REDUCED / NOADAPT / PRESET / 1.25x
+
+light (wallA, colorScheme light)
+  event=palette_extract_start scheme=faithful cached=0
+  event=palette_applied source=python light=1 adapt=1
+  screenshots: light floor (#d7f4f1 pale), light bar with dark ink, light
+  look face/rail, overlay cover light accent (#1ea998), gold #8A7000
+
+reduced2 (AFLOAT_REDUCED_MOTION=1, wallA)
+  event=palette_extract_start scheme=faithful cached=0
+  event=wallpaper_settled mode=crop
+  event=palette_applied source=python light=0 adapt=1
+  no reveal animation / no floor tween, final teal state identical to faithful-A
+
+noadapt (themeAdaptation=false, no presetScheme, wallA)
+  event=palette_extract_start scheme=faithful cached=0
+  event=palette_applied source=python light=0 adapt=0
+  screenshots: bar back to fixed Lazer dark #18171C + purple accent,
+  overlay cover #FF66AA fixed; wallpaper floor still uses mSurface teal
+  (matches Quick: LazerTheme bg fixed when !adapt, WallpaperBackground
+  reads mSurface directly)
+
+preset (presetScheme=Nord, themeAdaptation=false)
+  event=palette_applied source=preset light=0 adapt=1
+  no palette_extract_start (extraction skipped)
+  event=wallpaper_reveal_start boot=1 duration_ms=3000 ...
+  screenshots: floor/bar use Nord #2e3440, accent #8fbcbb, adapt stays true
+
+faithful-B-125 (AFLOAT_LAB_SCALE=1.25, wallB)
+  event=palette_extract_start scheme=faithful cached=0
+  event=bar_configure output=winit width=1024 height=48 scale=1.250 ...
+  event=palette_applied source=python light=0 adapt=1
+  physical 1280x800, logical 1024x640; palette/floor scale consistently
+
+C3 MANAGED REAL QUICK HOST (new binary)
+
+palette-dark2 (wallA, colorScheme dark, themeAdaptation true)
+  Quick log:
+    [native] mounted desktop v1 1
+    [native] palette subscribed 1
+  native log:
+    event=look light=0 reduce=0 glow=1
+    event=palette_applied source=host light=0 adapt=1
+    event=palette_host light=0 adapt=1
+    event=wallpaper_settled mode=crop
+  initial-full.png (captured after Quick Color initialization ~3.2 s):
+    bar background uses host-derived teal surface, edge accents derived;
+    coherent with wallpaper A; text/icons readable; no anomaly
+
+palette-light (wallB, colorScheme light)
+  Quick log: mounted desktop v1 1; palette subscribed 1
+  native log:
+    event=palette_applied source=host light=1 adapt=1
+    event=palette_host light=1 adapt=1
+    event=wallpaper_settled mode=crop
+  initial-full.png: light bar background + dark ink readable, matches light
+  palette of wallB, wallpaper displayed
+
+palette-noadapt (wallA, themeAdaptation=false)
+  native log:
+    event=palette_applied source=host light=0 adapt=0
+    event=palette_host light=0 adapt=0
+  initial-full.png: bar uses fixed Lazer dark style (look: light=0), wallpaper
+  still fully drawn; no reject
+
+palette-update (live settings change dark wallA -> light wallB)
+  before: palette_host light=0 adapt=1 ; before-full.png dark teal bar
+  write isolated settings.json colorScheme=light, wallpaperPath=wallB
+  after:
+    event=palette_host light=0 adapt=1 (initial)
+    event=palette_host light=1 adapt=1 (updated)
+    event=wallpaper_reveal_done boot=0
+    event=look light=1 reduce=0 glow=1
+  after-full.png: bar becomes light theme, wallpaper switches to wallB,
+  overlay/flyout follow; reject count in Quick log: 0
+
+music-remote (managed, real host media + palette)
+  Quick log: mounted desktop v1 1; palette subscribed 1
+  native log: event=palette_applied source=host light=0 adapt=1;
+  event=palette_host light=0 adapt=1; overlay cover uses host look accent
+
+gate (managed new binary):
+  scripts/check-shell.sh --all -> exit 0
+  whole log: no QML errors, no service failures (env lines ignored)
+
+C4 LEGACY 1a72bba6 COMPATIBILITY
+
+compat (old binary under new Quick host)
+  Quick log: [native] mounted desktop v1 1 only (no palette subscribed,
+  no palette: sent)
+  reject count: 0
+  screenshot old-quick-wallpaper.png: Quick's own bar and wallpaper render
+  normally
+  gate: scripts/check-shell.sh --all -> exit 0
+    whole log: no QML errors, no service failures
+
+Protocol compatibility
+  New capability line `palette:1` is printed after `mounted` only for shell;
+  payload `palette:<light><adapt><18 x rrggbbaa>` = 2 + 144 = 146 ASCII chars
+  in the 64 KiB bucket of bridge.h; invalid payload rejected per revision.
+  Old host never subscribes -> native falls back to read-only Quick
+  colors.json cache at startup (applyStartupCache) or built-in defaults;
+  old binary never prints palette:1 -> new host never sends palette:.
+
+C5 BUILD / REPO / ISOLATION
+  compile exit 0; check-theme-tokens exit 0; inventory unchanged (exit 0)
+  All runs: temporary HOME, XDG dirs, private cache, private D-Bus, private
+  Niri+Xvfb; no automated test suite added or run; daily launch entries,
+  binds.kdl, misc.kdl, Afloat/Native/mode, lock-test.qml and
+  ~/.config/afloat/* untouched.
