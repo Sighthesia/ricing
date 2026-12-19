@@ -1,0 +1,180 @@
+M8 NATIVE LOCK SCREEN TRACE
+(isolated Niri/Xvfb 1280x800 and 1.25x, private D-Bus/PipeWire/tray fixtures,
+ isolated HOME/XDG/buckets, private PAM config dirs pam_permit / pam_deny,
+ outer Xvfb import -window root captures for locked outputs)
+
+BUILD / REPO CHECKS
+  cd source && source ../env.sh && meson compile -C ../neon-build/build -j 2 -> exit 0
+    builds afloat-native, afloat-native-pam (libpam), afloat-native-ipc
+  bash scripts/check-theme-tokens.sh -> exit 0
+    check-theme-tokens: every LazerTheme reference names a declared member
+  python3 scripts/native-inventory.py | cmp - .specs/native-migration-inventory.md -> exit 0
+  git diff --check -> exit 0
+  /usr/bin/python3 ../lab-lock/test_pam.py ../neon-build/build/afloat-native-pam -> exit 0
+    allow (0, 1, 0, 0)
+    allow-empty (0, 1, 0, 0)
+    deny (1, 1, 1, 7)
+    deny-unicode (1, 1, 1, 7)
+    missing-dir (1, 1, 3, 26)
+    bad-arg 2
+
+IMPLEMENTATION
+  native/ext-session-lock-v1.xml (staging protocol definition; generated via wayland-scanner
+    into ext-session-lock-client-protocol.{h,c}; native/build.sh links it beside the source)
+  native/pam_helper.h + native/pam_helper_main.cpp -> afloat-native-pam (libpam):
+    wire: u8 version=0, u32 little-endian length, password bytes (<= kMaxPasswordBytes)
+          -> u8 version, u8 status, i32 pam_rc
+    default service "passwd" (AFLOAT_PAM_SERVICE); config dir AFLOAT_PAM_CONFIG_DIR
+      else <exe dir>/assets/pam.d when <service> exists there, else pam_start system dir
+    pam_start_confdir + pam_authenticate + pam_acct_mgmt (AUTHINFO_UNAVAIL /
+      CRED_INSUFFICIENT do not veto proven identity) + pam_setcred(PAM_REFRESH_CRED)
+    PAM_PROMPT_ECHO_OFF answered once (second prompt => PAM_CONV_ERR), ECHO_ON => "",
+      ERROR_MSG/TEXT_INFO => no reply; password cleared after use; no logging.
+  native/lock.{h,cpp}:
+    SessionLockExtension binds ext_session_lock_manager_v1 (min(version,1))
+    LockScreen states Idle -> Preparing -> Locked -> Exiting -> Idle
+      locked event: write startup marker (only startup=1), trace lock_locked
+      finished event: destroy (if locked not seen) or unlock_and_destroy (compositor policy)
+      auth success only: ext_session_lock_v1_unlock_and_destroy
+      destructor: cancel helper, clear surfaces, drop lock proxy without unlock request
+    LockSurface : Surface per output: opaque, wallpaper image (Cover) + scrim + floor,
+      monospace Heavy 72px HH:MM and 36px yyyy.MM.dd (centered, shadow), 68x48 lock pill
+      (expands to <=360x48 in input mode: 22px lock.svg icon + 32 static mask capsules +
+      2px caret), status label above pill.
+    input: Locked only; printable UTF-32, BackSpace, Return (submit), Escape
+      (cancel auth / clear input+status); Ctrl/Alt/Super combos ignored; max 128 chars;
+      no input/submit before Locked; duplicate submit ignored while auth running.
+    helper spawn: posix_spawn, stdin frame with SIGPIPE blocked, async stdout poll,
+      30s timeout, zombie reaping; helper path AFLOAT_PAM_HELPER or sibling afloat-native-pam.
+    traces: lock_request startup=%d outputs=%zu; lock_output_added/removed;
+      lock_layout w=%f h=%f time=... cw=%f cy=%f wp=%d;
+      lock_locked startup=%d outputs=%zu; lock_finished state=%s locked_event=%d;
+      lock_unlocked outputs=%zu; lock_unavailable; lock_startup_skipped reason=marker|no_key;
+      lock_startup_failed; lock_auth_start wrote=%d;
+      lock_auth_failed status=%d pam_rc=%d | reason=helper_missing|spawn|pipe|protocol;
+      lock_auth_timeout; lock_input_clear reason=escape|cancel|unlock_ipc;
+      lock_unlock_refused reason=committed|auth_in_progress.
+  native/main.cpp:
+    standalone --shell creates LockScreen(true); startup() called once after palette/lock backdrop
+      sync; lock only created when shell && !managed
+    syncLockBackdrop feeds light/floor/accent/wallpaper from palette + wallpaperConfig
+      on palette/wallpaper changes, standalone reload, legacy wallpaper: command
+    handleIpc: while lock active, any target != "lock" => "error locked" + ipc_refused trace
+      lock.lock  => request(false) else "error unavailable"; closes panel + dismisses controls
+      lock.unlock => unlockIpc() ? ok : error unavailable
+      lock.isLocked => ok locked | ok unlocked (error unavailable if !available)
+    keyboard events routed to lock while active; pointer ignored while active;
+      legacy datagram commands (incl. quit) refused with ipc_refused reason=locked
+    poll: lock authFd included; timeout limited by lock->timeoutMs(); tick() each loop;
+      drainAuth() on authFd POLLIN; syncOutputs() each loop after surface drains
+    wl_display: dispatch pending after read; read errors raise Wayland disconnect
+  native/ipc_protocol.h: routes 23 -> 26 append lock.lock, lock.unlock, lock.isLocked;
+    managed reply remains "error managed-by-quick" for every route.
+  native/release.py: RESOURCES += assets/pam.d; copies build/afloat-native-pam and writes
+    its .NEEDED alongside afloat-native/afloat-native-ipc.
+  Unchanged: scripts/afloat-session, scripts/afloat-native-session, lock-test.qml,
+    real ~/.config/niri/*, real PAM/systemd/logind config, host hardware/session.
+
+SCENARIOS (runs/startup-final etc.)
+  startup-final 10/10 (outer Xvfb captures 00..03)
+    L1-01 lock_request startup=1 -> lock_locked startup=1 outputs=1
+    L1-02 marker content == private NIRI_SOCKET path
+    L1-03 lock surface opaque, desktop bar hidden (00-startup-lock.png)
+    L1-04 lock.isLocked -> ok locked
+    L1-05 native status -> ok desktop
+    L1-06 capabilities contain lock.lock/lock.unlock/lock.isLocked
+    L1-07 island toggle while locked -> rc=76 "error locked"; trace ipc_refused reason=locked
+    L1-08 typed secret + Return -> lock_auth_start wrote=1 -> lock_unlocked outputs=1,
+          isLocked -> unlocked (01-typed.png, 02-unlocked-desktop.png)
+    L1-09 island toggle after unlock rc=0 (03-launcher-after-unlock.png)
+    L1-10 password absent from candidate.log
+    traces: lock_output_added output=winit total=1; lock_layout w=1280 h=800
+      time=180x73 cw=68 cy=696 wp=1; lock_unlocked outputs=1; candidate_exit code=0 signal=0
+
+  deny-final 5/5 (01-auth-failed.png)
+    L2-01 pam_deny auth fails, stays locked; lock_auth_failed status=1 pam_rc=7
+    L2-02 typed secret absent from log
+    L2-03 lock.unlock rc=0, isLocked still locked; trace lock_input_clear reason=unlock_ipc
+    L2-04 only input clear logged
+    L2-05 lock.lock while locked -> rc=76 error unavailable
+
+  manual-final 6/6 (00..03)
+    L3-01 marker match -> lock_startup_skipped reason=marker, desktop shown
+    L3-02 lock.lock -> lock_request startup=0 -> lock_locked startup=0
+    L3-03 lock.unlock -> lock_input_clear reason=unlock_ipc, stays locked
+    L3-04 auth success -> lock_unlocked, desktop restored, no secret in log
+    L3-05 lock.unlock while idle -> rc=76 error unavailable
+    L3-06 marker unchanged by manual lock
+
+  marker-final 3/3 (candidate*.log)
+    L4-01 fresh session lock_request startup=1 -> marker written
+    L4-02 same-session restart: lock_startup_skipped reason=marker, no lock_request
+    L4-03 stale marker "old-session-key" -> startup lock again (lock_locked startup=1)
+          and marker overwritten with current NIRI_SOCKET
+    traces candidate2: lock_startup_skipped reason=marker
+            candidate3: lock_request startup=1 -> lock_locked startup=1
+
+  helper-missing-final 2/2 (00-helper-missing.png)
+    L5-01 AFLOAT_PAM_HELPER=/nonexistent/... -> lock_auth_failed reason=helper_missing,
+          isLocked locked, status "认证服务不可用"
+    L5-02 typed secret absent from log
+
+  cancel-final2 1/1
+    L7-01 lock.lock then lock.unlock 5 ms later: first frame already committed
+          (lock_layout emitted), trace lock_unlock_refused reason=committed,
+          unlock client rc=76, lock_locked startup=0 follows, auth still required:
+          lock_auth_start wrote=1 -> lock_unlocked outputs=1
+          (pre-locked cancel branch exists in code but Niri confirms too fast to hit)
+
+  crash-final 3/3 (00-locked, 01-after-kill, 02-restarted, 03-recovered-lock, 04-recovered-desktop)
+    L6-01 SIGKILL native owner of lock_locked startup=1 -> candidate_exit code=137 signal=9;
+          outer capture blank locked screen (no desktop bar); IPC rc=69
+          "unavailable: Connection refused"
+    L6-02 restart in same runtime: lock_startup_skipped reason=marker; desktop layers not
+          visible while session stays locked; lock.lock -> lock_request startup=0 ->
+          lock_locked startup=0 (Niri policy allows a new lock client after owner death;
+          the locked-event branch was observed, refusal branch not); auth -> lock_unlocked
+    L6-03 no unlocked desktop visible before authentication across 01/02/03 captures
+
+  rollback-locked-final 4/4 (00..03)
+    L9-01 install old bundle artifacts/launcher-1a72bba6 while locked:
+          current=1a72bba6-6cf31aa4 previous=f63fd491-69ea7458 mode=native
+    L9-02 old release starts via afloat-native-session: candidate_start release=1a72bba6-6cf31aa4,
+          bar_frame_callback; no lock_request, no lock_unlocked in log; outer capture remains
+          blank locked (bright pixels 51 < 500) — no desktop leak
+    L9-03 reinstall new bundle; new candidate retakes lock: lock_request startup=0 ->
+          lock_locked startup=0 (02-retaken-lock.png)
+    L9-04 auth success -> lock_unlocked -> isLocked unlocked, desktop restored
+          (03-desktop-after-auth.png)
+
+  scale-final 2/2 (AFLOAT_LAB_SCALE=1.25, outer captures 00/01)
+    L8-01 lock_layout w=1024 h=640 time=180x73 cw=68 cy=536 wp=1; lock fully covers output
+    L8-02 unlock returns desktop; isLocked unlocked
+
+REGRESSION
+  managed-m8 18/18 (Quick host + managed native child, new binary)
+    all 17 previous handoff/lease checks PASS, check-shell --all rc=0, host rejects=0,
+    plus A-07: managed native logs no lock_request; afloat-native-ipc lock isLocked ->
+    rc=76 "afloat-native-ipc: error managed-by-quick"
+  compat-m8 6/6 (old launcher-1a72bba6 binary)
+    old adjust path height=49, no v2 lease, raw layout widgets kept, gate rc=0, rejects=0
+
+REAL RELEASE BUNDLE
+  /usr/bin/python3 native/release.py ../../native-launcher/deps/noctalia <stage> <dest> -> exit 0
+    Release: /tmp/m8-release-.../release
+    afloat=1a485f73c84b445d1eba39348c4a5f4294627a29
+    noctalia=e0a4374110154eda3c0d012f70a4e375f0f33a27
+    binary=69ea745847c7752d8ceb1ac2deb6da44c58bcd38241d7de2404e62a4c1e31dec
+    manifest=1d79e4f72042825276010e6d97acb0a32466b4a32eea251783249d74ae9aab40
+    bundle includes afloat-native, afloat-native-ipc, afloat-native-pam,
+      afloat-native-pam.NEEDED (libpam.so.0, libstdc++.so.6, libgcc_s.so.1, libc.so.6),
+      assets/pam.d/passwd, VERSION, SHA256SUMS
+
+BOUNDARIES
+  Isolation only: private PAM dirs with pam_permit/pam_deny, no real PAM/faillock/fingerprint,
+  no real lock-screen login entry, no host hardware/audio, no lock-test.qml.
+  Lock surface is the package's minimal layout; Quick clock placement, snapshot backdrop,
+  transitions, IME preedit, suspend/resume + output power-off relock policy, multi-output lock
+  surfaces and session action menu (SessionService logout/suspend/reboot/shutdown) are not
+  covered in this package.
+  Main plan AC-17/AC-18 remain unchecked pending dedicated real-session verification.

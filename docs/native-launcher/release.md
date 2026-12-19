@@ -87,3 +87,11 @@ env AFLOAT_DEPLOY_ROOT=<deploy-root> \
 - `scripts/afloat-native-session` 仅接受隔离 Niri 会话（否则退出 2），按 `<root>/mode` 决定：`native` 启动 `current` 指向的 `afloat-native --shell`（写 `~/.config/niri/afloat-hotkeys.kdl` 与 include，`flock` 单宿主锁），`quick` 直接 `exec scripts/afloat-session --quick`。不循环重启，异常退出返回子进程状态供重启恢复。
 - `native/deploy.py` 把校验过 `SHA256SUMS` 的发行包原子装入 `releases/<id>`，`current`/`previous` 与 `mode` 均临时名+`os.replace`。激活前用目标二进制 `--inspect-config` 只读探测配置：不兼容时保留原 `current`/`mode` 与配置（退出 1），不删除任何 release 或配置/备份。`rollback-native` 校验并交换到 `previous`；`rollback-quick` 仅写 `mode=quick`，全部 release、指针、配置、备份与用户新增字段保留。回退不是删配置。
 - 实测（隔离）：旧版 `1a72bba6` 与候选互相切换，旧版可读新版写入的配置，配置字节在回退前后一致；篡改包、不可读配置、future bundle 均拒绝激活且 `current`/`mode` 不变；`rollback-quick` 后候选入口执行 Quick 会话入口。真实物理多屏、实屏与 PAM 锁屏未在本轮验证。
+
+## M8 · 原生锁屏核心（隔离验证）
+
+独立候选 `afloat-native --shell` 在 `ext_session_lock_manager_v1` 可用时成为唯一会话锁拥有者（托管模式不请求锁，lock 路由返回 `managed-by-quick`）。证据见[原生锁屏核心](shell/lock-screen.md)：`ext-session-lock-v1` 每输出锁面、独立 `afloat-native-pam` helper（libpam，`AFLOAT_PAM_SERVICE` 默认 `passwd`，`AFLOAT_PAM_CONFIG_DIR` 缺省为可执行文件旁 `assets/pam.d`）、`lock.lock`/`lock.unlock`/`lock.isLocked`（路由 23 → 26）、启动锁一次性标记与同会话重载跳过。
+
+- 只有 helper 返回成功才发送 `unlock_and_destroy`；`lock unlock` 只清输入/取消未提交的准备，不释放锁；锁态桌面 IPC 与旧式 `quit` 返回 `error locked`。进程崩溃、SIGTERM、升级或回退都不解除合成器锁；本包隔离实测 SIGKILL 后外层保持黑屏、回退旧版 `1a72bba6` 仍锁定、新版本重新 `lock` 接管后仍需 PAM 才能解锁。
+- 认证失败/超时/helper 缺失均失败关闭并保持锁定；密码只经 stdin 管道传给 helper，主进程与 helper 都不记录。发行包新增 `afloat-native-pam`（含 `.NEEDED`）与 `assets/pam.d`；`scripts/afloat-session`、`scripts/afloat-native-session` 与日用入口未改。
+- 隔离验证使用 `pam_permit.so`/`pam_deny.so` 私有配置目录，未触碰真实 PAM/faillock、真实锁屏登录入口、`lock-test.qml`、宿主机硬件或真实配置桶。真实 PAM 认证、实屏锁屏、多输出锁面、睡眠恢复与会话动作菜单（注销/休眠/重启/关机）留待后续工作包与用户安排的实机检查。

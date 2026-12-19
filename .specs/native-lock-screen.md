@@ -56,4 +56,4 @@
 - `scale-final` 2/2：1.25× `lock_layout w=1024 h=640` 全输出覆盖、解锁回桌面（实拍）。
 - `managed-m8` 18/18：托管 Quick 回归（原 17 项保持，新增 `A-07` 托管不请求锁且 lock 路由返回 `managed-by-quick`，gate rc=0、reject 0）；`compat-m8` 6/6（旧版兼容，gate rc=0、reject 0）。
 - 门禁：`meson compile`、`check-theme-tokens.sh`、`native-inventory.py | cmp`、`git diff --check` 退出码均为 0；`test_pam.py` rc=0（permit/deny/缺目录/带参调用）；候选日志无 `ERROR`/`reject` 与意外失败（`lock_auth_failed` 为负路径预期 trace）。
-- `native/release.py` 已打包 `afloat-native-pam`（含 `.NEEDED`）与 `assets/pam.d`；真实发行包与真实 PAM 配置按上节留待实机检查。
+- `native/release.py` 已打包 `afloat-native-pam`（含 `.NEEDED`）与 `assets/pam.d`；真实发行包构建退出码 0（`VERSION` `afloat=1a485f73…`，包里含 `afloat-native-pam.NEEDED`=`libpam.so.0` 等 4 项与 `assets/pam.d/passwd`）；真实 PAM 配置与实机锁屏按上节留待专门检查。
