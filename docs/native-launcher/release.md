@@ -95,3 +95,10 @@ env AFLOAT_DEPLOY_ROOT=<deploy-root> \
 - 只有 helper 返回成功才发送 `unlock_and_destroy`；`lock unlock` 只清输入/取消未提交的准备，不释放锁；锁态桌面 IPC 与旧式 `quit` 返回 `error locked`。进程崩溃、SIGTERM、升级或回退都不解除合成器锁；本包隔离实测 SIGKILL 后外层保持黑屏、回退旧版 `1a72bba6` 仍锁定、新版本重新 `lock` 接管后仍需 PAM 才能解锁。
 - 认证失败/超时/helper 缺失均失败关闭并保持锁定；密码只经 stdin 管道传给 helper，主进程与 helper 都不记录。发行包新增 `afloat-native-pam`（含 `.NEEDED`）与 `assets/pam.d`；`scripts/afloat-session`、`scripts/afloat-native-session` 与日用入口未改。
 - 隔离验证使用 `pam_permit.so`/`pam_deny.so` 私有配置目录，未触碰真实 PAM/faillock、真实锁屏登录入口、`lock-test.qml`、宿主机硬件或真实配置桶。真实 PAM 认证、实屏锁屏、多输出锁面、睡眠恢复与会话动作菜单（注销/休眠/重启/关机）留待后续工作包与用户安排的实机检查。
+
+## M8b · 锁屏动作栏与独立会话命令（隔离验证）
+
+在锁屏核心之上补齐独立模式的会话操作：锁屏右下三枚 68×48 按钮（挂起/关机/注销，与锁控同基线），首次激活进入待确认、再次激活执行、`Esc` 取消，状态行显示「确认…？」/「已请求 …」/「会话操作失败」，在途或不可用按钮禁用；支持指针点击与 `Tab`/`Shift+Tab`/`Enter`/`Space` 键盘操作，按钮聚焦时字符与 `Backspace` 仍进入密码输入。命令与 Quick `SessionServiceLogic` 一致（`loginctl terminate-session <XDG_SESSION_ID>`、`systemctl suspend|reboot|poweroff`），单在途、无 shell、`posix_spawnp` 异步回收；不新增可直接触发的 IPC 路由。证据见[锁屏动作栏与独立启动器会话命令](shell/session-actions.md)。
+
+- 独立启动器注入五条内置命令（锁屏/睡眠/重启/关机/注销）：`cmd-lock` 直接请求手动锁，`cmd-suspend` 直接执行，`cmd-reboot`/`cmd-shutdown`/`cmd-logout` 走原生 `Confirmation` 确认幕布（250 ms 武装延迟，失败保留幕布可重试，`Esc` 取消）；托管模式继续由 Quick 下发 `commands:`/`cover:` 并保持原 stdout 协议。
+- 隔离验证：全部使用假 `systemctl`/`loginctl` 桩，未触发真实挂起/注销/关机/重启；锁屏动作栏 6/6、失败重试 2/2、单在途 2/2、键盘 4/4、无会话 ID 2/2、启动器命令 6/6、启动器锁定 3/3；锁屏 M8 场景回归与托管 18/18、旧版 6/6 全部通过。真实系统会话动作按实机检查清单由检查者执行。

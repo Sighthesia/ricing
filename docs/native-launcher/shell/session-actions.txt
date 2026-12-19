@@ -1,0 +1,141 @@
+M8b SESSION ACTIONS / LOCK ACTION ROW / LAUNCHER POWER COMMANDS TRACE
+(isolated Niri/Xvfb 1280x800, private D-Bus/PipeWire/tray fixtures, isolated
+ HOME/XDG/buckets; fake systemctl/loginctl stubs in a prepended PATH directory,
+ never executing real suspend/reboot/shutdown/logout)
+
+BUILD / REPO CHECKS
+  cd source && source ../env.sh && meson compile -C ../neon-build/build -j 2 -> exit 0
+  bash scripts/check-theme-tokens.sh -> exit 0
+  python3 scripts/native-inventory.py | cmp - .specs/native-migration-inventory.md -> exit 0
+  git diff --check -> exit 0
+
+IMPLEMENTATION
+  native/session_actions.{h,cpp} (new):
+    actions logout / suspend / reboot / shutdown; command map identical to Quick
+      SessionServiceLogic.js: loginctl terminate-session <XDG_SESSION_ID> (requires
+      XDG_SESSION_ID), systemctl suspend, systemctl reboot, systemctl poweroff
+    one in-flight; posix_spawnp (no shell) with stdin/stdout/stderr to /dev/null;
+      tick() waitpid(WNOHANG); exit 0 => ok; spawn failure or non-zero => failure
+    strings: label 挂起/关机/注销/重启; success "已请求 <label>"; failure "会话操作失败"
+    traces: session_action action=%s cmd=%s pid=%d;
+            session_action_done action=%s ok=%d code=%d
+  native/lock.{h,cpp}:
+    LockScreen(..., SessionActions*) + LockScreen::pointer(PointerEvent)
+    LockView action state (availability[3], running, focused/hover/pressed/pending,
+      status/error); Impl pendingAction/focusedAction/hoverAction/pressedAction and
+      local actionError/actionResult synced from SessionActions.serial() in tick()
+    LockSurface: three 68x48 radius-16 buttons at rowW=224, x=w-28-rowW, y=h-56-48
+      with 22px suspend.svg / power.svg / logout.svg; normal/hover/focus/armed
+      (#FF66AA border+icon, pink-tinted fill)/disabled (opacity .45); 11px right-aligned
+      status label above row (error red, "确认<动作>？" pending, "已请求 <动作>" result)
+    pointer: Locked only; hit-test actionAt(sx,sy); press/release on same button
+      activates; hover tracking; non-lock surface ignored
+    keyboard: Tab/Shift+Tab cycles password <-> available & idle buttons (skip
+      unavailable/logout-without-session and running); focused button Enter/KP_Enter/
+      Space activates, printable/Backspace still edit password; Escape cancels pending
+      first, else releases button focus, else existing clear/cancel-auth semantics
+    activation: first press arms (lock_action_arm action=%s); same button again runs
+      (lock_action_run action=%s ok=%d); other button while pending => refused
+      reason=pending; Escape => lock_action_cancel; unavailable/running =>
+      lock_action_refused action=%s reason=unavailable|running
+    request/unlockIpc(preparing cancel)/unlockNow/onFinished clear pending/focus/status
+  native/confirmation.h (standalone mode; managed protocol unchanged):
+    open(..., standaloneMode, onConfirm); no host lines (question/withdraw/confirmed)
+      when standalone; draw() self-arms at armingDelayMs=250; confirm() calls
+      onConfirm(currentToken) instead of printing; reply(refused) in standalone
+      resets armed=false started=micros() instead of ask(); reply(completed) closes
+  native/apps.{h,cpp}: AppIndex::setStandaloneCommands() injects 5 rows
+    cmd-lock 锁屏/锁定当前会话 (lock.svg)
+    cmd-suspend 睡眠/挂起系统 (suspend.svg)
+    cmd-reboot 重启/重新启动计算机 (reboot.svg)
+    cmd-shutdown 关机/关闭计算机 (power.svg)
+    cmd-logout 注销/结束当前会话 (logout.svg)
+    category system; search = fold(normalized(title + comment + Quick keywords))
+  native/panel.{h,cpp}: Panel::sessionActions, Panel::coverSessionFinished;
+    Scene::activate standalone cmd-*: cmd-lock => hostRequest builtin:cmd-lock + close;
+      cmd-suspend => execute directly + close (no cover); cmd-reboot/shutdown/logout =>
+      Confirmation standalone with default CoverStyle, confirm maps app id to action,
+      token stored; SessionActions.onFinished -> Panel::coverSessionFinished ->
+      cover.reply(completed:/refused: + token); managed branch unchanged
+  native/main.cpp:
+    SessionActions instance + onFinished -> panel->coverSessionFinished;
+    LockScreen constructed with &sessionActions; standalone --shell: setStandaloneCommands
+      + cover style from Look (labels 确认/取消/会话操作失败/注销/已请求 注销/重启/.../关机/...);
+    panel->sessionActions assigned; panel hostRequest builtin:cmd-lock standalone ->
+      lock->request(false) + controls.dismiss; pointer callback forwards to lock->pointer;
+      sessionActions.tick() each loop before lock->tick()
+  native/meson.build: + src/session_actions.cpp
+  Unchanged: scripts/afloat-session, scripts/afloat-native-session, lock-test.qml,
+    IPC routes (still 26; session actions are not exposed as direct IPC),
+    managed cover/commands bridge protocol, real PAM/systemd/logind/host config.
+
+SCENARIOS (runs/...)
+  lock-actions2 6/6 (outer captures 00..06)
+    S1-01 first click logout => lock_action_arm action=logout, no stub call
+    S1-02 click shutdown while armed => lock_action_refused action=shutdown reason=pending
+    S1-03 Escape => lock_action_cancel, no stub call
+    S1-04 logout x2 => loginctl terminate-session session-test, lock_action_run ok=1,
+          session_action_done action=logout ok=1 code=0, status 已请求 注销
+    S1-05 suspend x2 => systemctl suspend, ok=1, status 已请求 挂起
+    S1-06 shutdown x2 => systemctl poweroff, ok=1, status 已请求 关机
+
+  lock-fail1 2/2 (00-shutdown-failed, 01-retry-armed, 02-shutdown-retry-ok)
+    S2-01 stub poweroff exits 1 => session_action_done action=shutdown ok=0 code=1,
+          lock stays locked, status 会话操作失败 (red)
+    S2-02 remove failure, arm + confirm => ok=1 code=0; stub log has two
+          "systemctl poweroff" lines (one failure, one success)
+
+  lock-inflight2 2/2 (00-suspend-running, 01-suspend-finished)
+    S3-01 stub suspend sleeps 3s; confirm suspend => session_action action=suspend;
+          further clicks on suspend/shutdown while running => lock_action_refused
+          reason=running; buttons dimmed in capture
+    S3-02 stub log exactly ["systemctl suspend"]
+
+  lock-keyboard2 4/4 (00-focus-suspend .. 04-unlocked)
+    S4-01 Tab then Enter => lock_action_arm action=suspend, no stub call
+    S4-02 Tab x2, Enter => lock_action_refused action=logout reason=pending
+    S4-03 Escape => lock_action_cancel, focus stays on button; next Escape releases focus
+    S4-04 Tab to suspend focus, type "test", BackSpace, "t" (still reaches password),
+          Tab x3 back to password, "pass", Return => lock_unlocked outputs=1
+          (password "testpass" via pam_permit); no stub calls
+
+  lock-nosession1 2/2 (00-logout-disabled, 01-unlocked)
+    S5-01 candidate started without XDG_SESSION_ID; logout clicks =>
+          lock_action_refused action=logout reason=unavailable; no loginctl call
+    S5-02 Tab x3 skips logout back to password (no additional logout refusals)
+
+  launcher-actions3 6/6 (00-search-shutdown .. 07-after-suspend)
+    L1-01 search shutdown row opens cover: cover_open -> cover_armed (+266ms),
+          no cover_answer before cover_armed
+    L1-02 Enter after arm => cover_answer -> session_action action=shutdown
+          cmd=systemctl poweroff -> session_action_done ok=1 code=0 ->
+          cover_completed -> cover_close; stub log systemctl poweroff
+    L1-03 search reboot, cover, Escape => cover_close, no cover_answer, no reboot call
+    L1-04 search shutdown + stub fail => cover_answer -> done ok=0 code=1 ->
+          cover_refused, cover stays open with red 会话操作失败
+    L1-05 clear fail, rearm, Enter => done ok=1 -> cover_completed; stub log has
+          three poweroff lines (initial success, forced failure, retry success)
+    L1-06 search suspend, Enter => session_action action=suspend
+          cmd=systemctl suspend, builtin id=cmd-suspend action=suspend, ok=1,
+          no cover_open; launcher closes
+
+  launcher-lock1 3/3 (00-search-lock, 01-locked-from-launcher, 02-desktop-restored)
+    L2-01 search lockscreen, Enter => builtin id=cmd-lock action=lock ->
+          lock_request startup=0 -> lock_locked startup=0; marker unchanged
+    L2-02 lock.isLocked -> locked
+    L2-03 pam_permit password + Return => lock_unlocked, isLocked unlocked, desktop restored
+
+REGRESSION
+  ../lab-session/runs/lockreg-startup (10/10), lockreg-manual (6/6), lockreg-crash (3/3),
+    lockreg-rollback-locked (4/4) with the new binary (lock core unchanged behaviors)
+  ../lab-m7/runs/managed-m8b 18/18 (managed Quick, A-07 lock route managed-by-quick,
+    check-shell --all rc=0, rejects=0)
+  ../lab-m7/runs/compat-m8b 6/6 (old 1a72bba6 binary, gate rc=0, rejects=0)
+
+BOUNDARIES
+  All session commands exercised with fake stubs only; real systemctl/loginctl actions are
+  intentionally left to the real-machine checklist. Standalone build only; managed cover
+  protocol stays on host bridge. Chinese-only action labels; no reboot button on the lock
+  row (matches Quick); snapshot backdrop, clock auto-placement, waves, IME preedit,
+  sleep/resume relock policy, multi-output lock surfaces and real PAM are out of scope.
+  Main plan AC-17/AC-18 remain unchecked pending real-session verification.
