@@ -1,0 +1,66 @@
+Bar fidelity: native standalone bar vs Quick (same config, isolated Niri 1280x800)
+====================================================================
+
+METHOD
+  - Isolated Niri/Xvfb via scripts/isolated-session.sh + isolated-niri-run.sh --command
+    scripts/native-lab/controls-session.sh; private PipeWire/WirePlumber/pulse/tray.
+  - Real settings.json + layout.json copied from the daily state bucket; user
+    ~/.config/fontconfig mirrored into the sandbox HOME; cache startup-lock marker
+    seeded for both shells.
+  - lab-bar/lab.py runs Quick (qs -c afloat), captures, stops it, then runs
+    afloat-native --shell and captures with the identical config.
+  - Runs: compare2 (native before), compare6 (Quick + native after fix).
+
+OBSERVED BEFORE (compare2) vs AFTER (compare6)
+  - system-monitor: native drew CPU/RAM from a layout entry Quick silently ignores
+    (not in ShippedWidgets); at 1280 it forced a "..." overflow mark. Now ignored,
+    matching Quick; overflow mark is a 42px slot with 24px glyph.
+  - subtitle tone: native used onSurfaceVariant; Quick barSubtitle = textPrimary*0.82.
+    Now text*0.82.
+  - ActiveWindow: 14px SemiBold / fixed 240 / hardcoded "桌面" / muted icon changed to
+    12px Bold / content width (<=maxWidth) / desktopLabel from settings ("Desktop") /
+    appId last segment / white compositor icon.
+  - Workspaces: empty cell 40 -> 42px; active workspace without focused icon now shows
+    the 26x3 indicator under the numeral badge.
+  - Divider: slot 18 -> 4px, rule 1x22 @.32 -> 1.5x22 r0.75 @ opacity from
+    widgetInstanceSettings.divider:<key>.opacity (real config 14%).
+  - Tray: pinnedIds semantics (SNI Id / icon basename), fold chevron 42px slot (24px
+    glyph, .85), pinned slots 44px / 24px icons; unpinned stay in the drawer.
+  - Notifications: 42px slot, bell 24px (.92 / DND .4), unread dot 5.5px beside bell.
+  - Volume: 42px slot, SVG 24px, 2.5x20 track @16% barIcon, accent fill.
+  - Brightness: SVG 24px + always-on 2.5x20 level track (barSecondaryLevel), readout
+    11px mono (percent + device) 2.4s transient.
+  - Battery: SVG battery-{0,25,50,75,100} 24px + 3x24 charge bar (amber when
+    charging/plugged, error low/critical, accent otherwise) + two-line 11px mono
+    readout (93% + bolt, AC/CHG/FULL/duration/BAT/--) and 9px power-bolt.
+  - Network: showTraffic mode -> 24px SVG + 3x24 signal bar + two 8px triangle rates
+    from /proc/net/dev sampled every 2s (speedText 5 chars, color tiers); square mode
+    -> 42px slot with 26x3 bar under icon.
+  - Bluetooth: 42px slot, 24px SVG + 2.5x20 signal bar, optional 2.5x20 device charge
+    bar + two-line readout (percent + device name).
+  - Clock: 16px Bold mono + 11px mono date (text*0.82), width measured max+10,
+    right-aligned, timeFormat parsed from settings.
+  - Settings 42px / launcher 36px with 24px icons; media cover 34px, progress 3x34,
+    title 12 Bold / subtitle 11, layout 8+34+8+3+8+text+20.
+  - Hover surface: 42x(42-4) centered (global y=5), #18FFFFFF (9.41%).
+  - StatusSource samples non-loopback /proc/net/dev counters for traffic rates;
+    formatted-rate/battery-text/clock changes mark the scene dirty for relayout.
+
+REGRESSION (all on the rebuilt binary)
+  - lab-m7 candidate (isolated standalone): 17/17
+  - lab-handoff managed Quick: 18/18, check-shell --all rc=0, rejects=0
+  - lab-handoff compat (old 1a72bba6): 6/6, check-shell --all rc=0, rejects=0
+  - meson compile, check-theme-tokens.sh, native-inventory.py | cmp,
+    git diff --check: all rc=0
+
+ENVIRONMENT NOTES / NOT COVERED
+  - Isolated session lacks UPower/NetworkManager/BlueZ, so Quick shows --%/placeholder
+    while standalone native reads sysfs (93% AC, wifi); structure is aligned to Quick
+    source and will show the same values in the real session.
+  - Not covered: hover-to-open popups/hover intent, window/media falling-glyph and
+    marquee animations, notification count+summary readout, tray fold/fall animations
+    and drawer details, media cover crossfade/beat glow/wave details, per-widget click
+    flash curves and RipplePulse ring, startup/fullscreen slide animations, seconds
+    dial and showDateWhenSimplified.
+  - Boundaries: Quick code untouched, real config bucket untouched, no daily entry
+    changes, no real hardware/audio/disturbance to the live session.
