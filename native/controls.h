@@ -91,6 +91,9 @@ class Controls {
     bool remoteDnd = false, remoteUnread = false, remoteNotices = false;
     bool musicShuffle = false;
     bool suppressed = false;
+    // A flyout action can open the launcher or settings panel, which dismisses
+    // the popup. Reset it only after its own event handler has returned.
+    bool flyoutDispatching = false;
     lazer::ConfigLease *configLease = nullptr;
     // Managed snapshot from the Quick host: metadata, cover fallback and
     // current/next lyric lines. Progress remains on Media's local clock.

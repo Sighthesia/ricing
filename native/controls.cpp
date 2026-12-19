@@ -2639,7 +2639,7 @@ void Controls::dismiss(bool immediate) {
     }
     if (flyout) {
         flyout->hide();
-        if (immediate)
+        if (immediate && !flyoutDispatching)
             flyout.reset();
     }
     if (overlay)
@@ -2677,16 +2677,22 @@ void Controls::pointer(const PointerEvent &e) {
     }
     if (toasts && e.surface == toasts->wlSurface())
         toasts->pointer(e);
-    if (flyout && e.surface == flyout->wlSurface())
+    if (flyout && e.surface == flyout->wlSurface()) {
+        flyoutDispatching = true;
         flyout->pointer(e);
+        flyoutDispatching = false;
+    }
 }
 void Controls::keyboard(const KeyboardEvent &e) {
     if (overlay && !overlay->isClosing()) {
         overlay->keyboard(e);
         return;
     }
-    if (flyout)
+    if (flyout) {
+        flyoutDispatching = true;
         flyout->keyboard(e);
+        flyoutDispatching = false;
+    }
 }
 void Controls::syncSpectrum() {
     const bool reduceNow = hostLook ? hostLook->reduce : reducedMotion();
