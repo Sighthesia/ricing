@@ -461,10 +461,13 @@ void PaletteService::workerLoop(stop_token stop) {
         const string script = (resources::root() / "scripts/theming/template-processor.py").string();
         const string dir = filesystem::path(cache).parent_path().string();
         g_mkdir_with_parents(dir.c_str(), 0700);
+        // -B: the release bundle is an immutable manifest; never let Python
+        // write __pycache__ beside scripts/theming/lib inside it.
         const vector<const gchar *> argv = {"nice",
                                             "-n",
                                             "19",
                                             "python3",
+                                            "-B",
                                             script.c_str(),
                                             current.path.c_str(),
                                             "--both",
