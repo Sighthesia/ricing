@@ -65,9 +65,10 @@ struct Load {
 static bool ignoredWidget(const string &id) { return id == "system-monitor"; }
 
 static string qtFormatToStrftime(string format) {
-    static const pair<string_view, string_view> tokens[] = {{"yyyy", "%Y"}, {"yy", "%y"}, {"MM", "%m"},
-                                                             {"dd", "%d"},   {"HH", "%H"}, {"mm", "%M"},
-                                                             {"ss", "%S"}};
+    static const pair<string_view, string_view> tokens[] = {
+        {"MMMM", "%B"}, {"MMM", "%b"}, {"MM", "%m"}, {"M", "%m"}, {"dddd", "%A"}, {"ddd", "%a"}, {"dd", "%d"},
+        {"d", "%d"},    {"yyyy", "%Y"}, {"yy", "%y"}, {"HH", "%H"}, {"hh", "%H"},   {"H", "%H"},   {"h", "%H"},
+        {"mm", "%M"},   {"m", "%M"},    {"ss", "%S"}, {"s", "%S"}, {"AP", "%p"},   {"ap", "%p"}};
     string out;
     for (size_t i = 0; i < format.size();) {
         bool matched = false;
@@ -83,6 +84,26 @@ static string qtFormatToStrftime(string format) {
             out.push_back(format[i++]);
     }
     return out;
+}
+
+static string cleanFontFamily(const Json &appearance) {
+    auto family = value(appearance, "fontFixed", ""s);
+    while (!family.empty() && isspace(static_cast<unsigned char>(family.front())))
+        family.erase(family.begin());
+    while (!family.empty() && isspace(static_cast<unsigned char>(family.back())))
+        family.pop_back();
+    return family.empty() ? "monospace" : family;
+}
+
+static float cleanFontScale(const Json &appearance, int barHeight) {
+    float scale = 1.f;
+    if (appearance.is_object() && appearance.contains("fontFixedScale") && appearance["fontFixedScale"].is_number())
+        scale = appearance["fontFixedScale"].get<float>();
+    if (!(scale > 0.f))
+        scale = 1.f;
+    const float widgetH = float(clamp(barHeight, 40, 64) - 6);
+    const float maximum = max(0.8f, min(1.6f, widgetH / 34.8f));
+    return clamp(scale, 0.8f, maximum);
 }
 
 static double dividerOpacity(const Json &instWidgets, const string &key) {
@@ -272,13 +293,23 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
     cfg.timeoutCritical = max(0, value(n, "timeoutCritical", cfg.timeoutCritical));
     auto clockCfg = value(widgets, "clock", Json::object());
     {
+        out.monoFontFamily = cleanFontFamily(appearance);
+        out.monoFontScale = cleanFontScale(appearance, out.height);
         auto fmt = value(clockCfg, "timeFormat", "yyyy.MM.dd|HH:mm"s);
         auto barPos = fmt.find('|');
         string dateQt = barPos == string::npos ? fmt : fmt.substr(0, barPos);
         string timeQt = barPos == string::npos ? "HH:mm"s : fmt.substr(barPos + 1);
-        out.seconds = timeQt.contains("ss");
-        out.clockTimeFormat = qtFormatToStrftime(timeQt.empty() ? "HH:mm"s : timeQt);
-        out.clockDateFormat = qtFormatToStrftime(dateQt.empty() ? "yyyy.MM.dd"s : dateQt);
+        if (timeQt.empty())
+            timeQt = "HH:mm";
+        if (dateQt.empty())
+            dateQt = "yyyy.MM.dd";
+        out.clockTimeQt = timeQt;
+        out.clockDateQt = dateQt;
+        out.clockRolling = timeQt == "HH:mm" || timeQt == "hh:mm" || timeQt == "HH:mm:ss" || timeQt == "hh:mm:ss";
+        out.clockHasSeconds = timeQt.find('s') != string::npos;
+        out.seconds = out.clockRolling || out.clockHasSeconds;
+        out.clockTimeFormat = qtFormatToStrftime(timeQt);
+        out.clockDateFormat = qtFormatToStrftime(dateQt);
         out.showDate = value(clockCfg, "showDate", true);
     }
     auto activeCfg = widgets.contains("activeWindow") ? value(widgets, "activeWindow", Json::object())

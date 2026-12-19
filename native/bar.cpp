@@ -9,6 +9,7 @@
 #include <functional>
 #include <charconv>
 
+constexpr float kPi = 3.14159265358979323846f;
 using namespace std;
 using namespace lazer;
 
@@ -267,6 +268,26 @@ class BarScene {
     RectNode *progressGlow = nullptr;
     bool progressColorsSet = false, progressGlowSet = false;
     Color progressAccent{}, progressTrackColor{}, progressBeatColor{}, progressTickColor{}, progressGlowFill{};
+    // Rolling clock (Quick Clock.qml / RollingClockTime.qml / RollingDigit.qml).
+    struct ClockDigit {
+        Node *clip = nullptr;
+        array<Label *, 10> strips{};
+        array<float, 10> stripW{};
+        float cellW = 0, cellH = 0, labelH = 0;
+        int target = 0;
+        float from = 0, display = 0, applied = 0;
+        long long start = 0, dur = 0;
+        bool animating = false;
+    };
+    vector<ClockDigit> clockDigits;
+    Box *clockDialHand = nullptr;
+    float clockDialFrom = 0, clockDialCurrent = 0, clockDialTarget = 0;
+    long long clockDialStart = 0;
+    int clockHandSecond = 0;
+    bool clockDialAnimating = false;
+    int clockHour = 0, clockMinute = 0, clockSecond = 0;
+    bool clockShowSeconds = false;
+    Color clockLastText{}, clockLastMuted{};
 
     Target hit() const {
         for (auto &h : hits)
@@ -305,6 +326,120 @@ class BarScene {
         const float w = probe->width();
         auto owned = content->removeChild(probe);
         return w;
+    }
+
+    // SettingsService resolved mono family/scale (bar subtitles, clock readouts).
+    float mono11() const { return round(11.f * config.monoFontScale); }
+    const string &monoFamily() const { return config.monoFontFamily; }
+    float clockTimeSize() const { return round(16.f * config.monoFontScale); }
+    float clockDateSize() const { return round(11.f * config.monoFontScale); }
+    float clockDialSize() const { return max(8.f, round(11.f * config.monoFontScale)); }
+    Color clockMuted() const { return host.controls.hostLook ? host.controls.hostLook->muted : lazer::muted; }
+
+    // Quick Clock.qml second-hand dial: subtitle-toned ring, accent hand and centre dot.
+    void buildClockDial(float dialX, float dialY, float dialSize) {
+        auto ring = box(*content, transparent);
+        place(*ring, round(dialX), round(dialY), dialSize, dialSize);
+        ring->setRadius(dialSize / 2.f);
+        ring->setBorder(sub, 1.f);
+        const float handH = max(2.f, dialSize / 2.f - 1.f);
+        auto hand = box(*content, accentColor);
+        place(*hand, round(dialX + (dialSize - 1.f) / 2.f), round(dialY + dialSize / 2.f - handH), 1.f, handH);
+        hand->setTransformOrigin(.5f, handH);
+        clockDialHand = hand;
+        clockDialCurrent = clockDialTarget = float(clockSecond) * 6.f;
+        clockDialFrom = clockDialCurrent;
+        clockHandSecond = clockSecond;
+        clockDialAnimating = false;
+        hand->setRotation(clockDialCurrent * kPi / 180.f);
+        auto dot = box(*content, accentColor);
+        dot->setRadius(1.25f);
+        place(*dot, round(dialX + (dialSize - 2.5f) / 2.f), round(dialY + (dialSize - 2.5f) / 2.f), 2.5f, 2.5f);
+    }
+
+    void syncClockTargets() {
+        const Color mutedColor = clockMuted();
+        if (!clockDigits.empty()) {
+            const int vals[6] = {clockHour / 10,     clockHour % 10,     clockMinute / 10,
+                                 clockMinute % 10,   clockSecond / 10,   clockSecond % 10};
+            clockLastText = text;
+            clockLastMuted = mutedColor;
+            for (size_t i = 0; i < clockDigits.size() && i < 6; ++i) {
+                auto &d = clockDigits[i];
+                const int target = vals[i];
+                if (d.target == target)
+                    continue;
+                d.from = d.display;
+                d.target = target;
+                d.start = micros();
+                d.dur = i < 2 ? 2400 : (i < 4 ? 1200 : 300);
+                d.animating = !reduce;
+                if (reduce)
+                    d.display = float(target);
+                for (int k = 0; k < 10; ++k)
+                    d.strips[k]->setColor(k == target ? text : mutedColor);
+            }
+        }
+        if (clockDialHand && clockSecond != clockHandSecond) {
+            const int delta = (clockSecond - clockHandSecond + 60) % 60;
+            clockHandSecond = clockSecond;
+            if (delta != 0) {
+                clockDialFrom = clockDialCurrent;
+                clockDialTarget += float(delta) * 6.f;
+                clockDialStart = micros();
+                clockDialAnimating = !reduce;
+                if (reduce)
+                    clockDialCurrent = clockDialTarget;
+                clockDialHand->setRotation(clockDialCurrent * kPi / 180.f);
+            }
+        }
+    }
+
+    // MotionTokens clock flip pacing: OutCubic over 2400/1200/300 ms per row.
+    bool advanceClock() {
+        bool moving = false;
+        const Color mutedColor = clockMuted();
+        if (!clockDigits.empty()) {
+            if (clockLastText != text || clockLastMuted != mutedColor) {
+                clockLastText = text;
+                clockLastMuted = mutedColor;
+                for (auto &d : clockDigits)
+                    for (int k = 0; k < 10; ++k)
+                        d.strips[k]->setColor(k == d.target ? text : mutedColor);
+            }
+            for (auto &d : clockDigits) {
+                if (d.animating) {
+                    const float t = reduce ? 1.f : unit(elapsed(d.start) / float(d.dur));
+                    const float u = 1.f - t;
+                    d.display = d.from + (float(d.target) - d.from) * (1.f - u * u * u);
+                    if (t >= 1.f) {
+                        d.display = float(d.target);
+                        d.animating = false;
+                    } else {
+                        moving = true;
+                    }
+                }
+                if (d.applied != d.display) {
+                    for (int k = 0; k < 10; ++k)
+                        d.strips[k]->setPosition(round((d.cellW - d.stripW[k]) / 2.f),
+                                                 (d.cellH - d.labelH) / 2.f + k * d.cellH - d.display * d.cellH);
+                    d.applied = d.display;
+                }
+            }
+        }
+        if (clockDialHand && clockDialAnimating) {
+            const float t = reduce ? 1.f : unit(elapsed(clockDialStart) / 300.f);
+            const float u = 1.f - t;
+            clockDialCurrent = clockDialFrom + (clockDialTarget - clockDialFrom) * (1.f - u * u * u);
+            if (t >= 1.f) {
+                clockDialCurrent = clockDialTarget;
+                clockDialAnimating = false;
+            } else {
+                moving = true;
+            }
+            clockDialHand->setRotation(clockDialCurrent * kPi / 180.f);
+        }
+        return moving;
     }
 
     const App *app(const Niri::Window &w) const {
@@ -555,16 +690,16 @@ class BarScene {
         return {};
     }
     float rateColumnWidth(Renderer &r) {
-        return ceil(6.f + 8.f + measureText(r, "0.00M", 11, FontWeight::Normal, "monospace"));
+        return ceil(6.f + 8.f + measureText(r, "0.00M", mono11(), FontWeight::Normal, monoFamily().c_str()));
     }
     float batteryTextWidth(Renderer &r) {
-        return max(measureText(r, batteryPrimaryText(), 11, FontWeight::Bold, "monospace"),
-                   measureText(r, batterySecondaryText(), 11, FontWeight::Normal, "monospace"));
+        return max(measureText(r, batteryPrimaryText(), mono11(), FontWeight::Bold, monoFamily().c_str()),
+                   measureText(r, batterySecondaryText(), mono11(), FontWeight::Normal, monoFamily().c_str()));
     }
     float brightnessReadoutWidth(Renderer &r) {
-        const float percentW = measureText(r, percent(brightnessPercent()), 11, FontWeight::Bold, "monospace");
+        const float percentW = measureText(r, percent(brightnessPercent()), mono11(), FontWeight::Bold, monoFamily().c_str());
         const auto device = brightnessDeviceLabel();
-        const float deviceW = measureText(r, device, 11, FontWeight::Normal, "monospace");
+        const float deviceW = measureText(r, device, mono11(), FontWeight::Normal, monoFamily().c_str());
         return max(percentW, min(deviceW, max(46.f, percentW)));
     }
     float mediaTextWidth(Renderer &r) {
@@ -652,8 +787,22 @@ class BarScene {
         if (id == "clock") {
             clockTime = clockTime.empty() ? "--:--" : clockTime;
             date = date.empty() ? "----.--.--" : date;
-            const float timeW = measureText(r, clockTime, 16, FontWeight::Bold, "monospace");
-            const float dateW = config.showDate ? measureText(r, date, 11, FontWeight::Normal, "monospace") : 0.f;
+            const float timeSize = clockTimeSize();
+            const float dateSize = clockDateSize();
+            float timeW = 0;
+            if (config.clockRolling) {
+                const float cellW = ceil(measureText(r, "8", timeSize, FontWeight::Bold, monoFamily().c_str()));
+                const float sepW = measureText(r, ":", timeSize, FontWeight::Bold, monoFamily().c_str());
+                timeW = 4 * cellW + sepW + (clockShowSeconds ? sepW + 2 * cellW : 0.f);
+            } else {
+                timeW = measureText(r, clockTime, timeSize, FontWeight::Bold, monoFamily().c_str());
+            }
+            float dateW = 0;
+            if (config.showDate) {
+                dateW = measureText(r, date, dateSize, FontWeight::Normal, monoFamily().c_str());
+                if (clockShowSeconds)
+                    dateW += clockDialSize() + 4.f;
+            }
             return max(timeW, dateW) + 10;
         }
         if (id == "brightness" && (brightnessPercent() >= 0 || host.controls.devices.brightness.known)) {
@@ -710,10 +859,10 @@ class BarScene {
             }
             int signal = bt.known ? (btOn ? 100 : 0) : c.bluetoothSignal;
             const float primaryW =
-                charge >= 0 ? measureText(r, percent(charge), 11, FontWeight::Bold, "monospace") : 0.f;
+                charge >= 0 ? measureText(r, percent(charge), mono11(), FontWeight::Bold, monoFamily().c_str()) : 0.f;
             const float secondW =
                 charge >= 0 && !deviceName.empty()
-                    ? measureText(r, deviceName, 11, FontWeight::Normal, "monospace")
+                    ? measureText(r, deviceName, mono11(), FontWeight::Normal, monoFamily().c_str())
                     : 0.f;
             const float textW = charge >= 0 ? max(46.f, max(primaryW, min(secondW, max(46.f, primaryW)))) : 0.f;
             const float contentW = charge >= 0 ? 24 + 5 + 2.5f + 5 + 2.5f + 5 + textW : 24 + 5 + 2.5f;
@@ -735,11 +884,11 @@ class BarScene {
                     place(*box(*content, charge <= 20 ? errorTone() : powerTone(), 1.25f), batteryTrackX,
                           mid + 10 - 20 * fill, 2.5f, 20 * fill);
                 const float textX = batteryTrackX + 2.5f + 5;
-                auto primary = label(*content, percent(charge), 11, charge <= 20 ? errorTone() : powerTone(),
+                auto primary = label(*content, percent(charge), mono11(), charge <= 20 ? errorTone() : powerTone(),
                                      FontWeight::Bold);
-                primary->setFontFamily("monospace");
-                auto secondary = label(*content, deviceName, 11, sub);
-                secondary->setFontFamily("monospace");
+                primary->setFontFamily(monoFamily());
+                auto secondary = label(*content, deviceName, mono11(), sub);
+                secondary->setFontFamily(monoFamily());
                 secondary->setMaxWidth(max(46.f, primaryW));
                 updates.emplace_back([=, this](Renderer &cr) {
                     primary->measure(cr);
@@ -913,30 +1062,136 @@ class BarScene {
                 captionLabel->setPosition(round(textX), round(top + titleLabel->height() + 1));
             });
         } else if (id == "clock") {
-            auto top = label(*content, "", 16, text, FontWeight::Bold);
-            top->setFontFamily("monospace");
-            top->setMaxWidth(w);
-            Label *bottom = nullptr;
-            if (config.showDate) {
-                bottom = label(*content, "", 11, sub);
-                bottom->setFontFamily("monospace");
-                bottom->setMaxWidth(w);
-            }
-            updates.emplace_back([=, this](Renderer &cr) {
-                top->setText(clockTime);
-                top->measure(cr);
-                if (bottom) {
-                    bottom->setText(date);
-                    bottom->measure(cr);
-                    const float total = top->height() + 1 + bottom->height();
-                    const float blockTop = 3 + (max(1.f, float(bar.height())) - 6 - total) / 2;
-                    const float right = x + w - 5;
-                    top->setPosition(round(right - top->width()), round(blockTop));
-                    bottom->setPosition(round(right - bottom->width()), round(blockTop + top->height() + 1));
-                } else {
-                    top->setPosition(round(x + w - 5 - top->width()), round(mid - top->height() / 2));
+            const string family = monoFamily();
+            const float timeSize = clockTimeSize();
+            const float dateSize = clockDateSize();
+            const float dialSize = clockDialSize();
+            const float widgetH = max(1.f, float(bar.height()) - 6.f);
+            const float right = x + w - 5.f;
+            if (config.clockRolling) {
+                const float cellW = ceil(measureText(r, "8", timeSize, FontWeight::Bold, family.c_str()));
+                const float sepW = measureText(r, ":", timeSize, FontWeight::Bold, family.c_str());
+                const float cellH = round(timeSize * 1.35f);
+                const bool showSec = clockShowSeconds;
+                Label *dateLabel = nullptr;
+                float dateW = 0, dateH = 0, dateRowH = 0;
+                if (config.showDate) {
+                    dateLabel = label(*content, date, dateSize, sub);
+                    dateLabel->setFontFamily(family);
+                    dateLabel->setMaxWidth(max(1.f, right - (x + 5.f)));
+                    dateLabel->measure(r);
+                    dateW = dateLabel->width();
+                    dateH = dateLabel->height();
+                    // Quick dateRow height: max(ceil(FontMetrics.height), dateLabel height).
+                    dateRowH = max(ceil(dateH), dateH);
                 }
-            });
+                const float timeRowTop =
+                    dateLabel ? 3.f + (widgetH - cellH - dateRowH) / 2.f : 3.f + (widgetH - cellH) / 2.f;
+                const float dateRowTop =
+                    dateLabel ? 3.f + (widgetH - (2.f * dateRowH + 1.f)) / 2.f + dateRowH + 1.f : 3.f;
+                const float rowW = 4.f * cellW + sepW + (showSec ? sepW + 2.f * cellW : 0.f);
+                const float rowX = round(right - rowW);
+                float cellX[6];
+                cellX[0] = rowX;
+                cellX[1] = rowX + cellW;
+                cellX[2] = rowX + 2.f * cellW + sepW;
+                cellX[3] = cellX[2] + cellW;
+                cellX[4] = cellX[3] + cellW + sepW;
+                cellX[5] = cellX[4] + cellW;
+                const int vals[6] = {clockHour / 10,     clockHour % 10,     clockMinute / 10,
+                                     clockMinute % 10,   clockSecond / 10,   clockSecond % 10};
+                const int count = showSec ? 6 : 4;
+                const Color mutedColor = clockMuted();
+                clockLastText = text;
+                clockLastMuted = mutedColor;
+                clockDigits.clear();
+                clockDigits.reserve(count);
+                for (int i = 0; i < count; ++i) {
+                    ClockDigit d;
+                    d.target = vals[i];
+                    d.from = d.display = d.applied = float(d.target);
+                    d.cellW = cellW;
+                    d.cellH = cellH;
+                    d.clip = child<Node>(*content);
+                    place(*d.clip, cellX[i], timeRowTop, cellW, cellH);
+                    d.clip->setClipChildren(true);
+                    d.clip->setHitTestVisible(false);
+                    for (int k = 0; k < 10; ++k) {
+                        auto *strip =
+                            label(*d.clip, to_string(k), timeSize, k == d.target ? text : mutedColor, FontWeight::Bold);
+                        strip->setFontFamily(family);
+                        strip->measure(r);
+                        d.strips[k] = strip;
+                        d.stripW[k] = strip->width();
+                    }
+                    d.labelH = d.strips[0]->height();
+                    for (int k = 0; k < 10; ++k)
+                        d.strips[k]->setPosition(round((cellW - d.stripW[k]) / 2.f),
+                                                 (cellH - d.labelH) / 2.f + k * cellH - d.display * cellH);
+                    clockDigits.push_back(std::move(d));
+                }
+                auto addColon = [&](float colonX) {
+                    auto *colon = label(*content, ":", timeSize, text, FontWeight::Bold);
+                    colon->setFontFamily(family);
+                    colon->measure(r);
+                    colon->setPosition(round(colonX + (sepW - colon->width()) / 2.f),
+                                       round(timeRowTop + (cellH - colon->height()) / 2.f));
+                };
+                addColon(cellX[1] + cellW);
+                if (showSec)
+                    addColon(cellX[3] + cellW);
+                if (dateLabel) {
+                    const float dialSlotW = showSec ? dialSize + 4.f : 0.f;
+                    const float dateRowW = dateW + dialSlotW;
+                    const float dateRowX = round(right - dateRowW);
+                    if (showSec)
+                        buildClockDial(dateRowX, dateRowTop + (dateRowH - dialSize) / 2.f, dialSize);
+                    dateLabel->setPosition(round(right - dateLabel->width()),
+                                           round(dateRowTop + (dateRowH - dateH) / 2.f));
+                }
+            } else {
+                // Static fallback for exotic Qt formats (Quick timeLabel path).
+                auto top = label(*content, "", timeSize, text, FontWeight::Bold);
+                top->setFontFamily(family);
+                top->setMaxWidth(w);
+                Label *bottom = nullptr;
+                float dateRowH = 0, dateRowTop = 0;
+                if (config.showDate) {
+                    bottom = label(*content, "", dateSize, sub);
+                    bottom->setFontFamily(family);
+                    bottom->setMaxWidth(w);
+                    auto probe = label(*content, date, dateSize, sub);
+                    probe->setFontFamily(family);
+                    probe->measure(r);
+                    const float probeH = probe->height();
+                    content->removeChild(probe);
+                    dateRowH = max(ceil(probeH), probeH);
+                    dateRowTop = 3.f + (widgetH - (2.f * dateRowH + 1.f)) / 2.f + dateRowH + 1.f;
+                    if (clockShowSeconds) {
+                        const float dateW = measureText(r, date, dateSize, FontWeight::Normal, family.c_str());
+                        buildClockDial(round(right - dateW - (dialSize + 4.f)),
+                                       dateRowTop + (dateRowH - dialSize) / 2.f, dialSize);
+                    }
+                }
+                updates.emplace_back([=, this](Renderer &cr) {
+                    const float cellH = round(timeSize * 1.35f);
+                    top->setText(clockTime);
+                    top->measure(cr);
+                    const float widgetNow = max(1.f, float(bar.height()) - 6.f);
+                    const float timeRowTop =
+                        bottom ? 3.f + (widgetNow - max(cellH, top->height()) - dateRowH) / 2.f
+                               : 3.f + (widgetNow - max(cellH, top->height())) / 2.f;
+                    top->setPosition(round(right - top->width()),
+                                     round(timeRowTop + (cellH - top->height()) / 2.f));
+                    if (bottom) {
+                        bottom->setText(date);
+                        bottom->measure(cr);
+                        const float labelH = bottom->height();
+                        bottom->setPosition(round(right - bottom->width()),
+                                            round(dateRowTop + (dateRowH - labelH) / 2.f));
+                    }
+                });
+            }
         } else if (id == "network") {
             const auto &net = host.controls.devices.network;
             const auto glyphName = networkGlyph();
@@ -999,15 +1254,15 @@ class BarScene {
                     auto arrow = child<Image>(*content);
                     place(*arrow, round(colX), round(rowCenter - px / 2.f), px, px);
                     arrow->setSourceRaw(r, rgba.data(), rgba.size(), px, px, px * 4, PixmapFormat::RGBA);
-                    auto value = label(*content, textValue, 11, ink);
-                    value->setFontFamily("monospace");
+                    auto value = label(*content, textValue, mono11(), ink);
+                    value->setFontFamily(monoFamily());
                     value->measure(r);
                     value->setPosition(round(colX + colW - value->width()), round(rowCenter - value->height() / 2));
                 };
                 // Both rate rows sit on the shared two-line band, centred in the widget height.
                 float rowH = 0;
-                if (auto *probe = label(*content, "Ag", 11, sub, FontWeight::Normal)) {
-                    probe->setFontFamily("monospace");
+                if (auto *probe = label(*content, "Ag", mono11(), sub, FontWeight::Normal)) {
+                    probe->setFontFamily(monoFamily());
                     probe->measure(r);
                     rowH = probe->height();
                     auto owned = content->removeChild(probe);
@@ -1044,13 +1299,13 @@ class BarScene {
                 place(*box(*content, secondaryTone(), 1.25f), trackX, mid + 10 - level, 2.5f, level);
             if (showText) {
                 const float textX = trackX + 2.5f + 5;
-                auto primary = label(*content, percent(brightnessPercent()), 11, text, FontWeight::Bold);
-                primary->setFontFamily("monospace");
+                auto primary = label(*content, percent(brightnessPercent()), mono11(), text, FontWeight::Bold);
+                primary->setFontFamily(monoFamily());
                 const auto device = brightnessDeviceLabel();
-                auto secondary = label(*content, device, 11, sub);
-                secondary->setFontFamily("monospace");
-                secondary->setMaxWidth(max(46.f, measureText(r, percent(brightnessPercent()), 11, FontWeight::Bold,
-                                                              "monospace")));
+                auto secondary = label(*content, device, mono11(), sub);
+                secondary->setFontFamily(monoFamily());
+                secondary->setMaxWidth(max(46.f, measureText(r, percent(brightnessPercent()), mono11(), FontWeight::Bold,
+                                                              monoFamily().c_str())));
                 updates.emplace_back([=, this](Renderer &cr) {
                     primary->measure(cr);
                     if (device.empty()) {
@@ -1077,8 +1332,8 @@ class BarScene {
             const string iconFile = "../../bar/icons/battery-" + to_string(bucket) + ".svg";
             const string primaryText = batteryPrimaryText();
             const string secondaryText = batterySecondaryText();
-            const float primaryW = measureText(r, primaryText, 11, FontWeight::Bold, "monospace");
-            const float secondW = measureText(r, secondaryText, 11, FontWeight::Normal, "monospace");
+            const float primaryW = measureText(r, primaryText, mono11(), FontWeight::Bold, monoFamily().c_str());
+            const float secondW = measureText(r, secondaryText, mono11(), FontWeight::Normal, monoFamily().c_str());
             const float textW = max(primaryW, secondW);
             const float contentW = 24 + 7 + 3 + 7 + textW;
             const float left = x + (w - contentW) / 2;
@@ -1093,10 +1348,10 @@ class BarScene {
                 place(*box(*content, stateColor, 1.5f), trackX, mid + 12 - 24 * fill, 3, 24 * fill);
             const float textX = trackX + 3 + 7;
             const Color primaryColor = (charging || plugged) ? powerTone() : ((low || critical) ? errorTone() : text);
-            auto primary = label(*content, primaryText, 11, primaryColor, FontWeight::Bold);
-            primary->setFontFamily("monospace");
-            auto secondary = label(*content, secondaryText, 11, sub, FontWeight::Normal);
-            secondary->setFontFamily("monospace");
+            auto primary = label(*content, primaryText, mono11(), primaryColor, FontWeight::Bold);
+            primary->setFontFamily(monoFamily());
+            auto secondary = label(*content, secondaryText, mono11(), sub, FontWeight::Normal);
+            secondary->setFontFamily(monoFamily());
             const bool showBolt = charging || plugged;
             Image *bolt = nullptr;
             if (showBolt) {
@@ -1127,6 +1382,9 @@ class BarScene {
         hits.clear();
         slotBounds.clear();
         updates.clear();
+        clockDigits.clear();
+        clockDialHand = nullptr;
+        clockDialAnimating = false;
         spaces.clear();
         activeFill = underline = nullptr;
         if (content)
@@ -1283,6 +1541,19 @@ class BarScene {
         : bar(owner), host(shared), config(shared.settings), index(idx),
           text(shared.settings.light ? railInk : ink), niri(n) {
         sub = withAlpha(text, .82f);
+        // Seed the clock so even the first layout (before the first sample tick)
+        // has valid time/date geometry.
+        g_autoptr(GDateTime) dt = g_date_time_new_now_local();
+        clockHour = g_date_time_get_hour(dt);
+        clockMinute = g_date_time_get_minute(dt);
+        clockSecond = g_date_time_get_second(dt);
+        g_autofree auto time = g_date_time_format(dt, config.clockTimeFormat.c_str());
+        g_autofree auto day = g_date_time_format(dt, config.clockDateFormat.c_str());
+        clockTime = time;
+        date = day;
+        clockShowSeconds =
+            config.clockHasSeconds ||
+            (config.clockRolling && !config.clockHasSeconds && (clockMinute == 0 || clockMinute == 59));
     }
 
     void forgetTargets() {
@@ -1298,7 +1569,14 @@ class BarScene {
 
     void sample(Status next) {
         auto now = g_get_real_time() / G_USEC_PER_SEC;
-        auto stamp = config.seconds ? now : now / 60;
+        g_autoptr(GDateTime) dt = g_date_time_new_from_unix_local(now);
+        const int hour = g_date_time_get_hour(dt);
+        const int minute = g_date_time_get_minute(dt);
+        const int second = g_date_time_get_second(dt);
+        // Top-of-hour window: Quick lends the seconds pair during minutes 0/59
+        // for rolling HH:mm formats; a format naming seconds always shows them.
+        const bool showSeconds = config.clockHasSeconds || (config.clockRolling && (minute == 0 || minute == 59));
+        auto stamp = showSeconds ? now : now / 60;
         const int curBright = brightnessPercent();
         if (lastBrightness >= 0 && curBright >= 0 && curBright != lastBrightness &&
             config.brightnessReadout == "transient") {
@@ -1324,16 +1602,19 @@ class BarScene {
             }
         }
         const uint32_t themeRev = host.controls.themeRevision;
-        if (lastTime == stamp && lastSeconds == config.seconds && status == next && !dirty &&
+        if (lastTime == stamp && lastSeconds == showSeconds && status == next && !dirty &&
             themeRev == lastThemeRevision)
             return;
         lastTime = stamp;
-        lastSeconds = config.seconds;
+        lastSeconds = showSeconds;
         lastThemeRevision = themeRev;
-        g_autoptr(GDateTime) dt = g_date_time_new_from_unix_local(now);
+        if (clockShowSeconds != showSeconds) {
+            clockShowSeconds = showSeconds;
+            dirty = true;
+        }
         g_autofree auto time = g_date_time_format(dt, config.clockTimeFormat.c_str());
         g_autofree auto day = g_date_time_format(dt, config.clockDateFormat.c_str());
-        bool nextLight = config.isLight(g_date_time_get_hour(dt) * 60 + g_date_time_get_minute(dt));
+        bool nextLight = config.isLight(hour * 60 + minute);
         bool themeOrDay = nextLight != light || date != day;
         dirty |= light != nextLight;
         light = nextLight;
@@ -1348,8 +1629,18 @@ class BarScene {
             accentColor = accent;
             inactiveColor = inactive;
         }
+        const bool digitsChanged = clockHour != hour || clockMinute != minute || clockSecond != second;
         clockTime = time;
+        if (date != day)
+            dirty = true;
         date = day;
+        clockHour = hour;
+        clockMinute = minute;
+        clockSecond = second;
+        // Digit roll and second-hand turns run in place over the existing scene;
+        // only a layout change (seconds appear, date/theme) rebuilds the row.
+        if (!dirty && digitsChanged)
+            syncClockTargets();
         dirty |= (status.battery < 0) != (next.battery < 0) || (status.brightness < 0) != (next.brightness < 0) ||
                  status.network != next.network || (status.charging != next.charging);
         status = std::move(next);
@@ -1498,6 +1789,7 @@ class BarScene {
                 progressTick->setVisible(tickOp > .01f && fillH > .01f);
             }
         }
+        moving |= advanceClock();
         bar.requestRedraw();
     }
     void pointer(const PointerEvent &e) {
@@ -1622,6 +1914,10 @@ bool BarHost::reconfigure(string_view body, bool &moved, bool &sectionsChanged, 
     const auto oldBrightnessReadout = settings.brightnessReadout;
     const bool oldShowSpectrum = settings.showAudioSpectrum;
     const int oldMediaMinWidth = settings.mediaMinWidth;
+    const auto oldClockTimeFormat = settings.clockTimeFormat, oldClockDateFormat = settings.clockDateFormat;
+    const bool oldClockRolling = settings.clockRolling, oldClockHasSeconds = settings.clockHasSeconds;
+    const auto oldMonoFontFamily = settings.monoFontFamily;
+    const float oldMonoFontScale = settings.monoFontScale;
     const auto oldSections = settings.sections;
     if (!settings.applyLayout(body))
         return false;
@@ -1632,7 +1928,11 @@ bool BarHost::reconfigure(string_view body, bool &moved, bool &sectionsChanged, 
                     oldShowDate != settings.showDate || oldShowActiveIcon != settings.showActiveIcon ||
                     oldActiveMaxWidth != settings.activeMaxWidth || oldShowBatteryState != settings.showBatteryState ||
                     oldBrightnessReadout != settings.brightnessReadout ||
-                    oldShowSpectrum != settings.showAudioSpectrum || oldMediaMinWidth != settings.mediaMinWidth;
+                    oldShowSpectrum != settings.showAudioSpectrum || oldMediaMinWidth != settings.mediaMinWidth ||
+                    oldClockTimeFormat != settings.clockTimeFormat || oldClockDateFormat != settings.clockDateFormat ||
+                    oldClockRolling != settings.clockRolling || oldClockHasSeconds != settings.clockHasSeconds ||
+                    oldMonoFontFamily != settings.monoFontFamily ||
+                    fabs(oldMonoFontScale - settings.monoFontScale) > 0.001f;
     if (!moved && !sectionsChanged && !visualChanged)
         return true;
     if (moved || sectionsChanged)
@@ -1668,6 +1968,10 @@ bool BarHost::applyStandalone(const BarSettings &nextInput, bool &moved, bool &s
     const auto oldBrightnessReadout = settings.brightnessReadout;
     const bool oldShowSpectrum = settings.showAudioSpectrum;
     const int oldMediaMinWidth = settings.mediaMinWidth;
+    const auto oldClockTimeFormat = settings.clockTimeFormat, oldClockDateFormat = settings.clockDateFormat;
+    const bool oldClockRolling = settings.clockRolling, oldClockHasSeconds = settings.clockHasSeconds;
+    const auto oldMonoFontFamily = settings.monoFontFamily;
+    const float oldMonoFontScale = settings.monoFontScale;
     const auto oldSections = settings.sections;
     const auto oldNotifications = settings.notifications;
     settings = std::move(next);
@@ -1678,7 +1982,11 @@ bool BarHost::applyStandalone(const BarSettings &nextInput, bool &moved, bool &s
                     oldShowDate != settings.showDate || oldShowActiveIcon != settings.showActiveIcon ||
                     oldActiveMaxWidth != settings.activeMaxWidth || oldShowBatteryState != settings.showBatteryState ||
                     oldBrightnessReadout != settings.brightnessReadout ||
-                    oldShowSpectrum != settings.showAudioSpectrum || oldMediaMinWidth != settings.mediaMinWidth;
+                    oldShowSpectrum != settings.showAudioSpectrum || oldMediaMinWidth != settings.mediaMinWidth ||
+                    oldClockTimeFormat != settings.clockTimeFormat || oldClockDateFormat != settings.clockDateFormat ||
+                    oldClockRolling != settings.clockRolling || oldClockHasSeconds != settings.clockHasSeconds ||
+                    oldMonoFontFamily != settings.monoFontFamily ||
+                    fabs(oldMonoFontScale - settings.monoFontScale) > 0.001f;
     const auto &n = settings.notifications;
     if (oldNotifications.dnd != n.dnd || oldNotifications.maxVisible != n.maxVisible ||
         oldNotifications.timeoutLow != n.timeoutLow || oldNotifications.timeout != n.timeout ||

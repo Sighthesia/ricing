@@ -23,6 +23,10 @@ struct BarSettings {
     std::string activeDesktopLabel = "桌面";
     bool networkShowTraffic = false;
     std::string clockTimeFormat = "%H:%M", clockDateFormat = "%Y.%m.%d";
+    std::string clockTimeQt = "HH:mm", clockDateQt = "yyyy.MM.dd";
+    std::string monoFontFamily = "monospace";
+    float monoFontScale = 1;
+    bool clockRolling = true, clockHasSeconds = false;
     std::string wallpaperPath, wallpaperMode = "crop";
     std::string themeScheme = "tonal-spot", presetScheme;
     bool themeAdaptation = true;
