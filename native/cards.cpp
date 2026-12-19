@@ -116,9 +116,11 @@ struct ToastStack::Impl {
         Notices::Entry entry;
         Node *node = nullptr;
         vector<CardHit> hits;
-        Tween reveal, position, drag, highlight;
+        Tween reveal, fade, position, drag, highlight;
         Box *wash = nullptr;
         float x = 0, y = 0;
+        float flingX = 0, flingY = 0, flingVx = 0, flingVy = 0;
+        long long flingStart = 0;
         bool leaving = false;
     };
     vector<Toast> cards;
@@ -156,6 +158,7 @@ struct ToastStack::Impl {
                 t.position.jump(y);
             t.leaving = false;
             t.reveal.target(1);
+            t.fade.target(1);
             t.entry = n;
             t.node = child<Node>(root);
             t.node->setSize(surface.width(), h);
@@ -170,8 +173,15 @@ struct ToastStack::Impl {
         for (auto &old : cards) {
             if (!old.node)
                 continue;
-            old.leaving = true;
-            old.reveal.target(0);
+            if (!old.leaving) {
+                old.leaving = true;
+                old.flingStart = micros();
+                old.flingX = old.x;
+                old.flingY = old.y;
+                old.flingVx = (left ? -1.f : 1.f) * (center ? 0.f : 0.38f);
+                old.flingVy = -0.15f;
+                old.fade.target(0);
+            }
             next.push_back(std::move(old));
         }
         cards = std::move(next);
@@ -183,21 +193,34 @@ struct ToastStack::Impl {
         vector<InputRect> regions;
         moving = false;
         for (auto &c : cards) {
-            moving |= c.position.advance(travel, reduce);
-            moving |= c.reveal.advance(c.leaving ? fast : leave, reduce);
-            moving |= c.drag.advance(travel, reduce);
+            moving |= c.position.advance(travel, reduce, Ease::OutCubic);
+            moving |= c.drag.advance(notificationSpringBack, reduce, Ease::OutQuint);
             moving |= c.highlight.advance(fast, reduce);
-            float a = c.reveal.current;
-            c.x = (left ? -1 : 1) * (center ? 0 : 48) * (1 - a) + c.drag.current;
-            c.y = c.position.current + (bottom ? 1 : -1) * (center ? 36 : 10) * (1 - a);
+            if (!c.leaving) {
+                moving |= c.reveal.advance(notificationEntrySlide, reduce, Ease::OutQuint);
+                moving |= c.fade.advance(notificationEntryFade, reduce, Ease::OutQuad);
+                float a = c.reveal.current;
+                c.x = (left ? -1 : 1) * (center ? 0 : surface.width()) * (1 - a) + c.drag.current;
+                c.y = c.position.current + (bottom ? 1 : -1) * (center ? 36 : 0) * (1 - a);
+                c.node->setRotation(0.f);
+            } else {
+                moving |= c.fade.advance(notificationFlingFade, reduce, Ease::OutQuad);
+                if (!reduce) {
+                    const float dt = elapsed(c.flingStart);
+                    constexpr float gravity = 0.005f;
+                    c.x = c.flingX + c.flingVx * dt;
+                    c.y = c.flingY + c.flingVy * dt + 0.5f * gravity * dt * dt;
+                    c.node->setRotation((c.x - c.flingX) * 0.0008f);
+                }
+            }
             c.node->setPosition(round(c.x), round(c.y));
-            c.node->setOpacity(min(1.f, 2.5f * a));
+            c.node->setOpacity(c.fade.current);
             c.wash->setOpacity(c.highlight.current);
             if (!c.leaving)
                 regions.push_back({int(round(c.x)), int(round(c.y)), int(surface.width()), int(c.node->height())});
         }
         erase_if(cards, [&](auto &c) {
-            if (!c.leaving || c.reveal.current > 0)
+            if (!c.leaving || c.fade.current > 0)
                 return false;
             root.removeChild(c.node);
             return true;

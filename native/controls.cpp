@@ -1294,7 +1294,9 @@ class Flyout final : public Surface {
     void prepare() {
         UiPhaseScope scope(UiPhase::Layout);
         reduce = host.hostLook ? host.hostLook->reduce : reducedMotion();
-        moving = closing ? reveal.advanceInOut(slowMs, reduce) : reveal.advance(travel, reduce);
+        const float revDur = max(1.f, settingsSlide * fabsf(reveal.to - reveal.from));
+        moving = closing ? reveal.advance(revDur, reduce, Ease::InQuad)
+                         : reveal.advance(revDur, reduce, Ease::OutQuint);
         for (auto &s : scroll) {
             if (s.to != s.current)
                 dirty = true;

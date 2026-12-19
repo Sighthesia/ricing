@@ -12,15 +12,46 @@ namespace lazer {
 constexpr float titleSize = 14, subtitleSize = 11, travel = 160;
 constexpr auto barDark = hex("#18171C"), barLight = hex("#F2F0F5");
 inline bool reducedMotion() { return g_strcmp0(g_getenv("AFLOAT_REDUCED_MOTION"), "1") == 0; }
-constexpr float enter = 800, backdropEnter = 600, leave = 500, fast = 100, slowMs = 240, scrollMs = 300;
+constexpr float enter = 800, backdropEnter = 600, leave = 500, instant = 70, fast = 100, slowMs = 240,
+                scrollMs = 300, page = 320, settingsSlide = 600, barFillSettle = 220;
+constexpr float notificationEntrySlide = 500, notificationEntryFade = 200, notificationFlingFade = 600,
+                notificationSpringBack = 800, entryFlashDuration = 2000, glowSweep = 700;
+constexpr float windowListFall = 200, windowListReveal = 140, marqueeHold = 1400;
 constexpr auto ink = hex("#FFFFFF"), muted = hex("#B8B4BC"), accent = hex("#765BFF"), railInk = hex("#131217");
 constexpr auto card = hex("#221F2B"), selectedFill = hex("#765BFF40"), inactive = hex("#8A8795");
 constexpr auto transparent = rgba(0, 0, 0, 0);
 inline float unit(float x) { return std::clamp(x, 0.f, 1.f); }
 inline float ease(float t) { return 1 - powf(1 - unit(t), 5); }
+inline float easeOutQuad(float t) {
+    t = unit(t);
+    return t * (2.f - t);
+}
+inline float easeInQuad(float t) {
+    t = unit(t);
+    return t * t;
+}
 inline float easeInOutQuad(float t) {
     t = unit(t);
     return t < .5f ? 2.f * t * t : 1.f - powf(-2.f * t + 2.f, 2) / 2.f;
+}
+inline float easeOutCubic(float t) { return 1.f - powf(1.f - unit(t), 3); }
+inline float easeOutQuart(float t) { return 1.f - powf(1.f - unit(t), 4); }
+inline float easeOutSine(float t) { return sinf(unit(t) * 1.57079632679f); }
+inline float easeInSine(float t) { return 1.f - cosf(unit(t) * 1.57079632679f); }
+
+enum class Ease { OutQuint, OutQuad, InQuad, InOutQuad, OutCubic, OutQuart, OutSine, InSine };
+inline float applyEase(Ease kind, float t) {
+    switch (kind) {
+    case Ease::OutQuint: return ease(t);
+    case Ease::OutQuad: return easeOutQuad(t);
+    case Ease::InQuad: return easeInQuad(t);
+    case Ease::InOutQuad: return easeInOutQuad(t);
+    case Ease::OutCubic: return easeOutCubic(t);
+    case Ease::OutQuart: return easeOutQuart(t);
+    case Ease::OutSine: return easeOutSine(t);
+    case Ease::InSine: return easeInSine(t);
+    }
+    return ease(t);
 }
 inline float elapsed(long long start) { return (micros() - start) * 0.001f; }
 inline Color blendColor(Color a, Color b, float t) {
@@ -74,20 +105,14 @@ struct Tween {
         to = value;
         start = micros();
     }
-    bool advance(float duration, bool reduce) {
+    bool advance(float duration, bool reduce, Ease kind = Ease::OutQuint) {
         if (current == to)
             return false;
-        float t = reduce ? 1 : unit(elapsed(start) / duration);
-        current = std::lerp(from, to, ease(t));
+        float t = reduce || duration <= 0.f ? 1.f : unit(elapsed(start) / duration);
+        current = std::lerp(from, to, applyEase(kind, t));
         return t < 1;
     }
-    bool advanceInOut(float duration, bool reduce) {
-        if (current == to)
-            return false;
-        float t = reduce ? 1 : unit(elapsed(start) / duration);
-        current = std::lerp(from, to, easeInOutQuad(t));
-        return t < 1;
-    }
+    bool advanceInOut(float duration, bool reduce) { return advance(duration, reduce, Ease::InOutQuad); }
 };
 
 } // namespace lazer

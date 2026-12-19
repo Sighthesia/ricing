@@ -1306,7 +1306,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         float t = unit(age / (reduce ? fast : opening ? enter : leave));
         float s = unit(age / (reduce ? fast : opening ? backdropEnter : leave));
         progress = opening ? lerp(baseBody, 1.f, ease(t)) : baseBody * (1 - t * t);
-        wave = opening ? lerp(baseWave, 1.f, s * (2 - s)) : baseWave * cosf(s * pi / 2);
+        wave = opening ? lerp(baseWave, 1.f, easeOutSine(s)) : baseWave * cosf(s * pi / 2);
         moving = t < 1;
         for (int k = 0; k < 4; ++k)
             placeBand(*bands[k], k, w, h, wave, reduce);

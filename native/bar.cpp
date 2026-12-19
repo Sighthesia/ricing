@@ -1,4 +1,5 @@
 #include "bar.h"
+#include "launcher_motion.h"
 #include "style.h"
 #include "spectrum_view.h"
 #include "core/ui_phase.h"
@@ -248,7 +249,8 @@ class BarScene {
     vector<const Niri::Workspace *> spaces;
     unordered_map<string, const App *> apps;
     vector<function<void(Renderer &)>> updates;
-    Tween marker, activeX, activeWidth;
+    launcher::Trail marker;
+    Tween activeX, activeWidth;
     Box *activeFill = nullptr;
     bool light = false, hadActive = false, lastSeconds = false;
     uint32_t lastThemeRevision = 0;
@@ -538,21 +540,17 @@ class BarScene {
                 if (win->id == activeWindow) {
                     focusedIconShown = true;
                     underline = box(*content, accentColor);
-                    if (hadFocus)
-                        marker.target(ix);
-                    else
-                        marker.jump(ix);
+                    marker.pulse.mount(*content, host.controls.hostLook ? *host.controls.hostLook : lazer::Look{}, 0.f, true);
+                    marker.target(int(win->id & 0x7fffffff), ix - 3, reduce || !hadFocus);
                 }
             }
             if (ws.active && !focusedIconShown) {
                 // Quick TrailIndicator: a workspace with no focused app icon carries
                 // the indicator bar centred under its numeral badge.
                 underline = box(*content, accentColor);
+                marker.pulse.mount(*content, host.controls.hostLook ? *host.controls.hostLook : lazer::Look{}, 0.f, true);
                 const float target = x + 9 + slot / 2 - 10;
-                if (hadFocus)
-                    marker.target(target);
-                else
-                    marker.jump(target);
+                marker.target(-int(ws.index) - 1, target - 3, reduce || !hadFocus);
             }
             x += w + 8;
         }
@@ -1701,10 +1699,8 @@ class BarScene {
             moving |= activeWidth.advance(travel, reduce);
             place(*activeFill, activeX.current, 5, activeWidth.current, bar.height() - 10);
         }
-        if (underline) {
-            moving |= marker.advance(travel, reduce);
-            place(*underline, marker.current - 3, bar.height() - 9, 26, 3);
-        }
+        if (underline)
+            moving |= marker.paint(*underline, bar.height() - 9, 26, 3, false, light);
         auto &controls = host.controls;
         if (controls.spectrum) {
             auto &sp = *controls.spectrum;
