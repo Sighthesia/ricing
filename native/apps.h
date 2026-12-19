@@ -34,6 +34,7 @@ class AppIndex {
     void recordLaunch(App &app);
     bool setRanks(const std::string &snapshot);
     bool setCommands(const std::string &snapshot);
+    bool setStandaloneCommands();
     struct Preference {
         int group, value, reset;
         int changedAt = 0;

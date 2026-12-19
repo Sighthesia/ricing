@@ -5,6 +5,7 @@
 #include "config_store.h"
 #include "lock.h"
 #include "palette.h"
+#include "session_actions.h"
 #include "standalone_prefs.h"
 #include "ipc_protocol.h"
 #include "style.h"
@@ -487,8 +488,29 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         barHost->controls.configLease = &configLease;
     int hostReservation = 48;
     lazer::Look look;
+    SessionActions sessionActions;
+    sessionActions.onFinished = [&](const std::string &action, bool ok) {
+        if (panel)
+            panel->coverSessionFinished(action, ok);
+    };
     if (shell && !managed)
-        lock = make_unique<LockScreen>(wayland, renderer, true);
+        lock = make_unique<LockScreen>(wayland, renderer, true, &sessionActions);
+    auto syncStandaloneCover = [&] {
+        if (managed || !shell)
+            return;
+        auto &cover = index.cover;
+        cover.enabled = true;
+        cover.labels = {"确认", "取消", "会话操作失败", "注销", "已请求 注销", "重启", "已请求 重启", "关机", "已请求 关机"};
+        const Color border = look.light ? rgba(0, 0, 0, 0.14f) : rgba(1, 1, 1, 0.16f);
+        const Color error = look.light ? rgbHex(0xC62828) : rgbHex(0xFF8A8A);
+        const array<Color, 4> colors{look.surface, border, look.hoverFill, error};
+        for (size_t i = 0; i < colors.size(); ++i)
+            cover.colors[i] = {colors[i].r, colors[i].g, colors[i].b, colors[i].a};
+    };
+    if (!managed && shell) {
+        index.setStandaloneCommands();
+        syncStandaloneCover();
+    }
     auto syncLockBackdrop = [&] {
         if (!lock)
             return;
@@ -548,6 +570,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             panel = make_unique<Panel>(wayland, renderer, ime, index, sources, look,
                                        resolveTargetOutput(preferredOutput));
             panel->configLease = &configLease;
+            panel->sessionActions = &sessionActions;
             panel->onConfigChanged = [&] {
                 if (reloadStandalone)
                     reloadStandalone();
@@ -636,6 +659,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         setPalette(next);
         if (!managed && barHost)
             refreshStandalonePreferences(index, barHost->controls.hostLook.value_or(look));
+        syncStandaloneCover();
         syncLockBackdrop();
     };
     if (palettes && palettes->valid())
@@ -885,8 +909,10 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             panel->focus(entered);
     });
     wayland.setPointerEventCallback([&](auto &e) {
-        if (lock && lock->active())
+        if (lock && lock->active()) {
+            lock->pointer(e);
             return;
+        }
         if (e.surface) {
             for (auto &b : bars) {
                 if (e.surface == b->wlSurface()) {
@@ -909,6 +935,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             fn();
         timers.tick();
         wayland.repeatTick();
+        sessionActions.tick();
         if (lock)
             lock->tick();
         if (barHost) {
@@ -1001,6 +1028,11 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             if (managed && !request.empty()) {
                 puts(request.c_str());
                 fflush(stdout);
+            }
+            if (!managed && request == "builtin:cmd-lock" && lock && lock->request(false)) {
+                if (barHost)
+                    barHost->controls.dismiss(true);
+                trace("lock_request_source", "source=launcher");
             }
         }
         if (wl_display_prepare_read(display) != 0)

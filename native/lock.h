@@ -12,6 +12,7 @@
 struct ext_session_lock_manager_v1;
 struct wl_registry;
 class RenderContext;
+class SessionActions;
 
 // Binds the compositor's single-session-lock manager. Missing on compositors
 // without ext-session-lock; the lock screen then stays unavailable instead of
@@ -36,7 +37,7 @@ class LockScreen {
         std::string wallpaper;
     };
 
-    LockScreen(WaylandConnection &, RenderContext &, bool enabled);
+    LockScreen(WaylandConnection &, RenderContext &, bool enabled, SessionActions *actions = nullptr);
     ~LockScreen();
     LockScreen(const LockScreen &) = delete;
     LockScreen &operator=(const LockScreen &) = delete;
@@ -49,6 +50,7 @@ class LockScreen {
     bool request(bool startup = false);
     bool unlockIpc();
     void keyboard(const KeyboardEvent &);
+    void pointer(const PointerEvent &);
     void tick();
     int timeoutMs() const;
     int authFd() const;

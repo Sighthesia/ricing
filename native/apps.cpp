@@ -352,6 +352,36 @@ bool AppIndex::setCommands(const string &snapshot) {
     return true;
 }
 
+bool AppIndex::setStandaloneCommands() {
+    struct Row {
+        const char *id, *glyph, *title, *comment, *keywords;
+    };
+    static constexpr array<Row, 5> rows{{
+        {"cmd-lock", "lock", "锁屏", "锁定当前会话", "lock lockscreen 锁屏 锁定 锁定屏幕"},
+        {"cmd-suspend", "suspend", "睡眠", "挂起系统", "suspend sleep 睡眠 挂起 休眠"},
+        {"cmd-reboot", "reboot", "重启", "重新启动计算机", "reboot restart 重启 重新启动"},
+        {"cmd-shutdown", "power", "关机", "关闭计算机", "shutdown poweroff power-off 关机 关闭电源"},
+        {"cmd-logout", "logout", "注销", "结束当前会话", "logout log-out 注销 退出登录 登出"},
+    }};
+    auto bucket = ranges::find(categories, string("system"), &Category::id);
+    if (bucket == end(categories) || bucket == begin(categories))
+        return false;
+    vector<App> next;
+    for (const auto &row : rows) {
+        auto &app = next.emplace_back();
+        app.id = row.id;
+        app.icon = resources::icons() + "/" + row.glyph + ".svg";
+        app.category = int(bucket - begin(categories));
+        app.title = row.title;
+        app.comment = row.comment;
+        g_autofree auto *key = g_utf8_collate_key(app.title.c_str(), -1);
+        app.sortKey = key;
+        app.search = fold(normalizedText(app.title + " " + app.comment + " " + row.keywords));
+    }
+    commands = move(next);
+    return true;
+}
+
 string AppIndex::iconPath(const string &name) const {
     if (name.starts_with('/'))
         return name;

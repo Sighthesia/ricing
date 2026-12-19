@@ -31,6 +31,7 @@ class LayerShell final : public WaylandExtension {
 };
 
 class Scene;
+class SessionActions;
 namespace lazer {
 struct Look;
 class ConfigLease;
@@ -50,6 +51,7 @@ class Panel final : public Surface {
     void setInsets(int top, int bottom);
     void setOpen(bool open);
     void coverReply(const std::string &line);
+    void coverSessionFinished(const std::string &action, bool ok);
     void fullBleed(bool enabled);
     bool focused = false;
     void keyboard(const KeyboardEvent &);
@@ -66,6 +68,7 @@ class Panel final : public Surface {
     bool open = false, finished = false;
     std::string hostRequest;
     lazer::ConfigLease *configLease = nullptr;
+    SessionActions *sessionActions = nullptr;
     std::function<void()> onConfigChanged;
 
   private:

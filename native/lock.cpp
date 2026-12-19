@@ -1,5 +1,6 @@
 #include "lock.h"
 #include "pam_helper.h"
+#include "session_actions.h"
 #include "core/input/key_modifiers.h"
 #include "render/render_context.h"
 #include "style.h"
@@ -16,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <glib.h>
+#include <linux/input-event-codes.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
@@ -45,6 +47,9 @@ constexpr const char *kMarkerName = "startup-lock-session";
 constexpr size_t kMaxInputChars = 128;
 constexpr size_t kMaskCells = 32;
 constexpr long long kAuthTimeoutUs = 30'000'000;
+constexpr array<const char *, 3> kActionIds{"suspend", "shutdown", "logout"};
+constexpr array<const char *, 3> kActionGlyphs{"suspend.svg", "power.svg", "logout.svg"};
+constexpr float kActionWidth = 68.f, kActionHeight = 48.f, kActionGap = 10.f, kActionRight = 28.f;
 
 string trimmed(string value) {
     while (!value.empty() && g_ascii_isspace(value.front()))
@@ -140,6 +145,14 @@ struct LockView {
     bool authRunning = false;
     string status;
     bool statusError = false;
+    array<bool, 3> actionAvailable{false, false, false};
+    bool actionRunning = false;
+    int focusedAction = -1;
+    int hoverAction = -1;
+    int pressedAction = -1;
+    int pendingAction = -1;
+    string actionStatus;
+    bool actionError = false;
 };
 
 class LockSurface final : public Surface {
@@ -159,6 +172,12 @@ class LockSurface final : public Surface {
     array<Box *, kMaskCells> cells{};
     Box *caret = nullptr;
     Label *status = nullptr;
+    array<Box *, 3> actionBoxes{};
+    array<Image *, 3> actionIcons{};
+    Label *actionStatus = nullptr;
+    float actionX = 0, actionY = 0;
+    bool actionIconsLoaded = false;
+    string actionStatusText;
     bool layoutDirty = true;
     bool frameCommitted = false;
     string imagePath;
@@ -279,6 +298,48 @@ class LockSurface final : public Surface {
             status->measure(r);
             lazer::place(*status, roundf((w - status->width()) * 0.5f), roundf(cy - 28.f), status->width(), status->height());
         }
+
+        const float rowW = 3.f * kActionWidth + 2.f * kActionGap;
+        actionX = w - kActionRight - rowW;
+        actionY = cy;
+        const Color pink = rgbHex(0xFF66AA);
+        for (int i = 0; i < 3; ++i) {
+            const float bx = actionX + float(i) * (kActionWidth + kActionGap);
+            const bool interactive = view.actionAvailable[size_t(i)] && !view.actionRunning;
+            const bool armed = view.pendingAction == i;
+            const bool focused = view.focusedAction == i;
+            const bool hovered = view.hoverAction == i;
+            Box *button = actionBoxes[size_t(i)];
+            lazer::place(*button, bx, actionY, kActionWidth, kActionHeight);
+            button->setFill(armed ? (view.light ? hex("#FF66AA33") : hex("#FF66AA2E"))
+                                  : (hovered || focused) ? (view.light ? hex("#E9E5F5") : hex("#2E2A3C"))
+                                                         : controlFill);
+            button->setBorder(armed ? pink : focused ? textColor : controlBorder, focused ? 2.f : 1.f);
+            button->setRadius(16.f);
+            button->setOpacity(interactive ? 1.f : 0.45f);
+
+            Image *glyph = actionIcons[size_t(i)];
+            if (!actionIconsLoaded)
+                glyph->setSourceFile(r, iconRoot() + "/" + kActionGlyphs[size_t(i)], {.targetSize = 22});
+            lazer::place(*glyph, roundf(bx + (kActionWidth - 22.f) * 0.5f),
+                         roundf(actionY + (kActionHeight - 22.f) * 0.5f), 22.f, 22.f);
+            glyph->setForegroundTint(fixedColorSpec(armed ? pink : (hovered || focused) ? textColor : iconColor));
+            glyph->setOpacity(interactive ? 1.f : 0.45f);
+        }
+        actionIconsLoaded = true;
+        const bool hasActionStatus = !view.actionStatus.empty();
+        actionStatus->setVisible(hasActionStatus);
+        if (hasActionStatus) {
+            if (actionStatusText != view.actionStatus) {
+                actionStatusText = view.actionStatus;
+                actionStatus->setText(view.actionStatus);
+            }
+            actionStatus->setColor(fixedColorSpec(view.actionError ? (view.light ? rgbHex(0xC62828) : rgbHex(0xFF8A8A))
+                                                                  : (view.light ? rgbHex(0x5F5A66) : rgbHex(0xD6D2DC))));
+            actionStatus->measure(r);
+            lazer::place(*actionStatus, roundf(actionX + rowW - actionStatus->width()),
+                         roundf(actionY - 8.f - actionStatus->height()), actionStatus->width(), actionStatus->height());
+        }
         static bool traced = false;
         if (!traced) {
             traced = true;
@@ -315,6 +376,13 @@ class LockSurface final : public Surface {
         caret = lazer::box(root, rgbHex(0xffffff));
         status = lazer::label(root, "", 14.f, rgbHex(0xFF8A8A));
         status->setVisible(false);
+        for (size_t i = 0; i < actionBoxes.size(); ++i) {
+            actionBoxes[i] = lazer::box(root, rgba(0, 0, 0, 0.5f), 16.f);
+            actionIcons[i] = lazer::child<Image>(root);
+            actionIcons[i]->setSize(22.f, 22.f);
+        }
+        actionStatus = lazer::label(root, "", 11.f, rgbHex(0xD6D2DC));
+        actionStatus->setVisible(false);
         setSceneRoot(&root);
         setPrepareFrameCallback([this](bool, bool) {
             if (layoutDirty) {
@@ -367,6 +435,16 @@ class LockSurface final : public Surface {
     const string &name() const { return outputName; }
     wl_output *targetOutput() const { return output; }
     bool committedFrame() const { return frameCommitted; }
+    int actionAt(float x, float y) const {
+        if (y < actionY || y >= actionY + kActionHeight)
+            return -1;
+        for (int i = 0; i < 3; ++i) {
+            const float bx = actionX + float(i) * (kActionWidth + kActionGap);
+            if (x >= bx && x < bx + kActionWidth)
+                return i;
+        }
+        return -1;
+    }
 };
 
 } // namespace
@@ -396,8 +474,15 @@ struct LockScreen::Impl {
     string authOut;
     long long authDeadline = 0;
     bool authRunning = false;
+    SessionActions *actions = nullptr;
+    int pendingAction = -1, focusedAction = -1, hoverAction = -1, pressedAction = -1;
+    string actionError, actionResult;
+    uint64_t seenActionSerial = 0;
 
-    Impl(WaylandConnection &c, RenderContext &r, bool on) : connection(c), renderer(r), enabled(on) {}
+    Impl(WaylandConnection &c, RenderContext &r, bool on, SessionActions *a)
+        : connection(c), renderer(r), enabled(on), actions(a) {
+        seenActionSerial = actions ? actions->serial() : 0;
+    }
 
     ~Impl() {
         cancelAuth();
@@ -434,6 +519,12 @@ struct LockScreen::Impl {
         }
     }
 
+    void clearActionState() {
+        pendingAction = focusedAction = hoverAction = pressedAction = -1;
+        actionError.clear();
+        actionResult.clear();
+    }
+
     void syncView() {
         view.light = backdrop.light;
         view.floor = backdrop.floor;
@@ -446,6 +537,23 @@ struct LockScreen::Impl {
         view.authRunning = authRunning;
         view.status = statusText;
         view.statusError = !errorText.empty();
+        view.actionAvailable = {actions && actions->available(kActionIds[0]), actions && actions->available(kActionIds[1]),
+                                actions && actions->available(kActionIds[2])};
+        view.actionRunning = actions && actions->running();
+        view.focusedAction = focusedAction;
+        view.hoverAction = hoverAction;
+        view.pressedAction = pressedAction;
+        view.pendingAction = pendingAction;
+        if (!actionError.empty()) {
+            view.actionStatus = actionError;
+            view.actionError = true;
+        } else if (pendingAction >= 0) {
+            view.actionStatus = "确认" + SessionActions::label(kActionIds[pendingAction]) + "？";
+            view.actionError = false;
+        } else {
+            view.actionStatus = actionResult;
+            view.actionError = false;
+        }
         for (auto &surface : surfaces)
             surface->applyView();
     }
@@ -530,6 +638,7 @@ struct LockScreen::Impl {
         errorText.clear();
         statusText.clear();
         authRunning = false;
+        clearActionState();
         syncView();
     }
 
@@ -558,6 +667,7 @@ struct LockScreen::Impl {
         input.clear();
         errorText.clear();
         statusText.clear();
+        clearActionState();
         for (const auto &wo : connection.outputs())
             if (wo.output)
                 createSurfaceFor(wo);
@@ -581,6 +691,7 @@ struct LockScreen::Impl {
         input.clear();
         errorText.clear();
         statusText.clear();
+        clearActionState();
         syncView();
         wl_display_flush(connection.display());
     }
@@ -754,6 +865,14 @@ struct LockScreen::Impl {
 
     void tick() {
         reapZombies();
+        if (actions && actions->serial() != seenActionSerial) {
+            seenActionSerial = actions->serial();
+            actionError = actions->errorText();
+            actionResult = actions->resultText();
+            if (pendingAction >= 0 && !actions->running())
+                pendingAction = -1;
+            syncView();
+        }
         if (authRunning && authFd >= 0 && micros() >= authDeadline) {
             kill(authPid > 0 ? authPid : -1, SIGKILL);
             if (authFd >= 0) {
@@ -783,10 +902,143 @@ struct LockScreen::Impl {
         }
     }
 
+    void activateAction(int index) {
+        if (state != State::Locked || index < 0 || index >= int(kActionIds.size()) || !actions)
+            return;
+        const string id = kActionIds[size_t(index)];
+        if (actions->running() || !actions->available(id)) {
+            trace("lock_action_refused", "action=%s reason=%s", id.c_str(), actions->running() ? "running" : "unavailable");
+            return;
+        }
+        if (pendingAction == index) {
+            pendingAction = -1;
+            actionError.clear();
+            actionResult.clear();
+            const bool started = actions->execute(id);
+            trace("lock_action_run", "action=%s ok=%d", id.c_str(), started ? 1 : 0);
+            if (!started) {
+                actionError = "会话操作失败";
+                actionResult.clear();
+            }
+            syncView();
+            return;
+        }
+        if (pendingAction >= 0) {
+            trace("lock_action_refused", "action=%s reason=pending", id.c_str());
+            return;
+        }
+        pendingAction = index;
+        actionError.clear();
+        actionResult.clear();
+        trace("lock_action_arm", "action=%s", id.c_str());
+        syncView();
+    }
+
+    void cancelAction() {
+        if (pendingAction < 0)
+            return;
+        pendingAction = -1;
+        actionError.clear();
+        actionResult.clear();
+        trace("lock_action_cancel");
+        syncView();
+    }
+
+    void pointer(const PointerEvent &e) {
+        using P = PointerEvent::Type;
+        if (state != State::Locked) {
+            if (hoverAction != -1 || pressedAction != -1) {
+                hoverAction = pressedAction = -1;
+                syncView();
+            }
+            return;
+        }
+        LockSurface *target = nullptr;
+        for (auto &surface : surfaces)
+            if (surface->wlSurface() == e.surface) {
+                target = surface.get();
+                break;
+            }
+        if (!target)
+            return;
+        if (e.type == P::Leave) {
+            if (hoverAction != -1 || pressedAction != -1) {
+                hoverAction = pressedAction = -1;
+                syncView();
+            }
+            return;
+        }
+        const int hit = target->actionAt(float(e.sx), float(e.sy));
+        if (e.type == P::Enter || e.type == P::Motion) {
+            if (e.type == P::Enter)
+                pressedAction = -1;
+            if (hit != hoverAction) {
+                hoverAction = hit;
+                syncView();
+            }
+        } else if (e.type == P::Button && e.button == BTN_LEFT) {
+            if (e.pressed) {
+                pressedAction = hit;
+                if (hit != hoverAction) {
+                    hoverAction = hit;
+                }
+                syncView();
+            } else {
+                const bool activate = hit >= 0 && hit == pressedAction;
+                pressedAction = -1;
+                if (hit != hoverAction)
+                    hoverAction = hit;
+                if (activate)
+                    activateAction(hit);
+                else
+                    syncView();
+            }
+        }
+    }
+
     void keyboard(const KeyboardEvent &e) {
         if (state != State::Locked || !e.pressed || e.preedit)
             return;
         const bool ctrlAltSuper = (e.modifiers & (KeyMod::Ctrl | KeyMod::Alt | KeyMod::Super)) != 0;
+        if ((e.sym == XKB_KEY_Tab || e.sym == XKB_KEY_ISO_Left_Tab) && !ctrlAltSuper) {
+            const bool back = e.sym == XKB_KEY_ISO_Left_Tab || (e.modifiers & KeyMod::Shift) != 0;
+            array<int, 4> order{};
+            size_t count = 0;
+            order[count++] = -1;
+            if (actions) {
+                for (int i = 0; i < int(kActionIds.size()); ++i)
+                    if (actions->available(kActionIds[size_t(i)]) && !actions->running())
+                        order[count++] = i;
+            }
+            size_t pos = 0;
+            for (size_t i = 0; i < count; ++i)
+                if (order[i] == focusedAction) {
+                    pos = i;
+                    break;
+                }
+            pos = back ? (pos + count - 1) % count : (pos + 1) % count;
+            if (order[pos] != focusedAction) {
+                focusedAction = order[pos];
+                syncView();
+            }
+            return;
+        }
+        if (focusedAction >= 0) {
+            if (e.sym == XKB_KEY_Return || e.sym == XKB_KEY_KP_Enter ||
+                ((e.sym == XKB_KEY_space || e.utf32 == 0x20) && !ctrlAltSuper)) {
+                activateAction(focusedAction);
+                return;
+            }
+            if (e.sym == XKB_KEY_Escape) {
+                if (pendingAction >= 0)
+                    cancelAction();
+                else {
+                    focusedAction = -1;
+                    syncView();
+                }
+                return;
+            }
+        }
         if (e.sym == XKB_KEY_BackSpace) {
             if (authRunning)
                 return;
@@ -805,6 +1057,10 @@ struct LockScreen::Impl {
                 statusText.clear();
                 trace("lock_input_clear", "reason=cancel");
                 syncView();
+                return;
+            }
+            if (pendingAction >= 0) {
+                cancelAction();
                 return;
             }
             if (!input.empty() || !errorText.empty() || !statusText.empty()) {
@@ -880,6 +1136,7 @@ struct LockScreen::Impl {
             errorText.clear();
             statusText.clear();
             authRunning = false;
+            clearActionState();
             syncView();
             return true;
         }
@@ -887,8 +1144,8 @@ struct LockScreen::Impl {
     }
 };
 
-LockScreen::LockScreen(WaylandConnection &connection, RenderContext &renderer, bool enabled)
-    : impl(make_unique<Impl>(connection, renderer, enabled)) {}
+LockScreen::LockScreen(WaylandConnection &connection, RenderContext &renderer, bool enabled, SessionActions *actions)
+    : impl(make_unique<Impl>(connection, renderer, enabled, actions)) {}
 LockScreen::~LockScreen() = default;
 
 bool LockScreen::available() const {
@@ -919,6 +1176,7 @@ void LockScreen::startup() {
 bool LockScreen::request(bool startup) { return impl->request(startup); }
 bool LockScreen::unlockIpc() { return impl->unlockIpc(); }
 void LockScreen::keyboard(const KeyboardEvent &event) { impl->keyboard(event); }
+void LockScreen::pointer(const PointerEvent &event) { impl->pointer(event); }
 void LockScreen::tick() { impl->tick(); }
 int LockScreen::timeoutMs() const {
     if (impl->state != Impl::State::Preparing && impl->state != Impl::State::Locked)

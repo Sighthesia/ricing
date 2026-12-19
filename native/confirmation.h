@@ -69,18 +69,29 @@ class Confirmation {
     }
     void ask() {
         token = id + ":" + std::to_string(micros());
+        if (standalone)
+            return;
         printf("question:%s\n", token.c_str());
         fflush(stdout);
     }
 
   public:
     bool active = false, closing = false;
-    bool open(Node &root, const Look &look, const AppIndex::CoverStyle &config, const App &app) {
+    bool standalone = false;
+    // Same input debounce as the host bridge: the opening key repeat must not
+    // confirm a destructive action before the question has been read.
+    static constexpr float armingDelayMs = 250.f;
+    std::function<void(const std::string &)> onStandaloneConfirm;
+    std::string currentToken() const { return token; }
+    bool open(Node &root, const Look &look, const AppIndex::CoverStyle &config, const App &app, bool standaloneMode = false,
+              std::function<void(const std::string &)> onConfirm = {}) {
         if (!config.enabled)
             return false;
         labelIndex = app.id == "cmd-logout" ? 3 : app.id == "cmd-reboot" ? 5 : app.id == "cmd-shutdown" ? 7 : 0;
         if (!labelIndex)
             return false;
+        standalone = standaloneMode;
+        onStandaloneConfirm = std::move(onConfirm);
         style = config;
         if (!layer)
             mount(root, look);
@@ -110,8 +121,10 @@ class Confirmation {
         if (!closing) {
             closing = true;
             armed = down = false;
-            puts("withdraw");
-            fflush(stdout);
+            if (!standalone) {
+                puts("withdraw");
+                fflush(stdout);
+            }
             started = micros();
             bodyAt = bodyNow;
             waveAt = waveNow;
@@ -133,7 +146,12 @@ class Confirmation {
             busy = false;
             failed = true;
             trace("cover_refused");
-            ask(); // Retry needs another timed, single-use host grant.
+            if (standalone) {
+                armed = false;
+                started = micros();
+            } else {
+                ask(); // Retry needs another timed, single-use host grant.
+            }
         } else if (busy && line.starts_with("completed:")) {
             trace("cover_completed");
             close();
@@ -145,9 +163,20 @@ class Confirmation {
         armed = failed = down = false;
         busy = true;
         flash.restart(reduce);
+        trace("cover_answer");
+        if (standalone) {
+            if (onStandaloneConfirm)
+                onStandaloneConfirm(id);
+            else {
+                busy = false;
+                failed = true;
+                armed = false;
+                started = micros();
+            }
+            return;
+        }
         printf("confirmed:%s\n", token.c_str());
         fflush(stdout);
-        trace("cover_answer");
     }
     void pointer(const PointerEvent &e, bool reduce) {
         using P = PointerEvent::Type;
@@ -167,6 +196,10 @@ class Confirmation {
 
     bool draw(Renderer &r, const Look &look, float w, float h) {
         const float age = elapsed(started);
+        if (standalone && !armed && !busy && !closing && age >= armingDelayMs) {
+            armed = true;
+            trace("cover_armed");
+        }
         const float t = unit(age / (look.reduce ? fast : closing ? leave : enter));
         const float s = unit(age / (look.reduce ? fast : closing ? leave : backdropEnter));
         bodyNow = closing ? bodyAt * (1 - t * t) : ease(t);

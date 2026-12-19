@@ -4,6 +4,7 @@
 #include "launcher_motion.h"
 #include "launcher_prime.h"
 #include "preferences.h"
+#include "session_actions.h"
 #include "editor_feedback.h"
 #include "clip_preview.h"
 #include "clip_taxonomy.h"
@@ -235,6 +236,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
     Node root;
     launcher::TextPrimer primer;
     Confirmation cover;
+    string coverAction, coverToken;
     float insetHeight = 0, topOffset = 0;
     InputDispatcher dispatch;
     unique_ptr<PreferencesPage> preferences;
@@ -768,19 +770,61 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             }
             // A command only carries a catalog id. The host owns activation,
             // confirmation and the surface that takes focus after unmap.
-            if (index.managed && app.id.starts_with("cmd-")) {
-                if (cover.open(root, *this, index.cover, app)) {
+            if (app.id.starts_with("cmd-")) {
+                if (index.managed) {
+                    if (cover.open(root, *this, index.cover, app)) {
+                        pressed = -1;
+                        dispatch.setFocus(nullptr);
+                        dispatch.pointerLeave();
+                        panel.fullBleed(true);
+                        return;
+                    }
+                    launchCard(n, app);
+                    activated = true;
+                    panel.hostRequest = "builtin:" + app.id;
+                    panel.returnState = {editor->value(), app.id, category};
+                    panel.setOpen(false);
+                    return;
+                }
+                if (!index.cover.enabled || !panel.sessionActions)
+                    return;
+                if (app.id == "cmd-lock" || app.id == "cmd-suspend") {
+                    if (app.id == "cmd-suspend") {
+                        if (!panel.sessionActions->execute("suspend"))
+                            return;
+                        trace("builtin", "id=%s action=suspend", app.id.c_str());
+                    } else {
+                        panel.hostRequest = "builtin:" + app.id;
+                        trace("builtin", "id=%s action=lock", app.id.c_str());
+                    }
+                    pressed = -1;
+                    dispatch.setFocus(nullptr);
+                    dispatch.pointerLeave();
+                    activated = true;
+                    panel.setOpen(false);
+                    return;
+                }
+                if (cover.open(root, *this, index.cover, app, true, [this](const std::string &commandId) {
+                        const std::string actionId = commandId == "cmd-logout"    ? "logout"
+                                                     : commandId == "cmd-reboot"  ? "reboot"
+                                                     : commandId == "cmd-shutdown" ? "shutdown"
+                                                                                   : "";
+                        coverAction = actionId;
+                        coverToken = cover.currentToken();
+                        if (actionId.empty() || !panel.sessionActions ||
+                            !panel.sessionActions->execute(actionId)) {
+                            const std::string token = coverToken;
+                            coverToken.clear();
+                            coverAction.clear();
+                            cover.reply("refused:" + token);
+                        }
+                    })) {
                     pressed = -1;
                     dispatch.setFocus(nullptr);
                     dispatch.pointerLeave();
                     panel.fullBleed(true);
                     return;
                 }
-                launchCard(n, app);
-                activated = true;
-                panel.hostRequest = "builtin:" + app.id;
-                panel.returnState = {editor->value(), app.id, category};
-                panel.setOpen(false);
             }
             return;
         }
@@ -1609,6 +1653,17 @@ Panel::~Panel() {
 }
 void Panel::coverReply(const string &line) {
     scene->cover.reply(line);
+    requestUpdate();
+}
+void Panel::coverSessionFinished(const string &action, bool ok) {
+    if (!scene)
+        return;
+    if (!scene->cover.active || scene->coverAction != action || scene->coverToken.empty())
+        return;
+    const string token = scene->coverToken;
+    scene->coverToken.clear();
+    scene->coverAction.clear();
+    scene->cover.reply((ok ? "completed:" : "refused:") + token);
     requestUpdate();
 }
 bool Panel::coverActive() const {
