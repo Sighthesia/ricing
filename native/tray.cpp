@@ -395,9 +395,10 @@ struct Tray::Worker {
         auto status = text(d, "Status");
         p.visible = status != "Passive";
         auto &item = p.item;
+        item.id = text(d, "Id");
         item.title = text(d, "Title");
         if (item.title.empty())
-            item.title = text(d, "Id");
+            item.title = item.id;
         item.menuOnly = flag(d, "ItemIsMenu", false);
         const char *menuPath;
         std::string path = g_variant_lookup(d, "Menu", "&o", &menuPath) ? menuPath : "";

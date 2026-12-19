@@ -20,6 +20,9 @@ struct BarSettings {
     bool showAudioSpectrum = true;
     int mediaMinWidth = 180;
     std::string brightnessReadout = "always";
+    std::string activeDesktopLabel = "桌面";
+    bool networkShowTraffic = false;
+    std::string clockTimeFormat = "%H:%M", clockDateFormat = "%Y.%m.%d";
     std::string wallpaperPath, wallpaperMode = "crop";
     std::string themeScheme = "tonal-spot", presetScheme;
     bool themeAdaptation = true;
@@ -27,6 +30,9 @@ struct BarSettings {
     int sunrise = 390, sunset = 1110;
     bool isLight(int minute) const;
     std::array<std::vector<std::string>, 3> sections;
+    // Parallel to sections: per-slot divider alpha from divider:<key>.opacity.
+    std::array<std::vector<float>, 3> dividerAlphas;
+    std::vector<std::string> pinnedTrayKeys;
     bool managed = false;
     bool layoutValid = true, flashGlow = true;
     unsigned unsupported = 0;
@@ -40,6 +46,7 @@ struct Status {
     int cpu = -1, memory = -1, brightness = -1, battery = -1;
     bool charging = false;
     std::string network;
+    double rxRate = 0, txRate = 0;
     bool operator==(const Status &) const = default;
 };
 

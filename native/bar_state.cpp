@@ -1,8 +1,11 @@
 #include "bar_state.h"
 #include "config_snapshot.h"
 #include <algorithm>
+#include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <stdexcept>
 using namespace std;
 namespace fs = std::filesystem;
@@ -57,6 +60,76 @@ struct Load {
         }
     }
 };
+// Widgets whose registry entry exists but that Quick's ShippedWidgets filter
+// never instantiates; native follows the same visible set.
+static bool ignoredWidget(const string &id) { return id == "system-monitor"; }
+
+static string qtFormatToStrftime(string format) {
+    static const pair<string_view, string_view> tokens[] = {{"yyyy", "%Y"}, {"yy", "%y"}, {"MM", "%m"},
+                                                             {"dd", "%d"},   {"HH", "%H"}, {"mm", "%M"},
+                                                             {"ss", "%S"}};
+    string out;
+    for (size_t i = 0; i < format.size();) {
+        bool matched = false;
+        for (const auto &[from, to] : tokens) {
+            if (format.compare(i, from.size(), from) == 0) {
+                out.append(to);
+                i += from.size();
+                matched = true;
+                break;
+            }
+        }
+        if (!matched)
+            out.push_back(format[i++]);
+    }
+    return out;
+}
+
+static double dividerOpacity(const Json &instWidgets, const string &key) {
+    auto it = instWidgets.find(key);
+    if (it != instWidgets.end() && it->is_object()) {
+        auto op = it->find("opacity");
+        if (op != it->end() && op->is_number())
+            return clamp(op->get<double>() / 100.0, 0.05, 1.0);
+    }
+    return 0.14;
+}
+
+// Sum non-loopback interface counters from /proc/net/dev: returns {rx, tx} bytes.
+static bool readNetDev(uint64_t &rx, uint64_t &tx) {
+    ifstream file("/proc/net/dev");
+    if (!file)
+        return false;
+    string line;
+    uint64_t r = 0, t = 0;
+    bool first = true;
+    while (getline(file, line)) {
+        if (first) {
+            first = false;
+            continue;
+        }
+        auto colon = line.find(':');
+        if (colon == string::npos)
+            continue;
+        string name = line.substr(0, colon);
+        name.erase(0, name.find_first_not_of(" \t"));
+        if (name == "lo")
+            continue;
+        istringstream fields(line.substr(colon + 1));
+        uint64_t v = 0, rxBytes = 0, txBytes = 0;
+        for (int i = 0; i < 16 && (fields >> v); ++i) {
+            if (i == 0)
+                rxBytes = v;
+            else if (i == 8)
+                txBytes = v;
+        }
+        r += rxBytes;
+        t += txBytes;
+    }
+    rx = r;
+    tx = t;
+    return true;
+}
 } // namespace
 
 bool BarSettings::isLight(int minute) const {
@@ -85,6 +158,7 @@ bool BarSettings::applyLayout(string_view body) {
         data["height"] < 40 || data["height"] > 64 || data["margin"] < 0 || data["margin"] > 24)
         return false;
     decltype(sections) next;
+    decltype(dividerAlphas) nextAlphas;
     for (size_t i = 0; i < next.size(); ++i) {
         const auto &zone = data["sections"][i];
         if (!zone.is_array() || zone.size() > 256)
@@ -92,10 +166,15 @@ bool BarSettings::applyLayout(string_view body) {
         for (const auto &item : zone) {
             if (!item.is_string() || !supportedWidget(item.get_ref<const string &>()))
                 return false;
-            next[i].push_back(item.get<string>());
+            const auto id = item.get<string>();
+            if (ignoredWidget(id))
+                continue;
+            next[i].push_back(id);
+            nextAlphas[i].push_back(0.14f);
         }
     }
     sections = std::move(next);
+    dividerAlphas = std::move(nextAlphas);
     height = data["height"].get<int>();
     bottom = data["bottom"].get<bool>();
     margin = data["margin"].get<int>();
@@ -192,16 +271,49 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
     cfg.timeout = max(0, value(n, "timeout", cfg.timeout));
     cfg.timeoutCritical = max(0, value(n, "timeoutCritical", cfg.timeoutCritical));
     auto clockCfg = value(widgets, "clock", Json::object());
-    out.seconds = value(clockCfg, "timeFormat", ""s).contains("ss");
-    out.showDate = value(clockCfg, "showDate", true);
+    {
+        auto fmt = value(clockCfg, "timeFormat", "yyyy.MM.dd|HH:mm"s);
+        auto barPos = fmt.find('|');
+        string dateQt = barPos == string::npos ? fmt : fmt.substr(0, barPos);
+        string timeQt = barPos == string::npos ? "HH:mm"s : fmt.substr(barPos + 1);
+        out.seconds = timeQt.contains("ss");
+        out.clockTimeFormat = qtFormatToStrftime(timeQt.empty() ? "HH:mm"s : timeQt);
+        out.clockDateFormat = qtFormatToStrftime(dateQt.empty() ? "yyyy.MM.dd"s : dateQt);
+        out.showDate = value(clockCfg, "showDate", true);
+    }
     auto activeCfg = widgets.contains("activeWindow") ? value(widgets, "activeWindow", Json::object())
                                                       : value(widgets, "active-window", Json::object());
     out.showActiveIcon = value(activeCfg, "showIcon", true);
     out.activeMaxWidth = clamp(value(activeCfg, "maxWidth", 240), 120, 480);
+    auto desktopLabel = value(activeCfg, "desktopLabel", "桌面"s);
+    if (!desktopLabel.empty())
+        out.activeDesktopLabel = std::move(desktopLabel);
     auto instWidgets = value(settings, "widgetInstanceSettings", Json::object());
     auto batteryCfg = instWidgets.contains("battery:0") ? value(instWidgets, "battery:0", Json::object())
                                                         : value(widgets, "battery", Json::object());
     out.showBatteryState = value(batteryCfg, "showStateLabel", true);
+    Json networkCfg = widgets.contains("network") ? value(widgets, "network", Json::object()) : Json::object();
+    for (const auto &[key, entry] : instWidgets.items())
+        if (key.starts_with("network:") && entry.is_object()) {
+            networkCfg = entry;
+            break;
+        }
+    out.networkShowTraffic = networkCfg.is_object() && value(networkCfg, "showTraffic", false);
+    auto trayCfg = value(settings, "tray", Json::object());
+    if (auto pinned = value(trayCfg, "pinnedIds", ""s); !pinned.empty()) {
+        size_t start = 0;
+        while (start <= pinned.size()) {
+            auto end = pinned.find('\n', start);
+            if (end == string::npos)
+                end = pinned.size();
+            string item = pinned.substr(start, end - start);
+            item.erase(0, item.find_first_not_of(" \t\r"));
+            item.erase(item.find_last_not_of(" \t\r") + 1);
+            if (!item.empty())
+                out.pinnedTrayKeys.push_back(std::move(item));
+            start = end + 1;
+        }
+    }
     auto brightCfg = instWidgets.contains("brightness:0") ? value(instWidgets, "brightness:0", Json::object())
                                                           : value(widgets, "brightness", Json::object());
     auto brightMode = value(brightCfg, "levelReadout", "always"s);
@@ -231,6 +343,7 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
     struct Placement {
         string id, key;
         double order;
+        float dividerAlpha = 0.14f;
     };
     array<vector<Placement>, 3> sections;
     static const array<string, 3> names{"left", "center", "right"};
@@ -252,6 +365,8 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
                 id == "placeholder" || id == "widget-picker-button" ||
                 value(item, "source", ""s).contains("DynamicIslandDockZone"))
                 id = "clock";
+            if (ignoredWidget(id))
+                continue;
             if (!supportedWidget(id)) {
                 ++out.unsupported;
                 continue;
@@ -261,7 +376,10 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
             auto key = value(item, "instanceKey", ""s);
             if (key.empty())
                 key = id + ":" + to_string(i);
-            sections[slot].push_back({id, key, value(item, "order", double(i))});
+            float alpha = 0.14f;
+            if (id == "divider" && instWidgets.is_object())
+                alpha = float(dividerOpacity(instWidgets, key));
+            sections[slot].push_back({id, key, value(item, "order", double(i)), alpha});
         }
     };
     if (model.contains("widgets")) {
@@ -283,8 +401,10 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
     }
     for (size_t i = 0; i < sections.size(); ++i) {
         ranges::stable_sort(sections[i], {}, [](const Placement &p) { return tie(p.order, p.key); });
-        for (const auto &entry : sections[i])
+        for (const auto &entry : sections[i]) {
             out.sections[i].push_back(entry.id);
+            out.dividerAlphas[i].push_back(entry.dividerAlpha);
+        }
     }
     if (out.unsupported)
         fprintf(stderr, "bar: %u unsupported enabled widget(s)\n", out.unsupported);
@@ -308,6 +428,8 @@ void StatusSource::configure(const BarSettings &settings) {
     }
     worker = jthread([this](stop_token stop) {
         Load load;
+        uint64_t prevRx = 0, prevTx = 0;
+        long long prevNs = 0;
         while (!stop.stop_requested()) {
             unique_lock lock(mutex);
             if (!wake.wait(lock, stop, [&] { return demand != Demand{}; }))
@@ -334,7 +456,7 @@ void StatusSource::configure(const BarSettings &settings) {
                         break;
                     }
                 }
-            if (net)
+            if (net) {
                 for (auto &p : devices("net")) {
                     error_code ec;
                     if (!fs::exists(p / "device", ec))
@@ -345,6 +467,23 @@ void StatusSource::configure(const BarSettings &settings) {
                     }
                     s.network = "wifi-off";
                 }
+                uint64_t rx = 0, tx = 0;
+                const auto nowNs = chrono::duration_cast<chrono::nanoseconds>(
+                                       chrono::steady_clock::now().time_since_epoch())
+                                       .count();
+                if (readNetDev(rx, tx)) {
+                    if (prevNs > 0 && nowNs > prevNs && (s.network == "wifi" || s.network == "ethernet")) {
+                        const double seconds = double(nowNs - prevNs) / 1e9;
+                        if (rx >= prevRx)
+                            s.rxRate = double(rx - prevRx) / seconds;
+                        if (tx >= prevTx)
+                            s.txRate = double(tx - prevTx) / seconds;
+                    }
+                    prevRx = rx;
+                    prevTx = tx;
+                    prevNs = nowNs;
+                }
+            }
             lock.lock();
             if (demand == active)
                 latest = std::move(s);

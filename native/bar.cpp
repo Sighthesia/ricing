@@ -32,6 +32,7 @@ struct Slot {
     unsigned instance;
     int section = -1;
     int index = -1;
+    float dividerAlpha = 0.14f;
 };
 struct SlotBounds {
     string key;
@@ -57,7 +58,7 @@ bool fit(Group &group, float budget, bool framed = false) {
             slot.width = 32;
     bool overflowed = false;
     auto dropTo = [&](float limit) {
-        for (auto name : {"system-monitor", "brightness", "network", "battery", "bluetooth", "divider", "active-window",
+        for (auto name : {"brightness", "network", "battery", "bluetooth", "divider", "active-window",
                           "clock", "tray", "volume", "launcher", "workspaces"}) {
             while (spanWidth(group) > limit) {
                 auto it = ranges::find(group, name, &Slot::key);
@@ -70,8 +71,8 @@ bool fit(Group &group, float budget, bool framed = false) {
         }
     };
     dropTo(budget);
-    if (overflowed && budget > 30.f && spanWidth(group) > budget - 30.f)
-        dropTo(max(0.f, budget - 30.f));
+    if (overflowed && budget > 42.f && spanWidth(group) > budget - 42.f)
+        dropTo(max(0.f, budget - 42.f));
     if (!framed || group.size() <= 2) {
         while (!group.empty() && group.front().key == "divider")
             group.erase(group.begin());
@@ -81,6 +82,107 @@ bool fit(Group &group, float budget, bool framed = false) {
     return overflowed;
 }
 string percent(int value) { return value < 0 ? "—" : to_string(value) + "%"; }
+
+// Quick Network.formatSpeed: 5-character readings ("0.00B", "35.1K") so the
+// two traffic rows align at both ends; units step at 100 rather than 1000.
+string speedText(double bytesPerSecond) {
+    static const vector<string> units{"B", "K", "M", "G", "T"};
+    double value = max(0.0, bytesPerSecond);
+    char buf[32];
+    auto text = [&](double v) {
+        snprintf(buf, sizeof(buf), v < 9.995 ? "%.2f" : "%.1f", v);
+        return string(buf);
+    };
+    size_t unit = 0;
+    while (unit < units.size() - 1) {
+        auto t = text(value);
+        if (stod(t) < 100.0)
+            return t + units[unit];
+        value /= 1000.0;
+        ++unit;
+    }
+    return text(value) + units[unit];
+}
+
+// Quick BatteryMetrics.formatDurationCompact / formatSignedDurationCompact.
+string durationCompact(int seconds) {
+    if (seconds <= 0)
+        return "—";
+    const int totalMinutes = max(1, int(lround(seconds / 60.0)));
+    char buf[32];
+    if (totalMinutes < 60)
+        return to_string(totalMinutes) + "m";
+    const double hours = totalMinutes / 60.0;
+    if (hours < 24) {
+        snprintf(buf, sizeof(buf), "%.1fh", hours);
+        return buf;
+    }
+    snprintf(buf, sizeof(buf), "%.1fd", hours / 24.0);
+    return buf;
+}
+
+// Quick TraySlotLogic.pinKeyForItem: SNI Id first (generic placeholders fall
+// back to the icon basename), normalized to the "id:" / "icon:" key used by
+// settings.tray.pinnedIds.
+string trayPinKey(const Tray::Item &item) {
+    auto trim = [](string s) {
+        s.erase(0, s.find_first_not_of(" \t\r\n"));
+        auto last = s.find_last_not_of(" \t\r\n");
+        if (last != string::npos)
+            s.erase(last + 1);
+        return s;
+    };
+    auto lower = [](string s) {
+        for (auto &c : s)
+            if (c >= 'A' && c <= 'Z')
+                c = char(c - 'A' + 'a');
+        return s;
+    };
+    string rawId = trim(item.id);
+    if (!rawId.empty()) {
+        string low = lower(rawId);
+        bool generic = false;
+        if (low.starts_with("chrome_status_icon_")) {
+            generic = true;
+            for (size_t i = 19; i < low.size(); ++i)
+                if (low[i] < '0' || low[i] > '9')
+                    generic = false;
+        } else if (low.starts_with("status_icon_")) {
+            generic = true;
+            for (size_t i = 12; i < low.size(); ++i)
+                if (low[i] < '0' || low[i] > '9')
+                    generic = false;
+        }
+        if (!generic) {
+            // Strip a trailing -NNN / _NNN numeric suffix.
+            if (low.size() > 4) {
+                size_t suffix = low.size();
+                while (suffix > 0 && low[suffix - 1] >= '0' && low[suffix - 1] <= '9')
+                    --suffix;
+                if (low.size() - suffix >= 3 && suffix > 1 && (low[suffix - 1] == '-' || low[suffix - 1] == '_'))
+                    low.erase(suffix - 1);
+            }
+            if (!low.empty())
+                return "id:" + low;
+        }
+    }
+    string rawIcon = trim(item.iconName);
+    if (!rawIcon.empty()) {
+        if (rawIcon.starts_with("image://icon/"))
+            rawIcon.erase(0, 13);
+        if (auto q = rawIcon.find('?'); q != string::npos)
+            rawIcon.erase(q);
+        auto slash = rawIcon.rfind('/');
+        string base = slash == string::npos ? rawIcon : rawIcon.substr(slash + 1);
+        for (auto ext : {".svg", ".png", ".xpm", ".ico"})
+            if (base.size() > strlen(ext) && lower(base.substr(base.size() - strlen(ext))) == ext)
+                base.resize(base.size() - strlen(ext));
+        base = lower(trim(base));
+        if (!base.empty())
+            return "icon:" + base;
+    }
+    return "";
+}
 
 // 4x4 supersampled opaque-black quarter-circle wedge matching ScreenCornerMask.js.
 vector<uint8_t> rasterCornerWedge(float radius, float bleed, float scale, bool left, bool top, int &pxSize) {
@@ -154,6 +256,7 @@ class BarScene {
     Box *underline = nullptr;
     bool hadFocus = false;
     string clockTime, date;
+    string lastBatteryPrimary, lastBatterySecondary, lastUpText, lastDownText;
     Status status;
     long long lastTime = -1;
     uint64_t revision = 0, activeWindow = 0;
@@ -179,19 +282,39 @@ class BarScene {
             t.control.instance = instance;
         auto hover = box(*content, text);
         auto wash = box(*content, text);
+        // BarPill: surface spans widget height - 4, centred (bar y = 3 + 2 = 5).
         for (auto b : {hover, wash})
-            place(*b, x, mid - 18, width, 36);
+            place(*b, x, 5, width, max(16.f, float(config.height) - 10));
         hits.push_back({t, x, width, hover, wash, {}});
     }
 
-    const App *app(const Niri::Window &w) {
+    // Quick bar tokens derived from the palette; Look carries no error token,
+    // so keep Material's dark/light error tones as the fallback scheme.
+    Color errorTone() const { return light ? hex("#BA1A1A") : hex("#FFB4AB"); }
+    Color powerTone() const { return light ? hex("#966D12") : hex("#F0C078"); }
+    Color secondaryTone() const { return light ? withAlpha(text, .55f) : blendColor(accentColor, hex("#FFFFFF"), .46f); }
+
+    float measureText(Renderer &r, const string &t, float size, FontWeight weight, const char *family = nullptr) {
+        if (!content || t.empty())
+            return 0;
+        auto *probe = label(*content, t, size, text, weight);
+        if (family)
+            probe->setFontFamily(family);
+        probe->setMaxLines(1);
+        probe->measure(r);
+        const float w = probe->width();
+        auto owned = content->removeChild(probe);
+        return w;
+    }
+
+    const App *app(const Niri::Window &w) const {
         auto it = apps.find(fold(w.appId));
         return it == apps.end() ? nullptr : it->second;
     }
     void icon(Renderer &r, const Niri::Window *win, float x, float size) {
         auto a = win ? app(*win) : nullptr;
         if (!a || a->icon.empty()) {
-            svg(*content, r, win ? "window.svg" : "niri.svg", size, sub)->setPosition(x, mid - size / 2);
+            svg(*content, r, win ? "window.svg" : "niri.svg", size, win ? sub : text)->setPosition(x, mid - size / 2);
             return;
         }
         auto img = child<Image>(*content);
@@ -208,7 +331,7 @@ class BarScene {
     void glyph(Renderer &r, string name, float cx) {
         auto g = child<Glyph>(*content);
         g->setGlyph(name);
-        g->setGlyphSize(21);
+        g->setGlyphSize(24);
         g->setColor(text);
         g->measure(r);
         g->setPosition(round(cx - g->width() / 2), round(mid - g->height() / 2));
@@ -224,8 +347,12 @@ class BarScene {
     }
     float workspaceWidth() const {
         float w = 0;
-        for (auto ws : spaces)
-            w += 40 + windows(ws->id).size() * 25;
+        for (auto ws : spaces) {
+            const int icons = int(windows(ws->id).size());
+            const float slot = ws->index >= 100 ? 33.f : ws->index >= 10 ? 26.f : 22.f;
+            // Quick Workspaces: cell = max(barWidgetHeight, numberSlot + icons*25 + 18).
+            w += icons > 0 ? max(42.f, slot + icons * 25.f + 18.f) : 42.f;
+        }
         return w + 8 * max(0, int(spaces.size()) - 1);
     }
     void drawSpaces(Renderer &r, float x, float width) {
@@ -247,7 +374,8 @@ class BarScene {
             int icons = i == current ? reserved : min(available, int(wins.size()));
             if (i != current)
                 available -= icons;
-            float w = 40 + icons * 25;
+            const float slot = ws.index >= 100 ? 33.f : ws.index >= 10 ? 26.f : 22.f;
+            float w = icons > 0 ? max(42.f, slot + icons * 25.f + 18.f) : 42.f;
             if (ws.active) {
                 activeFill = box(*content, withAlpha(accentColor, light ? .14f : .11f));
                 if (hadActive) {
@@ -258,20 +386,22 @@ class BarScene {
                     activeWidth.jump(w);
                 }
             }
-            button({Target::Workspace, ws.id}, x, icons ? 34.f : w);
+            button({Target::Workspace, ws.id}, x, icons ? 9.f + slot : w);
             if (ws.active)
-                place(*box(*content, accentColor), x + 9, mid - 12, 22, 24);
+                place(*box(*content, accentColor), x + 9, mid - 12, slot, 24);
             Color digit = ws.active ? (light ? ink : hex("#1A1210")) : withAlpha(text, .64f);
             auto badge = label(*content, to_string(ws.index), 12, digit, FontWeight::Bold);
-            alignText(r, *badge, x + 20, mid, true);
+            alignText(r, *badge, x + 9 + slot / 2, mid, true);
             auto focused = ranges::find_if(wins, [this](auto win) { return win->id == activeWindow; });
             int start = focused == wins.end() ? 0 : max(0, int(focused - wins.begin()) + 1 - icons);
+            bool focusedIconShown = false;
             for (int k = 0; k < icons; ++k) {
                 auto win = wins[start + k];
-                float ix = x + 36 + 25 * k;
+                float ix = x + 9 + slot + 5 + 25 * k;
                 button({Target::Window, win->id}, ix - 2, k + 1 == icons ? 31 : 25);
                 icon(r, win, ix, 20);
                 if (win->id == activeWindow) {
+                    focusedIconShown = true;
                     underline = box(*content, accentColor);
                     if (hadFocus)
                         marker.target(ix);
@@ -279,15 +409,71 @@ class BarScene {
                         marker.jump(ix);
                 }
             }
+            if (ws.active && !focusedIconShown) {
+                // Quick TrailIndicator: a workspace with no focused app icon carries
+                // the indicator bar centred under its numeral badge.
+                underline = box(*content, accentColor);
+                const float target = x + 9 + slot / 2 - 10;
+                if (hadFocus)
+                    marker.target(target);
+                else
+                    marker.jump(target);
+            }
             x += w + 8;
         }
     }
 
-    static string batteryGlyph(const Status &s) {
-        if (s.charging)
-            return "battery-charging";
-        return "battery-" + to_string(clamp((s.battery + 12) / 25, 0, 4));
+    struct ActiveText {
+        const Niri::Window *win = nullptr;
+        const App *app = nullptr;
+        string title, caption;
+    };
+    ActiveText activeText() const {
+        ActiveText out;
+        auto it = ranges::find(niri.windows, activeWindow, &Niri::Window::id);
+        out.win = it == niri.windows.end() ? nullptr : &*it;
+        out.app = out.win ? app(*out.win) : nullptr;
+        if (out.win) {
+            out.title = out.win->title;
+            if (out.title.empty())
+                out.title = out.app ? out.app->title : out.win->appId;
+            string id = out.win->appId;
+            if (id.empty())
+                id = out.app ? out.app->title : "";
+            auto dot = id.rfind('.');
+            out.caption = dot == string::npos ? id : id.substr(dot + 1);
+            if (out.caption.empty())
+                out.caption = out.app ? out.app->title : id;
+        } else {
+            out.title = niri.connected ? config.activeDesktopLabel : "Afloat";
+            out.caption = niri.connected ? "Niri" : "Native";
+        }
+        return out;
     }
+
+    struct TrayView {
+        bool drawer = false;
+        vector<const Tray::Item *> pinned;
+    };
+    TrayView trayView() const {
+        TrayView view;
+        auto *tray = host.controls.tray.get();
+        if (!tray)
+            return view;
+        size_t unpinned = 0;
+        for (const auto &item : tray->items) {
+            auto key = trayPinKey(item);
+            const bool isPinned =
+                !key.empty() && ranges::find(config.pinnedTrayKeys, key) != config.pinnedTrayKeys.end();
+            if (isPinned)
+                view.pinned.push_back(&item);
+            else
+                ++unpinned;
+        }
+        view.drawer = unpinned > 0;
+        return view;
+    }
+
     int brightnessPercent() const {
         const auto &b = host.controls.devices.brightness;
         return b.known && b.percent >= 0 ? b.percent : status.brightness;
@@ -299,6 +485,49 @@ class BarScene {
     bool batteryCharging() const {
         const auto &b = host.controls.devices.battery;
         return b.known ? b.charging : status.charging;
+    }
+    bool batteryFull() const {
+        const auto &b = host.controls.devices.battery;
+        return b.known && b.full;
+    }
+    bool batteryPlugged() const {
+        const auto &b = host.controls.devices.battery;
+        return b.known && b.pluggedIn;
+    }
+    bool batteryLow() const {
+        const auto &b = host.controls.devices.battery;
+        if (b.known)
+            return b.low || b.critical;
+        const int p = batteryPercent();
+        return p >= 0 && p <= 20 && !batteryCharging() && !batteryPlugged();
+    }
+    bool batteryCritical() const {
+        const auto &b = host.controls.devices.battery;
+        if (b.known)
+            return b.critical;
+        return batteryPercent() >= 0 && batteryPercent() <= 10;
+    }
+    int batteryTimeSec() const {
+        const auto &b = host.controls.devices.battery;
+        return b.known ? b.timeSec : 0;
+    }
+    string batteryPrimaryText() const {
+        const auto &b = host.controls.devices.battery;
+        const bool ready = b.known ? b.ready : batteryPercent() >= 0;
+        return ready ? percent(batteryPercent()) : "--%";
+    }
+    string batterySecondaryText() const {
+        const auto &b = host.controls.devices.battery;
+        const bool ready = b.known ? b.ready : batteryPercent() >= 0;
+        if (!ready)
+            return "--";
+        if (batteryCharging())
+            return batteryTimeSec() > 0 ? "+" + durationCompact(batteryTimeSec()) : "CHG";
+        if (batteryFull())
+            return "FULL";
+        if (batteryPlugged())
+            return "AC";
+        return batteryTimeSec() > 0 ? durationCompact(batteryTimeSec()) : "BAT";
     }
     string networkGlyph() const {
         const auto &n = host.controls.devices.network;
@@ -317,9 +546,62 @@ class BarScene {
         }
         return true;
     }
-    float ideal(const string &id) const {
+    string brightnessDeviceLabel() const {
+        const auto &b = host.controls.devices.brightness;
+        if (!b.device.empty()) {
+            auto slash = b.device.rfind('/');
+            return slash == string::npos ? b.device : b.device.substr(slash + 1);
+        }
+        return {};
+    }
+    float rateColumnWidth(Renderer &r) {
+        return ceil(6.f + 8.f + measureText(r, "0.00M", 11, FontWeight::Normal, "monospace"));
+    }
+    float batteryTextWidth(Renderer &r) {
+        return max(measureText(r, batteryPrimaryText(), 11, FontWeight::Bold, "monospace"),
+                   measureText(r, batterySecondaryText(), 11, FontWeight::Normal, "monospace"));
+    }
+    float brightnessReadoutWidth(Renderer &r) {
+        const float percentW = measureText(r, percent(brightnessPercent()), 11, FontWeight::Bold, "monospace");
+        const auto device = brightnessDeviceLabel();
+        const float deviceW = measureText(r, device, 11, FontWeight::Normal, "monospace");
+        return max(percentW, min(deviceW, max(46.f, percentW)));
+    }
+    float mediaTextWidth(Renderer &r) {
+        auto p = host.controls.player();
+        const auto &rm = host.controls.remoteMedia;
+        const bool remote = rm.known && rm.present;
+        const bool lyric = remote && !rm.lyric.empty();
+        string primary, secondary;
+        if (lyric) {
+            primary = rm.lyric;
+            secondary = !rm.artist.empty() && !rm.title.empty() ? rm.artist + " - " + rm.title
+                                                                : (!rm.artist.empty() ? rm.artist : rm.title);
+        } else if (remote) {
+            primary = rm.title.empty() ? rm.identity : rm.title;
+            secondary = rm.artist;
+        } else if (p) {
+            primary = p->title.empty() ? p->identity : p->title;
+            secondary = p->artist;
+        }
+        auto *probePrimary = label(*content, primary, 12, text, FontWeight::Bold);
+        probePrimary->setMaxLines(1);
+        probePrimary->measure(r);
+        float w = probePrimary->width();
+        auto owned = content->removeChild(probePrimary);
+        if (!secondary.empty()) {
+            w = max(w, measureText(r, secondary, 11, FontWeight::Normal));
+        }
+        return w;
+    }
+    bool hasMedia() const {
+        return host.controls.player() || (host.controls.remoteMedia.known && host.controls.remoteMedia.present);
+    }
+
+    float ideal(Renderer &r, const string &id) {
+        const float h = float(config.height);
         if (id == "settings")
-            return 36;
+            return 42;
         if (id == "bluetooth" && (config.managed || host.controls.devices.bluetooth.known)) {
             const auto &bt = host.controls.devices.bluetooth;
             int charge = host.controls.bluetoothCharge;
@@ -331,40 +613,62 @@ class BarScene {
                         break;
                     }
             }
-            return round(config.height * .5f) + 18 + (charge >= 0 ? 56 : 0);
+            if (charge < 0)
+                return 42;
+            return 24 + 5 + 2.5f + 5 + 2.5f + 5 + 46 + 10;
         }
         if (id == "notifications")
-            return 38;
-        if (id == "media" && (host.controls.player() ||
-                             (host.controls.remoteMedia.known && host.controls.remoteMedia.present))) {
-            const float base = host.controls.remoteMedia.known && host.controls.remoteMedia.present &&
-                                       !host.controls.remoteMedia.lyric.empty()
-                                   ? 190.f
-                                   : 144.f;
-            return max(base, float(config.mediaMinWidth));
+            return 42;
+        if (id == "media" && hasMedia()) {
+            const float coverSize = max(26.f, h - 6 - 8);
+            const float textW = mediaTextWidth(r);
+            return max(float(config.mediaMinWidth), 8 + coverSize + 8 + 3 + 8 + textW + 20);
         }
         if (id == "volume")
             return 42;
-        if (id == "tray" && host.controls.tray)
-            return min<size_t>(host.controls.tray->items.size(), 5) * 32;
+        if (id == "tray") {
+            auto view = trayView();
+            if (!view.drawer && view.pinned.empty())
+                return 0;
+            float w = view.drawer ? 42.f : 0.f;
+            if (!view.pinned.empty())
+                w += max(0.f, float(view.pinned.size()) * 44.f - 2.f);
+            return w;
+        }
         if (id == "workspaces")
             return workspaceWidth();
-        if (id == "active-window")
-            return float(clamp(config.activeMaxWidth, 120, 480));
+        if (id == "active-window") {
+            auto at = activeText();
+            const float titleW = measureText(r, at.title, 12, FontWeight::Bold);
+            const float captionW = measureText(r, at.caption, 11, FontWeight::Normal);
+            const float textW = max(titleW, captionW);
+            const float content = (config.showActiveIcon ? 24.f + 8.f : 0.f) + textW;
+            return min(content + 10.f, float(clamp(config.activeMaxWidth, 120, 480)));
+        }
         if (id == "launcher")
             return 36;
         if (id == "divider")
-            return 18;
-        if (id == "clock")
-            return config.seconds ? 92 : 80;
-        if (id == "system-monitor")
-            return 91;
-        if (id == "brightness" && (brightnessPercent() >= 0 || host.controls.devices.brightness.known))
-            return showBrightnessText() ? 66 : 36;
+            return 4;
+        if (id == "clock") {
+            clockTime = clockTime.empty() ? "--:--" : clockTime;
+            date = date.empty() ? "----.--.--" : date;
+            const float timeW = measureText(r, clockTime, 16, FontWeight::Bold, "monospace");
+            const float dateW = config.showDate ? measureText(r, date, 11, FontWeight::Normal, "monospace") : 0.f;
+            return max(timeW, dateW) + 10;
+        }
+        if (id == "brightness" && (brightnessPercent() >= 0 || host.controls.devices.brightness.known)) {
+            float w = 42;
+            if (showBrightnessText())
+                w = max(42.f, 24 + 5 + 2.5f + 5 + brightnessReadoutWidth(r) + 10);
+            return w;
+        }
         if (id == "battery" && (batteryPercent() >= 0 || host.controls.devices.battery.known))
-            return 66;
-        if (id == "network" && !networkGlyph().empty())
-            return 32;
+            return 24 + 7 + 3 + 7 + batteryTextWidth(r) + 10;
+        if (id == "network" && (config.networkShowTraffic || !networkGlyph().empty())) {
+            if (config.networkShowTraffic)
+                return 24 + 8 + 3 + 8 + rateColumnWidth(r) + 10;
+            return 42;
+        }
         return 0;
     }
 
@@ -379,56 +683,88 @@ class BarScene {
             button({Target::Popup, 0, {Control::Battery, id}}, x, w);
         else if (id == "network")
             button({Target::Popup, 0, {Control::Network, id}}, x, w);
-        else if (id == "system-monitor")
-            button({Target::Popup, 0, {Control::System, id}}, x, w);
         if (id == "settings") {
             button({Target::Popup, 0, {Control::Settings}}, x, w);
-            svg(*content, r, "settings.svg", 21, text)->setPosition(x + 7, mid - 11);
+            auto gear = svg(*content, r, "settings.svg", 24, text);
+            gear->setPosition(x + 9, mid - 12);
+            gear->setOpacity(.85f);
         } else if (id == "bluetooth") {
-            // Bluetooth.qml: adapter glyph, signal, optional device charge.
+            // Bluetooth.qml: adapter glyph, signal track, optional device battery + two-line readout.
             const auto &c = host.controls;
             const auto &bt = c.devices.bluetooth;
             const bool btAvailable = bt.known ? bt.available : c.bluetoothState > 0;
             const bool btOn = bt.known ? (bt.available && bt.enabled) : c.bluetoothState == 2;
-            int btSignal = c.bluetoothSignal;
-            int btCharge = c.bluetoothCharge;
+            int charge = -1;
+            string deviceName;
             if (bt.known) {
-                btSignal = 0;
-                btCharge = -1;
                 for (const auto &device : bt.devices)
-                    if (device.connected && device.battery >= 0) {
-                        btCharge = device.battery;
-                        break;
+                    if (device.connected) {
+                        deviceName = device.name;
+                        if (device.battery >= 0)
+                            charge = device.battery;
+                        if (charge >= 0)
+                            break;
                     }
+            } else {
+                charge = c.bluetoothCharge;
             }
+            int signal = bt.known ? (btOn ? 100 : 0) : c.bluetoothSignal;
+            const float primaryW =
+                charge >= 0 ? measureText(r, percent(charge), 11, FontWeight::Bold, "monospace") : 0.f;
+            const float secondW =
+                charge >= 0 && !deviceName.empty()
+                    ? measureText(r, deviceName, 11, FontWeight::Normal, "monospace")
+                    : 0.f;
+            const float textW = charge >= 0 ? max(46.f, max(primaryW, min(secondW, max(46.f, primaryW)))) : 0.f;
+            const float contentW = charge >= 0 ? 24 + 5 + 2.5f + 5 + 2.5f + 5 + textW : 24 + 5 + 2.5f;
+            const float left = x + (w - contentW) / 2;
             button({Target::Popup, 0, {Control::Bluetooth}}, x, w);
-            float size = round(config.height * .5f);
-            auto icon = svg(*content, r, "../../bar/icons/bluetooth.svg", size, text);
-            icon->setPosition(x + 5, mid - size / 2);
-            icon->setOpacity(btOn ? .92f : btAvailable ? .42f : .3f);
-            auto meter = [&](float left, int level, Color color) {
-                place(*box(*content, withAlpha(text, .16f), 1.25f), left, mid - 10, 2.5f, 20);
-                float h = level * .2f;
-                if (h > 0)
-                    place(*box(*content, color, 1.25f), left, mid + 10 - h, 2.5f, h);
-            };
-            auto tint = c.hostLook ? c.hostLook->accent : accent;
-            meter(x + size + 10, btSignal, tint);
-            if (btCharge >= 0) {
-                auto charge = btCharge <= 20 ? hex("#FF6680") : tint;
-                meter(x + size + 18, btCharge, charge);
-                auto value = label(*content, percent(btCharge), 12, text, FontWeight::SemiBold);
-                alignText(r, *value, x + size + 25, mid);
+            auto icon = svg(*content, r, "../../bar/icons/bluetooth.svg", 24, text);
+            icon->setPosition(left, mid - 12);
+            icon->setOpacity(!btAvailable ? .3f : (btOn ? .92f : .42f));
+            const float level = clamp(signal / 100.f, 0.f, 1.f);
+            const float signalTrackX = left + 24 + 5;
+            place(*box(*content, withAlpha(text, .16f), 1.25f), signalTrackX, mid - 10, 2.5f, 20);
+            if (level > 0)
+                place(*box(*content, accentColor, 1.25f), signalTrackX, mid + 10 - 20 * level, 2.5f, 20 * level);
+            if (charge >= 0) {
+                const float batteryTrackX = signalTrackX + 2.5f + 5;
+                place(*box(*content, withAlpha(text, .16f), 1.25f), batteryTrackX, mid - 10, 2.5f, 20);
+                const float fill = clamp(charge / 100.f, 0.f, 1.f);
+                if (fill > 0)
+                    place(*box(*content, charge <= 20 ? errorTone() : powerTone(), 1.25f), batteryTrackX,
+                          mid + 10 - 20 * fill, 2.5f, 20 * fill);
+                const float textX = batteryTrackX + 2.5f + 5;
+                auto primary = label(*content, percent(charge), 11, charge <= 20 ? errorTone() : powerTone(),
+                                     FontWeight::Bold);
+                primary->setFontFamily("monospace");
+                auto secondary = label(*content, deviceName, 11, sub);
+                secondary->setFontFamily("monospace");
+                secondary->setMaxWidth(max(46.f, primaryW));
+                updates.emplace_back([=, this](Renderer &cr) {
+                    primary->measure(cr);
+                    secondary->measure(cr);
+                    const float total = primary->height() + 1 + secondary->height();
+                    const float top = 3 + (max(1.f, float(bar.height())) - 6 - total) / 2;
+                    primary->setPosition(round(textX), round(top));
+                    secondary->setPosition(round(textX), round(top + primary->height() + 1));
+                });
             }
         } else if (id == "notifications") {
             auto &n = *host.controls.notices;
             button({Target::Popup, 0, {Control::Center}}, x, w);
-            bool quiet = (config.managed && !host.controls.remoteNotices) ? host.controls.remoteDnd : n.dnd;
-            svg(*content, r, quiet ? "bell-off.svg" : "bell.svg", 21, config.managed || n.connected ? text : sub)
-                ->setPosition(x + 7, mid - 11);
-            if ((config.managed && !host.controls.remoteNotices) ? host.controls.remoteUnread
-                                                                 : ranges::any_of(n.history, &Notices::Entry::unread))
-                place(*box(*content, accentColor, 4), x + 25, mid - 12, 8, 8);
+            const bool quiet = (config.managed && !host.controls.remoteNotices) ? host.controls.remoteDnd : n.dnd;
+            const bool unread = (config.managed && !host.controls.remoteNotices)
+                                    ? host.controls.remoteUnread
+                                    : ranges::any_of(n.history, &Notices::Entry::unread);
+            const bool dot = unread && !quiet;
+            const float contentW = dot ? 24 + 5 + 5.5f : 24;
+            const float left = x + (w - contentW) / 2;
+            auto bell = svg(*content, r, "bell.svg", 24, quiet ? (config.managed || n.connected ? text : sub) : text);
+            bell->setPosition(left, mid - 12);
+            bell->setOpacity(quiet ? .4f : .92f);
+            if (dot)
+                place(*box(*content, accentColor), left + 24 + 5, mid - 2.75f, 5.5f, 5.5f);
         } else if (id == "media") {
             auto p = host.controls.player();
             const auto &rm = host.controls.remoteMedia;
@@ -441,157 +777,343 @@ class BarScene {
             const string identity = remote ? (rm.identity.empty() && p ? p->identity : rm.identity)
                                            : p->identity;
             const bool lyric = remote && !rm.lyric.empty();
+            const string artist = remote ? rm.artist : p->artist;
             button({Target::Popup, 0, {Control::Music}}, x, w);
+            const float coverSize = max(26.f, float(config.height) - 6 - 8);
+            const float coverX = x + 8, coverY = mid - coverSize / 2;
+            const float progressX = coverX + coverSize + 8;
+            const float textX = progressX + 3 + 8;
+            const float textW = max(1.f, x + w - 12 - textX);
             if (host.controls.spectrum && config.showAudioSpectrum && !reduce) {
                 spectrumView.mount(*content);
                 if (auto *band = spectrumView.rootNode())
-                    place(*band, x + 29, 3, max(1.f, w - 35), max(0.f, float(bar.height()) - 6));
+                    place(*band, textX, 3, max(1.f, x + w - 12 - textX), max(0.f, float(config.height) - 6));
             }
-            svg(*content, r, playing ? "music.svg" : "pause.svg", 18, text)->setPosition(x + 5, mid - 9);
             if (!art.empty()) {
                 auto cover = child<Image>(*content);
-                place(*cover, x + 3, mid - 11, 22, 22);
+                place(*cover, coverX, coverY, coverSize, coverSize);
                 cover->setSourceFile(r, art);
-            }
-            if (lyric) {
-                auto primary = label(*content, rm.lyric, 12, text, FontWeight::SemiBold);
-                primary->setMaxWidth(max(1.f, w - 32));
-                alignText(r, *primary, x + 29, mid - 7);
-                string subtitleText = !rm.artist.empty() && !title.empty() ? rm.artist + " - " + title
-                                                                          : (!rm.artist.empty() ? rm.artist : title);
-                auto secondaryLine = label(*content, subtitleText, 10, sub, FontWeight::Normal);
-                secondaryLine->setMaxWidth(max(1.f, w - 32));
-                alignText(r, *secondaryLine, x + 29, mid + 8);
             } else {
-                auto track = label(*content, title.empty() ? identity : title, 13, text, FontWeight::SemiBold);
-                track->setMaxWidth(max(1.f, w - 32));
-                alignText(r, *track, x + 29, mid);
+                auto music = svg(*content, r, "music.svg", 24, text);
+                music->setPosition(coverX + (coverSize - 24) / 2, mid - 12);
+                music->setOpacity(playing ? .95f : .5f);
             }
-            const float trackH = max(8.f, bar.height() - 14.f);
-            const float trackX = x + 25.f, trackTop = mid - trackH * .5f;
+            const float trackH = coverSize;
+            const float trackTop = mid - trackH * .5f;
             progressTrack = box(*content, withAlpha(text, .14f), 1.5f);
-            place(*progressTrack, trackX, trackTop, 3, trackH);
+            place(*progressTrack, progressX, trackTop, 3, trackH);
             progressTrack->setHitTestVisible(false);
             progressBeatWash = box(*content, text, 1.5f);
             progressBeatWash->setHitTestVisible(false);
-            place(*progressBeatWash, trackX, trackTop, 3, trackH);
+            place(*progressBeatWash, progressX, trackTop, 3, trackH);
             progressBeatWash->setVisible(false);
             progressGlow = child<RectNode>(*content);
             progressGlow->setHitTestVisible(false);
             progressGlow->setVisible(false);
             progressFill = box(*content, accentColor, 1.5f);
             progressFill->setHitTestVisible(false);
-            place(*progressFill, trackX, trackTop + trackH, 3, 0);
+            place(*progressFill, progressX, trackTop + trackH, 3, 0);
             progressFill->setVisible(false);
             progressTick = box(*content, text, 1.5f);
             progressTick->setHitTestVisible(false);
-            place(*progressTick, trackX, trackTop + trackH, 3, 0);
+            place(*progressTick, progressX, trackTop + trackH, 3, 0);
             progressTick->setVisible(false);
+            string primaryText = lyric ? rm.lyric : (title.empty() ? identity : title);
+            string secondaryText = lyric
+                                       ? (!artist.empty() && !title.empty() ? artist + " - " + title
+                                                                            : (!artist.empty() ? artist : title))
+                                       : artist;
+            auto primary = label(*content, primaryText, 12, text, FontWeight::Bold);
+            primary->setMaxWidth(textW);
+            Label *secondary = nullptr;
+            if (!secondaryText.empty() || lyric) {
+                secondary = label(*content, secondaryText, 11, sub);
+                secondary->setMaxWidth(textW);
+            }
+            updates.emplace_back([=, this](Renderer &cr) {
+                primary->measure(cr);
+                if (secondary)
+                    secondary->measure(cr);
+                if (secondary && !secondaryText.empty()) {
+                    const float total = primary->height() + 1 + secondary->height();
+                    const float top = 3 + (max(1.f, float(bar.height())) - 6 - total) / 2;
+                    primary->setPosition(round(textX), round(top));
+                    secondary->setPosition(round(textX), round(top + primary->height() + 1));
+                } else {
+                    primary->setPosition(round(textX), round(mid - primary->height() / 2));
+                    if (secondary)
+                        secondary->setVisible(false);
+                }
+            });
         } else if (id == "volume") {
             auto d = host.controls.sink();
             button({Target::Popup, 0, {Control::Volume}}, x, w);
-            svg(*content, r, d && !d->muted ? "../../bar/icons/volume.svg" : "../../bar/icons/volume-muted.svg", 23,
+            const float contentW = 24 + 5 + 2.5f;
+            const float left = x + (w - contentW) / 2;
+            svg(*content, r, d && !d->muted ? "../../bar/icons/volume.svg" : "../../bar/icons/volume-muted.svg", 24,
                 d ? text : sub)
-                ->setPosition(x + 6, mid - 12);
-            place(*box(*content, withAlpha(sub, .35f)), x + 32, mid - 10, 3, 20);
+                ->setPosition(left, mid - 12);
+            const float trackX = left + 24 + 5;
+            place(*box(*content, withAlpha(text, .16f), 1.25f), trackX, mid - 10, 2.5f, 20);
             float level = d && !d->muted ? 20 * unit(d->volume / 100.f) : 0;
-            place(*box(*content, accentColor), x + 32, mid + 10 - level, 3, level);
+            if (level > 0)
+                place(*box(*content, accentColor, 1.25f), trackX, mid + 10 - level, 2.5f, level);
         } else if (id == "tray") {
-            auto &items = host.controls.tray->items;
-            size_t slots = w / 32;
-            if (items.size() > slots) {
-                button({Target::Popup, 0, {Control::Drawer}}, x, 32);
-                glyph(r, "chevron-down", x + 16);
-                x += 32;
-                --slots;
+            auto view = trayView();
+            float cx = x;
+            if (view.drawer) {
+                button({Target::Popup, 0, {Control::Drawer}}, cx, 42);
+                auto chevron = svg(*content, r, "chevron-down.svg", 24, text);
+                chevron->setPosition(cx + 9, mid - 12);
+                chevron->setOpacity(.85f);
+                cx += 42;
             }
-            for (size_t i = 0; i < min(slots, items.size()); ++i, x += 32) {
-                auto &item = items[i];
-                button({Target::Popup, 0, {Control::Item, item.key}}, x, 32);
-                auto path = index.iconPath(item.iconName);
+            for (auto *item : view.pinned) {
+                button({Target::Popup, 0, {Control::Item, item->key}}, cx, 42);
+                auto path = index.iconPath(item->iconName);
                 auto image = child<Image>(*content);
-                place(*image, x + 5, mid - 11, 22, 22);
-                if (!item.rgba.empty())
-                    image->setSourceRaw(r, item.rgba.data(), item.rgba.size(), item.width, item.height, item.width * 4,
-                                        PixmapFormat::RGBA);
+                place(*image, cx + 9, mid - 12, 24, 24);
+                if (!item->rgba.empty())
+                    image->setSourceRaw(r, item->rgba.data(), item->rgba.size(), item->width, item->height,
+                                        item->width * 4, PixmapFormat::RGBA);
                 else {
                     if (path.empty() || path.contains("-symbolic."))
                         image->setForegroundTint(fixedColorSpec(text));
                     image->setSourceFile(r, path.empty() ? iconRoot() + "/apps.svg" : path);
                 }
+                cx += 44;
             }
         } else if (id == "workspaces") {
             drawSpaces(r, x, w);
         } else if (id == "launcher") {
             button({Target::Launcher}, x, w);
-            svg(*content, r, "search.svg", 24, text)->setPosition(x + 6, mid - 12);
+            auto search = svg(*content, r, "search.svg", 24, text);
+            search->setPosition(x + 6, mid - 12);
+            search->setOpacity(.85f);
         } else if (id == "divider") {
-            auto color = sub;
-            color.a = .32f;
-            place(*box(*content, color), x + 9, mid - 11, 1, 22);
+            auto color = text;
+            color.a = slot.dividerAlpha;
+            place(*box(*content, color, .75f), x + (w - 1.5f) / 2, mid - 11, 1.5f, 22);
         } else if (id == "active-window") {
-            auto it = ranges::find(niri.windows, activeWindow, &Niri::Window::id);
-            auto win = it == niri.windows.end() ? nullptr : &*it;
+            auto at = activeText();
             if (config.showActiveIcon)
-                icon(r, win, x + 4, 24);
-            const float textX = config.showActiveIcon ? x + 36 : x + 8;
-            const float textW = max(1.f, w - (config.showActiveIcon ? 38.f : 12.f));
-            if (config.showActiveIcon && w < 60)
-                return;
-            auto a = win ? app(*win) : nullptr;
-            auto title = win ? win->title : niri.connected ? "桌面" : "Afloat";
-            auto caption = win ? (a ? a->title : win->appId) : niri.connected ? "Niri" : "Native";
-            auto l = label(*content, title.empty() ? caption : title, titleSize, text, FontWeight::SemiBold);
-            auto c = label(*content, caption, subtitleSize, sub);
-            for (auto item : {l, c})
+                icon(r, at.win, x + 5, 24);
+            const float textX = x + (config.showActiveIcon ? 5 + 24 + 8 : 5);
+            const float textW = max(1.f, x + w - 5 - textX);
+            auto titleLabel = label(*content, at.title.empty() ? at.caption : at.title, 12, text, FontWeight::Bold);
+            auto captionLabel = label(*content, at.caption, 11, sub);
+            for (auto item : {titleLabel, captionLabel})
                 item->setMaxWidth(textW);
-            alignText(r, *l, textX, mid - 7);
-            alignText(r, *c, textX, mid + 9);
-        } else if (id == "clock" || id == "system-monitor") {
-            bool clock = id == "clock";
-            bool twoLine = !clock || config.showDate;
-            auto top = label(*content, "", clock ? 16 : 12, text, FontWeight::SemiBold);
+            updates.emplace_back([=, this](Renderer &cr) {
+                titleLabel->measure(cr);
+                captionLabel->measure(cr);
+                const float total = titleLabel->height() + 1 + captionLabel->height();
+                const float top = 3 + (max(1.f, float(bar.height())) - 6 - total) / 2;
+                titleLabel->setPosition(round(textX), round(top));
+                captionLabel->setPosition(round(textX), round(top + titleLabel->height() + 1));
+            });
+        } else if (id == "clock") {
+            auto top = label(*content, "", 16, text, FontWeight::Bold);
             top->setFontFamily("monospace");
             top->setMaxWidth(w);
             Label *bottom = nullptr;
-            if (twoLine) {
+            if (config.showDate) {
                 bottom = label(*content, "", 11, sub);
                 bottom->setFontFamily("monospace");
                 bottom->setMaxWidth(w);
             }
-            updates.emplace_back([=, this](Renderer &r) {
-                top->setText(clock ? clockTime : "CPU " + percent(status.cpu));
+            updates.emplace_back([=, this](Renderer &cr) {
+                top->setText(clockTime);
+                top->measure(cr);
                 if (bottom) {
-                    bottom->setText(clock ? date : "RAM " + percent(status.memory));
-                    alignText(r, *top, x + w / 2, mid - 7, true);
-                    alignText(r, *bottom, x + w / 2, mid + 9, true);
+                    bottom->setText(date);
+                    bottom->measure(cr);
+                    const float total = top->height() + 1 + bottom->height();
+                    const float blockTop = 3 + (max(1.f, float(bar.height())) - 6 - total) / 2;
+                    const float right = x + w - 5;
+                    top->setPosition(round(right - top->width()), round(blockTop));
+                    bottom->setPosition(round(right - bottom->width()), round(blockTop + top->height() + 1));
                 } else {
-                    alignText(r, *top, x + w / 2, mid, true);
+                    top->setPosition(round(x + w - 5 - top->width()), round(mid - top->height() / 2));
                 }
             });
         } else if (id == "network") {
-            auto net = networkGlyph();
-            if (net == "ethernet")
-                svg(*content, r, "ethernet.svg", 20, text)->setPosition(x + 6, mid - 10);
-            else if (!net.empty())
-                glyph(r, net, x + 16);
-        } else if (id == "brightness" || id == "battery") {
-            bool sun = id == "brightness";
-            Status effective = status;
-            effective.battery = batteryPercent();
-            effective.charging = batteryCharging();
-            if (sun && !showBrightnessText()) {
-                glyph(r, "sun", x + w / 2);
+            const auto &net = host.controls.devices.network;
+            const auto glyphName = networkGlyph();
+            const bool eth = net.known ? net.ethernetConnected : glyphName == "ethernet";
+            const bool wifiConnected = net.known ? net.wifiConnected : glyphName == "wifi";
+            const bool wifiEnabled = net.known ? net.wifiEnabled : true;
+            const bool connecting = net.known && net.connecting;
+            const bool linkUp = eth || wifiConnected;
+            const float signal = net.known ? float(net.signal) : (linkUp ? 100.f : 0.f);
+            const float fillFraction = eth ? 1.f : (connecting ? 1.f : wifiConnected ? clamp(signal / 100.f, 0.f, 1.f) : 0.f);
+            const string iconFile = eth ? "../../bar/icons/network-wired.svg" : "../../bar/icons/wifi.svg";
+            const float iconOpacity = (!wifiEnabled && !eth) ? .35f : (linkUp ? .92f : .6f);
+            if (config.networkShowTraffic) {
+                const float left = x + 5;
+                const float trackX = left + 24 + 8;
+                const float colX = trackX + 3 + 8;
+                const float colW = rateColumnWidth(r);
+                auto netIcon = svg(*content, r, iconFile, 24, text);
+                netIcon->setPosition(left, mid - 12);
+                netIcon->setOpacity(iconOpacity);
+                place(*box(*content, withAlpha(text, .16f), 1.5f), trackX, mid - 12, 3, 24);
+                if (fillFraction > 0)
+                    place(*box(*content, connecting && !eth ? muted : accentColor, 1.5f), trackX,
+                          mid + 12 - 24 * fillFraction, 3, 24 * fillFraction);
+                const double upSpeed = linkUp ? status.txRate : 0;
+                const double downSpeed = linkUp ? status.rxRate : 0;
+                auto drawRate = [&](bool up, double speed, float rowCenter) {
+                    const string textValue = speedText(speed);
+                    const Color arrowColor = speed <= 0 ? muted
+                                             : speed < 1e6 ? sub
+                                             : speed < 1e7 ? accentColor
+                                                           : errorTone();
+                    const Color ink = speed > 0 ? sub : muted;
+                    // Quick's inline SVG: polygon spanning 80% width (6.4px) and
+                    // 61% height (4.9px) inside the 8px slot, aspect-fitted.
+                    const int px = 8;
+                    const float halfBase = 3.2f, topPad = 1.55f, triH = 4.9f;
+                    vector<uint8_t> rgba(size_t(px) * size_t(px) * 4, 0);
+                    for (int py = 0; py < px; ++py) {
+                        for (int pxi = 0; pxi < px; ++pxi) {
+                            int hits = 0;
+                            for (int sy = 0; sy < 4; ++sy) {
+                                const float y = py + (sy + .5f) * .25f;
+                                const float t = (y - topPad) / triH;
+                                for (int sx = 0; sx < 4; ++sx) {
+                                    const float x = pxi + (sx + .5f) * .25f;
+                                    const float dx = fabsf(x - 4.f);
+                                    const float limit = std::clamp(up ? t : (1.f - t), 0.f, 1.f);
+                                    if (t >= 0.f && t <= 1.f && dx <= halfBase * limit)
+                                        ++hits;
+                                }
+                            }
+                            const size_t idx = (size_t(py) * px + pxi) * 4;
+                            rgba[idx] = uint8_t(lround(arrowColor.r * 255));
+                            rgba[idx + 1] = uint8_t(lround(arrowColor.g * 255));
+                            rgba[idx + 2] = uint8_t(lround(arrowColor.b * 255));
+                            rgba[idx + 3] = uint8_t((hits * 255 * arrowColor.a + 8) / 16);
+                        }
+                    }
+                    auto arrow = child<Image>(*content);
+                    place(*arrow, round(colX), round(rowCenter - px / 2.f), px, px);
+                    arrow->setSourceRaw(r, rgba.data(), rgba.size(), px, px, px * 4, PixmapFormat::RGBA);
+                    auto value = label(*content, textValue, 11, ink);
+                    value->setFontFamily("monospace");
+                    value->measure(r);
+                    value->setPosition(round(colX + colW - value->width()), round(rowCenter - value->height() / 2));
+                };
+                // Both rate rows sit on the shared two-line band, centred in the widget height.
+                float rowH = 0;
+                if (auto *probe = label(*content, "Ag", 11, sub, FontWeight::Normal)) {
+                    probe->setFontFamily("monospace");
+                    probe->measure(r);
+                    rowH = probe->height();
+                    auto owned = content->removeChild(probe);
+                }
+                rowH = max(8.f, rowH);
+                const float blockTop = 3 + (max(1.f, float(config.height)) - 6 - (2 * rowH + 1)) / 2;
+                const float upCenter = blockTop + rowH / 2;
+                const float downCenter = blockTop + rowH + 1 + rowH / 2;
+                drawRate(true, upSpeed, upCenter);
+                drawRate(false, downSpeed, downCenter);
             } else {
-                glyph(r, sun ? "sun" : batteryGlyph(effective), x + 13);
-                auto l = label(*content, "", 13,
-                               (!sun && config.showBatteryState && effective.charging) ? hex("#5ED98A") : text,
-                               FontWeight::SemiBold);
-                updates.emplace_back([=, this](Renderer &r) {
-                    l->setText(percent(sun ? brightnessPercent() : batteryPercent()));
-                    alignText(r, *l, x + 27, mid);
+                const float centerX = x + w / 2;
+                auto netIcon = svg(*content, r, iconFile, 24, text);
+                netIcon->setPosition(centerX - 12, mid - 12);
+                netIcon->setOpacity(iconOpacity);
+                const float trackW = max(1.f, float(config.height) - 6 - 16);
+                place(*box(*content, withAlpha(text, .14f), 1.5f), centerX - trackW / 2, mid + 15, trackW, 3);
+                if (fillFraction > 0)
+                    place(*box(*content, connecting && !eth ? muted : accentColor, 1.5f), centerX - trackW / 2,
+                          mid + 15, trackW * fillFraction, 3);
+            }
+        } else if (id == "brightness") {
+            const bool showText = showBrightnessText();
+            const float readoutW = showText ? brightnessReadoutWidth(r) : 0.f;
+            const float contentW = 24 + 5 + 2.5f + (showText ? 5 + readoutW : 0.f);
+            const float left = x + (w - contentW) / 2;
+            auto sunIcon = svg(*content, r, "../../bar/icons/brightness.svg", 24, text);
+            sunIcon->setPosition(left, mid - 12);
+            sunIcon->setOpacity(.92f);
+            const float trackX = left + 24 + 5;
+            place(*box(*content, withAlpha(text, .16f), 1.25f), trackX, mid - 10, 2.5f, 20);
+            const float level = 20 * unit(max(0, brightnessPercent()) / 100.f);
+            if (level > 0)
+                place(*box(*content, secondaryTone(), 1.25f), trackX, mid + 10 - level, 2.5f, level);
+            if (showText) {
+                const float textX = trackX + 2.5f + 5;
+                auto primary = label(*content, percent(brightnessPercent()), 11, text, FontWeight::Bold);
+                primary->setFontFamily("monospace");
+                const auto device = brightnessDeviceLabel();
+                auto secondary = label(*content, device, 11, sub);
+                secondary->setFontFamily("monospace");
+                secondary->setMaxWidth(max(46.f, measureText(r, percent(brightnessPercent()), 11, FontWeight::Bold,
+                                                              "monospace")));
+                updates.emplace_back([=, this](Renderer &cr) {
+                    primary->measure(cr);
+                    if (device.empty()) {
+                        primary->setPosition(round(textX), round(mid - primary->height() / 2));
+                        secondary->setVisible(false);
+                    } else {
+                        secondary->measure(cr);
+                        const float total = primary->height() + 1 + secondary->height();
+                        const float top = 3 + (max(1.f, float(bar.height())) - 6 - total) / 2;
+                        primary->setPosition(round(textX), round(top));
+                        secondary->setPosition(round(textX), round(top + primary->height() + 1));
+                    }
                 });
             }
+        } else if (id == "battery") {
+            const auto &bat = host.controls.devices.battery;
+            const bool ready = bat.known ? bat.ready : batteryPercent() >= 0;
+            const int pct = batteryPercent();
+            const bool charging = batteryCharging();
+            const bool plugged = batteryPlugged();
+            const bool low = batteryLow();
+            const bool critical = batteryCritical();
+            const int bucket = !ready || pct < 0 ? 0 : (pct < 12.5 ? 0 : pct < 37.5 ? 25 : pct < 62.5 ? 50 : pct < 87.5 ? 75 : 100);
+            const string iconFile = "../../bar/icons/battery-" + to_string(bucket) + ".svg";
+            const string primaryText = batteryPrimaryText();
+            const string secondaryText = batterySecondaryText();
+            const float primaryW = measureText(r, primaryText, 11, FontWeight::Bold, "monospace");
+            const float secondW = measureText(r, secondaryText, 11, FontWeight::Normal, "monospace");
+            const float textW = max(primaryW, secondW);
+            const float contentW = 24 + 7 + 3 + 7 + textW;
+            const float left = x + (w - contentW) / 2;
+            auto batteryIcon = svg(*content, r, iconFile, 24, text);
+            batteryIcon->setPosition(left, mid - 12);
+            batteryIcon->setOpacity(ready ? .92f : .35f);
+            const float trackX = left + 24 + 7;
+            place(*box(*content, withAlpha(text, .16f), 1.5f), trackX, mid - 12, 3, 24);
+            const float fill = ready ? clamp(pct / 100.f, 0.f, 1.f) : 0.f;
+            const Color stateColor = (charging || plugged) ? powerTone() : ((low || critical) ? errorTone() : accentColor);
+            if (fill > 0)
+                place(*box(*content, stateColor, 1.5f), trackX, mid + 12 - 24 * fill, 3, 24 * fill);
+            const float textX = trackX + 3 + 7;
+            const Color primaryColor = (charging || plugged) ? powerTone() : ((low || critical) ? errorTone() : text);
+            auto primary = label(*content, primaryText, 11, primaryColor, FontWeight::Bold);
+            primary->setFontFamily("monospace");
+            auto secondary = label(*content, secondaryText, 11, sub, FontWeight::Normal);
+            secondary->setFontFamily("monospace");
+            const bool showBolt = charging || plugged;
+            Image *bolt = nullptr;
+            if (showBolt) {
+                bolt = svg(*content, r, "../../bar/icons/power-bolt.svg", 9, powerTone());
+            }
+            updates.emplace_back([=, this](Renderer &cr) {
+                primary->measure(cr);
+                secondary->measure(cr);
+                const float total = primary->height() + 1 + secondary->height();
+                const float top = 3 + (max(1.f, float(bar.height())) - 6 - total) / 2;
+                primary->setPosition(round(textX), round(top));
+                if (bolt) {
+                    place(*bolt, round(textX + primary->width() + 2), round(top + primary->height() / 2 - 4), 9, 9);
+                    bolt->setVisible(showBolt);
+                }
+                secondary->setPosition(round(textX), round(top + primary->height() + 1));
+            });
         }
     }
 
@@ -622,7 +1144,7 @@ class BarScene {
         content->setSize(w, h);
         if (host.controls.themeAdapt && host.controls.hostLook) {
             text = host.controls.hostLook->ink;
-            sub = host.controls.hostLook->muted;
+            sub = withAlpha(text, .82f);
             accentColor = host.controls.hostLook->accent;
             inactiveColor = host.controls.hostLook->inactive;
         }
@@ -666,29 +1188,32 @@ class BarScene {
             for (auto &key : config.sections[i]) {
                 int currentIdx = idx++;
                 auto occurrence = occurrences[key]++;
-                float width = ideal(key);
+                float width = ideal(r, key);
                 if (!width || (key == "divider" && !g.empty() && g.back().key == key))
                     continue;
-                g.push_back({key, width, occurrence, i, currentIdx});
+                float alpha = 0.14f;
+                if (i >= 0 && i < 3 && currentIdx >= 0 && size_t(currentIdx) < config.dividerAlphas[i].size())
+                    alpha = config.dividerAlphas[i][currentIdx];
+                g.push_back({key, width, occurrence, i, currentIdx, alpha});
             }
         }
         bool overflowed[3]{};
         overflowed[1] = fit(groups[1], max(40.f, w * .48f), true);
-        float center = spanWidth(groups[1]) + (overflowed[1] ? 30.f : 0.f);
+        float center = spanWidth(groups[1]) + (overflowed[1] ? 42.f : 0.f);
         float side = max(0.f, (w - center) / 2 - (center ? 34 : 18));
         overflowed[0] = fit(groups[0], side);
         overflowed[2] = fit(groups[2], side);
-        float rightSpan = spanWidth(groups[2]) + (overflowed[2] ? 30.f : 0.f);
+        float rightSpan = spanWidth(groups[2]) + (overflowed[2] ? 42.f : 0.f);
         float start[]{15, round((w - center) / 2), w - 18 - rightSpan};
         auto drawOverflow = [&](float ox) {
-            auto mark = label(*content, "…", 18, text, FontWeight::SemiBold);
-            alignText(r, *mark, ox + 12.f, mid, true);
+            auto mark = label(*content, "…", 24, text, FontWeight::Normal);
+            alignText(r, *mark, ox + 21.f, mid, true);
         };
         for (int i = 0; i < 3; ++i) {
             float x = start[i];
             if (i == 2 && overflowed[2]) {
                 drawOverflow(x);
-                x += 30.f;
+                x += 42.f;
             }
             for (auto &slot : groups[i]) {
                 instance = slot.instance;
@@ -756,7 +1281,9 @@ class BarScene {
     bool dirty = true, moving = false;
     BarScene(Bar &owner, BarHost &shared, Niri &n, AppIndex &idx)
         : bar(owner), host(shared), config(shared.settings), index(idx),
-          text(shared.settings.light ? railInk : ink), sub(shared.settings.light ? hex("#625D70") : muted), niri(n) {}
+          text(shared.settings.light ? railInk : ink), niri(n) {
+        sub = withAlpha(text, .82f);
+    }
 
     void forgetTargets() {
         hits.clear();
@@ -775,7 +1302,7 @@ class BarScene {
         const int curBright = brightnessPercent();
         if (lastBrightness >= 0 && curBright >= 0 && curBright != lastBrightness &&
             config.brightnessReadout == "transient") {
-            brightnessReadoutUntil = micros() + 1800000;
+            brightnessReadoutUntil = micros() + 2400000;
             dirty = true;
         }
         lastBrightness = curBright;
@@ -783,6 +1310,18 @@ class BarScene {
             brightnessReadoutUntil = 0;
             if (config.brightnessReadout == "transient")
                 dirty = true;
+        }
+        {
+            const string bp = batteryPrimaryText(), bs = batterySecondaryText();
+            const string upText = speedText(next.txRate), downText = speedText(next.rxRate);
+            if (bp != lastBatteryPrimary || bs != lastBatterySecondary || upText != lastUpText ||
+                downText != lastDownText) {
+                lastBatteryPrimary = bp;
+                lastBatterySecondary = bs;
+                lastUpText = upText;
+                lastDownText = downText;
+                dirty = true;
+            }
         }
         const uint32_t themeRev = host.controls.themeRevision;
         if (lastTime == stamp && lastSeconds == config.seconds && status == next && !dirty &&
@@ -792,27 +1331,27 @@ class BarScene {
         lastSeconds = config.seconds;
         lastThemeRevision = themeRev;
         g_autoptr(GDateTime) dt = g_date_time_new_from_unix_local(now);
-        g_autofree auto time = g_date_time_format(dt, config.seconds ? "%H:%M:%S" : "%H:%M");
-        g_autofree auto day = g_date_time_format(dt, "%Y.%m.%d");
+        g_autofree auto time = g_date_time_format(dt, config.clockTimeFormat.c_str());
+        g_autofree auto day = g_date_time_format(dt, config.clockDateFormat.c_str());
         bool nextLight = config.isLight(g_date_time_get_hour(dt) * 60 + g_date_time_get_minute(dt));
         bool themeOrDay = nextLight != light || date != day;
         dirty |= light != nextLight;
         light = nextLight;
         if (host.controls.themeAdapt && host.controls.hostLook) {
             text = host.controls.hostLook->ink;
-            sub = host.controls.hostLook->muted;
+            sub = withAlpha(text, .82f);
             accentColor = host.controls.hostLook->accent;
             inactiveColor = host.controls.hostLook->inactive;
         } else {
             text = light ? hex("#1D1B20") : ink;
-            sub = light ? hex("#625D70") : muted;
+            sub = withAlpha(text, .82f);
             accentColor = accent;
             inactiveColor = inactive;
         }
         clockTime = time;
         date = day;
-        dirty |= (status.battery < 0) != (next.battery < 0) || batteryGlyph(status) != batteryGlyph(next) ||
-                 (status.brightness < 0) != (next.brightness < 0) || status.network != next.network;
+        dirty |= (status.battery < 0) != (next.battery < 0) || (status.brightness < 0) != (next.brightness < 0) ||
+                 status.network != next.network || (status.charging != next.charging);
         status = std::move(next);
         host.controls.status = status;
         host.controls.light = light;
@@ -861,7 +1400,7 @@ class BarScene {
         for (auto &h : hits) {
             h.level.target(h.target == selected ? 1 : 0);
             moving |= h.level.advance(fast, reduce);
-            h.hover->setOpacity(.12f * h.level.current);
+            h.hover->setOpacity(.0941f * h.level.current);
             float t = !reduce && h.target == flash ? unit(elapsed(flashStart) / 800) : 1;
             h.wash->setOpacity(.3f * (1 - ease(t)));
             moving |= t < 1;

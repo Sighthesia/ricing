@@ -9,7 +9,7 @@
 class Tray {
   public:
     struct Item {
-        std::string key, title, iconName;
+        std::string key, id, title, iconName;
         bool menuOnly = false;
         int width = 0, height = 0;
         std::vector<uint8_t> rgba;

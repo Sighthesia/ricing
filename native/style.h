@@ -23,6 +23,10 @@ inline float easeInOutQuad(float t) {
     return t < .5f ? 2.f * t * t : 1.f - powf(-2.f * t + 2.f, 2) / 2.f;
 }
 inline float elapsed(long long start) { return (micros() - start) * 0.001f; }
+inline Color blendColor(Color a, Color b, float t) {
+    t = unit(t);
+    return rgba(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t);
+}
 
 template <typename T> T *child(Node &parent) { return static_cast<T *>(parent.addChild(std::make_unique<T>())); }
 inline void place(Node &item, float x, float y, float w, float h) {
