@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 RESOURCES = ("modules/bar/icons", "modules/lazerbar/icons", "scripts/niri_config_dump.py", "scripts/theming",
-             "Assets/ColorScheme")
+             "Assets/ColorScheme", "assets/pam.d")
 NOTICE = "docs/native-launcher/NOTICE.txt"
 
 
@@ -62,13 +62,14 @@ def main():
         binary = bundle / "afloat-native"
         shutil.copy(args.stage / "build/afloat-native", binary)
         shutil.copy(args.stage / "build/afloat-native-ipc", bundle)
+        shutil.copy(args.stage / "build/afloat-native-pam", bundle)
         copy_tracked(ROOT, bundle, *RESOURCES)
         copy_tracked(upstream, bundle / "noctalia-assets", "lib/assets", relative_to="lib/assets")
         shutil.copyfile(ROOT / NOTICE, bundle / "NOTICE.txt")
         if stamp != versions():
             raise SystemExit("Source revision changed during build")
         (bundle / "VERSION").write_text(stamp)
-        for program in (binary, bundle / "afloat-native-ipc"):
+        for program in (binary, bundle / "afloat-native-ipc", bundle / "afloat-native-pam"):
             dynamic = subprocess.check_output(["readelf", "-d", program], text=True)
             needed = re.findall(r"\(NEEDED\).*?\[(.*?)\]", dynamic)
             if not needed:

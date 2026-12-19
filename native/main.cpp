@@ -3,6 +3,7 @@
 #include "config_lease.h"
 #include "config_snapshot.h"
 #include "config_store.h"
+#include "lock.h"
 #include "palette.h"
 #include "standalone_prefs.h"
 #include "ipc_protocol.h"
@@ -207,6 +208,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     WallpaperConfig wallpaperConfig;
     wallpaperConfig.reducedMotion = lazer::reducedMotion();
     unique_ptr<Panel> panel;
+    unique_ptr<LockScreen> lock;
     Panel::ReturnState interrupted;
     struct OutputFullscreen {
         bool fullscreen = false;
@@ -485,6 +487,18 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         barHost->controls.configLease = &configLease;
     int hostReservation = 48;
     lazer::Look look;
+    if (shell && !managed)
+        lock = make_unique<LockScreen>(wayland, renderer, true);
+    auto syncLockBackdrop = [&] {
+        if (!lock)
+            return;
+        LockScreen::Backdrop backdrop;
+        backdrop.light = wallpaperConfig.light;
+        backdrop.floor = wallpaperConfig.light ? wallpaperConfig.floorLight : wallpaperConfig.floorDark;
+        backdrop.accent = look.accent;
+        backdrop.wallpaper = wallpaperConfig.path;
+        lock->setBackdrop(backdrop);
+    };
     bool reported = false;
     bool managedPaletteReceived = false;
     string startupCachePath;
@@ -622,11 +636,16 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         setPalette(next);
         if (!managed && barHost)
             refreshStandalonePreferences(index, barHost->controls.hostLook.value_or(look));
+        syncLockBackdrop();
     };
     if (palettes && palettes->valid())
         applyPalette();
     if (!managed && barHost && !index.preferences.revision)
         refreshStandalonePreferences(index, barHost->controls.hostLook.value_or(look));
+    if (lock) {
+        syncLockBackdrop();
+        lock->startup();
+    }
     togglePreferences = [&] {
         if (!barHost || !shell || managed)
             return;
@@ -689,6 +708,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         refreshStandalonePreferences(index, barHost->controls.hostLook.value_or(look));
         if (panel)
             panel->preferencesChanged();
+        syncLockBackdrop();
         trace("standalone_reload", "moved=%d sections=%d visual=%d theme=%d prefs_rev=%d", moved, sectionsChanged ? 1 : 0,
               visualChanged ? 1 : 0, themeChanged ? 1 : 0, index.preferences.revision);
     };
@@ -703,6 +723,11 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         return true;
     };
     auto handleIpc = [&](const ipc::Request &request) -> string {
+        if (lock && lock->active() && request.target != "lock") {
+            trace("ipc_refused", "reason=locked command=%.*s.%.*s", int(request.target.size()), request.target.data(),
+                  int(request.method.size()), request.method.data());
+            return "error locked";
+        }
         if (request.route && request.route->launch) {
             trace("ipc", "command=%.*s transport=%.*s", int(request.method.size()), request.method.data(),
                   int(request.version.size()), request.version.data());
@@ -711,6 +736,24 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         }
         trace("ipc", "command=%.*s.%.*s transport=%.*s", int(request.target.size()), request.target.data(),
               int(request.method.size()), request.method.data(), int(request.version.size()), request.version.data());
+        if (request.target == "lock") {
+            if (!lock || !lock->available())
+                return "error unavailable";
+            if (request.method == "lock") {
+                if (!lock->request(false))
+                    return "error unavailable";
+                if (panel)
+                    launch("close");
+                if (barHost)
+                    barHost->controls.dismiss(true);
+                return "ok";
+            }
+            if (request.method == "unlock")
+                return lock->unlockIpc() ? "ok" : "error unavailable";
+            if (request.method == "isLocked")
+                return lock->locked() ? "ok locked" : "ok unlocked";
+            return "error unsupported";
+        }
         if (!barHost)
             return "error unavailable";
         auto &controls = barHost->controls;
@@ -828,6 +871,10 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         return "error unsupported";
     };
     wayland.setKeyboardEventCallback([&](auto &event) {
+        if (lock && lock->active()) {
+            lock->keyboard(event);
+            return;
+        }
         if (panel && panel->open)
             panel->keyboard(event);
         else if (barHost)
@@ -838,6 +885,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             panel->focus(entered);
     });
     wayland.setPointerEventCallback([&](auto &e) {
+        if (lock && lock->active())
+            return;
         if (e.surface) {
             for (auto &b : bars) {
                 if (e.surface == b->wlSurface()) {
@@ -860,6 +909,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             fn();
         timers.tick();
         wayland.repeatTick();
+        if (lock)
+            lock->tick();
         if (barHost) {
             wl_output *toggleOutput = nullptr;
             bool toggled = false;
@@ -904,12 +955,15 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                             applyPalette();
                             trace("palette_light", "light=%d", light ? 1 : 0);
                         }
+                        syncLockBackdrop();
                     }
                 }
             }
         }
         Surface::drainPendingFrameWork();
         Surface::drainPendingRenders();
+        if (lock)
+            lock->syncOutputs();
         if (managed && !reported && (!barHost || allBarsPresented())) {
             reported = true;
             puts("mounted");
@@ -969,12 +1023,21 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         }
         if (palettes && palettes->fd() >= 0)
             fds.push_back({palettes->fd(), POLLIN, 0});
+        const bool lockPolling = lock && lock->authFd() >= 0;
+        const size_t lockPollIndex = fds.size();
+        if (lockPolling)
+            fds.push_back({lock->authFd(), POLLIN, 0});
         auto texIdx = textures.addPollFds(fds);
         int timeout = timers.pollTimeoutMs();
         if (barHost)
             for (int limit : {barTimeout(), niri.timeoutMs()})
                 if (limit >= 0 && (timeout < 0 || limit < timeout))
                     timeout = limit;
+        if (lock) {
+            const int limit = lock->timeoutMs();
+            if (limit >= 0 && (timeout < 0 || limit < timeout))
+                timeout = limit;
+        }
         int repeat = wayland.repeatPollTimeoutMs();
         if (repeat >= 0 && (timeout < 0 || repeat < timeout))
             timeout = repeat;
@@ -999,12 +1062,16 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             wl_display_cancel_read(display);
         else if (wl_display_read_events(display) < 0)
             throw runtime_error(wayland.describeDisplayError());
+        if (result >= 0 && (fds[0].revents & POLLIN) && wl_display_dispatch_pending(display) < 0)
+            throw runtime_error(wayland.describeDisplayError());
         if (result < 0 && errno == EINTR)
             continue;
         if (result < 0 || fds[0].revents & (POLLHUP | POLLERR))
             throw runtime_error("Wayland disconnected");
         if (fds[4].revents)
             break;
+        if (lockPolling && lockPollIndex < fds.size() && fds[lockPollIndex].revents)
+            lock->drainAuth();
         if (fds[3].revents)
             DeferredCall::drainWakeFd();
         if (managed && fds[6].revents) {
@@ -1193,6 +1260,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                     }
                     trace("wallpaper_config", "mode=%s configured=%d", wallpaperConfig.mode.c_str(),
                           !wallpaperConfig.path.empty());
+                    syncLockBackdrop();
                 } else if (barHost && cmd.starts_with("palette:")) {
                     if (!palettes || !palettes->applyHost(cmd))
                         return false;
@@ -1224,6 +1292,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                     // Legacy bare datagrams could bypass the parent's single-owner
                     // arbitration; only the stdin bridge may drive a managed child.
                     trace("ipc", "transport=legacy managed=1 ignored");
+                } else if (known && lock && lock->active()) {
+                    trace("ipc_refused", "reason=locked command=%s transport=legacy", cmd.c_str());
                 } else if (known) {
                     trace("ipc", "command=%s transport=legacy", cmd.c_str());
                     if (cmd == "quit")

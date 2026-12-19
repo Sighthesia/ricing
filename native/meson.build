@@ -12,6 +12,14 @@ foreach mode, suffix : {'client-header':'h', 'private-code':'c'}
     input: 'wlr-layer-shell-unstable-v1.xml', output: 'layer-shell.' + suffix,
     command: [scanner, mode, '@INPUT@', '@OUTPUT@'])
 endforeach
+session_lock = []
+foreach mode, suffix : {'client-header':'h', 'private-code':'c'}
+  session_lock += custom_target('ext-session-lock-' + mode,
+    input: 'ext-session-lock-v1.xml', output: 'ext-session-lock-client-protocol.' + suffix,
+    command: [scanner, mode, '@INPUT@', '@OUTPUT@'])
+endforeach
+cpp = meson.get_compiler('cpp')
+pam = cpp.find_library('pam', required: true)
 categories = custom_target('application-categories',
   input: 'afloat/services/launcher/LauncherCategories.js', output: ['categories.inc', 'clipboard.inc'],
   command: [find_program('python3'), files('src/categories.py'), '@INPUT@', '@OUTPUT@'])
@@ -19,7 +27,10 @@ categories = custom_target('application-categories',
 executable('afloat-native', 'src/main.cpp', 'src/audio.cpp', 'src/tray.cpp', 'src/controls.cpp', 'src/devices.cpp',
   'noctalia/lib/system/icon_resolver.cpp', 'noctalia/lib/system/freedesktop_key_file.cpp',
   'src/niri.cpp', 'src/bar.cpp', 'src/bar_state.cpp', 'src/config_snapshot.cpp', 'src/config_store.cpp', 'src/config_lease.cpp', 'src/layout_edit.cpp', 'src/apps.cpp', 'src/launch_history.cpp', 'src/panel.cpp', 'src/preferences.cpp', 'src/standalone_prefs.cpp',
-  'src/notices.cpp', 'src/cards.cpp', 'src/media.cpp', 'src/sources.cpp', 'src/spectrum.cpp', 'src/wallpaper.cpp', 'src/palette.cpp', categories, layer,
+  'src/notices.cpp', 'src/cards.cpp', 'src/media.cpp', 'src/sources.cpp', 'src/spectrum.cpp', 'src/wallpaper.cpp', 'src/palette.cpp', 'src/lock.cpp', categories, layer, session_lock,
   dependencies: [noctalia_ui_codecs_dep, dependency('gio-unix-2.0'), dependency('threads'), dependency('libpulse'), dependency('aubio'), dependency('libpipewire-0.3')])
+
+executable('afloat-native-pam', 'src/pam_helper_main.cpp',
+  dependencies: [dependency('threads'), pam])
 
 executable('afloat-native-ipc', 'src/ipc_client.cpp')
