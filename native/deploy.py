@@ -102,8 +102,6 @@ def verify_bundle(bundle):
             raise ValueError(f"symlink inside release bundle: {rel}")
         if rel != "SHA256SUMS" and rel not in entries:
             raise ValueError(f"unlisted file in release bundle: {rel}")
-    if "afloat-native-pam" in entries:
-        validate_pam_config(bundle / "assets/pam.d/passwd")
     version = {}
     for line in (bundle / "VERSION").read_text().splitlines():
         if "=" in line:
@@ -297,6 +295,8 @@ def command_install(root, args):
     bundle = args.bundle.resolve()
     try:
         verified = verify_bundle(bundle)
+        if "afloat-native-pam" in verified["manifest"]:
+            validate_pam_config(bundle / "assets/pam.d/passwd")
     except (ValueError, OSError) as error:
         return fail(f"invalid release bundle: {error}")
     destination, error = copy_release(root, bundle, verified)
