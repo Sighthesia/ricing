@@ -701,21 +701,16 @@ class BarScene {
         return max(percentW, min(deviceW, max(46.f, percentW)));
     }
     float mediaTextWidth(Renderer &r) {
-        auto p = host.controls.player();
-        const auto &rm = host.controls.remoteMedia;
-        const bool remote = rm.known && rm.present;
-        const bool lyric = remote && !rm.lyric.empty();
+        const auto view = host.controls.mediaView();
+        const bool lyric = !view.lyric.empty();
         string primary, secondary;
         if (lyric) {
-            primary = rm.lyric;
-            secondary = !rm.artist.empty() && !rm.title.empty() ? rm.artist + " - " + rm.title
-                                                                : (!rm.artist.empty() ? rm.artist : rm.title);
-        } else if (remote) {
-            primary = rm.title.empty() ? rm.identity : rm.title;
-            secondary = rm.artist;
-        } else if (p) {
-            primary = p->title.empty() ? p->identity : p->title;
-            secondary = p->artist;
+            primary = view.lyric;
+            secondary = !view.artist.empty() && !view.title.empty() ? view.artist + " - " + view.title
+                                                                    : (!view.artist.empty() ? view.artist : view.title);
+        } else if (view.has) {
+            primary = view.title.empty() ? view.identity : view.title;
+            secondary = view.artist;
         }
         auto *probePrimary = label(*content, primary, 12, text, FontWeight::Bold);
         probePrimary->setMaxLines(1);
@@ -728,7 +723,7 @@ class BarScene {
         return w;
     }
     bool hasMedia() const {
-        return host.controls.player() || (host.controls.remoteMedia.known && host.controls.remoteMedia.present);
+        return host.controls.mediaView().has;
     }
 
     float ideal(Renderer &r, const string &id) {
@@ -913,18 +908,15 @@ class BarScene {
             if (dot)
                 place(*box(*content, accentColor), left + 24 + 5, mid - 2.75f, 5.5f, 5.5f);
         } else if (id == "media") {
-            auto p = host.controls.player();
-            const auto &rm = host.controls.remoteMedia;
-            const bool remote = rm.known && rm.present;
-            if (!p && !remote)
+            const auto view = host.controls.mediaView();
+            if (!view.has)
                 return;
-            const bool playing = remote ? rm.playing : p->playing;
-            const string art = remote ? rm.art : p->art;
-            const string title = remote ? rm.title : p->title;
-            const string identity = remote ? (rm.identity.empty() && p ? p->identity : rm.identity)
-                                           : p->identity;
-            const bool lyric = remote && !rm.lyric.empty();
-            const string artist = remote ? rm.artist : p->artist;
+            const bool playing = view.playing;
+            const string &art = view.art;
+            const string &title = view.title;
+            const string &identity = view.identity;
+            const bool lyric = !view.lyric.empty();
+            const string &artist = view.artist;
             button({Target::Popup, 0, {Control::Music}}, x, w);
             const float coverSize = max(26.f, float(config.height) - 6 - 8);
             const float coverX = x + 8, coverY = mid - coverSize / 2;
@@ -965,7 +957,7 @@ class BarScene {
             progressTick->setHitTestVisible(false);
             place(*progressTick, progressX, trackTop + trackH, 3, 0);
             progressTick->setVisible(false);
-            string primaryText = lyric ? rm.lyric : (title.empty() ? identity : title);
+            string primaryText = lyric ? view.lyric : (title.empty() ? identity : title);
             string secondaryText = lyric
                                        ? (!artist.empty() && !title.empty() ? artist + " - " + title
                                                                             : (!artist.empty() ? artist : title))
@@ -1716,8 +1708,7 @@ class BarScene {
             const Color beatTrackWash =
                 light ? spectrumMixStraight(accentColor, hex("#FFFFFF"), .72f) : flashGlow;
             const Color tickWash = light ? hex("#FFFFFF") : flashWash;
-            const bool hasMedia =
-                controls.player() || (controls.remoteMedia.known && controls.remoteMedia.present);
+            const bool hasMedia = controls.mediaView().has;
             const bool spectrumEnabled = config.showAudioSpectrum && !reduce && hasMedia;
             if (spectrumView.mounted()) {
                 if (sp.beatSerial() != spectrumBeat) {

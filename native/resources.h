@@ -34,6 +34,11 @@ inline const std::string &themingScript() {
     return path;
 }
 
+inline const std::string &lyricsBridge() {
+    static const auto path = (root() / "scripts/netease_web_lyrics_bridge.py").string();
+    return path;
+}
+
 inline void requireBundle() {
     for (const auto &file : {icons() + "/apps.svg", icons() + "/launcher.svg",
                              assets() + "/fonts/noctalia-tabler.ttf", assets() + "/fonts/tabler.json",
