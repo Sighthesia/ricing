@@ -30,6 +30,7 @@ struct Action {
         Mute,
         Volume,
         TrayIcon,
+        TrayMenu,
         Prev,
         Today,
         Next,
@@ -384,12 +385,20 @@ class Flyout final : public Surface {
         header(*face, r, "系统托盘", "apps", mainRect.w);
         auto &n = pane(*face, mainRect.w, mainRect.h, 48, h, 0);
         float y = 6;
+        const float rowW = mainRect.w - 12;
         for (auto &item : host.tray->items) {
-            action(n, {6, y, mainRect.w - 12, 40}, {Action::TrayIcon, 0, Audio::Output, 0, item.key});
+            const bool menu = item.hasMenu;
+            const float mainW = menu ? rowW - 34 : rowW;
+            action(n, {6, y, mainW, 40}, {Action::TrayIcon, 0, Audio::Output, 0, item.key});
             glyph(n, r, "app-window", 26, y + 20, 18, secondary);
-            line(n, r, item.title.empty() ? item.key : item.title, 46, y + 20, mainRect.w - 84);
-            if (item.hasMenu)
-                glyph(n, r, "chevron-right", mainRect.w - 24, y + 20, 16, secondary);
+            line(n, r, item.title.empty() ? item.key : item.title, 46, y + 20, mainW - 52);
+            if (menu) {
+                // Dedicated menu affordance (Quick's drawer chevron button):
+                // a row without ItemIsMenu activates the app on left click, so
+                // this button is the only pointer path into its DBusMenu.
+                action(n, {6 + rowW - 34, y, 34, 40}, {Action::TrayMenu, 0, Audio::Output, 0, item.key});
+                glyph(n, r, "chevron-right", 6 + rowW - 20, y + 20, 16, secondary);
+            }
             y += 40;
         }
     }
@@ -1468,6 +1477,10 @@ class Flyout final : public Surface {
         case Action::TrayIcon:
             host.click({Control::Item, a.key}, anchor, BTN_LEFT);
             break;
+        case Action::TrayMenu:
+            trace("tray_menu", "key=%s", a.key.c_str());
+            host.click({Control::Item, a.key}, anchor, BTN_RIGHT);
+            break;
         case Action::Device:
             host.audio->setDefault(a.kind, a.device);
             break;
@@ -1823,6 +1836,11 @@ class Flyout final : public Surface {
         if (e.type == P::Button) {
             if (e.pressed && !mainRect.contains(px, py) && !subRect.contains(px, py)) {
                 host.dismiss();
+                return;
+            }
+            if (e.button == BTN_RIGHT) {
+                if (e.pressed && h && (h->action.type == Action::TrayIcon || h->action.type == Action::TrayMenu))
+                    invoke({Action::TrayMenu, 0, Audio::Output, 0, h->action.key}, h->column);
                 return;
             }
             if (e.button != BTN_LEFT)
