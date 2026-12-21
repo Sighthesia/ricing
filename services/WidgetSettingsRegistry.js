@@ -47,7 +47,7 @@ var _definitions = {
         panelKey: "media",
         instanceScoped: true,
         defaults: {
-            lyricsDisplayMode: "Original",
+            lyricsDisplayMode: "Translated",
             minWidth: 180,
             maxWidth: 240,
             spectrumHeight: 100,

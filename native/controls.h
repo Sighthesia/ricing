@@ -5,6 +5,7 @@
 #include "feedback.h"
 #include <optional>
 #include "media.h"
+#include "lyrics.h"
 #include "bar_state.h"
 #include "panel.h"
 #include "spectrum.h"
@@ -64,6 +65,9 @@ class Controls {
     AppIndex &index;
     std::unique_ptr<Notices> notices;
     std::unique_ptr<Media> media;
+    // Standalone NetEase / YesPlayMusic lyric session; null while managed or
+    // when the bar has no media widget.
+    std::unique_ptr<Lyrics> lyrics;
     std::unique_ptr<Spectrum> spectrum;
     std::function<void()> onVisualUpdate;
     std::unique_ptr<ToastStack> toasts;
@@ -102,6 +106,16 @@ class Controls {
         bool capsKnown = false, canPrev = false, canToggle = false, canNext = false;
         std::string title, artist, album, art, lyric, nextLyric, identity;
     } remoteMedia;
+    // Effective surface state: managed Quick snapshot, or local MPRIS merged
+    // with the standalone lyric session. Progress stays on Media's local clock.
+    struct MediaView {
+        bool has = false, playing = false, hasPlayer = false, hasLyric = false;
+        bool canPrev = false, canToggle = false, canNext = false, canSeek = false;
+        std::string title, artist, album, art, identity, lyric, nextLyric;
+    };
+    MediaView mediaView() const;
+    std::string displayedMedia;
+    void syncLyrics();
     Controls(WaylandConnection &, RenderContext &, const BarSettings &, AppIndex &);
     ~Controls();
     bool updateDevices(std::string_view);

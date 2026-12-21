@@ -30,6 +30,7 @@ struct Action {
         Mute,
         Volume,
         TrayIcon,
+        TrayMenu,
         Prev,
         Today,
         Next,
@@ -118,6 +119,17 @@ const Audio::Device *device(const Audio &audio, Audio::Kind kind, uint32_t id) {
         if (d.kind == kind && d.id == id)
             return &d;
     return nullptr;
+}
+Lyrics::Playback lyricsPlayback(const Media::Player *p) {
+    Lyrics::Playback playback;
+    if (p) {
+        playback.hasPlayer = true;
+        playback.playing = p->playing;
+        playback.title = p->title;
+        playback.artist = p->artist;
+        playback.positionMs = p->position > 0 ? p->position / 1000 : 0;
+    }
+    return playback;
 }
 } // namespace
 
@@ -373,12 +385,20 @@ class Flyout final : public Surface {
         header(*face, r, "系统托盘", "apps", mainRect.w);
         auto &n = pane(*face, mainRect.w, mainRect.h, 48, h, 0);
         float y = 6;
+        const float rowW = mainRect.w - 12;
         for (auto &item : host.tray->items) {
-            action(n, {6, y, mainRect.w - 12, 40}, {Action::TrayIcon, 0, Audio::Output, 0, item.key});
+            const bool menu = item.hasMenu;
+            const float mainW = menu ? rowW - 34 : rowW;
+            action(n, {6, y, mainW, 40}, {Action::TrayIcon, 0, Audio::Output, 0, item.key});
             glyph(n, r, "app-window", 26, y + 20, 18, secondary);
-            line(n, r, item.title.empty() ? item.key : item.title, 46, y + 20, mainRect.w - 84);
-            if (item.hasMenu)
-                glyph(n, r, "chevron-right", mainRect.w - 24, y + 20, 16, secondary);
+            line(n, r, item.title.empty() ? item.key : item.title, 46, y + 20, mainW - 52);
+            if (menu) {
+                // Dedicated menu affordance (Quick's drawer chevron button):
+                // a row without ItemIsMenu activates the app on left click, so
+                // this button is the only pointer path into its DBusMenu.
+                action(n, {6 + rowW - 34, y, 34, 40}, {Action::TrayMenu, 0, Audio::Output, 0, item.key});
+                glyph(n, r, "chevron-right", 6 + rowW - 20, y + 20, 16, secondary);
+            }
             y += 40;
         }
     }
@@ -843,22 +863,20 @@ class Flyout final : public Surface {
     static constexpr float gapBetweenCards = 6;
     void music(Renderer &r) {
         auto p = host.player();
-        const auto &rm = host.remoteMedia;
-        const bool remote = rm.known && rm.present;
-        const bool has = p || remote;
-        const bool playing = remote ? rm.playing : (p && p->playing);
-        const string title = remote ? rm.title : (p ? p->title : "");
-        const string artist = remote ? rm.artist : (p ? p->artist : "");
-        const string album = remote ? rm.album : (p ? p->album : "");
-        const string art = remote ? rm.art : (p ? p->art : "");
-        const string identity = remote ? (rm.identity.empty() && p ? p->identity : rm.identity)
-                                       : (p ? p->identity : "");
-        const bool hasLyric = remote && (!rm.lyric.empty() || !rm.nextLyric.empty());
+        const auto view = host.mediaView();
+        const bool has = view.has;
+        const bool playing = view.playing;
+        const string &title = view.title;
+        const string &artist = view.artist;
+        const string &album = view.album;
+        const string &art = view.art;
+        const string &identity = view.identity;
+        const bool hasLyric = view.hasLyric;
         const float lyricH = hasLyric
-                                 ? 12.f + (rm.lyric.empty() ? 0.f : 20.f) + (rm.nextLyric.empty() ? 0.f : 18.f) +
+                                 ? 12.f + (view.lyric.empty() ? 0.f : 20.f) + (view.nextLyric.empty() ? 0.f : 18.f) +
                                        6.f
                                  : 0.f;
-        const size_t rows = p ? host.media->players.size() : (remote ? 1 : 0);
+        const size_t rows = p ? host.media->players.size() : (has ? 1 : 0);
         const bool spectrumBand = has && host.spectrum && host.config.showAudioSpectrum && !reduce;
         const float bandOffset = spectrumBand ? 44.f : 0.f;
         float length = has ? (208.f + rows * 40.f) + lyricH + bandOffset : 100.f;
@@ -932,12 +950,12 @@ class Flyout final : public Surface {
             place(*box(area, withAlpha(inkColor, .05f), 6), 12, top, w - 24, lyricH - 8);
             place(*box(area, accent, 2), 16, top + 8, 3, lyricH - 24);
             float ty = top + 10;
-            if (!rm.lyric.empty()) {
-                line(area, r, rm.lyric, 28, ty + 8, w - 52, 14, FontWeight::SemiBold);
+            if (!view.lyric.empty()) {
+                line(area, r, view.lyric, 28, ty + 8, w - 52, 14, FontWeight::SemiBold);
                 ty += 20;
             }
-            if (!rm.nextLyric.empty())
-                line(area, r, rm.nextLyric, 28, ty + 8, w - 52, 12, FontWeight::Normal, true);
+            if (!view.nextLyric.empty())
+                line(area, r, view.nextLyric, 28, ty + 8, w - 52, 12, FontWeight::Normal, true);
         }
     }
     void calendar(Renderer &r) {
@@ -1318,9 +1336,7 @@ class Flyout final : public Surface {
             return;
         if (owner.type == Control::Music && host.spectrum) {
             auto &sp = *host.spectrum;
-            const auto p = host.player();
-            const auto &rm = host.remoteMedia;
-            const bool has = p || (rm.known && rm.present);
+            const bool has = host.mediaView().has;
             const bool enabled = !reduce && host.config.showAudioSpectrum && has;
             if (sp.beatSerial() != mediaSpectrumBeat) {
                 mediaSpectrumBeat = sp.beatSerial();
@@ -1460,6 +1476,10 @@ class Flyout final : public Surface {
             break;
         case Action::TrayIcon:
             host.click({Control::Item, a.key}, anchor, BTN_LEFT);
+            break;
+        case Action::TrayMenu:
+            trace("tray_menu", "key=%s", a.key.c_str());
+            host.click({Control::Item, a.key}, anchor, BTN_RIGHT);
             break;
         case Action::Device:
             host.audio->setDefault(a.kind, a.device);
@@ -1818,6 +1838,11 @@ class Flyout final : public Surface {
                 host.dismiss();
                 return;
             }
+            if (e.button == BTN_RIGHT) {
+                if (e.pressed && h && (h->action.type == Action::TrayIcon || h->action.type == Action::TrayMenu))
+                    invoke({Action::TrayMenu, 0, Audio::Output, 0, h->action.key}, h->column);
+                return;
+            }
             if (e.button != BTN_LEFT)
                 return;
             if (e.pressed) {
@@ -1903,23 +1928,15 @@ class MusicOverlay final : public Surface {
         string title, artist;
     };
     State state() const {
-        auto p = host.player();
-        const auto &rm = host.remoteMedia;
-        const bool remote = rm.known && rm.present;
+        const auto view = host.mediaView();
         State s;
-        s.has = p || remote;
-        s.playing = remote ? rm.playing : (p && p->playing);
-        s.title = remote ? rm.title : (p ? p->title : "");
-        s.artist = remote ? rm.artist : (p ? p->artist : "");
-        if (p) {
-            s.canPrev = p->canPrev;
-            s.canNext = p->canNext;
-            s.canPlay = s.playing ? p->canPause : p->canPlay;
-        } else if (remote && rm.capsKnown) {
-            s.canPrev = rm.canPrev;
-            s.canPlay = rm.canToggle;
-            s.canNext = rm.canNext;
-        }
+        s.has = view.has;
+        s.playing = view.playing;
+        s.title = view.title;
+        s.artist = view.artist;
+        s.canPrev = view.canPrev;
+        s.canPlay = view.canToggle;
+        s.canNext = view.canNext;
         return s;
     }
     void setKeyboard(bool active) {
@@ -2290,8 +2307,22 @@ void Controls::syncSources() {
         standalone.reset();
     else if (!standalone)
         standalone = make_unique<Devices>(config.brightnessStep);
+    syncLyrics();
+}
+void Controls::syncLyrics() {
+    const bool want = !config.managed && config.contains("media");
+    if (!want) {
+        if (lyrics)
+            lyrics.reset();
+        return;
+    }
+    if (!lyrics) {
+        lyrics = make_unique<Lyrics>();
+        lyrics->start(micros() / 1000);
+    }
 }
 Controls::~Controls() {
+    lyrics.reset();
     overlay.reset();
     flyout.reset();
     toasts.reset();
@@ -2299,6 +2330,78 @@ Controls::~Controls() {
 const Media::Player *Controls::player() const {
     auto it = ranges::find(media->players, media->selected, &Media::Player::key);
     return it == media->players.end() ? nullptr : &*it;
+}
+Controls::MediaView Controls::mediaView() const {
+    MediaView view;
+    const Media::Player *p = player();
+    const auto &rm = remoteMedia;
+    const bool remote = rm.known && rm.present;
+    auto localCaps = [&] {
+        if (!p)
+            return;
+        view.canPrev = p->canPrev;
+        view.canNext = p->canNext;
+        view.canToggle = p->playing ? p->canPause : p->canPlay;
+        view.canSeek = p->canSeek;
+    };
+    if (remote) {
+        // Managed Quick snapshot: it already owns metadata, cover fallback and
+        // the merged lyric window; local MPRIS still drives transport/progress.
+        view.has = true;
+        view.hasPlayer = p != nullptr;
+        view.playing = rm.playing;
+        view.title = rm.title;
+        view.artist = rm.artist;
+        view.album = rm.album;
+        view.art = rm.art;
+        view.identity = rm.identity.empty() && p ? p->identity : rm.identity;
+        view.lyric = rm.lyric;
+        view.nextLyric = rm.nextLyric;
+        view.hasLyric = !view.lyric.empty() || !view.nextLyric.empty();
+        if (p)
+            localCaps();
+        else if (rm.capsKnown) {
+            view.canPrev = rm.canPrev;
+            view.canToggle = rm.canToggle;
+            view.canNext = rm.canNext;
+        }
+        return view;
+    }
+    const bool lyricActive = lyrics && lyrics->active();
+    if (p) {
+        view.has = true;
+        view.hasPlayer = true;
+        view.playing = p->playing;
+        view.title = p->title;
+        view.artist = p->artist;
+        view.album = p->album;
+        view.art = p->art;
+        view.identity = p->identity;
+        localCaps();
+        if (lyricActive && lyrics->bound(lyricsPlayback(p))) {
+            view.lyric = lyrics->displayLyric();
+            view.nextLyric = lyrics->displayNextLyric();
+            view.hasLyric = !view.lyric.empty() || !view.nextLyric.empty();
+            if (view.title.empty())
+                view.title = lyrics->title();
+            if (view.artist.empty())
+                view.artist = lyrics->artist();
+        }
+        return view;
+    }
+    if (lyricActive) {
+        // Web-only lyric session (browser NetEase / YesPlayMusic without an
+        // active MPRIS player): read-only metadata and lyrics.
+        view.has = true;
+        view.playing = lyrics->playing();
+        view.title = lyrics->title();
+        view.artist = lyrics->artist();
+        view.identity = "netease-web";
+        view.lyric = lyrics->displayLyric();
+        view.nextLyric = lyrics->displayNextLyric();
+        view.hasLyric = !view.lyric.empty() || !view.nextLyric.empty();
+    }
+    return view;
 }
 void Controls::command(string_view cmd, wl_output *output) {
     if (cmd == "notifications")
@@ -2740,6 +2843,8 @@ void Controls::refresh(Control::Type type) {
 void Controls::addPoll(vector<pollfd> &fds) {
     fds.push_back({notices->fd, POLLIN, 0});
     fds.push_back({media->fd, POLLIN, 0});
+    if (lyrics && lyrics->fd() >= 0)
+        fds.push_back({lyrics->fd(), POLLIN, 0});
     if (audio)
         fds.push_back({audio->fd, POLLIN, 0});
     if (tray)
@@ -2757,6 +2862,8 @@ void Controls::dispatch(const vector<pollfd> &fds) {
             notices->drain();
         if (p.fd == media->fd)
             media->drain();
+        if (lyrics && lyrics->fd() >= 0 && p.fd == lyrics->fd())
+            lyrics->drain(micros() / 1000);
         if (audio && p.fd == audio->fd)
             audio->drain();
         if (tray && p.fd == tray->fd)
@@ -2787,6 +2894,8 @@ void Controls::dispatch(const vector<pollfd> &fds) {
 bool Controls::tick() {
     bool changed = false;
     syncSpectrum();
+    if (lyrics)
+        lyrics->update(lyricsPlayback(player()), micros() / 1000, config.preferTranslatedLyrics);
     if (deviceChanged) {
         deviceChanged = false;
         changed = true;
@@ -2803,6 +2912,25 @@ bool Controls::tick() {
         if (onVisualUpdate)
             onVisualUpdate();
         refresh(Control::Music);
+    }
+    {
+        const auto view = mediaView();
+        const string signature = (view.has ? "1" : "0") + string(view.playing ? "1" : "0") + "|" + view.title +
+                                 "|" + view.artist + "|" + view.album + "|" + view.art + "|" + view.identity + "|" +
+                                 view.lyric + "|" + view.nextLyric + "|" +
+                                 (view.hasLyric ? "1" : "0") + (view.hasPlayer ? "1" : "0") +
+                                 (view.canPrev ? "1" : "0") + (view.canToggle ? "1" : "0") +
+                                 (view.canNext ? "1" : "0") + (view.canSeek ? "1" : "0");
+        if (signature != displayedMedia) {
+            const bool wasPresent = !displayedMedia.empty();
+            displayedMedia = signature;
+            if (wasPresent || view.has) {
+                changed = true;
+                if (onVisualUpdate)
+                    onVisualUpdate();
+                refresh(Control::Music);
+            }
+        }
     }
     bool center = flyout && !flyout->closing && flyout->owner.type == Control::Center;
     if (holding != center) {

@@ -243,6 +243,13 @@ Singleton {
         : (root.currentLyric !== ""
             ? root.currentLyric
             : (root.currentTranslatedLyric !== "" ? root.currentTranslatedLyric : ""))
+    readonly property string displayNextLyric: root.preferTranslatedLyrics
+        ? (root.nextTranslatedLyric !== ""
+            ? root.nextTranslatedLyric
+            : (root.nextLyric !== "" ? root.nextLyric : ""))
+        : (root.nextLyric !== ""
+            ? root.nextLyric
+            : (root.nextTranslatedLyric !== "" ? root.nextTranslatedLyric : ""))
     readonly property bool _compactOriginalIsInstrumental: root._isInstrumentalLyric(root._compactDisplayedLyric)
     readonly property string compactOriginalLyric: root._compactOriginalIsInstrumental ? "" : root._compactDisplayedLyric
     readonly property string compactOriginalLyricKey: root._compactOriginalIsInstrumental ? "" : root._compactDisplayedLyricKey

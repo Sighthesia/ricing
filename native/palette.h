@@ -55,6 +55,11 @@ class PaletteService {
     bool hasLight() const { return hasLight_; }
     bool valid() const { return current_.valid; }
     int fd() const { return wakeFd; }
+    // Increments whenever the active palette is resolved, so consumers can
+    // re-render app themes after a same-mode palette change.
+    uint64_t revision() const { return revision_; }
+    // Palette cache file consumed by apply_app_themes.py in standalone mode.
+    static std::string cachePath();
 
   private:
     struct Job {
@@ -70,7 +75,6 @@ class PaletteService {
     void enqueue(const std::string &path, const std::string &scheme, int delayMs);
     void workerLoop(std::stop_token stop);
     void resolve();
-    static std::string cachePath();
     static std::string presetPath(const std::string &name);
 
     std::mutex mutex;
@@ -89,5 +93,6 @@ class PaletteService {
     NativePalette current_, dark_, light_;
     bool hasDark_ = false, hasLight_ = false;
     bool isLight_ = false, adapt_ = true;
+    uint64_t revision_ = 0;
     std::string path_, scheme_;
 };
