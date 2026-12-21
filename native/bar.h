@@ -15,6 +15,7 @@ class BarHost {
     StatusSource source{settings};
     Controls controls;
     Status latestStatus;
+    std::string systemScheme;
 
     BarHost(WaylandConnection &, RenderContext &, AppIndex &, bool managed);
     bool hasBluetooth() const;

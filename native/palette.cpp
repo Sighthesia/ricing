@@ -298,6 +298,7 @@ void PaletteService::resolve() {
     current_.valid = present;
     current_.light = isLight_;
     current_.adapt = adapt_;
+    ++revision_;
 }
 
 void PaletteService::startStandalone(const std::string &path, const std::string &scheme, bool light, bool adapt,

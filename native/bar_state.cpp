@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <glib.h>
 #include <sstream>
 #include <stdexcept>
 using namespace std;
@@ -153,12 +154,6 @@ static bool readNetDev(uint64_t &rx, uint64_t &tx) {
 }
 } // namespace
 
-bool BarSettings::isLight(int minute) const {
-    if (!automatic)
-        return light;
-    return sunrise < sunset ? minute >= sunrise && minute < sunset : minute >= sunrise || minute < sunset;
-}
-
 static bool supportedWidget(const string &id) {
     static const vector<string> supported{"launcher", "active-window", "workspaces", "clock", "divider",
                                           "tray", "volume", "network", "brightness", "battery",
@@ -250,8 +245,27 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
     out.cornerRadius =
         value(appearance, "screenRoundedCorners", true) ? clamp(value(appearance, "screenCornerRadius", 16), 0, 64) : 0;
     auto scheme = value(appearance, "colorScheme", "auto"s);
+    for (auto &c : scheme)
+        c = char(g_ascii_tolower(c));
     out.light = scheme == "light";
-    out.automatic = scheme == "auto";
+    out.automatic = scheme != "dark" && scheme != "light";
+    auto textField = [&](const char *key) -> string {
+        auto it = appearance.find(key);
+        if (it == appearance.end())
+            return {};
+        if (it->is_string())
+            return it->get<string>();
+        if (it->is_number())
+            return it->dump();
+        return {};
+    };
+    const string autoMode = textField("colorSchemeAutoMode");
+    out.colorSchemeAutoMode = autoMode == "location" || autoMode == "system" ? autoMode : "time";
+    out.autoLatitude = textField("autoLatitude");
+    out.autoLongitude = textField("autoLongitude");
+    out.syncAppThemes = value(appearance, "syncAppThemes", false);
+    out.syncSystemTheme = value(appearance, "syncSystemTheme", true);
+    out.terminalClearText = value(appearance, "terminalClearText", true);
     auto minutes = [&](const char *field, int fallback) {
         auto time = value(appearance, field, ""s);
         int h, m;

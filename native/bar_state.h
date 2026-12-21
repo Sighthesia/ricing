@@ -19,6 +19,7 @@ struct BarSettings {
     bool showDate = true, showActiveIcon = true, showBatteryState = true;
     bool showAudioSpectrum = true;
     bool preferTranslatedLyrics = true;
+    bool syncAppThemes = false, syncSystemTheme = true, terminalClearText = true;
     int mediaMinWidth = 180;
     std::string brightnessReadout = "always";
     std::string activeDesktopLabel = "桌面";
@@ -32,8 +33,13 @@ struct BarSettings {
     std::string themeScheme = "tonal-spot", presetScheme;
     bool themeAdaptation = true;
     bool autoHideFullscreen = true;
+    // Automatic switching source: "time" uses autoSunrise/autoSunset,
+    // "location" resolves the solar timetable from autoLatitude/autoLongitude
+    // (falling back to the manual times when invalid), "system" follows the
+    // OS color scheme with a time fallback.
+    std::string colorSchemeAutoMode = "time";
+    std::string autoLatitude, autoLongitude;
     int sunrise = 390, sunset = 1110;
-    bool isLight(int minute) const;
     std::array<std::vector<std::string>, 3> sections;
     // Parallel to sections: per-slot divider alpha from divider:<key>.opacity.
     std::array<std::vector<float>, 3> dividerAlphas;

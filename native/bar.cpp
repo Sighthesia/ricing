@@ -1,6 +1,7 @@
 #include "bar.h"
 #include "launcher_motion.h"
 #include "style.h"
+#include "theme_schedule.h"
 #include "spectrum_view.h"
 #include "core/ui_phase.h"
 #include "render/core/texture_manager.h"
@@ -1604,7 +1605,7 @@ class BarScene {
         }
         g_autofree auto time = g_date_time_format(dt, config.clockTimeFormat.c_str());
         g_autofree auto day = g_date_time_format(dt, config.clockDateFormat.c_str());
-        bool nextLight = config.isLight(hour * 60 + minute);
+        bool nextLight = effectiveLight(config, dt, host.systemScheme);
         bool themeOrDay = nextLight != light || date != day;
         dirty |= light != nextLight;
         light = nextLight;

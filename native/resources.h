@@ -43,6 +43,7 @@ inline void requireBundle() {
     for (const auto &file : {icons() + "/apps.svg", icons() + "/launcher.svg",
                              assets() + "/fonts/noctalia-tabler.ttf", assets() + "/fonts/tabler.json",
                              shortcutsHelper(), themingScript(),
+                             (root() / "scripts/theming/apply_app_themes.py").string(),
                              (root() / "scripts/theming/lib/__init__.py").string()}) {
         if (!fs::is_regular_file(file))
             throw std::runtime_error("incomplete native release: missing " + file);

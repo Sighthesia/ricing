@@ -1,4 +1,5 @@
 #include "bar.h"
+#include "app_theme.h"
 #include "bridge.h"
 #include "config_lease.h"
 #include "config_snapshot.h"
@@ -7,6 +8,7 @@
 #include "palette.h"
 #include "session_actions.h"
 #include "standalone_prefs.h"
+#include "theme_schedule.h"
 #include "ipc_protocol.h"
 #include "style.h"
 #include "wallpaper.h"
@@ -204,6 +206,9 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     Sources sources;
     unique_ptr<BarHost> barHost;
     unique_ptr<PaletteService> palettes;
+    unique_ptr<AppThemeService> appThemes;
+    SystemColorScheme systemScheme;
+    std::function<void()> syncAppThemes;
     vector<unique_ptr<Bar>> bars;
     vector<unique_ptr<WallpaperSurface>> wallpapers;
     WallpaperConfig wallpaperConfig;
@@ -413,17 +418,38 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     if (shell && barHost) {
         palettes = make_unique<PaletteService>();
         if (!managed) {
+            barHost->systemScheme = systemScheme.mode();
             const auto &settings = barHost->settings;
             wallpaperConfig.path = settings.wallpaperPath;
             wallpaperConfig.mode = settings.wallpaperMode;
             GDateTime *dt = g_date_time_new_now_local();
-            wallpaperConfig.light = settings.isLight(g_date_time_get_hour(dt) * 60 + g_date_time_get_minute(dt));
+            wallpaperConfig.light = effectiveLight(settings, dt, barHost->systemScheme);
             g_date_time_unref(dt);
             const bool presetActive = !settings.themeAdaptation && !settings.presetScheme.empty();
             palettes->startStandalone(wallpaperConfig.path, settings.themeScheme, wallpaperConfig.light,
                                       settings.themeAdaptation || !settings.presetScheme.empty(),
                                       presetActive ? settings.presetScheme : std::string{});
         }
+    }
+    if (!managed && barHost) {
+        appThemes = make_unique<AppThemeService>();
+        syncAppThemes = [&] {
+            if (!appThemes || !barHost)
+                return;
+            AppThemeService::State state;
+            const auto &settings = barHost->settings;
+            state.syncAppThemes = settings.syncAppThemes;
+            state.syncSystemTheme = settings.syncSystemTheme;
+            state.terminalClearText = settings.terminalClearText;
+            state.presetActive = !settings.themeAdaptation && !settings.presetScheme.empty();
+            state.presetScheme = settings.presetScheme;
+            state.palettePath = PaletteService::cachePath();
+            state.paletteReady = palettes && palettes->valid() &&
+                (state.presetActive || g_file_test(state.palettePath.c_str(), G_FILE_TEST_IS_REGULAR));
+            state.mode = wallpaperConfig.light ? "light" : "dark";
+            state.paletteRevision = palettes ? palettes->revision() : 0;
+            appThemes->update(state);
+        };
     }
     wayland.setOutputChangeCallback([&] {
         outputsDirty = true;
@@ -661,9 +687,13 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             refreshStandalonePreferences(index, barHost->controls.hostLook.value_or(look));
         syncStandaloneCover();
         syncLockBackdrop();
+        if (syncAppThemes)
+            syncAppThemes();
     };
     if (palettes && palettes->valid())
         applyPalette();
+    if (syncAppThemes)
+        syncAppThemes();
     if (!managed && barHost && !index.preferences.revision)
         refreshStandalonePreferences(index, barHost->controls.hostLook.value_or(look));
     if (lock) {
@@ -690,8 +720,9 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         const BarSettings old = barHost->settings;
         const auto snapshot = ConfigSnapshot::read();
         BarSettings next = BarSettings::project(snapshot);
+        barHost->systemScheme = systemScheme.mode();
         GDateTime *dt = g_date_time_new_now_local();
-        const bool newLight = next.isLight(g_date_time_get_hour(dt) * 60 + g_date_time_get_minute(dt));
+        const bool newLight = effectiveLight(next, dt, barHost->systemScheme);
         g_date_time_unref(dt);
         const bool oldLight = wallpaperConfig.light;
         bool moved = false, sectionsChanged = false, visualChanged = false;
@@ -733,6 +764,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         if (panel)
             panel->preferencesChanged();
         syncLockBackdrop();
+        if (syncAppThemes)
+            syncAppThemes();
         trace("standalone_reload", "moved=%d sections=%d visual=%d theme=%d prefs_rev=%d", moved, sectionsChanged ? 1 : 0,
               visualChanged ? 1 : 0, themeChanged ? 1 : 0, index.preferences.revision);
     };
@@ -961,6 +994,27 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 ranges::any_of(wallpapers, [](const unique_ptr<WallpaperSurface> &w) { return w->finished; }))
                 syncOutputs();
             if (barsStarted) {
+                if (!managed && micros() >= nextSchemeCheck) {
+                    nextSchemeCheck = micros() + 1000000;
+                    if (barHost)
+                        barHost->systemScheme = systemScheme.mode();
+                    GDateTime *dt = g_date_time_new_now_local();
+                    const bool light = effectiveLight(barHost->settings, dt, barHost->systemScheme);
+                    g_date_time_unref(dt);
+                    if (light != wallpaperConfig.light) {
+                        wallpaperConfig.light = light;
+                        for (auto &w : wallpapers)
+                            w->setConfig(wallpaperConfig);
+                        trace("color_scheme_flip", "light=%d", light ? 1 : 0);
+                        if (palettes && palettes->selectLight(light)) {
+                            applyPalette();
+                            trace("palette_light", "light=%d", light ? 1 : 0);
+                        }
+                        syncLockBackdrop();
+                    }
+                    if (syncAppThemes)
+                        syncAppThemes();
+                }
                 if (barHost->tick()) {
                     for (auto &b : bars)
                         b->invalidate();
@@ -968,23 +1022,6 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 syncPanelPin();
                 for (auto &b : bars)
                     b->tick();
-                if (!managed && micros() >= nextSchemeCheck) {
-                    nextSchemeCheck = micros() + 1000000;
-                    GDateTime *dt = g_date_time_new_now_local();
-                    const bool light =
-                        barHost->settings.isLight(g_date_time_get_hour(dt) * 60 + g_date_time_get_minute(dt));
-                    g_date_time_unref(dt);
-                    if (light != wallpaperConfig.light) {
-                        wallpaperConfig.light = light;
-                        for (auto &w : wallpapers)
-                            w->setConfig(wallpaperConfig);
-                        if (palettes && palettes->selectLight(light)) {
-                            applyPalette();
-                            trace("palette_light", "light=%d", light ? 1 : 0);
-                        }
-                        syncLockBackdrop();
-                    }
-                }
             }
         }
         Surface::drainPendingFrameWork();
