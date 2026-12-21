@@ -657,15 +657,19 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         next.outlineVariant = p.outline;
         next.shadow = p.shadow;
         setPalette(next);
-        if (!managed && barHost)
-            refreshStandalonePreferences(index, barHost->controls.hostLook.value_or(look));
+        if (!managed && barHost) {
+            refreshStandalonePreferences(index, barHost->controls.hostLook.value_or(look), &p);
+            if (panel)
+                panel->setLook(look);
+        }
         syncStandaloneCover();
         syncLockBackdrop();
     };
     if (palettes && palettes->valid())
         applyPalette();
     if (!managed && barHost && !index.preferences.revision)
-        refreshStandalonePreferences(index, barHost->controls.hostLook.value_or(look));
+        refreshStandalonePreferences(index, barHost->controls.hostLook.value_or(look),
+                                     palettes && palettes->valid() ? &palettes->current() : nullptr);
     if (lock) {
         syncLockBackdrop();
         lock->startup();
@@ -678,7 +682,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             return;
         }
         if (!index.preferences.revision)
-            refreshStandalonePreferences(index, barHost->controls.hostLook.value_or(look));
+            refreshStandalonePreferences(index, barHost->controls.hostLook.value_or(look),
+                                         palettes && palettes->valid() ? &palettes->current() : nullptr);
         if (!panel)
             launch("open");
         if (panel)
@@ -729,9 +734,12 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         if (panel)
             panel->setInsets(barHost->topInset(), barHost->bottomInset());
         barHost->controls.refresh();
-        refreshStandalonePreferences(index, barHost->controls.hostLook.value_or(look));
-        if (panel)
+        refreshStandalonePreferences(index, barHost->controls.hostLook.value_or(look),
+                                     palettes && palettes->valid() ? &palettes->current() : nullptr);
+        if (panel) {
+            panel->setLook(look);
             panel->preferencesChanged();
+        }
         syncLockBackdrop();
         trace("standalone_reload", "moved=%d sections=%d visual=%d theme=%d prefs_rev=%d", moved, sectionsChanged ? 1 : 0,
               visualChanged ? 1 : 0, themeChanged ? 1 : 0, index.preferences.revision);

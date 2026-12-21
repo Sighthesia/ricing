@@ -44,6 +44,7 @@ class Panel final : public Surface {
     void selectMode(Sources::Mode);
     void openPreferences();
     void preferencesChanged();
+    void setLook(const lazer::Look &);
     bool editingPreferences() const;
     void sourcesChanged();
     ~Panel() override;

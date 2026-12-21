@@ -44,16 +44,23 @@ struct Pulse {
     RectNode *bleed = nullptr;
     Box *wash = nullptr;
     long long start = 0;
-    void mount(Node &parent, const Look &look, float radius, bool mark = false) {
+    void mount(Node &parent, const Look &look, Radii radius, bool mark = false) {
         bleed = lazer::child<RectNode>(parent);
+        wash = lazer::box(parent, mark ? look.tick : look.wash, 0);
+        recolor(look, radius, mark);
+        bleed->setVisible(false);
+        wash->setVisible(false);
+    }
+    void recolor(const Look &look, Radii radius, bool mark = false) {
+        if (!bleed || !wash)
+            return;
         Color glow = mark ? look.tickHalo : look.halo;
         bleed->setStyle({.fill = withAlpha(glow, glow.a * (look.light ? 1.f : .7f)),
                          .radius = radius,
                          .softness = (mark ? 6.f : 8.f) * 1.25f,
                          .outerShadow = true});
-        wash = lazer::box(parent, mark ? look.tick : look.wash, radius);
-        bleed->setVisible(false);
-        wash->setVisible(false);
+        wash->setRadii(radius);
+        wash->setFill(mark ? look.tick : look.wash);
     }
     void restart(bool reduced) { start = reduced ? 0 : micros(); }
     void cancel() {
@@ -114,6 +121,8 @@ struct SliderTick {
             tint.wash = look.tick;
             tint.halo = look.tickHalo;
             pulse.mount(*track, tint, 2);
+            pulse.bleed->setZIndex(2);
+            pulse.wash->setZIndex(2);
         }
         pulse.start = start;
         return pulse.draw(fill->x(), fill->y(), fill->width(), fill->height());

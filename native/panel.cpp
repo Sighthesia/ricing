@@ -1752,6 +1752,13 @@ void Panel::preferencesChanged() {
         scene->filter();
     requestUpdate();
 }
+void Panel::setLook(const lazer::Look &next) {
+    static_cast<lazer::Look &>(*scene) = next;
+    scene->chromeDirty = true;
+    if (scene->preferences)
+        scene->preferences->refresh();
+    requestUpdate();
+}
 void Panel::selectMode(Sources::Mode mode) {
     scene->resumeLauncher();
     scene->switchMode(mode);

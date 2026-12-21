@@ -12,13 +12,20 @@ using namespace std;
 
 namespace lazer {
 namespace {
-constexpr float searchHeight = 52, menuPitch = 38, scrollTime = 300, slide = 600, contentDelay = 200;
-constexpr int menuLimit = 8;
-enum class Part { None, Outside, Close, Collapse, Nav, Search, Card, Reset, Slider, Option, Dismiss };
+constexpr float searchHeight = 52, choiceHeaderHeight = 52, menuPitch = 30, menuPadding = 9, menuGap = 5,
+                menuBottomGap = 9, menuMaxHeight = 200, scrollTime = 300, slide = 600, contentDelay = 200;
+constexpr int menuLimit = 6;
+enum class Part { None, Outside, Close, Collapse, Nav, Search, ClearSearch, Card, Reset, Slider, Option, Dismiss };
 struct Hit {
     Part part = Part::None;
     int id = -1;
     bool operator==(const Hit &) const = default;
+};
+
+struct RailBtn {
+    Box *surface = nullptr;
+    Pulse flash;
+    Tween hover, pressed;
 };
 
 struct Row {
@@ -27,11 +34,11 @@ struct Row {
     Input *field = nullptr;
     unique_ptr<EditorFeedback> caret;
     Label *title = nullptr, *value = nullptr, *note = nullptr, *warning = nullptr;
-    Image *undo = nullptr, *arrow = nullptr;
-    Pulse flash;
+    Image *undo = nullptr, *arrow = nullptr, *arrowUp = nullptr;
+    Pulse flash, resetFlash;
     SliderTick tick;
-    Tween hover, revert, pressed, emphasis, position, reveal;
-    float y = 0, height = 0;
+    Tween hover, revert, pressed, emphasis, resetPressed, position, reveal, knobScale, markerH, cardBorder;
+    float y = 0, baseHeight = 0, height = 0;
     bool shown = false;
 };
 
@@ -41,13 +48,14 @@ struct Section {
     Label *title = nullptr, *caption = nullptr;
     Image *icon = nullptr;
     float y = 0, height = 0;
-    Tween hover;
+    Tween hover, pressed;
     Pulse flash;
 };
 
 struct Option {
     Box *face = nullptr;
     Label *text = nullptr;
+    Pulse flash;
     Tween hover;
 };
 } // namespace
@@ -57,25 +65,32 @@ struct PreferencesPage::Impl {
     InputDispatcher &dispatch;
     const AppIndex::Preferences &model;
     const Look &look;
-    Node *layer, *content, *clip, *stack;
-    Box *scrim, *rail, *header, *mark, *active, *menu, *thumb;
+    Node *layer, *content, *stack;
+    Box *scrim, *rail, *header, *clip, *mark, *active, *menu, *clearBg, *scrollShadow;
     Input *search;
-    Label *empty;
+    Label *empty, *emptyHint;
     EditorFeedback caret;
-    Image *closeIcon = nullptr, *collapseIcon = nullptr, *expandIcon = nullptr, *magnifier = nullptr;
+    Image *closeIcon = nullptr, *collapseIcon = nullptr, *expandIcon = nullptr, *magnifier = nullptr,
+          *clearIcon = nullptr;
+    RailBtn closeBtn, collapseBtn;
     vector<Section> sections;
     vector<Row> rows;
     array<Option, menuLimit> choices;
     launcher::Trail trail;
-    Tween scroll, railSize, navY, menuReveal;
+    Tween scroll, railSize, navY, menuReveal, clearHover, clearPressed, shadowFade;
     long long closingAt = 0;
     float reveal = 0, closingFrom = 0;
     long long opened = 0, rebound = 0, typedAt = 0;
     float duration = scrollTime, maximum = 0, railW = 0, w = 0, h = 0;
-    float menuX = 0, menuY = 0, menuW = 0, mouseX = -1, mouseY = -1;
+    float mouseX = -1, mouseY = -1;
     int current = 0, selected = -1, target = -1, dragging = -1, draft = 0;
     int writing = -1, editRevision = 0;
-    int dropdown = -1, firstOption = 0, highlighted = 0, menuCount = 0, gestureRevision = 0;
+    int dropdown = -1, activeMenuRow = -1, firstOption = 0, highlighted = 0, menuCount = 0, gestureRevision = 0;
+    float activeMenuTargetHeight = 0;
+    bool ensureMenuVisible = false;
+    int lastSliderClickRow = -1;
+    long long lastSliderClickAt = 0;
+    float lastSliderClickX = 0;
     int wheelDetent = 0;
     uint32_t wheelTime = 0;
     Hit down;
@@ -84,10 +99,95 @@ struct PreferencesPage::Impl {
     bool dirty = true, snap = true, mounted = false, pinned = false;
     string query, prefix;
     Color sectionColor, inactive, warning, off, track, thumbColor, fieldColor, resetColor, resetHover;
+    Color panelBg, rowHover, menuBg, menuHover;
 
     Impl(Node &root, Panel &p, InputDispatcher &d, const AppIndex &apps, const Look &l)
         : panel(p), dispatch(d), model(apps.preferences), look(l), rows(model.rows.size()), managed(apps.managed) {
-        // Freeze one consistent theme per surface, as the launcher does.
+        sections.resize(model.sections.size());
+        layer = child<Node>(root);
+        scrim = box(*layer, hex("#000000"));
+        content = child<Node>(*layer);
+        content->setClipChildren(true);
+        header = box(*content, l.railInk);
+        search = child<Input>(*header);
+        search->setControlHeight(40);
+        search->setFontSize(13);
+        search->setPlaceholder(model.placeholder);
+        search->setFrameVisible(false);
+        search->setClearButtonEnabled(false);
+        caret.mount(*search, *header, l);
+        clearBg = box(*header, l.hoverWash, 12);
+        clearBg->setVisible(false);
+        search->setOnChange([this](const string &text) {
+            query = fold(normalizedText(text));
+            dropdown = activeMenuRow = selected = target = dragging = -1;
+            activeMenuTargetHeight = 0;
+            menuReveal.jump(0);
+            menu->setVisible(false);
+            pinned = false;
+            dirty = true;
+            scroll.jump(0);
+            panel.requestUpdate();
+        });
+        clip = box(*content, l.surface);
+        clip->setClipChildren(true);
+        stack = child<Node>(*clip);
+        for (auto &s : sections) {
+            s.surface = box(*stack, l.face);
+            s.dim = box(*stack, hex("#000000"));
+            s.dim->setHitTestVisible(false);
+            s.dim->setZIndex(4);
+            s.title = label(*s.surface, "", 16, l.ink, FontWeight::SemiBold);
+        }
+        menu = box(*stack, l.surface, 5);
+        menu->setClipChildren(true);
+        menu->setZIndex(3);
+        for (auto &c : choices) {
+            c.face = box(*menu, transparent, 5);
+            c.text = label(*c.face, "", 14, l.ink);
+            c.flash.mount(*c.face, l, 5);
+        }
+        menu->setVisible(false);
+        scrollShadow = child<Box>(*clip);
+        scrollShadow->setHitTestVisible(false);
+        scrollShadow->setZIndex(5);
+        scrollShadow->setStyle(RoundedRectStyle{
+            .fill = rgba(0, 0, 0, 0),
+            .border = clearColor(),
+            .fillMode = FillMode::LinearGradient,
+            .gradientDirection = GradientDirection::Vertical,
+            .gradientStops = {GradientStop{0.f, rgba(0, 0, 0, 0)}, GradientStop{0.f, rgba(0, 0, 0, 0)},
+                              GradientStop{1.f, rgba(0, 0, 0, 0x55 / 255.f)},
+                              GradientStop{1.f, rgba(0, 0, 0, 0x55 / 255.f)}},
+            .radius = 0.f,
+            .softness = 0.f,
+            .borderWidth = 0.f,
+        });
+        scrollShadow->setOpacity(0);
+        scrollShadow->setVisible(false);
+        empty = label(*clip, "", 15, l.ink);
+        emptyHint = label(*clip, "尝试其他关键词", 12, l.muted);
+        empty->setVisible(false);
+        emptyHint->setVisible(false);
+        rail = box(*layer, l.railInk);
+        closeBtn.surface = box(*rail, l.hoverWash, 12);
+        closeBtn.flash.mount(*rail, l, 12);
+        collapseBtn.surface = box(*rail, l.hoverWash, 12);
+        collapseBtn.flash.mount(*rail, l, 12);
+        active = box(*rail, l.selectedFill, 10);
+        for (auto &s : sections) {
+            s.nav = box(*rail, l.hoverWash, 10);
+            s.caption = label(*rail, "", 14, l.inactive);
+            s.flash.mount(*rail, l, 10);
+        }
+        mark = box(*rail, l.accent, 2);
+        trail.pulse.mount(*rail, l, 2, true);
+        railSize.jump(170);
+        navY.jump(0);
+        syncColors();
+    }
+
+    void syncColors() {
         auto role = [&](int i) {
             const auto &c = model.colors[i];
             return rgba(c[0], c[1], c[2], c[3]);
@@ -101,72 +201,85 @@ struct PreferencesPage::Impl {
         fieldColor = role(6);
         resetColor = role(7);
         resetHover = role(8);
-        sections.resize(model.sections.size());
-        layer = child<Node>(root);
-        scrim = box(*layer, hex("#000000"));
-        content = child<Node>(*layer);
-        content->setClipChildren(true);
-        header = box(*content, l.railInk);
-        search = child<Input>(*header);
-        search->setControlHeight(40);
-        search->setFontSize(14);
-        search->setPlaceholder(model.placeholder);
-        search->setFrameVisible(false);
-        search->setClearButtonEnabled(false);
-        caret.mount(*search, *header, l);
-        search->setOnChange([this](const string &text) {
-            query = fold(normalizedText(text));
-            dropdown = selected = target = dragging = -1;
-            pinned = false;
-            dirty = true;
-            scroll.jump(0);
-            panel.requestUpdate();
-        });
-        clip = box(*content, l.surface);
-        clip->setClipChildren(true);
-        stack = child<Node>(*clip);
+        // Keep the five-step ladder (rail < control < card < panel < section)
+        // monotonic in light mode where look.surface is overlayContentSurface.
+        panelBg = look.light ? lerpColor(look.railInk, sectionColor, .60f) : look.surface;
+        rowHover = look.light ? look.hoverWash : track;
+        menuBg = withAlpha(look.surface, 0xF5 / 255.f);
+        menuHover = look.light ? look.hoverWash : hex("#24FFFFFF");
+
+        header->setFill(look.railInk);
+        clearBg->setFill(rowHover);
+        clip->setFill(panelBg);
+        rail->setFill(look.railInk);
+        closeBtn.surface->setFill(rowHover);
+        closeBtn.flash.recolor(look, 12);
+        collapseBtn.surface->setFill(rowHover);
+        collapseBtn.flash.recolor(look, 12);
+        active->setFill(look.selectedFill);
+        mark->setFill(look.accent);
+        trail.pulse.recolor(look, 2, true);
+        menu->setFill(menuBg);
+        menu->setBorder(look.accent, 2.f);
+        for (auto &c : choices)
+            c.flash.recolor(look, 5);
+        empty->setColor(look.ink);
+        emptyHint->setColor(look.muted);
         for (auto &s : sections) {
-            s.surface = box(*stack, sectionColor);
-            s.dim = box(*stack, hex("#000000"));
-            s.dim->setHitTestVisible(false);
-            s.dim->setZIndex(4);
-            s.title = label(*s.surface, "", 16, l.ink, FontWeight::SemiBold);
+            s.surface->setFill(sectionColor);
+            s.title->setColor(look.ink);
+            s.nav->setFill(rowHover);
+            s.flash.recolor(look, 10);
         }
-        empty = label(*clip, "", 14, l.muted);
-        thumb = box(*clip, withAlpha(l.ink, .25f), 1);
-        rail = box(*layer, l.railInk);
-        active = box(*rail, l.selectedFill, 10);
-        for (auto &s : sections) {
-            s.nav = box(*rail, l.hoverWash, 10);
-            s.caption = label(*rail, "", 14, l.inactive);
-            s.flash.mount(*rail, l, 10);
+        if (magnifier)
+            magnifier->setForegroundTint(fixedColorSpec(look.muted));
+        for (size_t i = 0; i < rows.size() && i < model.rows.size(); ++i) {
+            auto &row = rows[i];
+            if (!row.root)
+                continue;
+            const auto &f = model.rows[i];
+            const float radius = f.kind == "choice" ? 5.f : 6.f;
+            row.value->setColor(look.ink);
+            row.note->setColor(look.muted);
+            row.warning->setColor(warning);
+            row.resetFlash.recolor(look, Radii(0.f, radius, radius, 0.f));
+            if (row.field) {
+                row.control->setFill(fieldColor);
+            } else if (row.tick.track) {
+                row.control->setFill(track);
+                row.tick.fill->setFill(look.accent);
+                row.knob->setFill(thumbColor);
+                auto tint = look;
+                tint.wash = look.tick;
+                tint.halo = look.tickHalo;
+                row.flash.recolor(tint, 2);
+            } else if (row.control) {
+                row.flash.recolor(look, 10);
+            } else {
+                row.flash.recolor(look, radius);
+                if (row.arrow)
+                    row.arrow->setForegroundTint(fixedColorSpec(inactive));
+                if (row.arrowUp)
+                    row.arrowUp->setForegroundTint(fixedColorSpec(inactive));
+            }
         }
-        mark = box(*rail, l.accent, 2);
-        trail.pulse.mount(*rail, l, 2, true);
-        menu = box(*layer, sectionColor, 6);
-        menu->setClipChildren(true);
-        for (auto &c : choices) {
-            c.face = box(*menu, l.face, 4);
-            c.text = label(*c.face, "", 14, l.ink);
-        }
-        menu->setVisible(false);
-        railSize.jump(170);
-        navY.jump(0);
     }
 
     void icons(Renderer &r) {
         if (mounted)
             return;
-        closeIcon = svg(*rail, r, "close.svg", 16, look.muted);
-        collapseIcon = svg(*rail, r, "chevron-left.svg", 16, look.muted);
-        expandIcon = svg(*rail, r, "chevron-right.svg", 16, look.muted);
-        magnifier = svg(*header, r, "search.svg", 16, look.muted);
+        closeIcon = svg(*rail, r, "close.svg", 20, look.muted);
+        collapseIcon = svg(*rail, r, "chevron-left.svg", 20, look.muted);
+        expandIcon = svg(*rail, r, "chevron-right.svg", 20, look.muted);
+        magnifier = svg(*header, r, "search.svg", 15, look.muted);
+        clearIcon = svg(*header, r, "close.svg", 12, look.muted);
+        clearIcon->setVisible(false);
         const char *legacy[] = {"settings.svg", "podium.svg", "bell.svg"};
         for (int i = 0; i < int(sections.size()); ++i) {
             const string &name = i < int(model.icons.size()) && !model.icons[i].empty()
                                      ? model.icons[i]
                                      : i < 3 ? string(legacy[i]) : string("settings.svg");
-            sections[i].icon = svg(*rail, r, name, 20, look.inactive);
+            sections[i].icon = svg(*rail, r, name, 20, inactive);
         }
         mounted = true;
     }
@@ -174,14 +287,22 @@ struct PreferencesPage::Impl {
     // Allocate only rows reached by the viewport. Its controls survive
     // scrolling, so changing the selected row cannot reset another flash.
     void mountRow(Renderer &r, Row &row, const AppIndex::Preference &f) {
+        const float cardRadius = f.kind == "choice" ? 5.f : 6.f;
+        const Radii resetRadii(0.f, cardRadius, cardRadius, 0.f);
         row.root = child<Node>(*stack);
-        row.reset = box(*row.root, resetColor, 6);
+        row.reset = box(*row.root, resetColor, 0);
+        row.reset->setRadii(resetRadii);
+        row.resetFlash.mount(*row.reset, look, resetRadii);
         row.undo = svg(*row.reset, r, "undo.svg", 14, look.muted);
-        row.card = box(*row.root, look.face, 6);
+        row.undo->setZIndex(2);
+        row.card = box(*row.root, f.kind == "choice" ? fieldColor : look.face, cardRadius);
+        row.card->setZIndex(1);
         row.title = label(*row.card, f.title, f.kind == "toggle" ? 14 : 11, inactive);
         row.note = label(*row.root, "", 11, look.muted);
+        row.note->setZIndex(3);
         row.warning = label(*row.root, "!", 12, warning, FontWeight::Bold);
-        row.value = label(*row.card, "", 14, look.ink, FontWeight::Bold);
+        row.warning->setZIndex(3);
+        row.value = label(*row.card, "", 14, look.ink, FontWeight::SemiBold);
         if (f.kind == "text") {
             row.control = box(*row.card, fieldColor, 4);
             row.field = child<Input>(*row.control);
@@ -198,15 +319,25 @@ struct PreferencesPage::Impl {
             row.control = box(*row.card, track, 4);
             row.tick.track = row.control;
             row.tick.fill = box(*row.control, look.accent, 4);
+            row.tick.fill->setZIndex(1);
             row.knob = box(*row.control, thumbColor, 5);
-            row.marker = box(*row.control, withAlpha(look.accent, .2f), 2);
+            row.knob->setZIndex(3);
+            row.marker = box(*row.control, hex("#D5CCFF"), 2);
+            row.marker->setZIndex(4);
+            row.markerH.jump(f.value == f.reset ? 20.f : 6.f);
+            row.knobScale.jump(1.f);
         } else {
             row.arrow =
-                svg(*row.card, r, f.kind == "choice" ? "chevron-down.svg" : "chevron-right.svg", 14, look.inactive);
-            row.flash.mount(*row.card, look, 6);
+                svg(*row.card, r, f.kind == "choice" ? "chevron-down.svg" : "chevron-right.svg", 16, inactive);
+            if (f.kind == "choice") {
+                row.arrowUp = svg(*row.card, r, "chevron-up.svg", 16, inactive);
+                row.arrowUp->setVisible(false);
+            }
+            row.flash.mount(*row.card, look, cardRadius);
         }
         row.revert.jump(f.changed && f.reset >= 0);
         row.position.jump(f.value);
+        row.cardBorder.jump(0);
     }
 
     void select(int n, bool instant = false) {
@@ -251,8 +382,14 @@ struct PreferencesPage::Impl {
                 if (y == s.y)
                     y += 48;
                 row.y = y;
-                row.height = f.kind == "toggle" ? 44 : f.kind == "text" ? 78 : 52;
-                y += row.height + 8 + (f.note.empty() ? 0 : 30);
+                row.baseHeight = f.kind == "toggle" ? 44.f : f.kind == "text" ? 78.f : choiceHeaderHeight;
+                const float menuExtra =
+                    (i == activeMenuRow && menuReveal.current > 0.f)
+                        ? (menuGap + activeMenuTargetHeight + menuBottomGap) * menuReveal.current
+                        : 0.f;
+                const float footerExtra = f.note.empty() ? 0.f : 30.f;
+                row.height = row.baseHeight + menuExtra + footerExtra;
+                y += row.height + 8;
             }
             if (y > s.y)
                 y += 4;
@@ -261,10 +398,26 @@ struct PreferencesPage::Impl {
                 y += 4;
         }
         empty->setVisible(!y);
+        emptyHint->setVisible(!y);
         maximum = max(0.f, y - (h - searchHeight));
         if (target >= 0) {
             select(target, true);
             target = -1;
+        }
+        if (ensureMenuVisible && dropdown >= 0 && dropdown < int(rows.size())) {
+            ensureMenuVisible = false;
+            const auto &f = model.rows[dropdown];
+            const float fullExtra = menuGap + activeMenuTargetHeight + menuBottomGap;
+            const float remaining = fullExtra * (1.f - menuReveal.current);
+            const float projectedMax = max(0.f, maximum + remaining);
+            const float neededBottom =
+                rows[dropdown].y + choiceHeaderHeight + fullExtra + (f.note.empty() ? 0.f : 30.f) + 8.f;
+            const float view = max(0.f, h - searchHeight);
+            if (neededBottom > scroll.to + view) {
+                rebound = 0;
+                duration = scrollTime;
+                scroll.target(clamp(neededBottom - view, 0.f, projectedMax));
+            }
         }
         if (!rebound && scroll.to > maximum)
             scroll.target(maximum);
@@ -281,35 +434,48 @@ struct PreferencesPage::Impl {
     }
 
     void openMenu(int i) {
+        if (dropdown == i) {
+            if (rows[i].root)
+                rows[i].flash.restart(look.reduce);
+            dismissMenu();
+            return;
+        }
+        if (rows[i].root)
+            rows[i].flash.restart(look.reduce);
         prefix.clear();
-        dropdown = i;
+        dropdown = activeMenuRow = i;
         gestureRevision = model.revision;
         const auto &f = model.rows[i];
         highlighted = f.value;
-        menuCount = min(menuLimit, min(int(f.labels.size()), max(1, int((h - 16) / menuPitch))));
-        firstOption = clamp(highlighted - menuCount / 2, 0, int(f.labels.size()) - menuCount);
+        menuCount = min(menuLimit, int(f.labels.size()));
+        activeMenuTargetHeight = min(menuMaxHeight, float(f.labels.size()) * menuPitch + menuPadding * 2.f);
+        firstOption = clamp(highlighted - menuCount / 2, 0, max(0, int(f.labels.size()) - menuCount));
         menuReveal.jump(0);
         menuReveal.target(1);
         menu->setVisible(true);
+        ensureMenuVisible = true;
+        dirty = true;
         trace("preferences_menu", "row=%d options=%zu", i, f.labels.size());
     }
 
     void commit(int i, int value) {
         auto &f = model.rows[i];
-        if (!f.enabled || (value >= 0 && value == f.value))
+        const int targetVal = value == -1 ? f.reset : value;
+        if (!f.enabled || (targetVal >= 0 && targetVal == f.value))
             return;
         auto feedback = [&] {
             auto &row = rows[i];
             if (row.root && !look.reduce) {
+                if (value == -1)
+                    row.resetFlash.restart(false);
                 if (row.tick.track)
                     row.tick.start = micros();
-                else
+                else if (value != -1)
                     row.flash.restart(false);
             }
         };
-        const int target = value == -1 ? f.reset : value;
-        if (!managed && !f.path.empty() && target >= 0 && target < int(f.json.size())) {
-            const auto written = ConfigStore::set("settings", f.path, f.json[target]);
+        if (!managed && !f.path.empty() && targetVal >= 0 && targetVal < int(f.json.size())) {
+            const auto written = ConfigStore::set("settings", f.path, f.json[targetVal]);
             if (written.ok) {
                 trace("config_write", "domain=settings ok=1 created=%d backup=%d row=%d via=standalone",
                       written.created ? 1 : 0, written.backup.empty() ? 0 : 1, i);
@@ -323,10 +489,10 @@ struct PreferencesPage::Impl {
             }
             return;
         }
-        if (managed && panel.configLease && panel.configLease->ready() && !f.path.empty() && target >= 0 &&
-            target < int(f.json.size())) {
+        if (managed && panel.configLease && panel.configLease->ready() && !f.path.empty() && targetVal >= 0 &&
+            targetVal < int(f.json.size())) {
             const auto path = f.path;
-            const auto next = f.json[target];
+            const auto next = f.json[targetVal];
             const int revision = model.revision;
             const int adjusted = value;
             if (panel.configLease->request(
@@ -389,6 +555,19 @@ struct PreferencesPage::Impl {
         }
     }
 
+    void clearSearch() {
+        search->setValue("");
+        query.clear();
+        dropdown = activeMenuRow = selected = target = dragging = -1;
+        activeMenuTargetHeight = 0;
+        menuReveal.jump(0);
+        menu->setVisible(false);
+        pinned = false;
+        dirty = true;
+        scroll.jump(0);
+        dispatch.setFocus(search->inputArea());
+    }
+
     void close(bool outside) {
         if (returning && !outside) {
             back = true;
@@ -401,6 +580,8 @@ struct PreferencesPage::Impl {
     void navigate(int group) {
         if (group < 0 || group >= int(sections.size()) || !sections[group].height)
             return;
+        if (dropdown >= 0)
+            dismissMenu();
         current = group;
         pinned = true;
         selected = -1;
@@ -410,11 +591,14 @@ struct PreferencesPage::Impl {
         sections[group].flash.restart(look.reduce);
     }
 
-    void wheel(float delta) {
+    void wheel(float delta, bool overMenu) {
         if (dropdown >= 0) {
             auto &f = model.rows[dropdown];
-            firstOption = clamp(firstOption + (delta < 0 ? -1 : 1), 0, int(f.labels.size()) - menuCount);
-            return;
+            if (overMenu && int(f.labels.size()) > menuLimit) {
+                firstOption = clamp(firstOption + (delta < 0 ? -1 : 1), 0, max(0, int(f.labels.size()) - menuCount));
+                return;
+            }
+            dismissMenu();
         }
         selected = -1;
         pinned = false;
@@ -438,27 +622,47 @@ struct PreferencesPage::Impl {
         return lround(unit((x - trackX() - 8) / (trackWidth() - 16)) * (model.rows[i].labels.size() - 1));
     }
 
+    bool pointOverMenu(float x, float y) const {
+        if (dropdown < 0 || dropdown >= int(rows.size()))
+            return false;
+        const float mx = railW + 8;
+        const float my = rows[dropdown].y + choiceHeaderHeight + menuGap + searchHeight - scroll.current;
+        const float mw = w - 44;
+        const float mh = menuReveal.current * activeMenuTargetHeight;
+        return y >= searchHeight && y <= h && x >= mx && x < mx + mw && y >= my && y < my + mh;
+    }
+
     Hit hit(float x, float y) const {
         if (dropdown >= 0) {
-            int n = int(floor((y - menuY - 4) / menuPitch));
-            if (x >= menuX && x < menuX + menuW && n >= 0 && n < menuCount)
-                return {Part::Option, n + firstOption};
+            if (pointOverMenu(x, y)) {
+                const float mx = railW + 8;
+                const float my = rows[dropdown].y + choiceHeaderHeight + menuGap + searchHeight - scroll.current;
+                const float mw = w - 44;
+                if (x >= mx + menuPadding && x < mx + mw - menuPadding) {
+                    const int n = int(floor((y - (my + menuPadding)) / menuPitch));
+                    if (n >= 0 && n < menuCount)
+                        return {Part::Option, n + firstOption};
+                }
+            }
             return {Part::Dismiss};
         }
         if (x < 0 || x > w + railW || y < 0 || y > h)
             return {Part::Outside};
         if (x < railW) {
-            if (y < 60)
+            if (y < 56)
                 return {Part::Close};
-            if (y > h - 60)
+            if (y > h - 56)
                 return {Part::Collapse};
             int i = int(floor((y - 64) / 50));
             if (i >= 0 && i < int(sections.size()) && y < 106 + i * 50)
                 return {Part::Nav, i};
             return {};
         }
-        if (y < searchHeight)
+        if (y < searchHeight) {
+            if (!search->value().empty() && x >= railW + w - 36 && x <= railW + w - 4 && y >= 10 && y <= 42)
+                return {Part::ClearSearch};
             return {Part::Search};
+        }
         const float py = y + scroll.current - searchHeight;
         for (int i = 0; i < int(sections.size()); ++i)
             if (i != current && py >= sections[i].y && py < sections[i].y + sections[i].height)
@@ -466,12 +670,13 @@ struct PreferencesPage::Impl {
         for (int i = 0; i < int(rows.size()); ++i) {
             auto &row = rows[i];
             auto &f = model.rows[i];
-            if (!row.shown || !f.enabled || py < row.y || py >= row.y + row.height || x < railW + 8 ||
-                x > railW + w - 8)
+            const float activeH = f.kind == "choice" ? row.baseHeight : row.height;
+            if (!row.shown || !f.enabled || py < row.y || py >= row.y + activeH || x < railW + 8 || x > railW + w - 8)
                 continue;
             if (x > railW + w - 36)
                 return f.changed && f.reset >= 0 ? Hit{Part::Reset, i} : Hit{};
-            if (f.kind == "slider" && x >= trackX() - 6 && x <= trackX() + trackWidth() + 6)
+            if (f.kind == "slider" && py < row.y + row.baseHeight && x >= trackX() - 6 &&
+                x <= trackX() + trackWidth() + 6)
                 return {Part::Slider, i};
             return {Part::Card, i};
         }
@@ -515,7 +720,7 @@ struct PreferencesPage::Impl {
                                         .axisValue120 = e.axisValue120,
                                         .axisLines = e.axisLines};
             if (float delta = data.scrollDelta(40); delta && dragging < 0)
-                wheel(delta);
+                wheel(delta, pointOverMenu(e.sx, e.sy));
         }
         if (e.type != P::Button || e.button != BTN_LEFT)
             return;
@@ -533,8 +738,29 @@ struct PreferencesPage::Impl {
             if (dropdown < 0)
                 gestureRevision = model.revision;
             if (at.part == Part::Slider) {
+                const auto &f = model.rows[at.id];
+                const float frac = f.labels.size() > 1 ? float(f.value) / float(f.labels.size() - 1) : 0.f;
+                const float knobX = trackX() + 8.f + (trackWidth() - 16.f) * frac;
+                if (f.reset >= 0 && at.id == lastSliderClickRow && elapsed(lastSliderClickAt) <= 350.f &&
+                    fabsf(e.sx - knobX) <= 14.f && fabsf(e.sx - lastSliderClickX) <= 14.f) {
+                    if (gestureRevision == model.revision)
+                        commit(at.id, -1);
+                    lastSliderClickRow = -1;
+                    dragging = -1;
+                    down = {};
+                    return;
+                }
+                if (fabsf(e.sx - knobX) <= 14.f) {
+                    lastSliderClickRow = at.id;
+                    lastSliderClickAt = micros();
+                    lastSliderClickX = e.sx;
+                } else {
+                    lastSliderClickRow = -1;
+                }
                 dragging = at.id;
                 draft = sliderAt(dragging, e.sx);
+            } else {
+                lastSliderClickRow = -1;
             }
         }
         if (editing) {
@@ -558,21 +784,37 @@ struct PreferencesPage::Impl {
         if (at != start)
             return;
         switch (at.part) {
-        case Part::Dismiss:
+        case Part::Dismiss: {
+            if (dropdown >= 0 && dropdown < int(rows.size())) {
+                const float hy = rows[dropdown].y + searchHeight - scroll.current;
+                if (e.sx >= railW + 8 && e.sx < railW + w - 36 && e.sy >= hy && e.sy < hy + choiceHeaderHeight &&
+                    rows[dropdown].root)
+                    rows[dropdown].flash.restart(look.reduce);
+            }
             dismissMenu();
             break;
-        case Part::Option:
+        }
+        case Part::Option: {
+            const int slot = at.id - firstOption;
+            if (slot >= 0 && slot < menuCount)
+                choices[slot].flash.restart(look.reduce);
             if (gestureRevision == model.revision)
                 commit(dropdown, at.id);
             dismissMenu();
+            break;
+        }
+        case Part::ClearSearch:
+            clearSearch();
             break;
         case Part::Outside:
             close(true);
             break;
         case Part::Close:
+            closeBtn.flash.restart(look.reduce);
             close(false);
             break;
         case Part::Collapse:
+            collapseBtn.flash.restart(look.reduce);
             expanded = !expanded;
             railSize.target(expanded ? 170 : 70);
             break;
@@ -643,7 +885,8 @@ struct PreferencesPage::Impl {
                         prefix.clear();
                 }
                 highlighted = clamp(n, 0, int(f.labels.size()) - 1);
-                firstOption = clamp(firstOption, highlighted - menuCount + 1, highlighted);
+                firstOption = clamp(firstOption, max(0, highlighted - menuCount + 1),
+                                    min(highlighted, max(0, int(f.labels.size()) - menuCount)));
             }
             return;
         }
@@ -653,12 +896,7 @@ struct PreferencesPage::Impl {
                     dragging = -1;
                     down = {};
                 } else if (!search->value().empty()) {
-                    search->setValue("");
-                    query.clear();
-                    pinned = false;
-                    selected = -1;
-                    dirty = true;
-                    scroll.jump(0);
+                    clearSearch();
                 } else if (!e.repeat)
                     close(false);
                 return;
@@ -728,41 +966,75 @@ struct PreferencesPage::Impl {
         if (!row.root)
             mountRow(r, row, f);
         row.root->setVisible(true);
-        float width = w - 44, height = row.height;
-        bool hovering = hover.id == i && (hover.part == Part::Slider || hover.part == Part::Card);
+        const bool isChoice = f.kind == "choice";
+        const float cardRadius = isChoice ? 5.f : 6.f;
+        const float width = w - 44;
+        const float cardH = isChoice ? row.baseHeight : row.height;
+        const float resetH = isChoice ? row.baseHeight : row.height;
+        const bool hovering = hover.id == i && (hover.part == Part::Slider || hover.part == Part::Card);
         row.hover.target(hovering || dropdown == i);
         row.pressed.target(down.id == i && (down.part == Part::Card || down.part == Part::Slider));
         row.revert.target(f.enabled && f.changed && f.reset >= 0);
         row.emphasis.target(hover == Hit{Part::Reset, i});
+        row.resetPressed.target(down == Hit{Part::Reset, i});
         row.reveal.target(1);
-        int value = dragging == i ? draft : f.value;
+        const float targetBorder = (isChoice && dropdown == i) ? 2.f : (selected == i ? 1.5f : 0.f);
+        row.cardBorder.target(targetBorder);
+        const int value = dragging == i ? draft : f.value;
         row.position.target(value);
+
         bool moving = row.hover.advance(fast, look.reduce);
         moving |= row.revert.advance(fast, look.reduce);
         moving |= row.emphasis.advance(fast, look.reduce);
+        moving |= row.resetPressed.advance(fast, look.reduce);
         moving |= row.pressed.advance(fast, look.reduce);
         moving |= row.reveal.advance(slow, look.reduce);
+        moving |= row.cardBorder.advance(fast, look.reduce);
         moving |= row.position.advance(fast, look.reduce || dragging == i);
-        float alpha = row.reveal.current * progress;
+
+        const float alpha = row.reveal.current * progress;
         row.root->setOpacity(alpha);
-        row.card->setOpacity(f.enabled ? 1 : .3f);
-        place(*row.root, 8, row.y + (1 - alpha) * 12, w - 16, height);
-        place(*row.card, 0, 0, width, height);
-        row.card->setFill(lerpColor(look.face, look.hoverFill, row.hover.current));
-        row.card->setBorder(look.accent, selected == i ? 1.5f : 0);
-        row.reset->setVisible(row.revert.current > 0);
-        row.reset->setFill(lerpColor(resetColor, resetHover, row.emphasis.current));
-        place(*row.reset, width - 34 + row.revert.current * 28, 0, 34, height);
-        row.undo->setPosition(13, (height - 14) / 2);
-        row.undo->setForegroundTint(fixedColorSpec(lerpColor(look.muted, look.accent, row.emphasis.current)));
-        row.note->setVisible(!f.note.empty());
-        row.warning->setVisible(!f.enabled && !f.note.empty());
-        if (!f.note.empty()) {
-            row.note->setText(f.note);
-            row.note->setMaxWidth(width - 12);
-            alignText(r, *row.note, 12, height + 15);
-            alignText(r, *row.warning, 0, height + 15);
+        row.card->setOpacity(f.enabled ? 1.f : .3f);
+        place(*row.root, 8.f - (1.f - alpha) * 8.f, row.y, w - 16, row.height);
+        place(*row.card, 0, 0, width, cardH);
+        const Color baseFill = isChoice ? fieldColor : look.face;
+        row.card->setFill(lerpColor(baseFill, look.hoverFill, row.hover.current));
+        row.card->setBorder(look.accent, row.cardBorder.current);
+
+        // Pseudo-crescent restore-default strip: straight left edge tucked
+        // behind the rounded card right edge, rounded right edge.
+        const float resetW = 28.f + cardRadius;
+        const bool resetVisible = row.revert.current > 0.001f;
+        row.reset->setVisible(resetVisible);
+        if (resetVisible) {
+            row.reset->setFill(lerpColor(resetColor, resetHover, row.emphasis.current));
+            place(*row.reset, width - resetW + row.revert.current * 28.f, 0, resetW, resetH);
+            row.reset->setTransformOrigin(cardRadius + 14.f, resetH * .5f);
+            row.reset->setScale(1.f - .015f * row.resetPressed.current);
+            row.undo->setPosition(cardRadius + 7.f, round((resetH - 14.f) * .5f));
+            row.undo->setForegroundTint(fixedColorSpec(lerpColor(look.muted, look.accent, row.emphasis.current)));
+            moving |= row.resetFlash.draw(0, 0, resetW, resetH);
         }
+
+        // Inline footer hint inside the card bottom (kept at full opacity on
+        // row.root so disabled reasons stay readable).
+        const bool hasNote = !f.note.empty();
+        const bool showWarn = !f.enabled && hasNote;
+        row.note->setVisible(hasNote);
+        row.warning->setVisible(showWarn);
+        if (hasNote) {
+            const float footerCenterY = row.height - 18.f;
+            row.note->setText(f.note);
+            if (showWarn) {
+                row.note->setMaxWidth(max(1.f, width - 36.f));
+                alignText(r, *row.warning, 12.f, footerCenterY);
+                alignText(r, *row.note, 24.f, footerCenterY);
+            } else {
+                row.note->setMaxWidth(max(1.f, width - 24.f));
+                alignText(r, *row.note, 12.f, footerCenterY);
+            }
+        }
+
         row.title->setText(f.title);
         row.title->setMaxWidth(max(1.f, width - (row.tick.track ? trackWidth() + 46 : row.control ? 86 : 44)));
         row.title->setColor(f.kind == "toggle" ? look.ink : inactive);
@@ -783,18 +1055,26 @@ struct PreferencesPage::Impl {
             row.field->layout(r);
             moving |= row.caret->draw(r, *row.field, look.ink);
         } else if (row.tick.track) {
-            float length = trackWidth();
-            float frac = unit(row.position.current / max(1, int(f.labels.size()) - 1));
+            const float length = trackWidth();
+            const float frac = unit(row.position.current / max(1, int(f.labels.size()) - 1));
             place(*row.control, width - 24 - length, 11, length, 30);
             row.control->setTransformOrigin(length / 2, 15);
-            float center = 8 + (length - 16) * frac;
+            const float center = 8 + (length - 16) * frac;
             place(*row.tick.fill, 0, 0, center, 30);
+            row.knobScale.target(dragging == i ? .985f : 1.f);
+            moving |= row.knobScale.advance(fast, look.reduce);
             place(*row.knob, round(center) - 5, 0, 10, 30);
-            float marker = 8 + (length - 16) * f.reset / max(1, int(f.labels.size()) - 1);
-            bool same = value == f.reset;
+            row.knob->setTransformOrigin(5, 15);
+            row.knob->setScale(row.knobScale.current);
+            const float markerX = 8 + (length - 16) * f.reset / max(1, int(f.labels.size()) - 1);
+            const bool same = value == f.reset;
+            row.markerH.target(same ? 20.f : 6.f);
+            moving |= row.markerH.advance(fast, look.reduce);
+            const float mh = row.markerH.current;
             row.marker->setVisible(f.reset >= 0);
-            row.marker->setFill(same ? withAlpha(look.accent, .2f) : look.muted);
-            place(*row.marker, marker - 2, same ? 5 : 12, 4, same ? 20 : 6);
+            row.marker->setFill((!same && look.light) ? withAlpha(look.ink, .42f) : hex("#D5CCFF"));
+            row.marker->setRadius(min(2.f, mh * .5f));
+            place(*row.marker, markerX - 2, (30.f - mh) * .5f, 4, mh);
             moving |= row.tick.draw(row.flash, look, look.reduce);
         } else if (row.control) {
             place(*row.control, width - 68, 12, 44, 20);
@@ -804,46 +1084,49 @@ struct PreferencesPage::Impl {
             row.control->setBorder(withAlpha(look.accent, max(row.hover.current, row.position.current)), 1.5f);
             moving |= row.flash.draw(width - 68, 12, 44, 20);
         } else {
-            row.arrow->setPosition(width - 27, 19);
-            moving |= row.flash.draw(0, 0, width, height);
+            const bool openHere = isChoice && dropdown == i;
+            if (row.arrow) {
+                row.arrow->setVisible(!openHere);
+                row.arrow->setPosition(width - 28, 18);
+            }
+            if (row.arrowUp) {
+                row.arrowUp->setVisible(openHere);
+                row.arrowUp->setPosition(width - 28, 18);
+            }
+            moving |= row.flash.draw(0, 0, width, cardH);
         }
         return moving;
     }
 
     bool drawMenu(Renderer &r) {
-        if (!menu->visible())
+        if (!menu->visible() || activeMenuRow < 0 || activeMenuRow >= int(rows.size()))
             return false;
-        bool moving = menuReveal.advance(medium, look.reduce);
-        if (dropdown < 0 && !moving) {
-            menu->setVisible(false);
-            return false;
+        bool moving = false;
+        const auto &row = rows[activeMenuRow];
+        const auto &f = model.rows[activeMenuRow];
+        const float mw = w - 44;
+        const float mh = menuReveal.current * activeMenuTargetHeight;
+        const Color hoverTransparent = withAlpha(menuHover, 0.f);
+        for (int n = 0; n < menuLimit; ++n) {
+            auto &choice = choices[n];
+            choice.face->setVisible(n < menuCount);
+            if (n >= menuCount)
+                continue;
+            const int k = firstOption + n;
+            const bool isCurrent = k == f.value;
+            choice.hover.target(!isCurrent && dropdown >= 0 && k == highlighted);
+            moving |= choice.hover.advance(fast, look.reduce);
+            choice.face->setFill(isCurrent ? look.accent : lerpColor(hoverTransparent, menuHover, choice.hover.current));
+            place(*choice.face, menuPadding, menuPadding + n * menuPitch, max(0.f, mw - menuPadding * 2.f), menuPitch);
+            choice.text->setText(f.labels[k]);
+            choice.text->setFontWeight(isCurrent ? FontWeight::SemiBold : FontWeight::Normal);
+            choice.text->setColor(isCurrent ? readableTextColorForBackground(look.accent) : look.ink);
+            choice.text->setMaxWidth(max(1.f, mw - menuPadding * 2.f - 30.f));
+            alignText(r, *choice.text, 15, menuPitch * .5f);
+            moving |= choice.flash.draw(0, 0, max(0.f, mw - menuPadding * 2.f), menuPitch);
         }
-        if (dropdown >= 0) {
-            auto &row = rows[dropdown];
-            auto &f = model.rows[dropdown];
-            menuW = w - 44;
-            menuX = railW + 8;
-            float height = 8 + menuCount * menuPitch;
-            float y = row.y + searchHeight - scroll.current;
-            menuY = clamp(y + row.height + 4 + height <= h ? y + row.height + 4 : y - height - 4, 0.f,
-                          max(0.f, h - height));
-            for (int n = 0; n < menuLimit; ++n) {
-                auto &choice = choices[n];
-                choice.face->setVisible(n < menuCount);
-                if (n >= menuCount)
-                    continue;
-                int k = firstOption + n;
-                choice.hover.target(k == highlighted);
-                moving |= choice.hover.advance(fast, look.reduce);
-                choice.face->setFill(lerpColor(look.face, look.selectedFill, choice.hover.current));
-                place(*choice.face, 4, 4 + n * menuPitch, menuW - 8, menuPitch - 2);
-                choice.text->setText(f.labels[k]);
-                choice.text->setColor(k == f.value ? look.accent : look.ink);
-                choice.text->setMaxWidth(max(1.f, menuW - 30));
-                alignText(r, *choice.text, 10, (menuPitch - 2) / 2);
-            }
-        }
-        place(*menu, menuX, menuY, menuW, menuReveal.current * (8 + menuCount * menuPitch));
+        place(*menu, 8, row.y + choiceHeaderHeight + menuGap, mw, mh);
+        menu->setBorder(look.accent, menuReveal.current > 0.05f ? 2.f : 0.f);
         menu->setOpacity(menuReveal.current);
         return moving;
     }
@@ -877,16 +1160,40 @@ struct PreferencesPage::Impl {
         railW = min(railSize.current, max(0.f, screen - 300));
         w = min(400.f, screen - railW);
         layer->setSize(screen, h);
-        place(*scrim, 0, 0, screen, h);
-        scrim->setOpacity(.48f * reveal);
+        // Standalone settings panel sits on the left with no full-screen dim;
+        // keep the scrim only when launched as a sheet over the launcher.
+        scrim->setVisible(returning && reveal > 0.f);
+        if (returning) {
+            place(*scrim, 0, 0, screen, h);
+            scrim->setOpacity(.48f * reveal);
+        }
         place(*rail, -170 * (1 - reveal), 0, railW, h);
         place(*content, lerp(-min(570.f, screen), railW, reveal), 0, w, h);
         place(*header, 0, 0, w, searchHeight);
         place(*search, 0, 6, w - 42, 40);
         search->layout(r);
         moving |= caret.draw(r, *search, look.ink);
-        magnifier->setPosition(w - 30, 18);
+
+        const bool hasQuery = !search->value().empty();
+        magnifier->setVisible(!hasQuery);
+        magnifier->setPosition(w - 29, 18.5f);
+        clearBg->setVisible(hasQuery);
+        clearIcon->setVisible(hasQuery);
+
         place(*clip, 0, searchHeight, w, h - searchHeight);
+
+        if (activeMenuRow >= 0) {
+            const bool menuAnim = menuReveal.advance(medium, look.reduce);
+            moving |= menuAnim;
+            if (menuAnim)
+                dirty = true;
+            if (dropdown < 0 && !menuAnim && menuReveal.current <= 0.001f) {
+                activeMenuRow = -1;
+                activeMenuTargetHeight = 0;
+                menu->setVisible(false);
+                dirty = true;
+            }
+        }
         if (dirty)
             arrange();
         if (rebound) {
@@ -901,10 +1208,31 @@ struct PreferencesPage::Impl {
         moving |= scroll.advance(duration, look.reduce);
         place(*stack, 0, -round(scroll.current), w, maximum + h);
         if (empty->visible()) {
+            const float cy = (h - searchHeight) * .5f;
             empty->setText(model.empty);
-            alignText(r, *empty, w / 2, (h - searchHeight) / 2, true);
+            alignText(r, *empty, w / 2, cy - 10, true);
+            alignText(r, *emptyHint, w / 2, cy + 10, true);
         }
         auto hover = hit(mouseX, mouseY);
+        if (hasQuery) {
+            clearHover.target(hover.part == Part::ClearSearch);
+            clearPressed.target(down.part == Part::ClearSearch);
+            moving |= clearHover.advance(fast, look.reduce);
+            moving |= clearPressed.advance(fast, look.reduce);
+            const float clearScale = 1.f - .015f * clearPressed.current;
+            place(*clearBg, w - 32, 14, 24, 24);
+            clearBg->setTransformOrigin(12, 12);
+            clearBg->setScale(clearScale);
+            clearBg->setOpacity(clearHover.current);
+            clearIcon->setPosition(w - 26, 20);
+            clearIcon->setTransformOrigin(6, 6);
+            clearIcon->setScale(clearScale);
+            clearIcon->setForegroundTint(fixedColorSpec(lerpColor(look.muted, look.ink, clearHover.current)));
+        } else {
+            clearHover.jump(0);
+            clearPressed.jump(0);
+        }
+
         float center = scroll.current + (h - searchHeight) / 2;
         int nearest = current;
         for (int i = 0; i < int(sections.size()); ++i) {
@@ -940,43 +1268,94 @@ struct PreferencesPage::Impl {
             }
             moving |= drawRow(r, i, hover, progress);
         }
-        thumb->setVisible(maximum > 0 && (scroll.current != scroll.to || rebound || hover.part == Part::Slider));
-        if (maximum > 0) {
-            float view = h - searchHeight;
-            float length = max(18.f, view * view / (maximum + view));
-            place(*thumb, w - 3, (view - length) * unit(scroll.current / maximum), 2, length);
+        moving |= drawMenu(r);
+
+        // 22px bottom scroll shadow (matching LazerSettingsContent.qml).
+        const bool canScrollDown = maximum - scroll.current > 8.f;
+        shadowFade.target(canScrollDown ? 1.f : 0.f);
+        moving |= shadowFade.advance(fast, look.reduce);
+        scrollShadow->setVisible(shadowFade.current > 0.005f);
+        if (scrollShadow->visible()) {
+            place(*scrollShadow, 0, max(0.f, h - searchHeight - 22.f), w, 22.f);
+            scrollShadow->setOpacity(shadowFade.current);
         }
-        closeIcon->setPosition(railW / 2 - 8, 22);
-        collapseIcon->setPosition(railW / 2 - 8, h - 40);
-        expandIcon->setPosition(railW / 2 - 8, h - 40);
+
+        // Top close and bottom collapse rail action buttons (RailActionButton.qml).
+        const float btnW = max(0.f, railW - 24.f);
+        closeBtn.hover.target(hover.part == Part::Close);
+        closeBtn.pressed.target(down.part == Part::Close);
+        moving |= closeBtn.hover.advance(fast, look.reduce);
+        moving |= closeBtn.pressed.advance(fast, look.reduce);
+        const float closeScale = 1.f - .015f * closeBtn.pressed.current;
+        place(*closeBtn.surface, 12, 10, btnW, 40);
+        closeBtn.surface->setTransformOrigin(btnW * .5f, 20);
+        closeBtn.surface->setScale(closeScale);
+        closeBtn.surface->setOpacity(closeBtn.hover.current);
+        closeIcon->setPosition(round(railW * .5f - 10.f), 20);
+        closeIcon->setTransformOrigin(10, 10);
+        closeIcon->setScale(closeScale);
+        closeIcon->setForegroundTint(fixedColorSpec(lerpColor(look.muted, look.ink, closeBtn.hover.current)));
+        moving |= closeBtn.flash.draw(12, 10, btnW, 40);
+
+        collapseBtn.hover.target(hover.part == Part::Collapse);
+        collapseBtn.pressed.target(down.part == Part::Collapse);
+        moving |= collapseBtn.hover.advance(fast, look.reduce);
+        moving |= collapseBtn.pressed.advance(fast, look.reduce);
+        const float collapseScale = 1.f - .015f * collapseBtn.pressed.current;
+        const float collapseY = h - 52.f;
+        place(*collapseBtn.surface, 12, collapseY, btnW, 40);
+        collapseBtn.surface->setTransformOrigin(btnW * .5f, 20);
+        collapseBtn.surface->setScale(collapseScale);
+        collapseBtn.surface->setOpacity(collapseBtn.hover.current);
+        const Color collapseTint = lerpColor(look.muted, look.ink, collapseBtn.hover.current);
+        collapseIcon->setPosition(round(railW * .5f - 10.f), collapseY + 10.f);
+        collapseIcon->setTransformOrigin(10, 10);
+        collapseIcon->setScale(collapseScale);
+        collapseIcon->setForegroundTint(fixedColorSpec(collapseTint));
         collapseIcon->setVisible(expanded);
+        expandIcon->setPosition(round(railW * .5f - 10.f), collapseY + 10.f);
+        expandIcon->setTransformOrigin(10, 10);
+        expandIcon->setScale(collapseScale);
+        expandIcon->setForegroundTint(fixedColorSpec(collapseTint));
         expandIcon->setVisible(!expanded);
-        navY.target(current * 50);
-        moving |= navY.advance(medium, look.reduce);
-        place(*active, 12, 64 + navY.current, railW - 24, 42);
-        trail.target(current, 73 + current * 50, look.reduce);
-        moving |= trail.paint(*mark, 4, 24, 4, true, look.light);
+        moving |= collapseBtn.flash.draw(12, collapseY, btnW, 40);
+
+        const bool hasCurrent = current >= 0 && current < int(sections.size()) && sections[current].height > 0;
+        active->setVisible(hasCurrent);
+        mark->setVisible(hasCurrent);
+        if (hasCurrent) {
+            navY.target(current * 50);
+            moving |= navY.advance(medium, look.reduce);
+            place(*active, 12, 64 + navY.current, btnW, 42);
+            trail.target(current, 73 + current * 50, look.reduce);
+            moving |= trail.paint(*mark, 4, 24, 4, true, look.light);
+        }
         const float spread = unit((railW - 70) / 100);
         for (int i = 0; i < int(sections.size()); ++i) {
             auto &s = sections[i];
+            const bool isSelected = hasCurrent && i == current;
             float y = 64 + i * 50;
             float alpha = look.reduce ? 1 : ease((age - 40 * i) / 500);
             if (!s.height)
                 alpha *= .42f;
-            s.hover.target(hover == Hit{Part::Nav, i});
+            s.hover.target(s.height > 0 && hover == Hit{Part::Nav, i});
+            s.pressed.target(s.height > 0 && down == Hit{Part::Nav, i});
             moving |= s.hover.advance(fast, look.reduce);
-            place(*s.nav, 12, y, railW - 24, 42);
+            moving |= s.pressed.advance(fast, look.reduce);
+            place(*s.nav, 12, y, btnW, 42);
             s.nav->setOpacity(s.hover.current * alpha);
             s.icon->setPosition(25 + 10 * spread, y + 11);
-            s.icon->setForegroundTint(fixedColorSpec(i == current ? look.accent : inactive));
+            s.icon->setTransformOrigin(10, 10);
+            s.icon->setScale(1.f - .015f * s.pressed.current);
+            s.icon->setForegroundTint(
+                fixedColorSpec(isSelected ? look.accent : lerpColor(inactive, look.ink, s.hover.current)));
             s.icon->setOpacity(alpha);
             s.caption->setText(model.sections[i]);
-            s.caption->setColor(i == current ? look.ink : inactive);
+            s.caption->setColor(isSelected ? look.ink : lerpColor(inactive, look.ink, s.hover.current));
             s.caption->setOpacity(alpha * spread);
             alignText(r, *s.caption, 70, y + 21);
-            moving |= s.flash.draw(12, y, railW - 24, 42);
+            moving |= s.flash.draw(12, y, btnW, 42);
         }
-        moving |= drawMenu(r);
         return Active;
     }
 };
@@ -987,6 +1366,7 @@ PreferencesPage::PreferencesPage(Node &root, Panel &panel, InputDispatcher &disp
 PreferencesPage::~PreferencesPage() = default;
 
 void PreferencesPage::show(int target, bool fromLauncher) {
+    d->syncColors();
     d->opened = micros();
     d->back = false;
     d->returning = fromLauncher;
@@ -999,7 +1379,10 @@ void PreferencesPage::show(int target, bool fromLauncher) {
     d->caret.reset();
     d->layer->setVisible(true);
     d->target = target;
-    d->selected = d->dragging = d->dropdown = d->writing = -1;
+    d->selected = d->dragging = d->dropdown = d->activeMenuRow = d->writing = d->lastSliderClickRow = -1;
+    d->activeMenuTargetHeight = 0;
+    d->ensureMenuVisible = false;
+    d->menuReveal.jump(0);
     d->menu->setVisible(false);
     d->scroll.jump(0);
     d->rebound = 0;
@@ -1018,6 +1401,7 @@ void PreferencesPage::hide() {
     trace("preferences_return");
 }
 void PreferencesPage::refresh() {
+    d->syncColors();
     d->dirty = true;
     d->search->setPlaceholder(d->model.placeholder);
     if (d->writing >= 0) {

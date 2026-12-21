@@ -1,6 +1,7 @@
 #include "standalone_prefs.h"
 #include "apps.h"
 #include "config_snapshot.h"
+#include "palette.h"
 #include <algorithm>
 #include <cmath>
 #include <nlohmann/json.hpp>
@@ -36,16 +37,39 @@ bool sameValue(const Json &a, const Json &b) {
     return a == b;
 }
 
-array<float, 4> role(float r, float g, float b, float a = 1.f) { return {r / 255.f, g / 255.f, b / 255.f, a}; }
-
 array<float, 4> colorRole(const Color &c) { return {c.r, c.g, c.b, c.a}; }
 
-array<float, 4> lighten(const Color &c, float amount) {
-    return {lerp(c.r, 1.f, amount), lerp(c.g, 1.f, amount), lerp(c.b, 1.f, amount), c.a};
+Color mixColor(const Color &a, const Color &b, float t) {
+    t = clamp(t, 0.f, 1.f);
+    return rgba(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t);
+}
+
+// Match Qt's QColor::lighter(factor * 100) / QColor::darker(factor * 100) in HSV
+// so slider thumbs and reset hover tones keep the same contrast as LazerTheme.qml.
+Color qtLighter(const Color &c, float factor) {
+    if (factor <= 0.f)
+        return c;
+    float h = 0.f, s = 0.f, v = 0.f;
+    rgbToHsv(c, h, s, v);
+    v *= factor;
+    if (v > 1.f) {
+        s = max(0.f, s - (v - 1.f));
+        v = 1.f;
+    }
+    return hsv(h, clamp(s, 0.f, 1.f), clamp(v, 0.f, 1.f), c.a);
+}
+
+Color qtDarker(const Color &c, float factor) {
+    if (factor <= 0.f)
+        return c;
+    float h = 0.f, s = 0.f, v = 0.f;
+    rgbToHsv(c, h, s, v);
+    v = clamp(v / factor, 0.f, 1.f);
+    return hsv(h, clamp(s, 0.f, 1.f), v, c.a);
 }
 } // namespace
 
-bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look) {
+bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look, const NativePalette *palette) {
     const auto snapshot = ConfigSnapshot::read();
     const Json &settings = snapshot.settings.data;
     auto value = [&](const string &path, Json fallback) -> Json {
@@ -206,17 +230,37 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look) {
            value("widgetInstanceSettings.media:0.minWidth", 180), "widgetInstanceSettings.media:0.minWidth");
 
     Json colors = Json::array();
-    const auto section = look.light ? role(242, 240, 247) : role(40, 37, 50);
-    const auto nav = colorRole(look.muted);
-    const auto warning = look.light ? role(165, 111, 19) : role(232, 169, 28);
-    const auto toggleOff = look.light ? role(218, 215, 224) : colorRole(look.hoverFill);
-    const auto track = look.light ? role(226, 223, 233) : role(46, 42, 58);
-    const auto thumb = colorRole(look.accent);
-    const auto control = look.light ? role(247, 245, 250) : role(37, 34, 46);
-    const auto reset = look.light ? lighten(look.accent, .72f) : colorRole(look.selectedFill);
-    const auto resetHover = look.light ? lighten(look.accent, .64f) : lighten(look.selectedFill, .12f);
-    for (const auto &entry : {section, nav, warning, toggleOff, track, thumb, control, reset, resetHover})
+    // Mirror LazerTheme.qml's 5-level surface ladder and slider/reset roles:
+    //   rail < control/search < card < panel < section
+    const bool adapted = palette && palette->adapt && palette->valid;
+    const bool light = palette ? palette->light : look.light;
+    const Color white = hex("#FFFFFF");
+    const Color settingsRail = !adapted ? hex("#131217")
+                                        : (light ? mixColor(palette->surfaceContainerHighest, palette->surface, .45f)
+                                                 : qtDarker(palette->surface, 1.15f));
+    const Color sectionC = adapted ? (light ? mixColor(palette->surfaceContainerHigh, white, .84f)
+                                            : palette->surfaceContainerHigh)
+                                   : (light ? hex("#F2F0F7") : hex("#282532"));
+    const Color navC = adapted ? withAlpha(palette->onSurfaceVariant, light ? .78f : .62f)
+                               : (light ? withAlpha(look.muted, .78f) : hex("#8A8795"));
+    const Color warningC = light ? qtDarker(hex("#E8A91C"), 1.6f) : hex("#E8A91C");
+    const Color toggleOffC = adapted ? (light ? settingsRail : palette->surfaceContainerHighest)
+                                     : (light ? hex("#DAD7E0") : hex("#322E3F"));
+    const Color trackC = adapted ? (light ? settingsRail : palette->surfaceContainerHighest)
+                                 : (light ? hex("#E2DFE9") : hex("#2E2A3A"));
+    const Color thumbC = adapted ? (light ? qtDarker(palette->primary, 1.15f) : qtLighter(palette->primary, 1.35f))
+                                 : (light ? qtDarker(look.accent, 1.15f) : hex("#EBE5FF"));
+    const Color controlC = adapted ? (light ? mixColor(palette->surfaceContainerLow, white, .06f)
+                                            : palette->surfaceContainerLow)
+                                   : (light ? hex("#F7F5FA") : hex("#25222E"));
+    const Color resetC = adapted ? palette->primaryContainer
+                                 : (light ? mixColor(look.accent, white, .72f) : hex("#302A42"));
+    const Color resetHoverC = adapted ? qtLighter(palette->primaryContainer, 1.25f)
+                                      : (light ? mixColor(look.accent, white, .64f) : hex("#403653"));
+    for (const Color &c : {sectionC, navC, warningC, toggleOffC, trackC, thumbC, controlC, resetC, resetHoverC}) {
+        const auto entry = colorRole(c);
         colors.push_back(Json::array({entry[0], entry[1], entry[2], entry[3]}));
+    }
 
     Json view = {{"sections", {"外观", "顶部栏", "通知", "操控", "电源", "组件"}},
                  {"icons", {"settings.svg", "podium.svg", "bell.svg", "control-center.svg", "power.svg",
