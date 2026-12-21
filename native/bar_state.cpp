@@ -359,6 +359,7 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
     if (!mediaCfg.is_object())
         mediaCfg = Json::object();
     out.showAudioSpectrum = value(mediaCfg, "showAudioSpectrum", true);
+    out.preferTranslatedLyrics = value(mediaCfg, "lyricsDisplayMode", "Translated"s) != "Original";
     out.mediaMinWidth = clamp(value(mediaCfg, "minWidth", 180), 0, 600);
 
     // A missing model uses Quick's shipped default. An explicitly empty

@@ -41,7 +41,8 @@ class Lyrics {
     // Reads available NDJSON from the helper's stdout.
     void drain(int64_t nowMs);
     // Reaps the helper, expires stale sessions and advances the lyric window.
-    void update(const Playback &, int64_t nowMs);
+    // preferTranslated picks the translated line first, falling back to original.
+    void update(const Playback &, int64_t nowMs, bool preferTranslated);
 
   private:
     bool spawn(int64_t nowMs);

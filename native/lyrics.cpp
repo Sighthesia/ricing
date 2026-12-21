@@ -193,10 +193,16 @@ bool isInstrumental(const string &text) {
     return text == "纯音乐，请欣赏" || text == "纯音乐，请欣赏。";
 }
 
-string displayLine(const string &original, const string &translated) {
-    if (!translated.empty() && !isInstrumental(translated))
-        return translated;
-    return isInstrumental(original) ? string{} : original;
+string displayLine(const string &original, const string &translated, bool preferTranslated) {
+    auto usable = [](const string &line) { return !line.empty() && !isInstrumental(line); };
+    if (preferTranslated) {
+        if (usable(translated))
+            return translated;
+        return usable(original) ? original : string{};
+    }
+    if (usable(original))
+        return original;
+    return usable(translated) ? translated : string{};
 }
 
 vector<Lyrics::Line> parseLines(const string &source) {
@@ -681,7 +687,7 @@ void Lyrics::syncWindow(const Playback &pb, int64_t nowMs) {
     lastSyncMs_ = nowMs;
 }
 
-void Lyrics::update(const Playback &pb, int64_t nowMs) {
+void Lyrics::update(const Playback &pb, int64_t nowMs, bool preferTranslated) {
     if (!disabled_ && !missing_ && pid_ == 0 && (nextStartMs_ == 0 || nowMs >= nextStartMs_))
         start(nowMs);
     if (pid_ > 0) {
@@ -716,8 +722,8 @@ void Lyrics::update(const Playback &pb, int64_t nowMs) {
         dirty_ = false;
         syncWindow(pb, nowMs);
     }
-    const string nextDisplay = displayLine(currentLyric_, currentTranslatedLyric_);
-    const string nextDisplayNext = displayLine(nextLyric_, nextTranslatedLyric_);
+    const string nextDisplay = displayLine(currentLyric_, currentTranslatedLyric_, preferTranslated);
+    const string nextDisplayNext = displayLine(nextLyric_, nextTranslatedLyric_, preferTranslated);
     displayLyric_ = nextDisplay;
     displayNextLyric_ = nextDisplayNext;
 }

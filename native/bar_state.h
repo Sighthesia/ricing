@@ -18,6 +18,7 @@ struct BarSettings {
     bool bottom = false, floating = false, light = false, seconds = false, automatic = false;
     bool showDate = true, showActiveIcon = true, showBatteryState = true;
     bool showAudioSpectrum = true;
+    bool preferTranslatedLyrics = true;
     int mediaMinWidth = 180;
     std::string brightnessReadout = "always";
     std::string activeDesktopLabel = "桌面";

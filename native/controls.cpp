@@ -2877,7 +2877,7 @@ bool Controls::tick() {
     bool changed = false;
     syncSpectrum();
     if (lyrics)
-        lyrics->update(lyricsPlayback(player()), micros() / 1000);
+        lyrics->update(lyricsPlayback(player()), micros() / 1000, config.preferTranslatedLyrics);
     if (deviceChanged) {
         deviceChanged = false;
         changed = true;
