@@ -36,6 +36,24 @@ def digest(path):
     return sha256(path.read_bytes()).hexdigest()
 
 
+def validate_pam_config(path):
+    if not path.is_file() or path.is_symlink():
+        raise SystemExit(f"Missing bundled PAM configuration: {path}")
+    stacks = set()
+    for raw in path.read_text().splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        token = line.split(None, 1)[0].lstrip("-")
+        stacks.add(token)
+    missing = [name for name in ("auth", "account") if name not in stacks]
+    if missing:
+        raise SystemExit(
+            f"Bundled PAM config {path} missing required stack(s): {', '.join(missing)} "
+            "(omitting 'account' falls back to /etc/pam.d/other pam_deny.so)"
+        )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("noctalia", type=Path)
@@ -64,6 +82,7 @@ def main():
         shutil.copy(args.stage / "build/afloat-native-ipc", bundle)
         shutil.copy(args.stage / "build/afloat-native-pam", bundle)
         copy_tracked(ROOT, bundle, *RESOURCES)
+        validate_pam_config(bundle / "assets/pam.d/passwd")
         copy_tracked(upstream, bundle / "noctalia-assets", "lib/assets", relative_to="lib/assets")
         shutil.copyfile(ROOT / NOTICE, bundle / "NOTICE.txt")
         if stamp != versions():

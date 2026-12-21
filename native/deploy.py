@@ -68,6 +68,21 @@ def parse_manifest(bundle):
     return entries
 
 
+def validate_pam_config(path):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("missing or non-regular PAM config: assets/pam.d/passwd")
+    stacks = set()
+    for raw in path.read_text().splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        token = line.split(None, 1)[0].lstrip("-")
+        stacks.add(token)
+    missing = [name for name in ("auth", "account") if name not in stacks]
+    if missing:
+        raise ValueError(f"assets/pam.d/passwd missing required PAM stack(s): {', '.join(missing)}")
+
+
 def verify_bundle(bundle):
     if bundle.is_symlink() or not bundle.is_dir():
         raise ValueError(f"release bundle is not a directory: {bundle}")
@@ -87,6 +102,8 @@ def verify_bundle(bundle):
             raise ValueError(f"symlink inside release bundle: {rel}")
         if rel != "SHA256SUMS" and rel not in entries:
             raise ValueError(f"unlisted file in release bundle: {rel}")
+    if "afloat-native-pam" in entries:
+        validate_pam_config(bundle / "assets/pam.d/passwd")
     version = {}
     for line in (bundle / "VERSION").read_text().splitlines():
         if "=" in line:
