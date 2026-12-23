@@ -2,8 +2,10 @@
 #include "apps.h"
 #include "config_snapshot.h"
 #include "palette.h"
+#include "theme_schedule.h"
 #include <algorithm>
 #include <cmath>
+#include <glib.h>
 #include <nlohmann/json.hpp>
 #include <string>
 #include <vector>
@@ -67,9 +69,23 @@ Color qtDarker(const Color &c, float factor) {
     v = clamp(v / factor, 0.f, 1.f);
     return hsv(h, clamp(s, 0.f, 1.f), v, c.a);
 }
+
+string lowerText(string text) {
+    for (char &c : text)
+        c = char(g_ascii_tolower(static_cast<unsigned char>(c)));
+    return text;
+}
+
+string minutesText(int minutes) {
+    minutes = ((minutes % 1440) + 1440) % 1440;
+    char buffer[8];
+    g_snprintf(buffer, sizeof(buffer), "%02d:%02d", minutes / 60, minutes % 60);
+    return buffer;
+}
 } // namespace
 
-bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look, const NativePalette *palette) {
+bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look,
+                                  const StandalonePrefsContext &context) {
     const auto snapshot = ConfigSnapshot::read();
     const Json &settings = snapshot.settings.data;
     auto value = [&](const string &path, Json fallback) -> Json {
@@ -86,11 +102,22 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look, cons
         const auto *found = findPath(settings, path);
         return found && found->is_boolean() ? found->get<bool>() : fallback;
     };
+    auto stringValue = [&](const string &path, const string &fallback) -> string {
+        const auto *found = findPath(settings, path);
+        if (!found || found->is_null())
+            return fallback;
+        if (found->is_string())
+            return found->get<string>();
+        if (found->is_number())
+            return found->dump();
+        return fallback;
+    };
 
     Json rows = Json::array();
     auto addRow = [&](int group, const string &key, const string &title, const string &kind,
                       const vector<Json> &values, const vector<string> &labels, const Json &original,
-                      const Json &current, const string &path, bool enabled = true, const string &note = "") {
+                      const Json &current, const string &path, bool enabled = true, const string &note = "",
+                      const string &keywords = "") {
         int selected = -1, reset = -1;
         for (size_t i = 0; i < values.size(); ++i) {
             if (sameValue(values[i], current))
@@ -121,6 +148,7 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look, cons
                         {"title", title},
                         {"kind", kind},
                         {"note", note},
+                        {"keywords", keywords},
                         {"labels", labels},
                         {"value", selected},
                         {"reset", reset},
@@ -130,13 +158,13 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look, cons
                         {"json", std::move(jsonValues)}});
     };
     auto toggle = [&](int group, const string &key, const string &title, const string &path, bool original,
-                      bool enabled = true, const string &note = "") {
+                      bool enabled = true, const string &note = "", const string &keywords = "") {
         addRow(group, key, title, "toggle", {false, true}, {"", ""}, original, boolean(path, original), path,
-               enabled, note);
+               enabled, note, keywords);
     };
     auto slider = [&](int group, const string &key, const string &title, const string &path, int low, int high,
                       int step, double factor, const string &suffix, Json original, bool enabled = true,
-                      const string &note = "") {
+                      const string &note = "", const string &keywords = "") {
         vector<Json> values;
         vector<string> labels;
         for (int n = low; n <= high; n += step) {
@@ -149,28 +177,280 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look, cons
             labels.push_back(to_string(n) + suffix);
         }
         const Json current = value(path, original);
-        addRow(group, key, title, "slider", values, labels, original, current, path, enabled, note);
+        addRow(group, key, title, "slider", values, labels, original, current, path, enabled, note, keywords);
     };
     auto choice = [&](int group, const string &key, const string &title, const string &path,
                       const vector<string> &values, const vector<string> &labels, const string &original,
-                      bool enabled = true, const string &note = "") {
+                      bool enabled = true, const string &note = "", const string &keywords = "") {
         vector<Json> raw;
         for (const auto &v : values)
             raw.push_back(Json(v));
         addRow(group, key, title, "choice", raw, labels, Json(original), value(path, Json(original)), path, enabled,
-               note);
+               note, keywords);
+    };
+    auto textRow = [&](int group, const string &key, const string &title, const string &path,
+                       const string &placeholder, const string &defaultText, const string &current, bool enabled,
+                       const string &note, const string &keywords = "") {
+        rows.push_back({{"group", group},
+                        {"key", key},
+                        {"title", title},
+                        {"kind", "text"},
+                        {"note", note},
+                        {"keywords", keywords},
+                        {"labels", vector<string>{placeholder}},
+                        {"value", 0},
+                        {"reset", 0},
+                        {"enabled", enabled},
+                        {"changed", current != defaultText},
+                        {"path", path},
+                        {"defaultText", defaultText},
+                        {"text", current}});
+    };
+    auto cardsRow = [&](int group, const string &key, const string &title, const string &path,
+                        const string &keywords, bool active, const string &blockedNote,
+                        const vector<AppIndex::Card> &cards, int selected, int reset) {
+        Json cardList = Json::array();
+        Json jsonValues = Json::array();
+        for (const auto &card : cards) {
+            Json entry = {{"id", card.id},
+                          {"label", card.label},
+                          {"surface", {card.surface[0], card.surface[1], card.surface[2], card.surface[3]}},
+                          {"hasPalette", card.hasPalette},
+                          {"busy", card.busy}};
+            Json swatches = Json::array();
+            for (const auto &swatch : card.swatches)
+                swatches.push_back(Json::array({swatch[0], swatch[1], swatch[2], swatch[3]}));
+            entry["swatches"] = std::move(swatches);
+            cardList.push_back(std::move(entry));
+            jsonValues.push_back(Json(card.id).dump());
+        }
+        rows.push_back({{"group", group},
+                        {"key", key},
+                        {"title", title},
+                        {"kind", "cards"},
+                        {"note", ""},
+                        {"keywords", keywords},
+                        {"labels", vector<string>{}},
+                        {"value", selected},
+                        {"reset", reset},
+                        {"enabled", true},
+                        {"changed", false},
+                        {"path", path},
+                        {"json", std::move(jsonValues)},
+                        {"cards", std::move(cardList)},
+                        {"cardsActive", active},
+                        {"cardsBlockedNote", blockedNote}});
     };
 
     // 0 · 外观
-    choice(0, "colorScheme", "颜色方案", "appearance.colorScheme", {"auto", "dark", "light"}, {"自动", "深色", "浅色"},
-           "auto");
+    const bool fontsLoaded = context.fonts && context.fonts->loaded();
+    auto fontOptions = [&](const string &path, const vector<string> *families) {
+        vector<Json> values;
+        vector<string> labels;
+        values.push_back(Json(""));
+        labels.push_back("跟随系统");
+        const string stored = stringValue(path, "");
+        bool storedSeen = stored.empty();
+        if (families)
+            for (const auto &family : *families) {
+                values.push_back(Json(family));
+                labels.push_back(family);
+                if (family == stored)
+                    storedSeen = true;
+            }
+        if (!storedSeen) {
+            values.push_back(Json(stored));
+            labels.push_back(stored);
+        }
+        addRow(0, path == "appearance.fontDefault" ? "fontDefault" : "fontFixed",
+               path == "appearance.fontDefault" ? "普通字体" : "等宽字体", "choice", values, labels, Json(""),
+               Json(stored), path, true, "", "字体 font 字体列表");
+    };
+    fontOptions("appearance.fontDefault", fontsLoaded ? &context.fonts->allFonts() : nullptr);
+    fontOptions("appearance.fontFixed", fontsLoaded ? &context.fonts->monoFonts() : nullptr);
+
+    const int barHeight = clamp(int(value("bar.height", Json(48)).get<double>()), 40, 64);
+    const float widgetH = float(barHeight - 6);
+    const int scaleMax = max(100, int(lround(min(1.6f, max(0.8f, widgetH / 34.8f)) * 100.f)));
+    auto scaleSlider = [&](const string &key, const string &title, const string &path) {
+        vector<Json> values;
+        vector<string> labels;
+        for (int n = 80; n <= scaleMax; n += 5) {
+            values.push_back(Json(double(n) / 100.0));
+            labels.push_back(to_string(n) + "%");
+        }
+        if (scaleMax > 80 && (scaleMax - 80) % 5 != 0) {
+            values.push_back(Json(double(scaleMax) / 100.0));
+            labels.push_back(to_string(scaleMax) + "%");
+        }
+        addRow(0, key, title, "slider", values, labels, Json(1.0), value(path, Json(1.0)), path, true, "",
+               "字体 字号 font scale");
+    };
+    scaleSlider("fontDefaultScale", "普通字号", "appearance.fontDefaultScale");
+    scaleSlider("fontFixedScale", "等宽字号", "appearance.fontFixedScale");
+
+    textRow(0, "wallpaperPath", "壁纸路径", "appearance.wallpaperPath", "文件路径", "",
+            stringValue("appearance.wallpaperPath", ""), true, "", "壁纸 wallpaper path");
+    choice(0, "wallpaperMode", "壁纸显示", "appearance.wallpaperMode",
+           {"crop", "fit", "stretch", "tile", "center"}, {"裁剪填充", "完整显示", "拉伸", "平铺", "居中"}, "crop",
+           true, "", "壁纸 wallpaper mode");
+    const string colorSchemeRaw = lowerText(stringValue("appearance.colorScheme", "auto"));
+    const string colorScheme = colorSchemeRaw == "dark" || colorSchemeRaw == "light" ? colorSchemeRaw : "auto";
+    choice(0, "colorScheme", "配色方案", "appearance.colorScheme", {"auto", "dark", "light"},
+           {"自动", "深色", "浅色"}, "auto");
+    const bool automatic = colorScheme == "auto";
+    const string autoModeRaw = lowerText(stringValue("appearance.colorSchemeAutoMode", "time"));
+    const string autoMode =
+        autoModeRaw == "location" || autoModeRaw == "system" ? autoModeRaw : "time";
+    choice(0, "colorSchemeAutoMode", "自动模式", "appearance.colorSchemeAutoMode",
+           {"time", "location", "system"}, {"跟随时间", "跟随位置", "跟随系统"}, "time", automatic,
+           automatic ? "" : "配色方案选「自动」后可用");
+
+    const bool autoTime = automatic && autoMode == "time";
+    const bool autoLocation = automatic && autoMode == "location";
+    const string latitudeText = stringValue("appearance.autoLatitude", "");
+    const string longitudeText = stringValue("appearance.autoLongitude", "");
+    double latitude = 0, longitude = 0;
+    const bool coordsValid =
+        parseLatitude(latitudeText, latitude) && parseLongitude(longitudeText, longitude);
+    string effectiveSunrise, effectiveSunset;
+    if (coordsValid) {
+        GDateTime *now = g_date_time_new_now_local();
+        if (now) {
+            const auto solar = solarTimesForDate(now, latitude, longitude);
+            g_date_time_unref(now);
+            effectiveSunrise = minutesText(solar.sunrise);
+            effectiveSunset = minutesText(solar.sunset);
+        }
+    }
+    string timeNote;
+    if (!autoTime) {
+        if (autoLocation)
+            timeNote = coordsValid ? "按位置算出 " + effectiveSunrise + "～" + effectiveSunset
+                                   : "填写经纬度或解析城市后自动计算";
+        else
+            timeNote = "自动模式选「跟随时间」后可用";
+    }
+    textRow(0, "autoSunrise", "日出时间", "appearance.autoSunrise", "06:30", "06:30",
+            stringValue("appearance.autoSunrise", "06:30"), autoTime, timeNote, "日出 sunrise time");
+    textRow(0, "autoSunset", "日落时间", "appearance.autoSunset", "18:30", "18:30",
+            stringValue("appearance.autoSunset", "18:30"), autoTime, timeNote, "日落 sunset time");
+    const string locationError = context.locationError ? *context.locationError : string();
+    string cityNote;
+    if (!locationError.empty())
+        cityNote = locationError;
+    else if (!autoLocation)
+        cityNote = "自动模式选「跟随位置」后可用";
+    textRow(0, "autoCity", "城市", "appearance.autoCity", "上海", "",
+            stringValue("appearance.autoCity", ""), autoLocation, cityNote, "城市 city location");
+    const string locationBlocked = "自动模式选「跟随位置」后可用";
+    textRow(0, "autoLatitude", "纬度", "appearance.autoLatitude", "31.23", "", latitudeText, autoLocation,
+            autoLocation ? "" : locationBlocked, "纬度 latitude 坐标");
+    textRow(0, "autoLongitude", "经度", "appearance.autoLongitude", "121.47", "", longitudeText, autoLocation,
+            autoLocation ? "" : locationBlocked, "经度 longitude 坐标");
+
+    const bool adaptation = boolean("appearance.themeAdaptation", true);
+    const bool useLight = context.palette ? context.palette->light : look.light;
+    auto appendPaletteSwatches = [](AppIndex::Card &card, const NativePalette &p, bool five) {
+        card.hasPalette = true;
+        card.surface = colorRole(p.surface);
+        card.swatches.push_back(colorRole(p.primary));
+        card.swatches.push_back(colorRole(p.tertiary));
+        if (five) {
+            card.swatches.push_back(colorRole(p.primaryContainer));
+            card.swatches.push_back(colorRole(p.surfaceContainerHigh));
+        } else {
+            card.swatches.push_back(colorRole(p.surfaceContainerHigh));
+            card.swatches.push_back(colorRole(p.outline));
+        }
+        if (five)
+            card.swatches.push_back(colorRole(p.outline));
+    };
+    static const array<pair<string, string>, 8> themeCards = {{
+        {"tonal-spot", "色调"}, {"content", "原色"},        {"fruit-salad", "果盘"},
+        {"rainbow", "彩虹"},    {"monochrome", "单色"},     {"vibrant", "鲜活"},
+        {"faithful", "忠实"},   {"muted", "柔和"},
+    }};
+    vector<AppIndex::Card> dynamicCards;
+    string dynamicKeywords = "theme scheme 主题 模板 配色 ";
+    const string currentScheme =
+        value("appearance.themeScheme", Json("tonal-spot")).is_string()
+            ? value("appearance.themeScheme", Json("tonal-spot")).get<string>()
+            : "tonal-spot";
+    int dynamicSelected = 0;
+    for (size_t i = 0; i < themeCards.size(); ++i) {
+        const auto &[id, label] = themeCards[i];
+        AppIndex::Card card;
+        card.id = id;
+        card.label = label;
+        const PreviewPair *pair = nullptr;
+        if (context.palettes)
+            if (auto it = context.palettes->previews().find(id); it != context.palettes->previews().end())
+                pair = &it->second;
+        const NativePalette *chosen = nullptr;
+        if (pair) {
+            if (useLight)
+                chosen = pair->hasLight ? &pair->light : (pair->hasDark ? &pair->dark : nullptr);
+            else
+                chosen = pair->hasDark ? &pair->dark : (pair->hasLight ? &pair->light : nullptr);
+        }
+        if (chosen) {
+            appendPaletteSwatches(card, *chosen, false);
+        } else {
+            card.hasPalette = false;
+            for (int k = 0; k < 4; ++k)
+                card.swatches.push_back({0, 0, 0, 0});
+        }
+        card.busy = context.palettes &&
+                    (context.palettes->busyScheme() == id || context.palettes->previewPending(id));
+        if (id == currentScheme)
+            dynamicSelected = int(i);
+        dynamicKeywords += id + " " + label + " ";
+        dynamicCards.push_back(std::move(card));
+    }
+    cardsRow(0, "themeScheme", "主题模板", "appearance.themeScheme", dynamicKeywords, adaptation,
+             adaptation ? "" : "开启「壁纸主题色」后生效", dynamicCards, dynamicSelected, 0);
+
     slider(0, "panelOpacity", "面板不透明度", "appearance.panelOpacity", 35, 100, 5, 100.0, "%", 0.9);
-    toggle(0, "themeAdaptation", "跟随壁纸取色", "appearance.themeAdaptation", true);
-    toggle(0, "flashGlowEnabled", "点击闪光与辉光", "appearance.flashGlowEnabled", true);
-    toggle(0, "screenRoundedCorners", "屏幕圆角", "appearance.screenRoundedCorners", true);
-    slider(0, "screenCornerRadius", "屏幕圆角半径", "appearance.screenCornerRadius", 0, 32, 1, 1.0, "", 16);
-    choice(0, "wallpaperMode", "壁纸填充", "appearance.wallpaperMode", {"crop", "fit", "stretch", "tile", "center"},
-           {"填充", "适应", "拉伸", "平铺", "居中"}, "crop");
+    const bool screenRounded = boolean("appearance.screenRoundedCorners", true);
+    toggle(0, "screenRoundedCorners", "屏幕伪圆角", "appearance.screenRoundedCorners", true);
+    slider(0, "screenCornerRadius", "屏幕圆角半径", "appearance.screenCornerRadius", 0, 32, 1, 1.0, "", 16,
+           screenRounded, screenRounded ? "" : "开启「屏幕伪圆角」后可用");
+    toggle(0, "themeAdaptation", "壁纸主题色", "appearance.themeAdaptation", true);
+
+    vector<AppIndex::Card> presetCards;
+    string presetKeywords = "配色 preset scheme 配色方案 presetscheme ";
+    const string currentPreset = stringValue("appearance.presetScheme", "");
+    int presetSelected = -1;
+    if (context.presets)
+        for (const auto &entry : context.presets->entries()) {
+            AppIndex::Card card;
+            card.id = entry.name;
+            card.label = entry.display;
+            const NativePalette *chosen = nullptr;
+            if (useLight)
+                chosen = entry.hasLight ? &entry.light : (entry.hasDark ? &entry.dark : nullptr);
+            else
+                chosen = entry.hasDark ? &entry.dark : (entry.hasLight ? &entry.light : nullptr);
+            if (chosen) {
+                appendPaletteSwatches(card, *chosen, true);
+            } else {
+                card.hasPalette = false;
+                for (int k = 0; k < 5; ++k)
+                    card.swatches.push_back({0, 0, 0, 0});
+            }
+            if (entry.name == currentPreset)
+                presetSelected = int(presetCards.size());
+            presetKeywords += entry.name + " " + entry.display + " ";
+            presetCards.push_back(std::move(card));
+        }
+    cardsRow(0, "presetScheme", "配色方案", "appearance.presetScheme", presetKeywords, !adaptation,
+             adaptation ? "关闭「壁纸主题色」后生效" : "", presetCards, presetSelected, -1);
+
+    toggle(0, "syncSystemTheme", "同步系统亮暗", "appearance.syncSystemTheme", true);
+    toggle(0, "syncAppThemes", "同步应用主题", "appearance.syncAppThemes", false);
+    toggle(0, "terminalClearText", "透明终端清晰字", "appearance.terminalClearText", true);
+    toggle(0, "flashGlowEnabled", "闪烁光晕", "appearance.flashGlowEnabled", true);
 
     // 1 · 顶部栏
     slider(1, "height", "顶部栏高度", "bar.height", 40, 64, 1, 1.0, " px", 48, true, "范围 40 到 64 像素");
@@ -185,8 +465,8 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look, cons
     // 2 · 通知
     toggle(2, "dnd", "勿扰模式", "notifications.dnd", false);
     slider(2, "maxVisible", "最多显示数量", "notifications.maxVisible", 1, 8, 1, 1.0, "", 3);
-    choice(2, "noticePosition", "通知位置", "notifications.position", {"top-left", "top-right", "bottom-left", "bottom-right"},
-           {"左上", "右上", "左下", "右下"}, "top-right");
+    choice(2, "noticePosition", "通知位置", "notifications.position",
+           {"top-left", "top-right", "bottom-left", "bottom-right"}, {"左上", "右上", "左下", "右下"}, "top-right");
     slider(2, "timeoutLow", "低优先级超时", "notifications.timeoutLow", 2, 15, 1, 0.001, "s", 3000);
     slider(2, "timeout", "普通超时", "notifications.timeout", 2, 15, 1, 0.001, "s", 5000);
     slider(2, "timeoutCritical", "紧急超时", "notifications.timeoutCritical", 0, 15, 1, 0.001, "s", 0, true,
@@ -229,6 +509,7 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look, cons
     addRow(5, "media.minWidth", "媒体组件最小宽度", "slider", mediaWidths, mediaLabels, 180,
            value("widgetInstanceSettings.media:0.minWidth", 180), "widgetInstanceSettings.media:0.minWidth");
 
+    const NativePalette *palette = context.palette;
     Json colors = Json::array();
     // Mirror LazerTheme.qml's 5-level surface ladder and slider/reset roles:
     //   rail < control/search < card < panel < section

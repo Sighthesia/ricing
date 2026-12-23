@@ -1,5 +1,6 @@
 #include "bar.h"
 #include "app_theme.h"
+#include "appearance_sources.h"
 #include "bridge.h"
 #include "config_lease.h"
 #include "config_snapshot.h"
@@ -207,6 +208,9 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     unique_ptr<BarHost> barHost;
     unique_ptr<PaletteService> palettes;
     unique_ptr<AppThemeService> appThemes;
+    FontCatalog fontCatalog;
+    PresetCatalog presetCatalog;
+    LocationGeocoder geocoder;
     SystemColorScheme systemScheme;
     std::function<void()> syncAppThemes;
     vector<unique_ptr<Bar>> bars;
@@ -399,6 +403,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     };
     std::function<void()> togglePreferences;
     std::function<void()> reloadStandalone;
+    std::function<void()> refreshPrefs;
     if (shell) {
         barHost = make_unique<BarHost>(wayland, renderer, index, managed);
         barHost->controls.onFocusWindow = [&](uint64_t id) { niri.focusWindow(id); };
@@ -601,6 +606,25 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 if (reloadStandalone)
                     reloadStandalone();
             };
+            panel->onGeocodeCity = [&](const std::string &city) {
+                if (managed || !barHost)
+                    return;
+                geocoder.request(city);
+                refreshPrefs();
+                if (panel)
+                    panel->preferencesChanged();
+            };
+            panel->onPreferencesOpened = [&] {
+                if (managed || !barHost)
+                    return;
+                fontCatalog.ensureLoaded();
+                presetCatalog.ensureLoaded();
+                if (palettes)
+                    palettes->requestPreviews(wallpaperConfig.path);
+                refreshPrefs();
+                if (panel)
+                    panel->preferencesChanged();
+            };
             if (barHost)
                 panel->setInsets(barHost->topInset(), barHost->bottomInset());
             else if (managed)
@@ -615,6 +639,18 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         if (panel)
             panel->setOpen(show);
         syncPanelPin();
+    };
+    refreshPrefs = [&] {
+        if (managed || !barHost)
+            return;
+        presetCatalog.ensureLoaded();
+        StandalonePrefsContext ctx;
+        ctx.palette = palettes && palettes->valid() ? &palettes->current() : nullptr;
+        ctx.palettes = palettes.get();
+        ctx.presets = &presetCatalog;
+        ctx.fonts = &fontCatalog;
+        ctx.locationError = &geocoder.error();
+        refreshStandalonePreferences(index, barHost->controls.hostLook.value_or(look), ctx);
     };
     auto applyPalette = [&] {
         if (!palettes || !palettes->valid())
@@ -684,7 +720,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         next.shadow = p.shadow;
         setPalette(next);
         if (!managed && barHost) {
-            refreshStandalonePreferences(index, barHost->controls.hostLook.value_or(look), &p);
+            refreshPrefs();
             if (panel)
                 panel->setLook(look);
         }
@@ -698,8 +734,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     if (syncAppThemes)
         syncAppThemes();
     if (!managed && barHost && !index.preferences.revision)
-        refreshStandalonePreferences(index, barHost->controls.hostLook.value_or(look),
-                                     palettes && palettes->valid() ? &palettes->current() : nullptr);
+        refreshPrefs();
     if (lock) {
         syncLockBackdrop();
         lock->startup();
@@ -712,8 +747,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             return;
         }
         if (!index.preferences.revision)
-            refreshStandalonePreferences(index, barHost->controls.hostLook.value_or(look),
-                                         palettes && palettes->valid() ? &palettes->current() : nullptr);
+            refreshPrefs();
         if (!panel)
             launch("open");
         if (panel)
@@ -743,6 +777,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             wallpaperConfig.mode = next.wallpaperMode;
             for (auto &w : wallpapers)
                 w->setConfig(wallpaperConfig);
+            if (palettes && panel && panel->open)
+                palettes->requestPreviews(wallpaperConfig.path);
         }
         fullscreenAutoHide = next.autoHideFullscreen;
         if (palettes && themeChanged) {
@@ -765,8 +801,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         if (panel)
             panel->setInsets(barHost->topInset(), barHost->bottomInset());
         barHost->controls.refresh();
-        refreshStandalonePreferences(index, barHost->controls.hostLook.value_or(look),
-                                     palettes && palettes->valid() ? &palettes->current() : nullptr);
+        refreshPrefs();
         if (panel) {
             panel->setLook(look);
             panel->preferencesChanged();
@@ -1100,6 +1135,10 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         }
         if (palettes && palettes->fd() >= 0)
             fds.push_back({palettes->fd(), POLLIN, 0});
+        if (fontCatalog.fd() >= 0)
+            fds.push_back({fontCatalog.fd(), POLLIN, 0});
+        if (geocoder.fd() >= 0)
+            fds.push_back({geocoder.fd(), POLLIN, 0});
         const bool lockPolling = lock && lock->authFd() >= 0;
         const size_t lockPollIndex = fds.size();
         if (lockPolling)
@@ -1413,13 +1452,56 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 recomputeStandaloneFullscreen();
             }
         }
-        if (palettes && palettes->fd() >= 0) {
-            bool ready = false;
-            for (auto &fd : fds)
-                if (fd.fd == palettes->fd() && (fd.revents & POLLIN))
-                    ready = true;
-            if (ready && palettes->drain())
-                applyPalette();
+        auto polled = [&](int fd) {
+            if (fd < 0)
+                return false;
+            for (auto &entry : fds)
+                if (entry.fd == fd && (entry.revents & POLLIN))
+                    return true;
+            return false;
+        };
+        if (palettes && polled(palettes->fd())) {
+            bool paletteChanged = false, previewsChanged = false;
+            if (palettes->drain(&paletteChanged, &previewsChanged)) {
+                if (paletteChanged)
+                    applyPalette();
+                if (previewsChanged && !managed && barHost) {
+                    refreshPrefs();
+                    if (panel)
+                        panel->preferencesChanged();
+                }
+            }
+        }
+        if (polled(fontCatalog.fd()) && fontCatalog.drain()) {
+            if (!managed && barHost) {
+                refreshPrefs();
+                if (panel)
+                    panel->preferencesChanged();
+            }
+        }
+        if (polled(geocoder.fd()) && geocoder.drain()) {
+            if (!managed && barHost) {
+                if (geocoder.lastOk()) {
+                    const auto lat = ConfigStore::set("settings", "appearance.autoLatitude",
+                                                      nlohmann::json(geocoder.latitude()).dump());
+                    const auto lon = ConfigStore::set("settings", "appearance.autoLongitude",
+                                                      nlohmann::json(geocoder.longitude()).dump());
+                    trace("location_geocoded", "ok=1 lat_ok=%d lon_ok=%d", lat.ok ? 1 : 0, lon.ok ? 1 : 0);
+                    if (lat.ok || lon.ok) {
+                        if (reloadStandalone)
+                            reloadStandalone();
+                    } else {
+                        refreshPrefs();
+                        if (panel)
+                            panel->preferencesChanged();
+                    }
+                } else {
+                    trace("location_failed", "error=%s", geocoder.error().c_str());
+                    refreshPrefs();
+                    if (panel)
+                        panel->preferencesChanged();
+                }
+            }
         }
         textures.dispatch(fds, texIdx);
         // An opening may arrive on either the launcher socket or the

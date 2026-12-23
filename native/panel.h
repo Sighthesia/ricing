@@ -71,6 +71,8 @@ class Panel final : public Surface {
     lazer::ConfigLease *configLease = nullptr;
     SessionActions *sessionActions = nullptr;
     std::function<void()> onConfigChanged;
+    std::function<void(const std::string &)> onGeocodeCity;
+    std::function<void()> onPreferencesOpened;
 
   private:
     int insetTop = 48, insetBottom = 0;

@@ -3,24 +3,87 @@
 #include "config_store.h"
 #include "editor_feedback.h"
 #include "launcher_motion.h"
+#include "theme_schedule.h"
 #include "core/ui_phase.h"
 #include <linux/input-event-codes.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
 #include <cmath>
+#include <filesystem>
+#include <glib.h>
+#include <numbers>
 
 using namespace std;
 
 namespace lazer {
 namespace {
+using Json = nlohmann::json;
 constexpr float searchHeight = 52, choiceHeaderHeight = 52, menuPitch = 30, menuPadding = 9, menuGap = 5,
                 menuBottomGap = 9, menuMaxHeight = 200, scrollTime = 300, slide = 600, contentDelay = 200;
 constexpr int menuLimit = 6;
-enum class Part { None, Outside, Close, Collapse, Nav, Search, ClearSearch, Card, Reset, Slider, Option, Dismiss };
+enum class Part {
+    None,
+    Outside,
+    Close,
+    Collapse,
+    Nav,
+    Search,
+    ClearSearch,
+    Card,
+    CardItem,
+    Reset,
+    Slider,
+    Option,
+    Dismiss
+};
 struct Hit {
     Part part = Part::None;
     int id = -1;
+    int sub = -1;
     bool operator==(const Hit &) const = default;
 };
+
+string trimText(const string &text) {
+    const size_t first = text.find_first_not_of(" \t\r\n");
+    if (first == string::npos)
+        return {};
+    const size_t last = text.find_last_not_of(" \t\r\n");
+    return text.substr(first, last - first + 1);
+}
+
+string expandTilde(const string &path) {
+    if (path.empty() || path[0] != '~')
+        return path;
+    const char *home = g_getenv("HOME");
+    if (!home || !*home)
+        home = g_get_home_dir();
+    if (!home || !*home)
+        return path;
+    if (path == "~")
+        return home;
+    if (path.size() > 1 && path[1] == '/')
+        return string(home) + path.substr(1);
+    return path;
+}
+
+bool parseClockMinutes(const string &text, int &minutes) {
+    const size_t colon = text.find(':');
+    if (colon == string::npos || colon == 0 || colon + 1 >= text.size())
+        return false;
+    const string hs = text.substr(0, colon), ms = text.substr(colon + 1);
+    if (hs.size() > 2 || ms.size() > 2)
+        return false;
+    for (char c : hs)
+        if (c < '0' || c > '9')
+            return false;
+    for (char c : ms)
+        if (c < '0' || c > '9')
+            return false;
+    const int h = atoi(hs.c_str()), m = atoi(ms.c_str());
+    if (h < 0 || h > 23 || m < 0 || m > 59)
+        return false;
+    minutes = h * 60 + m;
+    return true;
+}
 
 struct RailBtn {
     Box *surface = nullptr;
@@ -28,9 +91,22 @@ struct RailBtn {
     Tween hover, pressed;
 };
 
+struct CardNode {
+    Node *root = nullptr;
+    Box *surface = nullptr, *strip = nullptr, *busyBox = nullptr;
+    array<Box *, 5> swatches{};
+    Label *name = nullptr;
+    Pulse flash;
+    Tween hover, border, busyDim;
+};
+
 struct Row {
     Node *root = nullptr;
     Box *card = nullptr, *reset = nullptr, *control = nullptr, *knob = nullptr, *marker = nullptr;
+    Node *cardsGrid = nullptr;
+    Label *cardsTitle = nullptr, *cardsSubtitle = nullptr;
+    vector<CardNode> cards;
+    Tween cardsDim;
     Input *field = nullptr;
     unique_ptr<EditorFeedback> caret;
     Label *title = nullptr, *value = nullptr, *note = nullptr, *warning = nullptr;
@@ -206,7 +282,7 @@ struct PreferencesPage::Impl {
         panelBg = look.light ? lerpColor(look.railInk, sectionColor, .60f) : look.surface;
         rowHover = look.light ? look.hoverWash : track;
         menuBg = withAlpha(look.surface, 0xF5 / 255.f);
-        menuHover = look.light ? look.hoverWash : hex("#24FFFFFF");
+        menuHover = look.light ? look.hoverWash : hex("#FFFFFF24");
 
         header->setFill(look.railInk);
         clearBg->setFill(rowHover);
@@ -238,6 +314,14 @@ struct PreferencesPage::Impl {
             if (!row.root)
                 continue;
             const auto &f = model.rows[i];
+            if (f.kind == "cards") {
+                row.card->setFill(look.face);
+                row.cardsTitle->setColor(look.muted);
+                row.cardsSubtitle->setColor(withAlpha(look.muted, .85f));
+                for (auto &card : row.cards)
+                    card.flash.recolor(look, 4);
+                continue;
+            }
             const float radius = f.kind == "choice" ? 5.f : 6.f;
             row.value->setColor(look.ink);
             row.note->setColor(look.muted);
@@ -284,9 +368,67 @@ struct PreferencesPage::Impl {
         mounted = true;
     }
 
+    static float cardsTitleBand(const AppIndex::Preference &f) {
+        const float titleH = 15.f;
+        const float subtitleH = f.cardsBlockedNote.empty() ? 0.f : 14.f;
+        return 10.f + titleH + 2.f + subtitleH + 6.f;
+    }
+
+    static float cardsHeight(const AppIndex::Preference &f) {
+        const int n = int(f.cards.size());
+        const int rowCount = (n + 3) / 4;
+        return cardsTitleBand(f) + rowCount * 64.f + max(0, rowCount - 1) * 6.f + 12.f;
+    }
+
+    void mountCards(Renderer &r, Row &row, const AppIndex::Preference &f) {
+        row.root = child<Node>(*stack);
+        row.card = box(*row.root, look.face, 6);
+        row.card->setZIndex(1);
+        row.cardsTitle = label(*row.card, f.title, 11, look.muted);
+        row.cardsTitle->setZIndex(2);
+        row.cardsSubtitle = label(*row.card, f.cardsBlockedNote, 10, withAlpha(look.muted, .85f));
+        row.cardsSubtitle->setZIndex(2);
+        row.cardsSubtitle->setVisible(!f.cardsBlockedNote.empty());
+        row.cardsGrid = child<Node>(*row.card);
+        row.cardsGrid->setZIndex(1);
+        row.cardsDim.jump(f.cardsActive ? 1.f : .55f);
+        for (size_t k = 0; k < f.cards.size(); ++k) {
+            const auto &card = f.cards[k];
+            CardNode node;
+            node.root = child<Node>(*row.cardsGrid);
+            node.surface = box(*node.root, look.face, 4);
+            node.surface->setZIndex(0);
+            node.strip = box(*node.root, sectionColor, 3);
+            node.strip->setZIndex(1);
+            node.strip->setClipChildren(true);
+            for (int j = 0; j < 5; ++j) {
+                node.swatches[j] = box(*node.strip, off, 0);
+                node.swatches[j]->setZIndex(1);
+            }
+            node.busyBox = box(*node.strip, look.accent, 0);
+            node.busyBox->setZIndex(4);
+            node.busyBox->setVisible(false);
+            node.name = label(*node.root, card.label, 10, look.ink);
+            node.name->setZIndex(2);
+            node.flash.mount(*node.root, look, 4);
+            if (node.flash.bleed)
+                node.flash.bleed->setZIndex(3);
+            if (node.flash.wash)
+                node.flash.wash->setZIndex(3);
+            node.hover.jump(0);
+            node.border.jump(int(k) == f.value ? 1.5f : 0.f);
+            node.busyDim.jump(card.busy ? .55f : 1.f);
+            row.cards.push_back(std::move(node));
+        }
+    }
+
     // Allocate only rows reached by the viewport. Its controls survive
     // scrolling, so changing the selected row cannot reset another flash.
     void mountRow(Renderer &r, Row &row, const AppIndex::Preference &f) {
+        if (f.kind == "cards") {
+            mountCards(r, row, f);
+            return;
+        }
         const float cardRadius = f.kind == "choice" ? 5.f : 6.f;
         const Radii resetRadii(0.f, cardRadius, cardRadius, 0.f);
         row.root = child<Node>(*stack);
@@ -373,7 +515,7 @@ struct PreferencesPage::Impl {
                 if (f.group != group)
                     continue;
                 auto &row = rows[i];
-                const bool matches = entire || fold(f.title + " " + f.key).contains(query);
+                const bool matches = entire || fold(f.title + " " + f.key + " " + f.keywords).contains(query);
                 if (matches && !row.shown && !snap)
                     row.reveal.jump(0);
                 row.shown = matches;
@@ -382,13 +524,17 @@ struct PreferencesPage::Impl {
                 if (y == s.y)
                     y += 48;
                 row.y = y;
-                row.baseHeight = f.kind == "toggle" ? 44.f : f.kind == "text" ? 78.f : choiceHeaderHeight;
-                const float menuExtra =
-                    (i == activeMenuRow && menuReveal.current > 0.f)
-                        ? (menuGap + activeMenuTargetHeight + menuBottomGap) * menuReveal.current
-                        : 0.f;
-                const float footerExtra = f.note.empty() ? 0.f : 30.f;
-                row.height = row.baseHeight + menuExtra + footerExtra;
+                if (f.kind == "cards") {
+                    row.baseHeight = row.height = cardsHeight(f);
+                } else {
+                    row.baseHeight = f.kind == "toggle" ? 44.f : f.kind == "text" ? 78.f : choiceHeaderHeight;
+                    const float menuExtra =
+                        (i == activeMenuRow && menuReveal.current > 0.f)
+                            ? (menuGap + activeMenuTargetHeight + menuBottomGap) * menuReveal.current
+                            : 0.f;
+                    const float footerExtra = f.note.empty() ? 0.f : 30.f;
+                    row.height = row.baseHeight + menuExtra + footerExtra;
+                }
                 y += row.height + 8;
             }
             if (y > s.y)
@@ -440,7 +586,7 @@ struct PreferencesPage::Impl {
             dismissMenu();
             return;
         }
-        if (rows[i].root)
+        if (rows[i].root && model.rows[i].kind != "cards")
             rows[i].flash.restart(look.reduce);
         prefix.clear();
         dropdown = activeMenuRow = i;
@@ -460,6 +606,30 @@ struct PreferencesPage::Impl {
 
     void commit(int i, int value) {
         auto &f = model.rows[i];
+        if (!managed && f.kind == "text") {
+            if (value != -1 || !f.enabled || !f.changed || f.reset < 0)
+                return;
+            const string key = f.key;
+            const string next = f.defaultText;
+            if (!f.path.empty()) {
+                const auto written = ConfigStore::set("settings", f.path, Json(next).dump());
+                if (!written.ok) {
+                    trace("config_write_failed", "domain=settings error=%s row=%d via=standalone",
+                          written.error.c_str(), i);
+                    return;
+                }
+                trace("config_write", "domain=settings ok=1 created=%d backup=%d row=%d via=standalone",
+                      written.created ? 1 : 0, written.backup.empty() ? 0 : 1, i);
+            }
+            if (rows[i].root && !look.reduce)
+                rows[i].resetFlash.restart(false);
+            trace("preferences_adjust", "revision=%d row=%d index=-1 via=standalone", model.revision, i);
+            if (panel.onConfigChanged)
+                panel.onConfigChanged();
+            if (key == "autoCity" && panel.onGeocodeCity)
+                panel.onGeocodeCity("");
+            return;
+        }
         const int targetVal = value == -1 ? f.reset : value;
         if (!f.enabled || (targetVal >= 0 && targetVal == f.value))
             return;
@@ -529,14 +699,113 @@ struct PreferencesPage::Impl {
         if (i < 0)
             return;
         auto &row = rows[i];
-        if (commitText && editRevision == model.revision && row.field->value().size() <= 4096) {
-            g_autofree auto *escaped = g_uri_escape_string(row.field->value().c_str(), nullptr, false);
-            printf("edit:%d:%d:%s\n", editRevision, i, escaped);
-            fflush(stdout);
+        const auto &f = model.rows[i];
+        if (managed) {
+            if (commitText && editRevision == model.revision && row.field->value().size() <= 4096) {
+                g_autofree auto *escaped = g_uri_escape_string(row.field->value().c_str(), nullptr, false);
+                printf("edit:%d:%d:%s\n", editRevision, i, escaped);
+                fflush(stdout);
+            }
+            trace("preferences_text", "row=%d commit=%d", i, commitText);
+            row.caret->reset();
+            row.field->setValue(model.rows[i].text);
+            dispatch.setFocus(search->inputArea());
+            return;
         }
-        trace("preferences_text", "row=%d commit=%d", i, commitText);
+        if (!commitText) {
+            trace("preferences_text", "row=%d commit=0", i);
+            row.caret->reset();
+            row.field->setValue(f.text);
+            dispatch.setFocus(search->inputArea());
+            return;
+        }
+        const string key = f.key;
+        const string draft = trimText(row.field->value());
+        const string old = f.text;
+        string next = old;
+        bool valid = true, write = false;
+        if (key == "wallpaperPath") {
+            if (draft.empty()) {
+                next.clear();
+                write = next != old;
+            } else {
+                const string candidate = expandTilde(draft);
+                error_code ec;
+                if (filesystem::is_regular_file(candidate, ec)) {
+                    next = candidate;
+                    write = next != old;
+                } else {
+                    valid = false;
+                    next = old;
+                }
+            }
+        } else if (key == "autoSunrise" || key == "autoSunset") {
+            int minutes = 0;
+            if (parseClockMinutes(draft, minutes)) {
+                char buffer[8];
+                g_snprintf(buffer, sizeof(buffer), "%02d:%02d", minutes / 60, minutes % 60);
+                next = buffer;
+                write = next != old;
+            } else {
+                valid = false;
+                next = old;
+            }
+        } else if (key == "autoCity") {
+            next = draft;
+            write = next != old;
+        } else if (key == "autoLatitude") {
+            if (draft.empty()) {
+                next.clear();
+                write = next != old;
+            } else {
+                double parsed = 0;
+                if (parseLatitude(draft, parsed)) {
+                    next = draft;
+                    write = next != old;
+                } else {
+                    valid = false;
+                    next = old;
+                }
+            }
+        } else if (key == "autoLongitude") {
+            if (draft.empty()) {
+                next.clear();
+                write = next != old;
+            } else {
+                double parsed = 0;
+                if (parseLongitude(draft, parsed)) {
+                    next = draft;
+                    write = next != old;
+                } else {
+                    valid = false;
+                    next = old;
+                }
+            }
+        } else {
+            valid = false;
+            next = old;
+        }
+        if (valid && write && !f.path.empty()) {
+            const auto written = ConfigStore::set("settings", f.path, Json(next).dump());
+            if (written.ok) {
+                trace("config_write", "domain=settings ok=1 created=%d backup=%d row=%d via=standalone",
+                      written.created ? 1 : 0, written.backup.empty() ? 0 : 1, i);
+                trace("preferences_text", "row=%d commit=1", i);
+                if (panel.onConfigChanged)
+                    panel.onConfigChanged();
+            } else {
+                trace("config_write_failed", "domain=settings error=%s row=%d via=standalone",
+                      written.error.c_str(), i);
+                valid = false;
+                next = old;
+            }
+        } else {
+            trace("preferences_text", "row=%d commit=1 valid=%d", i, valid ? 1 : 0);
+        }
         row.caret->reset();
-        row.field->setValue(model.rows[i].text);
+        row.field->setValue(next);
+        if (key == "autoCity" && panel.onGeocodeCity)
+            panel.onGeocodeCity(next);
         dispatch.setFocus(search->inputArea());
     }
 
@@ -673,6 +942,20 @@ struct PreferencesPage::Impl {
             const float activeH = f.kind == "choice" ? row.baseHeight : row.height;
             if (!row.shown || !f.enabled || py < row.y || py >= row.y + activeH || x < railW + 8 || x > railW + w - 8)
                 continue;
+            if (f.kind == "cards") {
+                const float localX = x - (railW + 8), localY = py - row.y;
+                const float gridW = (w - 44.f) - 24.f;
+                const float cardW = (gridW - 18.f) / 4.f;
+                const float gridY = cardsTitleBand(f);
+                for (int idx = 0; idx < int(f.cards.size()); ++idx) {
+                    const int col = idx % 4, line = idx / 4;
+                    const float cx = 12.f + col * (cardW + 6.f);
+                    const float cy = gridY + line * (64.f + 6.f);
+                    if (localX >= cx && localX < cx + cardW && localY >= cy && localY < cy + 64.f)
+                        return {Part::CardItem, i, idx};
+                }
+                return {};
+            }
             if (x > railW + w - 36)
                 return f.changed && f.reset >= 0 ? Hit{Part::Reset, i} : Hit{};
             if (f.kind == "slider" && py < row.y + row.baseHeight && x >= trackX() - 6 &&
@@ -731,7 +1014,7 @@ struct PreferencesPage::Impl {
             bool field =
                 at.part == Part::Card && rows[at.id].field && rows[at.id].field->containsScenePoint(e.sx, e.sy);
             if (writing >= 0 && (!field || at.id != writing))
-                endEdit(false);
+                endEdit(true);
             if (field)
                 activate(at.id);
             editing = at.part == Part::Search || field;
@@ -830,6 +1113,19 @@ struct PreferencesPage::Impl {
             if (gestureRevision == model.revision)
                 activate(at.id);
             break;
+        case Part::CardItem: {
+            if (at.id < 0 || at.id >= int(model.rows.size()) || at.sub < 0)
+                break;
+            const auto &f = model.rows[at.id];
+            if (at.sub >= int(f.cards.size()) || at.sub == f.value)
+                break;
+            if (gestureRevision != model.revision)
+                break;
+            if (at.id < int(rows.size()) && at.sub < int(rows[at.id].cards.size()))
+                rows[at.id].cards[at.sub].flash.restart(look.reduce);
+            commit(at.id, at.sub);
+            break;
+        }
         default:
             break;
         }
@@ -963,9 +1259,110 @@ struct PreferencesPage::Impl {
                 row.root->setVisible(false);
             return false;
         }
+        if (row.root && f.kind == "cards" && row.cards.size() != f.cards.size()) {
+            if (row.root->parent())
+                row.root->parent()->removeChild(row.root);
+            row.root = nullptr;
+            row.card = nullptr;
+            row.cardsGrid = nullptr;
+            row.cardsTitle = nullptr;
+            row.cardsSubtitle = nullptr;
+            row.cards.clear();
+        }
         if (!row.root)
             mountRow(r, row, f);
         row.root->setVisible(true);
+        if (f.kind == "cards") {
+            row.reveal.target(1);
+            bool moving = row.reveal.advance(slow, look.reduce);
+            const float alpha = row.reveal.current * progress;
+            row.root->setOpacity(alpha);
+            const float width = w - 44.f;
+            place(*row.root, 8.f - (1.f - alpha) * 8.f, row.y, w - 16.f, row.height);
+            place(*row.card, 0, 0, width, row.height);
+            row.card->setFill(look.face);
+            row.card->setOpacity(1.f);
+            row.cardsTitle->setText(f.title);
+            row.cardsTitle->setColor(look.muted);
+            row.cardsTitle->measure(r);
+            row.cardsTitle->setPosition(12.f, 10.f);
+            const bool hasSubtitle = !f.cardsBlockedNote.empty();
+            row.cardsSubtitle->setVisible(hasSubtitle);
+            if (hasSubtitle) {
+                row.cardsSubtitle->setText(f.cardsBlockedNote);
+                row.cardsSubtitle->setColor(withAlpha(look.muted, .85f));
+                row.cardsSubtitle->measure(r);
+                row.cardsSubtitle->setPosition(12.f, 10.f + row.cardsTitle->height() + 2.f);
+            }
+            row.cardsDim.target(f.cardsActive ? 1.f : .55f);
+            moving |= row.cardsDim.advance(fast, look.reduce);
+            row.cardsGrid->setOpacity(row.cardsDim.current);
+            place(*row.cardsGrid, 0, 0, width, row.height);
+            const float gridW = width - 24.f;
+            const float cardW = max(1.f, (gridW - 18.f) / 4.f);
+            const float gridY = cardsTitleBand(f);
+            const float spinAngle = look.reduce ? 0.f
+                                                : fmod(float(micros() % 960000) / 960000.f, 1.f) * 2.f *
+                                                      std::numbers::pi_v<float>;
+            for (size_t k = 0; k < row.cards.size() && k < f.cards.size(); ++k) {
+                auto &node = row.cards[k];
+                const auto &card = f.cards[k];
+                const int col = int(k % 4), line = int(k / 4);
+                const float cx = 12.f + col * (cardW + 6.f);
+                const float cy = gridY + line * (64.f + 6.f);
+                place(*node.root, cx, cy, cardW, 64.f);
+                const bool hovered = hover.id == i && hover.part == Part::CardItem && hover.sub == int(k);
+                node.hover.target(hovered ? 1.f : 0.f);
+                node.border.target(int(f.value) == int(k) ? 1.5f : 0.f);
+                node.busyDim.target(card.busy ? .55f : 1.f);
+                moving |= node.hover.advance(fast, look.reduce);
+                moving |= node.border.advance(fast, look.reduce);
+                moving |= node.busyDim.advance(fast, look.reduce);
+                node.root->setOpacity(node.busyDim.current);
+                node.surface->setFill(lerpColor(look.face, look.hoverFill, node.hover.current));
+                node.surface->setBorder(look.accent, node.border.current);
+                place(*node.surface, 0, 0, cardW, 64.f);
+                const Color stripBase = card.hasPalette
+                                            ? rgba(card.surface[0], card.surface[1], card.surface[2],
+                                                   card.surface[3])
+                                            : sectionColor;
+                node.strip->setFill(stripBase);
+                place(*node.strip, 5.f, 5.f, max(1.f, cardW - 10.f), 30.f);
+                const int count = card.swatches.empty() ? (f.key == "themeScheme" ? 4 : 5)
+                                                        : int(card.swatches.size());
+                const float swatchW = max(1.f, (cardW - 10.f) / max(1, count));
+                for (int j = 0; j < 5; ++j) {
+                    auto *swatch = node.swatches[j];
+                    const bool show = j < count;
+                    swatch->setVisible(show);
+                    if (!show)
+                        continue;
+                    Color fill = off;
+                    if (card.hasPalette && j < int(card.swatches.size())) {
+                        const auto &entry = card.swatches[j];
+                        fill = rgba(entry[0], entry[1], entry[2], entry[3]);
+                    }
+                    swatch->setFill(fill);
+                    place(*swatch, j * swatchW, 0, swatchW, 30.f);
+                }
+                node.busyBox->setVisible(card.busy);
+                if (card.busy) {
+                    node.busyBox->setFill(look.accent);
+                    node.busyBox->setRadius(0);
+                    place(*node.busyBox, (cardW - 10.f) / 2.f - 6.f, 9.f, 12.f, 12.f);
+                    node.busyBox->setTransformOrigin(6.f, 6.f);
+                    node.busyBox->setRotation(spinAngle);
+                    if (!look.reduce)
+                        moving = true;
+                }
+                node.name->setText(card.label);
+                node.name->setColor(int(f.value) == int(k) ? look.accent : look.ink);
+                node.name->setMaxWidth(max(1.f, cardW - 6.f));
+                alignText(r, *node.name, cardW / 2.f, 64.f - 10.f, true);
+                moving |= node.flash.draw(0, 0, cardW, 64.f);
+            }
+            return moving;
+        }
         const bool isChoice = f.kind == "choice";
         const float cardRadius = isChoice ? 5.f : 6.f;
         const float width = w - 44;
@@ -1047,7 +1444,7 @@ struct PreferencesPage::Impl {
         }
         if (row.field) {
             place(*row.control, 12, 30, width - 36, 38);
-            row.control->setBorder(writing == i ? look.accent : look.hoverWash, 1);
+            row.control->setBorder(writing == i ? look.accent : look.hoverWash, writing == i ? 2.f : 1.f);
             place(*row.field, 0, 0, width - 36, 38);
             row.field->setPlaceholder(f.labels[0]);
             if (writing != i && row.field->value() != f.text)
@@ -1393,6 +1790,8 @@ void PreferencesPage::show(int target, bool fromLauncher) {
     puts("prefs:fonts");
     fflush(stdout);
     trace("preferences_open", "target=%d return=%d", target, fromLauncher);
+    if (!d->managed && d->panel.onPreferencesOpened)
+        d->panel.onPreferencesOpened();
 }
 void PreferencesPage::hide() {
     d->dispatch.pointerLeave();
