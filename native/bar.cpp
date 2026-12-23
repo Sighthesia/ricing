@@ -282,15 +282,56 @@ class BarScene {
         long long start = 0, dur = 0;
         bool animating = false;
     };
-    struct MarqueeState {
-        string text;
-        float overflow = 0;
-        long long start = 0;
-        bool active = false;
-        Label *label = nullptr;
-        float baseY = 0;
-        void reset() { label = nullptr; }
+    struct MarqueeGlyph {
+        string ch;
+        float x = 0, delayMs = 0, fallDist = 0;
+        Label *node = nullptr;
     };
+    struct MarqueeState {
+        string text, prevText;
+        float overflow = 0, lastOffset = 0, sweepFallDist = 16.f;
+        float lastSlotW = 0;
+        long long start = 0, sweepStart = 0;
+        bool active = false, sweeping = false;
+        Label *label = nullptr;
+        Node *clip = nullptr;
+        float baseY = 0;
+        float size = 12.f;
+        Color color{};
+        FontWeight weight = FontWeight::Normal;
+        bool uiFont = true, subtitle = false;
+        vector<MarqueeGlyph> ghosts, enters;
+        bool pendingSweep = false;
+        float prevScrollX = 0;
+        void reset() {
+            label = nullptr;
+            clip = nullptr;
+            for (auto &g : ghosts)
+                g.node = nullptr;
+            for (auto &e : enters)
+                e.node = nullptr;
+        }
+        void clearSweep() {
+            sweeping = false;
+            pendingSweep = false;
+            ghosts.clear();
+            enters.clear();
+            if (label)
+                label->setOpacity(1.f);
+        }
+    };
+    static vector<string> splitUtf8Chars(string_view s) {
+        vector<string> out;
+        for (size_t i = 0; i < s.size();) {
+            unsigned char c = static_cast<unsigned char>(s[i]);
+            size_t len = (c & 0x80) == 0 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 1;
+            if (i + len > s.size())
+                len = s.size() - i;
+            out.emplace_back(s.substr(i, len));
+            i += len;
+        }
+        return out;
+    }
     struct SlotMotion {
         Tween x, w;
         float targetX = 0, targetW = 0;
@@ -379,20 +420,167 @@ class BarScene {
         if (subtitle)
             applySubtitleStyle(l);
         auto &m = marquees[key];
-        const bool sameText = (m.text == value);
+        const bool hadText = !m.text.empty();
+        const bool changed = (m.text != value);
+        if (changed && hadText && !reduce) {
+            m.prevText = m.text;
+            m.prevScrollX = m.lastOffset;
+            m.pendingSweep = true;
+            m.sweeping = false;
+            m.ghosts.clear();
+            m.enters.clear();
+            l->setOpacity(0.f);
+        } else if (changed) {
+            m.clearSweep();
+        }
         m.text = value;
         m.label = l;
+        m.clip = clip;
+        m.lastSlotW = slotW;
+        m.size = size;
+        m.color = color;
+        m.weight = weight;
+        m.uiFont = uiFont;
+        m.subtitle = subtitle;
         m.baseY = round(mid - lineH / 2.f);
         if (reduce) {
             m.overflow = 0.f;
             m.active = false;
+            m.clearSweep();
             l->setMaxWidth(max(1.f, slotW));
         } else {
             l->setMaxWidth(100000.f);
         }
-        if (!sameText)
+        if (changed) {
             m.start = micros();
+            m.lastOffset = 0.f;
+        }
+        if (m.sweeping)
+            l->setOpacity(0.f);
         return l;
+    }
+    void buildMarqueeSweep(MarqueeState &m, float slotW, Renderer &cr) {
+        constexpr float scanSweepMs = 480.f;
+        constexpr float fallTailMs = 480.f;
+        constexpr int maxChars = 48;
+        const char *fam = m.uiFont ? uiFamilyArg() : nullptr;
+        auto measurePrefix = [&](const vector<string> &chars, size_t n) -> float {
+            string pref;
+            for (size_t i = 0; i < n && i < chars.size(); ++i)
+                pref += chars[i];
+            return measureText(cr, pref, m.size, m.weight, fam);
+        };
+        auto oldChars = splitUtf8Chars(m.prevText);
+        auto newChars = splitUtf8Chars(m.text);
+        const float oldW = measurePrefix(oldChars, oldChars.size());
+        const float newW = measurePrefix(newChars, newChars.size());
+        const float span = max(1.f, min(newW, slotW));
+        const float viewRight = min(oldW, slotW);
+        const float fallSpan = max(1.f, max(span, viewRight));
+        const float maxScroll = max(0.f, oldW - viewRight);
+        const float scrollX = clamp(m.prevScrollX, 0.f, maxScroll);
+        m.sweepFallDist = max(12.f, ceil(m.size * 1.35f));
+        m.ghosts.clear();
+        m.enters.clear();
+        int created = 0;
+        float prevX = 0.f;
+        for (size_t i = 0; i < oldChars.size() && created < maxChars; ++i) {
+            const float x0 = prevX - scrollX;
+            const float nextX = measurePrefix(oldChars, i + 1);
+            const float x1 = nextX - scrollX;
+            prevX = nextX;
+            if (viewRight > 0.f && (x1 <= 0.f || x0 >= viewRight))
+                continue;
+            const float delay = x0 <= fallSpan
+                                    ? round(scanSweepMs * clamp(x0 / fallSpan, 0.f, 1.f))
+                                    : round(scanSweepMs + fallTailMs * (x0 - fallSpan) / max(1.f, slotW - fallSpan));
+            m.ghosts.push_back({oldChars[i], x0, delay, m.sweepFallDist, nullptr});
+            ++created;
+        }
+        prevX = 0.f;
+        const size_t nCount = min<size_t>(newChars.size(), maxChars);
+        for (size_t i = 0; i < nCount; ++i) {
+            const float delay = round(scanSweepMs * clamp(prevX / span, 0.f, 1.f));
+            m.enters.push_back({newChars[i], prevX, delay, 0.f, nullptr});
+            prevX = measurePrefix(newChars, i + 1);
+        }
+        m.sweepStart = micros();
+        m.pendingSweep = false;
+        m.sweeping = !m.ghosts.empty() || !m.enters.empty();
+    }
+    void mountMarqueeSweepNodes(MarqueeState &m) {
+        if (!m.clip || !m.sweeping)
+            return;
+        auto makeGlyph = [&](MarqueeGlyph &g) {
+            auto *gl = label(*m.clip, g.ch, m.size, m.color, m.weight);
+            if (m.uiFont)
+                applyUiFont(gl);
+            if (m.subtitle)
+                applySubtitleStyle(gl);
+            gl->setPosition(round(g.x), m.baseY);
+            g.node = gl;
+        };
+        for (auto &g : m.ghosts)
+            makeGlyph(g);
+        for (auto &e : m.enters) {
+            makeGlyph(e);
+            if (e.node)
+                e.node->setOpacity(0.f);
+        }
+        if (m.label)
+            m.label->setOpacity(0.f);
+    }
+    bool advanceMarqueeSweep(MarqueeState &m, long long nowMicros) {
+        if (!m.sweeping)
+            return false;
+        constexpr float ghostFallMs = 200.f;
+        constexpr float scanGapMs = ghostFallMs + 60.f;
+        constexpr float scanRevealMs = 140.f;
+        const float ageMs = max(0.f, float(nowMicros - m.sweepStart) * 0.001f);
+        bool alive = false;
+        for (auto &g : m.ghosts) {
+            if (!g.node)
+                continue;
+            if (ageMs < g.delayMs) {
+                g.node->setPosition(round(g.x), m.baseY);
+                g.node->setOpacity(1.f);
+                alive = true;
+            } else {
+                const float t = unit((ageMs - g.delayMs) / ghostFallMs);
+                g.node->setPosition(round(g.x), round(m.baseY + g.fallDist * t));
+                g.node->setOpacity(1.f - t);
+                if (t < 1.f)
+                    alive = true;
+            }
+        }
+        for (auto &e : m.enters) {
+            if (!e.node)
+                continue;
+            const float started = e.delayMs + scanGapMs;
+            if (ageMs < started) {
+                e.node->setOpacity(0.f);
+                alive = true;
+            } else {
+                const float t = unit((ageMs - started) / scanRevealMs);
+                e.node->setOpacity(t);
+                if (t < 1.f)
+                    alive = true;
+            }
+        }
+        if (!alive) {
+            if (m.clip) {
+                for (auto &g : m.ghosts)
+                    if (g.node)
+                        m.clip->removeChild(g.node);
+                for (auto &e : m.enters)
+                    if (e.node)
+                        m.clip->removeChild(e.node);
+            }
+            m.clearSweep();
+            m.start = nowMicros;
+            return false;
+        }
+        return true;
     }
     void finalizeMarquee(const string &key, Label *l, float slotW, float y, Renderer &cr) {
         auto it = marquees.find(key);
@@ -404,6 +592,7 @@ class BarScene {
         if (reduce) {
             m.overflow = 0.f;
             m.active = false;
+            m.clearSweep();
             l->setMaxWidth(max(1.f, slotW));
             l->setPosition(0.f, m.baseY);
             return;
@@ -414,7 +603,22 @@ class BarScene {
         m.active = overflow > 0.5f;
         if (m.active && !wasActive)
             m.start = micros();
-        l->setPosition(round(-marqueeOffset(m, micros())), m.baseY);
+        if (m.pendingSweep) {
+            buildMarqueeSweep(m, slotW, cr);
+            mountMarqueeSweepNodes(m);
+        } else if (m.sweeping && ((!m.ghosts.empty() && !m.ghosts[0].node) || (!m.enters.empty() && !m.enters[0].node))) {
+            mountMarqueeSweepNodes(m);
+        }
+        if (m.sweeping) {
+            l->setOpacity(0.f);
+            l->setPosition(0.f, m.baseY);
+            m.lastOffset = 0.f;
+        } else {
+            const float off = marqueeOffset(m, micros());
+            m.lastOffset = off;
+            l->setOpacity(1.f);
+            l->setPosition(round(-off), m.baseY);
+        }
     }
 
     float measureText(Renderer &r, const string &t, float size, FontWeight weight, const char *family = nullptr) {
@@ -1864,9 +2068,17 @@ class BarScene {
         }
         const long long nowMicros = micros();
         for (auto &[k, m] : marquees) {
-            if (!m.label || !m.active || reduce)
+            if (!m.label || reduce)
                 continue;
-            m.label->setPosition(round(-marqueeOffset(m, nowMicros)), m.baseY);
+            if (m.sweeping) {
+                moving |= advanceMarqueeSweep(m, nowMicros);
+                continue;
+            }
+            if (!m.active)
+                continue;
+            const float off = marqueeOffset(m, nowMicros);
+            m.lastOffset = off;
+            m.label->setPosition(round(-off), m.baseY);
             moving = true;
         }
         if (underline)
