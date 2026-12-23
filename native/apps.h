@@ -35,6 +35,13 @@ class AppIndex {
     bool setRanks(const std::string &snapshot);
     bool setCommands(const std::string &snapshot);
     bool setStandaloneCommands();
+    struct Card {
+        std::string id, label;
+        std::array<float, 4> surface{};
+        std::vector<std::array<float, 4>> swatches; // 4 or 5 RGBA colors
+        bool hasPalette = false;
+        bool busy = false;
+    };
     struct Preference {
         int group, value, reset;
         int changedAt = 0;
@@ -44,6 +51,11 @@ class AppIndex {
         std::string path;
         std::vector<std::string> json;
         bool enabled, changed;
+        std::vector<Card> cards;
+        bool cardsActive = true;
+        std::string cardsBlockedNote;
+        std::string defaultText; // standalone text row reset value
+        std::string keywords;    // extra folded search terms (card names, aliases)
     };
     struct Preferences {
         int revision = 0;

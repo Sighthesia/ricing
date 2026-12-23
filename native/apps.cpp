@@ -464,7 +464,9 @@ bool AppIndex::setPreferences(const string &snapshot, bool local) {
             item.at("key").get_to(f.key);
             item.at("title").get_to(f.title);
             item.at("kind").get_to(f.kind);
-            if (f.kind == "text")
+            const bool isText = f.kind == "text";
+            const bool isCards = f.kind == "cards";
+            if (isText)
                 item.at("text").get_to(f.text);
             item.at("note").get_to(f.note);
             item.at("labels").get_to(f.labels);
@@ -472,6 +474,85 @@ bool AppIndex::setPreferences(const string &snapshot, bool local) {
             item.at("reset").get_to(f.reset);
             item.at("enabled").get_to(f.enabled);
             item.at("changed").get_to(f.changed);
+            if (item.contains("keywords")) {
+                if (!item.at("keywords").is_string())
+                    return false;
+                f.keywords = item.at("keywords").get<string>();
+                if (f.keywords.size() > 4096)
+                    return false;
+            }
+            if (item.contains("defaultText")) {
+                if (!item.at("defaultText").is_string())
+                    return false;
+                f.defaultText = item.at("defaultText").get<string>();
+                if (f.defaultText.size() > 4096)
+                    return false;
+            }
+            if (isCards) {
+                if (item.contains("cardsActive")) {
+                    if (!item.at("cardsActive").is_boolean())
+                        return false;
+                    f.cardsActive = item.at("cardsActive").get<bool>();
+                }
+                if (item.contains("cardsBlockedNote")) {
+                    if (!item.at("cardsBlockedNote").is_string())
+                        return false;
+                    f.cardsBlockedNote = item.at("cardsBlockedNote").get<string>();
+                    if (f.cardsBlockedNote.size() > 256)
+                        return false;
+                }
+                auto readColor = [](const Json &color, std::array<float, 4> &out) {
+                    if (!color.is_array() || color.size() != 4)
+                        return false;
+                    for (size_t k = 0; k < 4; ++k) {
+                        if (!color[k].is_number())
+                            return false;
+                        const double value = color[k].get<double>();
+                        if (!(value >= 0.0 && value <= 1.0))
+                            return false;
+                        out[k] = float(value);
+                    }
+                    return true;
+                };
+                if (item.contains("cards")) {
+                    const auto &cards = item.at("cards");
+                    if (!cards.is_array() || cards.size() > 64)
+                        return false;
+                    for (const auto &entry : cards) {
+                        if (!entry.is_object())
+                            return false;
+                        Card card;
+                        entry.at("id").get_to(card.id);
+                        entry.at("label").get_to(card.label);
+                        if (card.id.empty() || card.id.size() > 64 || card.label.size() > 64)
+                            return false;
+                        if (entry.contains("surface") && !readColor(entry.at("surface"), card.surface))
+                            return false;
+                        if (entry.contains("swatches")) {
+                            const auto &swatches = entry.at("swatches");
+                            if (!swatches.is_array() || swatches.size() < 4 || swatches.size() > 5)
+                                return false;
+                            for (const auto &swatch : swatches) {
+                                std::array<float, 4> color{};
+                                if (!readColor(swatch, color))
+                                    return false;
+                                card.swatches.push_back(color);
+                            }
+                        }
+                        if (entry.contains("hasPalette")) {
+                            if (!entry.at("hasPalette").is_boolean())
+                                return false;
+                            card.hasPalette = entry.at("hasPalette").get<bool>();
+                        }
+                        if (entry.contains("busy")) {
+                            if (!entry.at("busy").is_boolean())
+                                return false;
+                            card.busy = entry.at("busy").get<bool>();
+                        }
+                        f.cards.push_back(std::move(card));
+                    }
+                }
+            }
             if (item.contains("path")) {
                 if (!item.at("path").is_string())
                     return false;
@@ -486,23 +567,32 @@ bool AppIndex::setPreferences(const string &snapshot, bool local) {
                         if (!safe)
                             return false;
                     }
-                    if (!item.contains("json") || !item.at("json").is_array())
-                        return false;
-                    const auto &values = item.at("json");
-                    if (values.size() != f.labels.size())
-                        return false;
-                    for (const auto &value : values) {
-                        if (!value.is_string() || value.get_ref<const string &>().size() > 96)
+                    if (!isText) {
+                        if (!item.contains("json") || !item.at("json").is_array())
                             return false;
-                        f.json.push_back(value.get<string>());
+                        const auto &values = item.at("json");
+                        const size_t expected = isCards ? f.cards.size() : f.labels.size();
+                        if (values.size() != expected)
+                            return false;
+                        for (const auto &value : values) {
+                            if (!value.is_string() || value.get_ref<const string &>().size() > 256)
+                                return false;
+                            f.json.push_back(value.get<string>());
+                        }
                     }
                     f.path = path;
                 }
             }
-            if (f.group < 0 || f.group >= int(next.sections.size()) || f.labels.empty() || f.labels.size() > 8193 ||
-                f.value < 0 || f.value >= int(f.labels.size()) || f.reset < -1 || f.reset >= int(f.labels.size()) ||
-                (f.kind == "toggle" ? f.labels.size() != 2 :
-                 f.kind != "slider" && f.kind != "choice" && f.kind != "text"))
+            if (f.group < 0 || f.group >= int(next.sections.size()))
+                return false;
+            if (isCards) {
+                if (f.value < -1 || f.value >= int(f.cards.size()) || f.reset < -1 ||
+                    f.reset >= int(f.cards.size()))
+                    return false;
+            } else if (f.labels.empty() || f.labels.size() > 8193 || f.value < 0 ||
+                       f.value >= int(f.labels.size()) || f.reset < -1 || f.reset >= int(f.labels.size()) ||
+                       (f.kind == "toggle" ? f.labels.size() != 2 :
+                        f.kind != "slider" && f.kind != "choice" && f.kind != "text"))
                 return false;
             if (preferences.revision &&
                 (i >= int(preferences.rows.size()) || preferences.rows[i].key != f.key ||
@@ -511,8 +601,17 @@ bool AppIndex::setPreferences(const string &snapshot, bool local) {
             f.changedAt = next.revision;
             if (preferences.revision) {
                 const auto &old = preferences.rows[i];
+                bool cardsSame = old.cards.size() == f.cards.size();
+                for (size_t k = 0; cardsSame && k < f.cards.size(); ++k) {
+                    const auto &a = old.cards[k];
+                    const auto &b = f.cards[k];
+                    cardsSame = a.id == b.id && a.label == b.label && a.surface == b.surface &&
+                                a.swatches == b.swatches && a.hasPalette == b.hasPalette && a.busy == b.busy;
+                }
                 if (old.value == f.value && old.labels == f.labels && old.text == f.text &&
-                    old.enabled == f.enabled && old.reset == f.reset && old.changed == f.changed)
+                    old.note == f.note && old.enabled == f.enabled && old.reset == f.reset &&
+                    old.changed == f.changed && old.cardsActive == f.cardsActive &&
+                    old.cardsBlockedNote == f.cardsBlockedNote && cardsSame)
                     f.changedAt = old.changedAt;
             }
             entry(i, f.title, next.title + " · " + next.sections[f.group], f.key);

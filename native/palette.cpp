@@ -2,6 +2,8 @@
 #include "resources.h"
 #include "core/timer_manager.h"
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -9,7 +11,10 @@
 #include <fstream>
 #include <glib.h>
 #include <sys/eventfd.h>
+#include <sys/stat.h>
+#include <thread>
 #include <unistd.h>
+#include <vector>
 
 using namespace std;
 
@@ -76,6 +81,105 @@ bool readJsonFile(const string &path, nlohmann::json &out) {
         return false;
     out = std::move(parsed);
     return true;
+}
+
+string colorHex(Color c) {
+    auto channel = [](float value) {
+        const int n = clamp(int(lround(value * 255.f)), 0, 255);
+        char buffer[3];
+        snprintf(buffer, sizeof(buffer), "%02x", n);
+        return string(buffer);
+    };
+    return "#" + channel(c.r) + channel(c.g) + channel(c.b);
+}
+
+nlohmann::json paletteJson(const NativePalette &p) {
+    nlohmann::json doc = nlohmann::json::object();
+    for (const auto &token : kTokens)
+        doc[token.key] = colorHex(p.*(token.member));
+    return doc;
+}
+
+bool writeJsonAtomic(const string &path, const nlohmann::json &doc) {
+    const string dir = filesystem::path(path).parent_path().string();
+    if (!dir.empty())
+        g_mkdir_with_parents(dir.c_str(), 0700);
+    const string tmp = path + ".tmp." + to_string(getpid());
+    {
+        ofstream out(tmp);
+        if (!out)
+            return false;
+        out << doc.dump(2);
+        out.flush();
+        if (!out) {
+            out.close();
+            ::unlink(tmp.c_str());
+            return false;
+        }
+    }
+    if (::rename(tmp.c_str(), path.c_str()) != 0) {
+        ::unlink(tmp.c_str());
+        return false;
+    }
+    return true;
+}
+
+// Cache hit only when the file belongs to this exact wallpaper revision.
+bool loadPreviewsCache(const string &file, const string &path,
+                       unordered_map<string, PreviewPair> &out) {
+    nlohmann::json doc;
+    if (!readJsonFile(file, doc))
+        return false;
+    auto source = doc.find("source");
+    if (source == doc.end() || !source->is_object())
+        return false;
+    auto srcPath = source->find("path");
+    if (srcPath == source->end() || !srcPath->is_string() || srcPath->get<string>() != path)
+        return false;
+    struct stat st {};
+    if (::stat(path.c_str(), &st) != 0)
+        return false;
+    auto mtime = source->find("mtime");
+    auto size = source->find("size");
+    if (mtime == source->end() || !mtime->is_number() || size == source->end() || !size->is_number())
+        return false;
+    if (llround(mtime->get<double>()) != (long long)st.st_mtime ||
+        llround(size->get<double>()) != (long long)st.st_size)
+        return false;
+    unordered_map<string, PreviewPair> parsed;
+    for (const char *scheme : kSchemeTypes) {
+        auto it = doc.find(scheme);
+        if (it == doc.end() || !it->is_object())
+            return false;
+        PreviewPair pair;
+        if (!parsePaletteDoc(*it, pair.dark, pair.light, pair.hasDark, pair.hasLight) || !pair.hasDark ||
+            !pair.hasLight)
+            return false;
+        parsed.emplace(scheme, std::move(pair));
+    }
+    out = std::move(parsed);
+    return true;
+}
+
+bool extractScheme(const string &script, const string &path, const string &scheme, const string &outfile) {
+    const vector<const gchar *> argv = {"nice",          "-n", "19",           "python3",
+                                        "-B",            script.c_str(), path.c_str(), "--both",
+                                        "--scheme-type", scheme.c_str(), "-o", outfile.c_str(), nullptr};
+    gchar *out = nullptr;
+    gchar *err = nullptr;
+    gint status = 0;
+    GError *error = nullptr;
+    gchar **env = g_get_environ();
+    env = g_environ_setenv(env, "PYTHONDONTWRITEBYTECODE", "1", TRUE);
+    const gboolean spawned = g_spawn_sync(nullptr, const_cast<gchar **>(argv.data()), env,
+                                          GSpawnFlags(G_SPAWN_SEARCH_PATH), nullptr, nullptr, &out, &err, &status,
+                                          &error);
+    g_strfreev(env);
+    g_free(out);
+    g_free(err);
+    if (error)
+        g_error_free(error);
+    return spawned && status == 0;
 }
 } // namespace
 
@@ -194,7 +298,7 @@ lazer::Look NativePalette::look(bool reduce) const {
     const Color textMuted = adapted ? onSurfaceVariant : hex("#B8B4BC");
     const Color accentColor = adapted ? primary : hex("#765BFF");
     const Color barIcon = light ? (adapted ? onSurface : hex("#1D1B20")) : hex("#FFFFFF");
-    const Color hoverFill = light ? shade(barIcon, 0x14 / 255.f) : hex("#18FFFFFF");
+    const Color hoverFill = light ? shade(barIcon, 0x14 / 255.f) : hex("#FFFFFF18");
     const Color clickFlash = light ? accentColor : textPrimary;
     const Color flashWash = !adapted ? textPrimary : (light ? white : lighter(primary, 2.0f));
     const Color settingsRail = !adapted ? hex("#131217")
@@ -216,7 +320,7 @@ lazer::Look NativePalette::look(bool reduce) const {
     l.muted = textMuted;
     l.inactive = adapted ? shade(onSurfaceVariant, .72f) : hex("#A0A0A0");
     l.accent = accentColor;
-    l.selectedFill = adapted ? shade(primary, 0x40 / 255.f) : hex("#40765BFF");
+    l.selectedFill = adapted ? shade(primary, 0x40 / 255.f) : hex("#765BFF40");
     l.wash = clickFlash;
     l.halo = glowFor(clickFlash, nullptr);
     l.tick = flashWash;
@@ -235,6 +339,7 @@ PaletteService::PaletteService() {
     if (wakeFd < 0)
         return;
     worker = jthread([this](stop_token stop) { workerLoop(stop); });
+    previewWorker = jthread([this](stop_token stop) { previewWorkerLoop(stop); });
 }
 
 PaletteService::~PaletteService() {
@@ -252,12 +357,30 @@ PaletteService::~PaletteService() {
         worker.request_stop();
         worker.join();
     }
+    if (previewWorker.joinable()) {
+        {
+            lock_guard lock(previewJobMutex);
+            previewStopping = true;
+            previewJob.reset();
+        }
+        previewJobCv.notify_all();
+        previewWorker.request_stop();
+        previewWorker.join();
+    }
     if (wakeFd >= 0)
         close(wakeFd);
 }
 
 string PaletteService::cachePath() {
     return withSlash(g_get_user_cache_dir()) + "/afloat-native/colors.json";
+}
+
+string PaletteService::previewsPath() {
+    return withSlash(g_get_user_cache_dir()) + "/afloat-native/theme-previews.json";
+}
+
+bool PaletteService::previewPending(const string &scheme) const {
+    return previewActive_ && previews_.find(scheme) == previews_.end();
 }
 
 string PaletteService::presetPath(const string &name) {
@@ -308,6 +431,7 @@ void PaletteService::startStandalone(const std::string &path, const std::string 
     scheme_ = validScheme(scheme) ? scheme : "tonal-spot";
     isLight_ = light;
     adapt_ = adapt;
+    busyScheme_.clear();
     if (!presetName.empty()) {
         const string file = presetPath(presetName);
         if (!file.empty()) {
@@ -327,6 +451,24 @@ void PaletteService::startStandalone(const std::string &path, const std::string 
     }
     if (path_.empty())
         return;
+    if (previewLoadedPath_ == path_) {
+        if (auto it = previews_.find(scheme_); it != previews_.end() && (it->second.hasDark || it->second.hasLight)) {
+            dark_ = it->second.dark;
+            light_ = it->second.light;
+            hasDark_ = it->second.hasDark;
+            hasLight_ = it->second.hasLight;
+            resolve();
+            nlohmann::json doc = {{"source", {{"path", path_}, {"scheme", scheme_}}}};
+            if (hasDark_)
+                doc["dark"] = paletteJson(dark_);
+            if (hasLight_)
+                doc["light"] = paletteJson(light_);
+            writeJsonAtomic(cachePath(), doc);
+            trace("palette_applied", "source=previews light=%d adapt=%d", isLight_ ? 1 : 0, adapt_ ? 1 : 0);
+            return;
+        }
+    }
+    busyScheme_ = scheme_;
     int delay = 0;
     if (const char *env = g_getenv("AFLOAT_PALETTE_DELAY_MS")) {
         char *end = nullptr;
@@ -490,12 +632,16 @@ void PaletteService::workerLoop(stop_token stop) {
             trace("palette_failed", "reason=spawn");
             if (error)
                 g_error_free(error);
+            snap.failed = true;
+            deliver(std::move(snap));
             continue;
         }
         if (error)
             g_error_free(error);
         if (status != 0) {
             trace("palette_failed", "reason=status");
+            snap.failed = true;
+            deliver(std::move(snap));
             continue;
         }
         nlohmann::json fresh;
@@ -515,32 +661,185 @@ void PaletteService::workerLoop(stop_token stop) {
             }
         }
         trace("palette_failed", "reason=parse");
+        snap.failed = true;
+        deliver(std::move(snap));
     }
 }
 
-bool PaletteService::drain() {
+void PaletteService::requestPreviews(const std::string &wallpaperPath) {
+    if (wallpaperPath.empty()) {
+        ++previewGeneration_;
+        previewRequestPath_.clear();
+        previewLoadedPath_.clear();
+        previewActive_ = false;
+        previews_.clear();
+        return;
+    }
+    if (wallpaperPath == previewRequestPath_ && (previewActive_ || previewLoadedPath_ == wallpaperPath))
+        return;
+    ++previewGeneration_;
+    previewRequestPath_ = wallpaperPath;
+    previewLoadedPath_.clear();
+    previewActive_ = true;
+    previews_.clear();
+    {
+        lock_guard lock(previewJobMutex);
+        if (previewStopping)
+            return;
+        previewJob = PreviewJob{wallpaperPath, previewGeneration_};
+    }
+    previewJobCv.notify_one();
+}
+
+void PaletteService::previewWorkerLoop(std::stop_token stop) {
+    for (;;) {
+        PreviewJob current;
+        {
+            unique_lock lock(previewJobMutex);
+            previewJobCv.wait(lock, [&] { return previewStopping || previewJob.has_value(); });
+            if (previewStopping || stop.stop_requested())
+                return;
+            current = *previewJob;
+            previewJob.reset();
+        }
+        auto publish = [&](unordered_map<string, PreviewPair> result) {
+            lock_guard lock(previewPublishMutex);
+            previewPublish = PreviewPublish{current.generation, current.path, std::move(result)};
+            ++previewPublishSeq;
+            const uint64_t one = 1;
+            if (wakeFd >= 0)
+                write(wakeFd, &one, sizeof(one));
+        };
+        unordered_map<string, PreviewPair> loaded;
+        if (loadPreviewsCache(previewsPath(), current.path, loaded)) {
+            trace("palette_previews", "source=cache schemes=%zu", loaded.size());
+            publish(std::move(loaded));
+            continue;
+        }
+        const string script = (resources::root() / "scripts/theming/template-processor.py").string();
+        const string dir = withSlash(g_get_user_cache_dir()) + "/afloat-native/theme-previews-tmp/" +
+                           to_string(current.generation) + "-" + to_string(getpid());
+        if (g_mkdir_with_parents(dir.c_str(), 0700) != 0) {
+            publish({});
+            continue;
+        }
+        const array<string, 8> schemes = {"tonal-spot", "content", "fruit-salad", "rainbow",
+                                          "monochrome", "vibrant", "faithful",   "muted"};
+        array<nlohmann::json, 8> outputs;
+        array<bool, 8> ok{};
+        atomic<size_t> next{0};
+        vector<jthread> pool;
+        const size_t concurrency = 4;
+        for (size_t t = 0; t < concurrency; ++t) {
+            pool.emplace_back([&] {
+                for (;;) {
+                    const size_t index = next.fetch_add(1);
+                    if (index >= schemes.size() || stop.stop_requested())
+                        break;
+                    const string outfile = dir + "/" + schemes[index] + ".json";
+                    if (!extractScheme(script, current.path, schemes[index], outfile)) {
+                        ::unlink(outfile.c_str());
+                        continue;
+                    }
+                    nlohmann::json parsed;
+                    if (readJsonFile(outfile, parsed)) {
+                        outputs[index] = std::move(parsed);
+                        ok[index] = true;
+                    }
+                    ::unlink(outfile.c_str());
+                }
+            });
+        }
+        pool.clear();
+        ::rmdir(dir.c_str());
+
+        nlohmann::json merged = nlohmann::json::object();
+        struct stat st {};
+        if (::stat(current.path.c_str(), &st) == 0)
+            merged["source"] = {{"path", current.path}, {"mtime", (long long)st.st_mtime}, {"size", (long long)st.st_size}};
+        bool allOk = bool(merged.contains("source"));
+        for (size_t i = 0; i < schemes.size(); ++i) {
+            if (!ok[i])
+                allOk = false;
+            PreviewPair pair;
+            if (!ok[i] || !parsePaletteDoc(outputs[i], pair.dark, pair.light, pair.hasDark, pair.hasLight))
+                continue;
+            if (!pair.hasDark || !pair.hasLight) {
+                allOk = false;
+                continue;
+            }
+            merged[schemes[i]] = {{"dark", outputs[i].value("dark", nlohmann::json::object())},
+                                  {"light", outputs[i].value("light", nlohmann::json::object())}};
+            loaded.emplace(schemes[i], std::move(pair));
+        }
+        if (allOk && loaded.size() == schemes.size())
+            writeJsonAtomic(previewsPath(), merged);
+        trace("palette_previews", "source=python schemes=%zu path=%s", loaded.size(), current.path.c_str());
+        publish(std::move(loaded));
+    }
+}
+
+bool PaletteService::drain(bool *paletteChanged, bool *previewsChanged) {
+    if (paletteChanged)
+        *paletteChanged = false;
+    if (previewsChanged)
+        *previewsChanged = false;
     if (wakeFd >= 0) {
         uint64_t value = 0;
         while (read(wakeFd, &value, sizeof(value)) > 0) {
         }
     }
+    bool any = false;
     Snapshot snap;
+    bool haveSnap = false;
     {
         lock_guard lock(mutex);
-        if (readySeq == appliedSeq || ready.seq != readySeq)
-            return false;
-        if (ready.generation != generation)
-            return false;
-        snap = ready;
-        appliedSeq = readySeq;
+        if (readySeq != appliedSeq && ready.seq == readySeq && ready.generation == generation) {
+            snap = ready;
+            appliedSeq = readySeq;
+            haveSnap = true;
+        }
     }
-    if (snap.hasDark)
-        dark_ = snap.dark;
-    if (snap.hasLight)
-        light_ = snap.light;
-    hasDark_ = hasDark_ || snap.hasDark;
-    hasLight_ = hasLight_ || snap.hasLight;
-    resolve();
-    trace("palette_applied", "source=%s light=%d adapt=%d", snap.source.c_str(), isLight_ ? 1 : 0, adapt_ ? 1 : 0);
-    return true;
+    if (haveSnap) {
+        any = true;
+        if (snap.failed) {
+            busyScheme_.clear();
+            if (previewsChanged)
+                *previewsChanged = true;
+        } else {
+            if (snap.hasDark)
+                dark_ = snap.dark;
+            if (snap.hasLight)
+                light_ = snap.light;
+            hasDark_ = hasDark_ || snap.hasDark;
+            hasLight_ = hasLight_ || snap.hasLight;
+            busyScheme_.clear();
+            resolve();
+            if (paletteChanged)
+                *paletteChanged = true;
+            trace("palette_applied", "source=%s light=%d adapt=%d", snap.source.c_str(), isLight_ ? 1 : 0,
+                  adapt_ ? 1 : 0);
+        }
+    }
+    PreviewPublish published;
+    bool havePreview = false;
+    {
+        lock_guard lock(previewPublishMutex);
+        if (previewPublish && previewPublishSeq != previewPublishAppliedSeq) {
+            published = std::move(*previewPublish);
+            previewPublish.reset();
+            previewPublishAppliedSeq = previewPublishSeq;
+            havePreview = true;
+        }
+    }
+    if (havePreview && published.generation == previewGeneration_ && published.path == previewRequestPath_) {
+        previews_ = std::move(published.previews);
+        previewLoadedPath_ = published.path;
+        previewActive_ = false;
+        trace("palette_previews_applied", "schemes=%zu", previews_.size());
+        if (previewsChanged)
+            *previewsChanged = true;
+        any = true;
+    }
+    return any;
 }
