@@ -87,19 +87,19 @@ static string qtFormatToStrftime(string format) {
     return out;
 }
 
-static string cleanFontFamily(const Json &appearance) {
-    auto family = value(appearance, "fontFixed", ""s);
+static string cleanFontFamily(const Json &appearance, const char *key, const char *fallback) {
+    auto family = value(appearance, key, ""s);
     while (!family.empty() && isspace(static_cast<unsigned char>(family.front())))
         family.erase(family.begin());
     while (!family.empty() && isspace(static_cast<unsigned char>(family.back())))
         family.pop_back();
-    return family.empty() ? "monospace" : family;
+    return family.empty() ? string(fallback) : family;
 }
 
-static float cleanFontScale(const Json &appearance, int barHeight) {
+static float cleanFontScale(const Json &appearance, const char *key, int barHeight) {
     float scale = 1.f;
-    if (appearance.is_object() && appearance.contains("fontFixedScale") && appearance["fontFixedScale"].is_number())
-        scale = appearance["fontFixedScale"].get<float>();
+    if (appearance.is_object() && appearance.contains(key) && appearance[key].is_number())
+        scale = appearance[key].get<float>();
     if (!(scale > 0.f))
         scale = 1.f;
     const float widgetH = float(clamp(barHeight, 40, 64) - 6);
@@ -307,8 +307,10 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
     cfg.timeoutCritical = max(0, value(n, "timeoutCritical", cfg.timeoutCritical));
     auto clockCfg = value(widgets, "clock", Json::object());
     {
-        out.monoFontFamily = cleanFontFamily(appearance);
-        out.monoFontScale = cleanFontScale(appearance, out.height);
+        out.monoFontFamily = cleanFontFamily(appearance, "fontFixed", "monospace");
+        out.monoFontScale = cleanFontScale(appearance, "fontFixedScale", out.height);
+        out.uiFontFamily = cleanFontFamily(appearance, "fontDefault", "");
+        out.uiFontScale = cleanFontScale(appearance, "fontDefaultScale", out.height);
         auto fmt = value(clockCfg, "timeFormat", "yyyy.MM.dd|HH:mm"s);
         auto barPos = fmt.find('|');
         string dateQt = barPos == string::npos ? fmt : fmt.substr(0, barPos);

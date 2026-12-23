@@ -334,6 +334,13 @@ class BarScene {
     // SettingsService resolved mono family/scale (bar subtitles, clock readouts).
     float mono11() const { return round(11.f * config.monoFontScale); }
     const string &monoFamily() const { return config.monoFontFamily; }
+    // UI family/scale for prose widgets (window title, media lines, workspace numbers).
+    float uiSize(float base) const { return round(base * config.uiFontScale); }
+    const char *uiFamilyArg() const { return config.uiFontFamily.empty() ? nullptr : config.uiFontFamily.c_str(); }
+    void applyUiFont(Label *item) const {
+        if (!config.uiFontFamily.empty())
+            item->setFontFamily(config.uiFontFamily);
+    }
     float clockTimeSize() const { return round(16.f * config.monoFontScale); }
     float clockDateSize() const { return round(11.f * config.monoFontScale); }
     float clockDialSize() const { return max(8.f, round(11.f * config.monoFontScale)); }
@@ -528,7 +535,8 @@ class BarScene {
             if (ws.active)
                 place(*box(*content, accentColor), x + 9, mid - 12, slot, 24);
             Color digit = ws.active ? (light ? ink : hex("#1A1210")) : withAlpha(text, .64f);
-            auto badge = label(*content, to_string(ws.index), 12, digit, FontWeight::Bold);
+            auto badge = label(*content, to_string(ws.index), uiSize(12), digit, FontWeight::Bold);
+            applyUiFont(badge);
             alignText(r, *badge, x + 9 + slot / 2, mid, true);
             auto focused = ranges::find_if(wins, [this](auto win) { return win->id == activeWindow; });
             int start = focused == wins.end() ? 0 : max(0, int(focused - wins.begin()) + 1 - icons);
@@ -713,13 +721,14 @@ class BarScene {
             primary = view.title.empty() ? view.identity : view.title;
             secondary = view.artist;
         }
-        auto *probePrimary = label(*content, primary, 12, text, FontWeight::Bold);
+        auto *probePrimary = label(*content, primary, uiSize(12), text, FontWeight::Bold);
+        applyUiFont(probePrimary);
         probePrimary->setMaxLines(1);
         probePrimary->measure(r);
         float w = probePrimary->width();
         auto owned = content->removeChild(probePrimary);
         if (!secondary.empty()) {
-            w = max(w, measureText(r, secondary, 11, FontWeight::Normal));
+            w = max(w, measureText(r, secondary, uiSize(11), FontWeight::Normal, uiFamilyArg()));
         }
         return w;
     }
@@ -768,8 +777,8 @@ class BarScene {
             return workspaceWidth();
         if (id == "active-window") {
             auto at = activeText();
-            const float titleW = measureText(r, at.title, 12, FontWeight::Bold);
-            const float captionW = measureText(r, at.caption, 11, FontWeight::Normal);
+            const float titleW = measureText(r, at.title, uiSize(12), FontWeight::Bold, uiFamilyArg());
+            const float captionW = measureText(r, at.caption, uiSize(11), FontWeight::Normal, uiFamilyArg());
             const float textW = max(titleW, captionW);
             const float content = (config.showActiveIcon ? 24.f + 8.f : 0.f) + textW;
             return min(content + 10.f, float(clamp(config.activeMaxWidth, 120, 480)));
@@ -963,11 +972,13 @@ class BarScene {
                                        ? (!artist.empty() && !title.empty() ? artist + " - " + title
                                                                             : (!artist.empty() ? artist : title))
                                        : artist;
-            auto primary = label(*content, primaryText, 12, text, FontWeight::Bold);
+            auto primary = label(*content, primaryText, uiSize(12), text, FontWeight::Bold);
+            applyUiFont(primary);
             primary->setMaxWidth(textW);
             Label *secondary = nullptr;
             if (!secondaryText.empty() || lyric) {
-                secondary = label(*content, secondaryText, 11, sub);
+                secondary = label(*content, secondaryText, uiSize(11), sub);
+                applyUiFont(secondary);
                 secondary->setMaxWidth(textW);
             }
             updates.emplace_back([=, this](Renderer &cr) {
@@ -1040,8 +1051,11 @@ class BarScene {
                 icon(r, at.win, x + 5, 24);
             const float textX = x + (config.showActiveIcon ? 5 + 24 + 8 : 5);
             const float textW = max(1.f, x + w - 5 - textX);
-            auto titleLabel = label(*content, at.title.empty() ? at.caption : at.title, 12, text, FontWeight::Bold);
-            auto captionLabel = label(*content, at.caption, 11, sub);
+            auto titleLabel =
+                label(*content, at.title.empty() ? at.caption : at.title, uiSize(12), text, FontWeight::Bold);
+            applyUiFont(titleLabel);
+            auto captionLabel = label(*content, at.caption, uiSize(11), sub);
+            applyUiFont(captionLabel);
             for (auto item : {titleLabel, captionLabel})
                 item->setMaxWidth(textW);
             updates.emplace_back([=, this](Renderer &cr) {
@@ -1455,7 +1469,8 @@ class BarScene {
         float rightSpan = spanWidth(groups[2]) + (overflowed[2] ? 42.f : 0.f);
         float start[]{15, round((w - center) / 2), w - 18 - rightSpan};
         auto drawOverflow = [&](float ox) {
-            auto mark = label(*content, "…", 24, text, FontWeight::Normal);
+            auto mark = label(*content, "…", uiSize(24), text, FontWeight::Normal);
+            applyUiFont(mark);
             alignText(r, *mark, ox + 21.f, mid, true);
         };
         for (int i = 0; i < 3; ++i) {
@@ -1906,6 +1921,8 @@ bool BarHost::reconfigure(string_view body, bool &moved, bool &sectionsChanged, 
     const bool oldClockRolling = settings.clockRolling, oldClockHasSeconds = settings.clockHasSeconds;
     const auto oldMonoFontFamily = settings.monoFontFamily;
     const float oldMonoFontScale = settings.monoFontScale;
+    const auto oldUiFontFamily = settings.uiFontFamily;
+    const float oldUiFontScale = settings.uiFontScale;
     const auto oldSections = settings.sections;
     if (!settings.applyLayout(body))
         return false;
@@ -1920,7 +1937,9 @@ bool BarHost::reconfigure(string_view body, bool &moved, bool &sectionsChanged, 
                     oldClockTimeFormat != settings.clockTimeFormat || oldClockDateFormat != settings.clockDateFormat ||
                     oldClockRolling != settings.clockRolling || oldClockHasSeconds != settings.clockHasSeconds ||
                     oldMonoFontFamily != settings.monoFontFamily ||
-                    fabs(oldMonoFontScale - settings.monoFontScale) > 0.001f;
+                    fabs(oldMonoFontScale - settings.monoFontScale) > 0.001f ||
+                    oldUiFontFamily != settings.uiFontFamily ||
+                    fabs(oldUiFontScale - settings.uiFontScale) > 0.001f;
     if (!moved && !sectionsChanged && !visualChanged)
         return true;
     if (moved || sectionsChanged)
@@ -1960,6 +1979,8 @@ bool BarHost::applyStandalone(const BarSettings &nextInput, bool &moved, bool &s
     const bool oldClockRolling = settings.clockRolling, oldClockHasSeconds = settings.clockHasSeconds;
     const auto oldMonoFontFamily = settings.monoFontFamily;
     const float oldMonoFontScale = settings.monoFontScale;
+    const auto oldUiFontFamily = settings.uiFontFamily;
+    const float oldUiFontScale = settings.uiFontScale;
     const auto oldSections = settings.sections;
     const auto oldNotifications = settings.notifications;
     settings = std::move(next);
@@ -1974,7 +1995,9 @@ bool BarHost::applyStandalone(const BarSettings &nextInput, bool &moved, bool &s
                     oldClockTimeFormat != settings.clockTimeFormat || oldClockDateFormat != settings.clockDateFormat ||
                     oldClockRolling != settings.clockRolling || oldClockHasSeconds != settings.clockHasSeconds ||
                     oldMonoFontFamily != settings.monoFontFamily ||
-                    fabs(oldMonoFontScale - settings.monoFontScale) > 0.001f;
+                    fabs(oldMonoFontScale - settings.monoFontScale) > 0.001f ||
+                    oldUiFontFamily != settings.uiFontFamily ||
+                    fabs(oldUiFontScale - settings.uiFontScale) > 0.001f;
     const auto &n = settings.notifications;
     if (oldNotifications.dnd != n.dnd || oldNotifications.maxVisible != n.maxVisible ||
         oldNotifications.timeoutLow != n.timeoutLow || oldNotifications.timeout != n.timeout ||
