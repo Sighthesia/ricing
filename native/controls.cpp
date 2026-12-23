@@ -263,13 +263,12 @@ class Flyout final : public Surface {
                     y += 30;
                     section = true;
                 }
-                if (d.active && !stream)
-                    place(*box(body, selectedFill, 6), 8, y, w - 16, 66);
+                place(*box(body, d.active && !stream ? selectedFill : look.face, 6.f), 8, y, w - 16, 66);
                 if (!stream)
-                    action(body, {48, y, w - 58, 30}, {Action::Device, 0, kind, d.id});
+                    action(body, {48, y, w - 58, 30}, {Action::Device, 0, kind, d.id}, 6.f);
                 line(body, r, d.title.empty() ? d.name : d.title, 50, y + 16, w - 118, 12, FontWeight::Bold);
                 line(body, r, percent(d.volume), w - 60, y + 16, 52, 12, FontWeight::SemiBold, d.muted);
-                action(body, {10, y + 12, 34, 42}, {Action::Mute, 0, kind, d.id});
+                action(body, {10, y + 12, 34, 42}, {Action::Mute, 0, kind, d.id}, 4.f);
                 glyph(body, r,
                       kind == Audio::Input ? (d.muted ? "microphone-off" : "microphone")
                                            : soundGlyph(d.muted, d.volume),
@@ -441,7 +440,7 @@ class Flyout final : public Surface {
         const float cardH = avail ? (showReason ? 98.f : 80.f) : 56.f;
         rootPanel(w, 48 + 10 + cardH + 10);
         header(*face, r, "屏幕亮度", "sun", w);
-        const Color cardBg = look.light ? lerpColor(paper, inkColor, .08f) : look.hoverFill;
+        const Color cardBg = look.face;
         place(*box(*face, cardBg, 6), 8, 58, w - 16, cardH);
         if (!avail) {
             line(*face, r, b.reason.empty() ? "未检测到背光设备" : b.reason, 20, 86, w - 40, 12, FontWeight::Normal,
@@ -493,7 +492,7 @@ class Flyout final : public Surface {
         const float w = 260;
         rootPanel(w, totalH);
         header(*face, r, "电池", charging ? "battery-charging" : "battery-3", w);
-        const Color cardBg = look.light ? lerpColor(paper, inkColor, .08f) : look.hoverFill;
+        const Color cardBg = look.face;
         float y = 60;
         place(*box(*face, cardBg, 6), 12, y, w - 24, cardH);
         if (!avail) {
@@ -525,7 +524,7 @@ class Flyout final : public Surface {
         y += cardH + 8;
         place(*box(*face, cardBg, 6), 12, y, w - 24, lidH);
         if (b.lidAvailable) {
-            action(*face, {12, y, w - 24, lidH}, {Action::LidToggle});
+            action(*face, {12, y, w - 24, lidH}, {Action::LidToggle}, 6.f);
             line(*face, r, b.lidReason.empty() ? "合盖关屏不休眠" : b.lidReason, 24, y + 20, w - 96, 13, FontWeight::Normal);
             place(*box(*face, b.lidEnabled ? accent : withAlpha(secondary, .32f), 9), w - 54, y + 11, 32, 18);
             place(*box(*face, inkColor, 7), b.lidEnabled ? w - 38 : w - 52, y + 13, 14, 14);
@@ -554,7 +553,7 @@ class Flyout final : public Surface {
         rootPanel(w, min(48 + totalBody, 460.f));
         header(*face, r, "网络", wired ? "ethernet" : (wifiOn ? "wifi" : "wifi-off"), w);
         auto &body = pane(*face, w, mainRect.h, 48, totalBody, 0);
-        const Color cardBg = look.light ? lerpColor(paper, inkColor, .08f) : look.hoverFill;
+        const Color cardBg = look.face;
         float y = 12;
         place(*box(body, cardBg, 6), 12, y, w - 24, linkH);
         string linkTitle = wired          ? (n.ethernetName.empty() ? "有线已连接" : n.ethernetName)
@@ -574,15 +573,16 @@ class Flyout final : public Surface {
 
         place(*box(body, cardBg, 6), 12, y, w - 84, ctrlH);
         if (n.wifiAvailable || !n.known)
-            action(body, {12, y, w - 84, ctrlH}, {Action::WifiToggle});
+            action(body, {12, y, w - 84, ctrlH}, {Action::WifiToggle}, 6.f);
         line(body, r, "Wi-Fi", 24, y + 19, 100, 13, FontWeight::SemiBold, !(n.wifiAvailable || !n.known));
         auto wifiPill = box(body, wifiOn ? accent : withAlpha(secondary, .22f), 10);
         wifiPill->setBorder(wifiOn ? accent : withAlpha(secondary, .45f), 1.5f);
         place(*wifiPill, w - 122, y + 9, 44, 20);
+        place(*box(body, inkColor, 7), wifiOn ? w - 96 : w - 119, y + 12, 14, 14);
 
         place(*box(body, cardBg, 6), w - 66, y, 54, ctrlH);
         if (wifiOn)
-            action(body, {w - 66, y, 54, ctrlH}, {Action::WifiScan});
+            action(body, {w - 66, y, 54, ctrlH}, {Action::WifiScan}, 6.f);
         alignText(r, *label(body, n.scanning ? "…" : "扫描", 12, wifiOn ? inkColor : secondary, FontWeight::SemiBold),
                   w - 39, y + 19, true);
         y += ctrlH + 8;
@@ -596,9 +596,10 @@ class Flyout final : public Surface {
             y += 34;
         } else {
             for (const auto &net : n.networks) {
-                place(*box(body, net.connected ? selectedFill : withAlpha(inkColor, .04f), 6), 8, y, w - 16, 36);
+                place(*box(body, net.connected ? selectedFill : look.face, 6), 8, y, w - 16, 36);
                 action(body, {8, y, w - 16, 36},
-                       {net.connected ? Action::WifiDisconnect : Action::WifiConnect, 0, Audio::Output, 0, net.ssid});
+                       {net.connected ? Action::WifiDisconnect : Action::WifiConnect, 0, Audio::Output, 0, net.ssid},
+                       6.f);
                 line(body, r, net.ssid, 18, y + 18, w - 104, 11, FontWeight::Bold);
                 line(body, r, to_string(net.signal) + "%", w - 74, y + 18, 38, 10, FontWeight::Normal, true);
                 if (net.connected)
@@ -610,7 +611,7 @@ class Flyout final : public Surface {
         if (host.config.managed) {
             y += 8;
             place(*box(body, withAlpha(inkColor, .05f), 4), 12, y, w - 24, footerH);
-            action(body, {12, y, w - 24, footerH}, {Action::OpenSidebar, 0, Audio::Output, 0, "network"});
+            action(body, {12, y, w - 24, footerH}, {Action::OpenSidebar, 0, Audio::Output, 0, "network"}, 4.f);
             alignText(r, *label(body, "打开网络面板", 12, inkColor, FontWeight::SemiBold), w / 2, y + footerH / 2, true);
         }
     }
@@ -629,22 +630,23 @@ class Flyout final : public Surface {
         rootPanel(w, min(48 + totalBody, 440.f));
         header(*face, r, "蓝牙", "bluetooth", w);
         auto &body = pane(*face, w, mainRect.h, 48, totalBody, 0);
-        const Color cardBg = look.light ? lerpColor(paper, inkColor, .08f) : look.hoverFill;
+        const Color cardBg = look.face;
         float y = 12;
 
         place(*box(body, cardBg, 6), 12, y, w - 84, ctrlH);
         if (avail)
-            action(body, {12, y, w - 84, ctrlH}, {Action::BtToggle});
+            action(body, {12, y, w - 84, ctrlH}, {Action::BtToggle}, 6.f);
         line(body, r, avail ? (on ? "蓝牙已开启" : "蓝牙已关闭") : (bt.reason.empty() ? "无蓝牙适配器" : bt.reason),
              24, y + 20, w - 138, 13, FontWeight::SemiBold, !avail);
         if (avail) {
             auto btPill = box(body, on ? accent : withAlpha(secondary, .22f), 10);
             btPill->setBorder(on ? accent : withAlpha(secondary, .45f), 1.5f);
             place(*btPill, w - 122, y + 10, 44, 20);
+            place(*box(body, inkColor, 7), on ? w - 96 : w - 119, y + 13, 14, 14);
         }
         place(*box(body, cardBg, 6), w - 66, y, 54, ctrlH);
         if (avail && on)
-            action(body, {w - 66, y, 54, ctrlH}, {Action::BtScan});
+            action(body, {w - 66, y, 54, ctrlH}, {Action::BtScan}, 6.f);
         alignText(r, *label(body, bt.scanning ? "…" : "扫描", 12, avail && on ? inkColor : secondary, FontWeight::SemiBold),
                   w - 39, y + 20, true);
         y += ctrlH + 8;
@@ -666,8 +668,8 @@ class Flyout final : public Surface {
             y += 36;
         } else {
             for (const auto &dev : bt.devices) {
-                place(*box(body, dev.connected ? selectedFill : withAlpha(inkColor, .04f), 4), 12, y, w - 24, 36);
-                action(body, {12, y, w - 24, 36}, {Action::BtDevice, 0, Audio::Output, 0, dev.address});
+                place(*box(body, dev.connected ? selectedFill : look.face, 6), 12, y, w - 24, 36);
+                action(body, {12, y, w - 24, 36}, {Action::BtDevice, 0, Audio::Output, 0, dev.address}, 6.f);
                 line(body, r, dev.name.empty() ? dev.address : dev.name, 24, y + 18, w - 116, 13,
                      dev.connected ? FontWeight::SemiBold : FontWeight::Normal);
                 string meta = dev.busy ? "处理中" : dev.battery >= 0 ? percent(dev.battery) : dev.paired ? "已配对" : "";
@@ -682,7 +684,7 @@ class Flyout final : public Surface {
         if (host.config.managed) {
             y += 8;
             place(*box(body, withAlpha(inkColor, .05f), 4), 12, y, w - 24, footerH);
-            action(body, {12, y, w - 24, footerH}, {Action::OpenSidebar, 0, Audio::Output, 0, "bluetooth"});
+            action(body, {12, y, w - 24, footerH}, {Action::OpenSidebar, 0, Audio::Output, 0, "bluetooth"}, 4.f);
             alignText(r, *label(body, "打开蓝牙面板", 12, inkColor, FontWeight::SemiBold), w / 2, y + footerH / 2, true);
         }
     }
@@ -790,7 +792,7 @@ class Flyout final : public Surface {
         place(*box(*face, withAlpha(secondary, .18f)), 12, headerH - 1, w - 24, 1);
 
         auto &body = pane(*face, w, mainRect.h, headerH, bodyH, 0);
-        const Color cardBg = look.light ? lerpColor(paper, inkColor, .08f) : look.hoverFill;
+        const Color cardBg = look.face;
         if (!count) {
             alignText(r, *label(body, "当前工作区无窗口", 13, secondary), w / 2, 29, true);
             return;
@@ -831,8 +833,8 @@ class Flyout final : public Surface {
         float w = mainRect.w;
         header(*face, r, "通知中心", "bell", w);
         auto chip = [&](float x, float length, Action::Type cmd, string_view name, bool active = false) {
-            place(*box(*face, active ? selectedFill : withAlpha(inkColor, .05f), 4), x, 54, length, 32);
-            action(*face, {x, 54, length, 32}, {cmd});
+            place(*box(*face, active ? selectedFill : look.face, 4), x, 54, length, 32);
+            action(*face, {x, 54, length, 32}, {cmd}, 4.f);
             alignText(r, *label(*face, name, 13, active ? accent : inkColor), x + length / 2, 70, true);
         };
         float step = (w - 24) / 3;
@@ -935,9 +937,8 @@ class Flyout final : public Surface {
         float y = 200 + bandOffset;
         if (p) {
             for (auto &item : host.media->players) {
-                if (item.key == p->key)
-                    place(*box(area, selectedFill), 10, y, w - 20, 36);
-                action(area, {10, y, w - 20, 36}, {Action::Track, 0, Audio::Output, 0, item.key});
+                place(*box(area, item.key == p->key ? selectedFill : look.face, 6.f), 10, y, w - 20, 36);
+                action(area, {10, y, w - 20, 36}, {Action::Track, 0, Audio::Output, 0, item.key}, 6.f);
                 line(area, r, item.identity, 24, y + 18, w - 80);
                 if (item.key == p->key)
                     glyph(area, r, "check", w - 30, y + 18, 17, accent);
@@ -1003,7 +1004,7 @@ class Flyout final : public Surface {
         rootPanel(w, min(620.f, 48.f + bodyLen));
         header(*face, r, "时钟与日历", "calendar", w);
         auto &body = pane(*face, w, mainRect.h, 48, bodyLen, 0);
-        const Color cardBg = look.light ? lerpColor(paper, inkColor, .08f) : look.hoverFill;
+        const Color cardBg = look.face;
         float y = 10.f;
 
         // Card 1: Live local clock + UTC offset + optional weather strip
@@ -1231,9 +1232,7 @@ class Flyout final : public Surface {
         } else {
             accent = look.accent;
             selectedFill = look.selectedFill;
-            const bool menuCardPopup = (owner.type == Control::Context || owner.type == Control::Item ||
-                                        owner.type == Control::Drawer);
-            paper = menuCardPopup ? look.surface : look.face;
+            paper = look.surface;
             inkColor = look.ink;
             secondary = look.muted;
         }
