@@ -10,13 +10,15 @@ using lazer::slow;
 // A layout change with the same key translates the entire wake, no flash.
 struct Trail {
     int key = -1;
+    bool placed = false;
     float head = 0, tail = 0, fromHead = 0, fromTail = 0, to = 0;
     long long start = 0;
     lazer::Pulse pulse;
     void target(int nextKey, float at, bool reduced) {
-        if (key < 0 || reduced) {
+        if (!placed || reduced) {
             head = tail = fromHead = fromTail = to = at;
             start = 0;
+            placed = true;
         } else if (key != nextKey) {
             fromHead = head;
             fromTail = tail;

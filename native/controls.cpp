@@ -140,6 +140,7 @@ class Flyout final : public Surface {
     wl_output *output = nullptr;
     Node root;
     Node *face = nullptr, *sub = nullptr;
+    Node *headerLayer = nullptr, *bodyContents = nullptr;
     Color paper, inkColor, secondary;
     Color accent, selectedFill;
     Look look;
@@ -194,18 +195,23 @@ class Flyout final : public Surface {
         regions.push_back({rect, std::move(a), column, hover, &n, radius});
     }
     void header(Node &n, Renderer &r, string title, string icon, float w) {
-        // Quick BarPopupIdentity.qml: rail uses LazerTheme.settingsRail (look.headerFill).
-        place(*box(n, look.headerFill), 0, 0, w, 48);
-        glyph(n, r, icon, 20, 24, 16, accent);
-        line(n, r, title, 36, 24, w - 80, 13, FontWeight::Bold);
-        action(n, {w - 40, 8, 32, 32}, {Action::Dismiss}, 4.f);
-        glyph(n, r, "x", w - 24, 24, 14, secondary);
+        // Quick BarPopupIdentity.qml: dedicated header rail layer above body.
+        auto *hl = child<Node>(n);
+        place(*hl, 0, 0, w, 48);
+        headerLayer = hl;
+        place(*box(*hl, look.headerFill), 0, 0, w, 48);
+        glyph(*hl, r, icon, 20, 24, 16, accent);
+        line(*hl, r, title, 36, 24, w - 80, 13, FontWeight::Bold);
+        action(*hl, {w - 40, 8, 32, 32}, {Action::Dismiss}, 4.f);
+        glyph(*hl, r, "x", w - 24, 24, 14, secondary);
     }
     Node &pane(Node &layer, float w, float h, float top, float length, int which) {
         auto clip = child<Node>(layer);
         place(*clip, 0, top, w, h - top);
         clip->setClipChildren(true);
         auto contents = child<Node>(*clip);
+        if (which == 0)
+            bodyContents = contents;
         maxScroll[which] = max(0.f, length - (h - top));
         auto &s = scroll[which];
         if (s.to > maxScroll[which] || s.current > maxScroll[which])
@@ -1212,6 +1218,7 @@ class Flyout final : public Surface {
         if (sub)
             root.removeChild(sub);
         face = sub = nullptr;
+        headerLayer = bodyContents = nullptr;
         mainRect = subRect = {};
         root.setSize(width(), height());
         look = host.hostLook.value_or(Look{});
@@ -1405,6 +1412,22 @@ class Flyout final : public Surface {
             sub->setScale(scale);
             sub->setTransformOrigin(submenuLeft ? subRect.w : 0, 0);
             sub->setPosition(subRect.x + (submenuLeft ? 1 : -1) * (1 - slide.current) * subRect.w, subRect.y + dy);
+        }
+        // Two-layer staggered reveal (TwoLayerPopup.qml + BarPopupIdentity.qml):
+        // Header rail leads immediately; body content emerges from behind the
+        // rail with a delayed slide + opacity fade on open, and retracts cleanly
+        // together on close (no double delay on exit).
+        const float revP = reveal.current;
+        if (headerLayer) {
+            const float hp = (reduce || closing) ? revP : unit(revP / 0.45f);
+            headerLayer->setOpacity(hp);
+        }
+        if (bodyContents) {
+            constexpr float delayFrac = 0.22f;
+            const float cp = (reduce || closing) ? revP : unit((revP - delayFrac) / (1.f - delayFrac));
+            const float slideOffset = reduce ? 0.f : (1.f - cp) * 18.f * (bottom() ? 1.f : -1.f);
+            bodyContents->setOpacity(cp);
+            bodyContents->setPosition(0.f, round(-scroll[0].current + slideOffset));
         }
         if (closing && !moving)
             finished = true;

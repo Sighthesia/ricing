@@ -26,7 +26,8 @@ struct Target {
 struct Hit {
     Target target;
     float x, width;
-    Box *hover, *wash;
+    Box *hover;
+    lazer::Pulse pulse;
     Tween level;
 };
 struct Slot {
@@ -342,6 +343,24 @@ class BarScene {
     unordered_map<string, MarqueeState> marquees;
     unordered_map<string, SlotMotion> slotMotions;
     vector<SlotMotion *> activeMotions;
+    struct WsIconState {
+        Tween x, scale, opacity;
+        string appId, iconPath;
+        bool seen = false;
+        Node *node = nullptr;
+    };
+    unordered_map<uint64_t, WsIconState> wsIcons;
+    vector<WsIconState> retiringWsIcons;
+    struct CrossfadeImage {
+        string current, outgoing;
+        Tween t;
+        bool active = false;
+        Image *outImg = nullptr, *inImg = nullptr;
+        void reset() { outImg = inImg = nullptr; }
+    };
+    CrossfadeImage activeIconFade, mediaCoverFade;
+    Target hoveredForLayout{};
+    uint64_t lastNoticeRev = 0;
     vector<ClockDigit> clockDigits;
     Box *clockDialHand = nullptr;
     float clockDialFrom = 0, clockDialCurrent = 0, clockDialTarget = 0;
@@ -365,11 +384,13 @@ class BarScene {
         if (t.kind == Target::Popup)
             t.control.instance = instance;
         auto hover = box(*content, text);
-        auto wash = box(*content, text);
         // BarPill: surface spans widget height - 4, centred (bar y = 3 + 2 = 5).
-        for (auto b : {hover, wash})
-            place(*b, x, 5, width, max(16.f, float(config.height) - 10));
-        hits.push_back({t, x, width, hover, wash, {}});
+        const float bh = max(16.f, float(config.height) - 10);
+        place(*hover, x, 5, width, bh);
+        lazer::Pulse pulse;
+        const auto look = host.controls.hostLook.value_or(lazer::Look{});
+        pulse.mount(*content, look, 0.f);
+        hits.push_back({t, x, width, hover, pulse, {}});
     }
 
     // Quick bar tokens derived from the palette; Look carries no error token,
@@ -415,6 +436,9 @@ class BarScene {
         clip->setClipChildren(true);
         clip->setHitTestVisible(false);
         auto *l = label(*clip, value, size, color, weight);
+        // Lock single-line box height & baseline to font metrics so marquee scrolling
+        // never bobs vertically when glyphs or fallback fonts enter the visible span.
+        l->setBaselineMode(LabelBaselineMode::TextFixedHeight);
         if (uiFont)
             applyUiFont(l);
         if (subtitle)
@@ -513,6 +537,7 @@ class BarScene {
             return;
         auto makeGlyph = [&](MarqueeGlyph &g) {
             auto *gl = label(*m.clip, g.ch, m.size, m.color, m.weight);
+            gl->setBaselineMode(LabelBaselineMode::TextFixedHeight);
             if (m.uiFont)
                 applyUiFont(gl);
             if (m.subtitle)
@@ -759,15 +784,42 @@ class BarScene {
         auto it = apps.find(fold(w.appId));
         return it == apps.end() ? nullptr : it->second;
     }
-    void icon(Renderer &r, const Niri::Window *win, float x, float size) {
+    void icon(Renderer &r, const Niri::Window *win, float x, float size, CrossfadeImage *fade = nullptr) {
         auto a = win ? app(*win) : nullptr;
-        if (!a || a->icon.empty()) {
+        const string newPath = (a && !a->icon.empty()) ? a->icon : "";
+        if (fade) {
+            if (fade->current != newPath) {
+                if (!fade->current.empty() && !newPath.empty() && !reduce) {
+                    fade->outgoing = fade->current;
+                    fade->t.jump(0.f);
+                    fade->t.target(1.f);
+                    fade->active = true;
+                } else {
+                    fade->outgoing.clear();
+                    fade->t.jump(1.f);
+                    fade->active = false;
+                }
+                fade->current = newPath;
+            }
+            if (fade->active && !fade->outgoing.empty()) {
+                auto outImg = child<Image>(*content);
+                place(*outImg, x, mid - size / 2, size, size);
+                outImg->setSourceFile(r, fade->outgoing);
+                outImg->setOpacity(1.f - fade->t.current);
+                fade->outImg = outImg;
+            }
+        }
+        if (newPath.empty()) {
             svg(*content, r, win ? "window.svg" : "niri.svg", size, win ? sub : text)->setPosition(x, mid - size / 2);
             return;
         }
         auto img = child<Image>(*content);
         place(*img, x, mid - size / 2, size, size);
-        img->setSourceFile(r, a->icon);
+        img->setSourceFile(r, newPath);
+        if (fade && fade->active) {
+            img->setOpacity(fade->t.current);
+            fade->inImg = img;
+        }
         updates.emplace_back([img](Renderer &r) {
             if (img->loadState() == ImageLoadState::Failed && img->sourcePath() != iconRoot() + "/window.svg") {
                 img->setForegroundTint(fixedColorSpec(muted));
@@ -848,12 +900,47 @@ class BarScene {
                 auto win = wins[start + k];
                 float ix = x + 9 + slot + 5 + 25 * k;
                 button({Target::Window, win->id}, ix - 2, k + 1 == icons ? 31 : 25);
-                icon(r, win, ix, 20);
+                auto [it, inserted] = wsIcons.try_emplace(win->id);
+                auto &st = it->second;
+                st.seen = true;
+                st.appId = win->appId;
+                if (auto a = app(*win); a && !a->icon.empty())
+                    st.iconPath = a->icon;
+                if (inserted || reduce) {
+                    st.x.jump(ix);
+                    if (inserted && !reduce && hadFocus) {
+                        st.scale.jump(.65f);
+                        st.scale.target(1.f);
+                        st.opacity.jump(0.f);
+                        st.opacity.target(1.f);
+                    } else {
+                        st.scale.jump(1.f);
+                        st.opacity.jump(1.f);
+                    }
+                } else {
+                    st.x.target(ix);
+                    st.scale.target(1.f);
+                    st.opacity.target(1.f);
+                }
+                auto *holder = child<Node>(*content);
+                place(*holder, round(st.x.current), mid - 10, 20, 20);
+                holder->setTransformOrigin(10, 10);
+                holder->setScale(st.scale.current);
+                holder->setOpacity(st.opacity.current);
+                holder->setHitTestVisible(false);
+                Node *saved = content;
+                content = holder;
+                const float savedMid = mid;
+                mid = 10;
+                icon(r, win, 0, 20);
+                mid = savedMid;
+                content = saved;
+                st.node = holder;
                 if (win->id == activeWindow) {
                     focusedIconShown = true;
                     underline = box(*content, accentColor);
                     marker.pulse.mount(*content, host.controls.hostLook ? *host.controls.hostLook : lazer::Look{}, 0.f, true);
-                    marker.target(int(win->id & 0x7fffffff), ix - 3, reduce || !hadFocus);
+                    marker.target(int(win->id & 0x7fffffff), ix - 3, reduce || !marker.placed);
                 }
             }
             if (ws.active && !focusedIconShown) {
@@ -862,9 +949,36 @@ class BarScene {
                 underline = box(*content, accentColor);
                 marker.pulse.mount(*content, host.controls.hostLook ? *host.controls.hostLook : lazer::Look{}, 0.f, true);
                 const float target = x + 9 + slot / 2 - 10;
-                marker.target(-int(ws.index) - 1, target - 3, reduce || !hadFocus);
+                marker.target(-int(ws.index) - 1, target - 3, reduce || !marker.placed);
             }
             x += w + 8;
+        }
+        // Move unseen icons to retiring ghosts so closed windows shrink/fade cleanly.
+        for (auto it = wsIcons.begin(); it != wsIcons.end();) {
+            if (!it->second.seen) {
+                if (!reduce && !it->second.iconPath.empty()) {
+                    WsIconState ghost = std::move(it->second);
+                    ghost.scale.target(.55f);
+                    ghost.opacity.target(0.f);
+                    ghost.node = nullptr;
+                    retiringWsIcons.push_back(std::move(ghost));
+                }
+                it = wsIcons.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        for (auto &g : retiringWsIcons) {
+            auto *holder = child<Node>(*content);
+            place(*holder, round(g.x.current), mid - 10, 20, 20);
+            holder->setTransformOrigin(10, 10);
+            holder->setScale(g.scale.current);
+            holder->setOpacity(g.opacity.current);
+            holder->setHitTestVisible(false);
+            auto img = child<Image>(*holder);
+            place(*img, 0, 0, 20, 20);
+            img->setSourceFile(r, g.iconPath);
+            g.node = holder;
         }
     }
 
@@ -980,14 +1094,71 @@ class BarScene {
             return n.ethernetConnected ? "ethernet" : n.wifiConnected ? "wifi" : "wifi-off";
         return status.network;
     }
+    struct NoticeSummary {
+        int unread = 0;
+        bool dnd = false;
+        string app, text;
+        bool readoutShown() const { return unread > 0 && (!app.empty() || !text.empty()); }
+    };
+    static string collapseSpaces(string_view raw) {
+        string out;
+        out.reserve(raw.size());
+        bool ws = true;
+        for (unsigned char c : raw) {
+            if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+                if (!ws) {
+                    out.push_back(' ');
+                    ws = true;
+                }
+            } else {
+                out.push_back(char(c));
+                ws = false;
+            }
+        }
+        while (!out.empty() && out.back() == ' ')
+            out.pop_back();
+        return out;
+    }
+    NoticeSummary noticeSummary() const {
+        NoticeSummary out;
+        if (!host.controls.notices)
+            return out;
+        const auto &n = *host.controls.notices;
+        out.dnd = (config.managed && !host.controls.remoteNotices) ? host.controls.remoteDnd : n.dnd;
+        const Notices::Entry *newest = nullptr;
+        for (const auto &entry : n.history) {
+            if (!entry.unread)
+                continue;
+            ++out.unread;
+            if (!newest || entry.timestamp >= newest->timestamp)
+                newest = &entry;
+        }
+        if (config.managed && !host.controls.remoteNotices && host.controls.remoteUnread && out.unread == 0)
+            out.unread = 1;
+        if (newest) {
+            out.app = collapseSpaces(newest->app);
+            string s = collapseSpaces(newest->summary);
+            string b = collapseSpaces(newest->body);
+            if (!s.empty() && !b.empty() && fold(s) != fold(b))
+                out.text = s + " · " + b;
+            else
+                out.text = !s.empty() ? s : b;
+            if (out.text.size() > 120) {
+                out.text.resize(119);
+                while (!out.text.empty() && (static_cast<unsigned char>(out.text.back()) & 0xC0) == 0x80)
+                    out.text.pop_back();
+                out.text += "…";
+            }
+        }
+        return out;
+    }
     bool showBrightnessText() const {
         if (config.brightnessReadout == "off")
             return false;
         if (config.brightnessReadout == "transient") {
             if (brightnessReadoutUntil > 0 && micros() < brightnessReadoutUntil)
                 return true;
-            auto h = hit();
-            return h.kind == Target::Popup && h.control.type == Control::Brightness;
+            return hoveredForLayout.kind == Target::Popup && hoveredForLayout.control.type == Control::Brightness;
         }
         return true;
     }
@@ -1058,8 +1229,22 @@ class BarScene {
                 return 42;
             return 24 + 5 + 2.5f + 5 + 2.5f + 5 + 46 + 10;
         }
-        if (id == "notifications")
-            return 42;
+        if (id == "notifications") {
+            const auto ns = noticeSummary();
+            if (!ns.readoutShown())
+                return 42;
+            const string countStr = to_string(ns.unread);
+            float primaryW = measureText(r, countStr, mono11(), FontWeight::Bold, monoFamily().c_str());
+            if (!ns.app.empty()) {
+                primaryW += measureText(r, " · ", mono11(), FontWeight::Normal, monoFamily().c_str());
+                primaryW += min(56.f, measureText(r, ns.app, mono11(), FontWeight::Normal, monoFamily().c_str()));
+            }
+            const float maxLineW = max(56.f, primaryW);
+            const float secondaryW =
+                ns.text.empty() ? 0.f
+                                : min(maxLineW, measureText(r, ns.text, mono11(), FontWeight::Normal, monoFamily().c_str()));
+            return max(42.f, 5.f + 24.f + 5.f + max(primaryW, secondaryW) + 10.f);
+        }
         if (id == "media" && hasMedia()) {
             const float coverSize = max(26.f, h - 6 - 8);
             const float textW = mediaTextWidth(r);
@@ -1207,20 +1392,70 @@ class BarScene {
                 });
             }
         } else if (id == "notifications") {
-            auto &n = *host.controls.notices;
+            const auto ns = noticeSummary();
             button({Target::Popup, 0, {Control::Center}}, x, w);
-            const bool quiet = (config.managed && !host.controls.remoteNotices) ? host.controls.remoteDnd : n.dnd;
-            const bool unread = (config.managed && !host.controls.remoteNotices)
-                                    ? host.controls.remoteUnread
-                                    : ranges::any_of(n.history, &Notices::Entry::unread);
-            const bool dot = unread && !quiet;
-            const float contentW = dot ? 24 + 5 + 5.5f : 24;
-            const float left = x + (w - contentW) / 2;
-            auto bell = svg(*content, r, "bell.svg", 24, quiet ? (config.managed || n.connected ? text : sub) : text);
-            bell->setPosition(left, mid - 12);
-            bell->setOpacity(quiet ? .4f : .92f);
-            if (dot)
-                place(*box(*content, accentColor), left + 24 + 5, mid - 2.75f, 5.5f, 5.5f);
+            const bool quiet = ns.dnd;
+            const bool showDot = ns.unread > 0 && !quiet && !ns.readoutShown();
+            const Color bellInk = quiet ? (config.managed || (host.controls.notices && host.controls.notices->connected) ? text : sub) : text;
+            if (!ns.readoutShown()) {
+                const float contentW = showDot ? 24 + 5 + 5.5f : 24;
+                const float left = x + (w - contentW) / 2;
+                auto bell = svg(*content, r, "bell.svg", 24, bellInk);
+                bell->setPosition(left, mid - 12);
+                bell->setOpacity(quiet ? .4f : .92f);
+                if (showDot)
+                    place(*box(*content, accentColor), left + 24 + 5, mid - 2.75f, 5.5f, 5.5f);
+            } else {
+                const float left = x + 5.f;
+                auto bell = svg(*content, r, "bell.svg", 24, bellInk);
+                bell->setPosition(left, mid - 12);
+                bell->setOpacity(quiet ? .4f : .92f);
+                const float textX = left + 24.f + 5.f;
+                const string countStr = to_string(ns.unread);
+                const Color countColor = quiet ? sub : accentColor;
+                const Color appColor = quiet ? sub : text;
+                auto countLbl = label(*content, countStr, mono11(), countColor, FontWeight::Bold);
+                countLbl->setFontFamily(monoFamily());
+                countLbl->setBaselineMode(LabelBaselineMode::TextFixedHeight);
+                Label *sepLbl = nullptr;
+                Label *appLbl = nullptr;
+                if (!ns.app.empty()) {
+                    sepLbl = label(*content, " · ", mono11(), appColor, FontWeight::Normal);
+                    sepLbl->setFontFamily(monoFamily());
+                    sepLbl->setBaselineMode(LabelBaselineMode::TextFixedHeight);
+                    appLbl = label(*content, ns.app, mono11(), appColor, FontWeight::Normal);
+                    appLbl->setFontFamily(monoFamily());
+                    appLbl->setBaselineMode(LabelBaselineMode::TextFixedHeight);
+                    appLbl->setMaxWidth(56.f);
+                }
+                const float maxLineW = max(56.f, x + w - 10.f - textX);
+                Label *bodyLbl = nullptr;
+                if (!ns.text.empty()) {
+                    bodyLbl = mountMarquee("notice-latest", ns.text, textX, maxLineW, mono11(), sub,
+                                           FontWeight::Normal, false, true);
+                    bodyLbl->setFontFamily(monoFamily());
+                }
+                updates.emplace_back([=, this](Renderer &cr) {
+                    countLbl->measure(cr);
+                    if (sepLbl)
+                        sepLbl->measure(cr);
+                    if (appLbl)
+                        appLbl->measure(cr);
+                    const float lineH = ceil(countLbl->height());
+                    const float secondTop = secondLineBandTop(lineH);
+                    const float top = secondTop - 1.f - lineH;
+                    float cx = round(textX);
+                    countLbl->setPosition(cx, round(top));
+                    cx += countLbl->width();
+                    if (sepLbl && appLbl) {
+                        sepLbl->setPosition(round(cx), round(top));
+                        cx += sepLbl->width();
+                        appLbl->setPosition(round(cx), round(top));
+                    }
+                    if (bodyLbl)
+                        finalizeMarquee("notice-latest", bodyLbl, maxLineW, secondTop, cr);
+                });
+            }
         } else if (id == "media") {
             const auto view = host.controls.mediaView();
             if (!view.has)
@@ -1242,10 +1477,34 @@ class BarScene {
                 if (auto *band = spectrumView.rootNode())
                     place(*band, textX, 3, max(1.f, x + w - 12 - textX), max(0.f, float(config.height) - 6));
             }
+            if (mediaCoverFade.current != art) {
+                if (!mediaCoverFade.current.empty() && !art.empty() && !reduce) {
+                    mediaCoverFade.outgoing = mediaCoverFade.current;
+                    mediaCoverFade.t.jump(0.f);
+                    mediaCoverFade.t.target(1.f);
+                    mediaCoverFade.active = true;
+                } else {
+                    mediaCoverFade.outgoing.clear();
+                    mediaCoverFade.t.jump(1.f);
+                    mediaCoverFade.active = false;
+                }
+                mediaCoverFade.current = art;
+            }
+            if (mediaCoverFade.active && !mediaCoverFade.outgoing.empty()) {
+                auto prevCover = child<Image>(*content);
+                place(*prevCover, coverX, coverY, coverSize, coverSize);
+                prevCover->setSourceFile(r, mediaCoverFade.outgoing);
+                prevCover->setOpacity(1.f - mediaCoverFade.t.current);
+                mediaCoverFade.outImg = prevCover;
+            }
             if (!art.empty()) {
                 auto cover = child<Image>(*content);
                 place(*cover, coverX, coverY, coverSize, coverSize);
                 cover->setSourceFile(r, art);
+                if (mediaCoverFade.active) {
+                    cover->setOpacity(mediaCoverFade.t.current);
+                    mediaCoverFade.inImg = cover;
+                }
             } else {
                 auto music = svg(*content, r, "music.svg", 24, text);
                 music->setPosition(coverX + (coverSize - 24) / 2, mid - 12);
@@ -1350,7 +1609,7 @@ class BarScene {
         } else if (id == "active-window") {
             auto at = activeText();
             if (config.showActiveIcon)
-                icon(r, at.win, x + 5, 24);
+                icon(r, at.win, x + 5, 24, &activeIconFade);
             const float textX = x + (config.showActiveIcon ? 5 + 24 + 8 : 5);
             const float textW = max(1.f, x + w - 5 - textX);
             const string titleValue = at.title.empty() ? at.caption : at.title;
@@ -1693,6 +1952,15 @@ class BarScene {
             sm.seen = false;
             sm.clip = sm.inner = nullptr;
         }
+        for (auto &[id, st] : wsIcons) {
+            st.seen = false;
+            st.node = nullptr;
+        }
+        for (auto &g : retiringWsIcons)
+            g.node = nullptr;
+        activeIconFade.reset();
+        mediaCoverFade.reset();
+        hoveredForLayout = hit();
         progressTrack = progressBeatWash = progressFill = progressTick = nullptr;
         progressGlow = nullptr;
         progressColorsSet = progressGlowSet = false;
@@ -1796,8 +2064,8 @@ class BarScene {
                 instance = slot.instance;
                 slotBounds.push_back({slot.key, slot.section, slot.index, x, slot.width});
                 const string mkey = to_string(slot.section) + ":" + slot.key + ":" + to_string(slot.instance);
+                const bool firstSeen = (slotMotions.find(mkey) == slotMotions.end());
                 auto &sm = slotMotions[mkey];
-                const bool firstSeen = (sm.x.to == 0.f && sm.w.to == 0.f && !sm.seen && sm.x.current == 0.f && sm.w.current == 0.f);
                 sm.seen = true;
                 sm.targetX = x;
                 sm.targetW = slot.width;
@@ -1813,9 +2081,11 @@ class BarScene {
                     draw(r, slot, x);
                 } else {
                     auto *slotClip = child<Node>(*content);
-                    const bool clipElastic = (slot.key == "media" || slot.key == "active-window");
+                    const bool clipElastic = (slot.key == "media" || slot.key == "active-window" ||
+                                              slot.key == "brightness" || slot.key == "notifications");
+                    const bool morphing = fabsf(sm.w.current - sm.targetW) > .5f || fabsf(sm.x.current - sm.targetX) > .5f;
                     place(*slotClip, round(sm.x.current), 0.f, max(1.f, round(sm.w.current)), h);
-                    slotClip->setClipChildren(clipElastic);
+                    slotClip->setClipChildren(clipElastic && morphing);
                     auto *slotInner = child<Node>(*slotClip);
                     slotInner->setPosition(-round(x), 0.f);
                     sm.clip = slotClip;
@@ -1879,11 +2149,13 @@ class BarScene {
             }
         }
         for (auto &old : previous) {
-            if (!old.level.current && !old.level.to)
-                continue;
             auto it = ranges::find(hits, old.target, &Hit::target);
-            if (it != hits.end())
+            if (it == hits.end())
+                continue;
+            if (old.level.current || old.level.to)
                 it->level = old.level;
+            if (old.pulse.start)
+                it->pulse.start = old.pulse.start;
         }
         hadActive = activeFill;
         hadFocus = underline;
@@ -1958,6 +2230,11 @@ class BarScene {
             }
         }
         const uint32_t themeRev = host.controls.themeRevision;
+        const uint64_t noticeRev = host.controls.notices ? host.controls.notices->revision : 0;
+        if (noticeRev != lastNoticeRev) {
+            lastNoticeRev = noticeRev;
+            dirty = true;
+        }
         if (lastTime == stamp && lastSeconds == showSeconds && status == next && !dirty &&
             themeRev == lastThemeRevision)
             return;
@@ -2048,9 +2325,24 @@ class BarScene {
             h.level.target(h.target == selected ? 1 : 0);
             moving |= h.level.advance(fast, reduce);
             h.hover->setOpacity(.0941f * h.level.current);
-            float t = !reduce && h.target == flash ? unit(elapsed(flashStart) / 800) : 1;
-            h.wash->setOpacity(.3f * (1 - ease(t)));
-            moving |= t < 1;
+            moving |= h.pulse.draw(h.x, 5, h.width, max(16.f, float(config.height) - 10));
+        }
+        for (auto *fade : {&activeIconFade, &mediaCoverFade}) {
+            if (!fade->active)
+                continue;
+            const bool mf = fade->t.advance(medium, reduce, Ease::OutQuad);
+            if (fade->outImg)
+                fade->outImg->setOpacity(1.f - fade->t.current);
+            if (fade->inImg)
+                fade->inImg->setOpacity(fade->t.current);
+            if (!mf) {
+                fade->active = false;
+                fade->outgoing.clear();
+                if (fade->outImg)
+                    fade->outImg->setVisible(false);
+            } else {
+                moving = true;
+            }
         }
         if (activeFill) {
             moving |= activeX.advance(travel, reduce);
@@ -2064,7 +2356,35 @@ class BarScene {
             const bool mw = sm->w.advance(medium, reduce, Ease::OutQuad);
             moving |= mx || mw;
             place(*sm->clip, round(sm->x.current), 0.f, max(1.f, round(sm->w.current)), float(bar.height()));
+            sm->clip->setClipChildren(mx || mw);
             sm->inner->setPosition(-round(sm->targetX), 0.f);
+        }
+        for (auto &[id, st] : wsIcons) {
+            if (!st.node)
+                continue;
+            const bool mx = st.x.advance(medium, reduce, Ease::OutQuad);
+            const bool ms = st.scale.advance(medium, reduce, Ease::OutQuad);
+            const bool mo = st.opacity.advance(medium, reduce, Ease::OutQuad);
+            moving |= mx || ms || mo;
+            st.node->setPosition(round(st.x.current), mid - 10);
+            st.node->setScale(st.scale.current);
+            st.node->setOpacity(st.opacity.current);
+        }
+        for (auto it = retiringWsIcons.begin(); it != retiringWsIcons.end();) {
+            const bool ms = it->scale.advance(medium, reduce, Ease::OutQuad);
+            const bool mo = it->opacity.advance(medium, reduce, Ease::OutQuad);
+            if (it->node) {
+                it->node->setScale(it->scale.current);
+                it->node->setOpacity(it->opacity.current);
+            }
+            if (!ms && !mo) {
+                if (it->node && content)
+                    content->removeChild(it->node);
+                it = retiringWsIcons.erase(it);
+            } else {
+                moving = true;
+                ++it;
+            }
         }
         const long long nowMicros = micros();
         for (auto &[k, m] : marquees) {
@@ -2188,6 +2508,12 @@ class BarScene {
         }
         pointerX = e.type == P::Leave ? -1 : e.sx;
         Target t = hit();
+        if (config.brightnessReadout == "transient") {
+            const bool wasBr = hoveredForLayout.kind == Target::Popup && hoveredForLayout.control.type == Control::Brightness;
+            const bool isBr = t.kind == Target::Popup && t.control.type == Control::Brightness;
+            if (wasBr != isBr)
+                dirty = true;
+        }
         if (e.type == P::Leave)
             pressed = {};
         float anchor = pointerX;
@@ -2222,6 +2548,9 @@ class BarScene {
                 if (pressed == t && t.kind != Target::None) {
                     flash = t;
                     flashStart = micros();
+                    for (auto &h : hits)
+                        if (h.target == t)
+                            h.pulse.restart(reduce);
                     if (t.kind == Target::Launcher)
                         bar.toggle = true;
                     if (t.kind == Target::Workspace)
