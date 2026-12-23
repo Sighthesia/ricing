@@ -69,6 +69,7 @@ struct Region {
     int column;
     Box *hover;
     Node *overlay;
+    float radius = 0.f;
     Tween level{};
     Pulse pulse{};
     SliderTick slider{};
@@ -184,20 +185,20 @@ class Flyout final : public Surface {
         mark->measure(r);
         mark->setPosition(round(cx - mark->width() / 2), round(cy - mark->height() / 2));
     }
-    void action(Node &n, Rect rect, Action a) {
-        auto hover = box(n, inkColor);
+    void action(Node &n, Rect rect, Action a, float radius = 0.f) {
+        auto hover = box(n, inkColor, radius);
         place(*hover, rect.x, rect.y, rect.w, rect.h);
         hover->setOpacity(0);
         rect.x += originX;
         rect.y += originY;
-        regions.push_back({rect, std::move(a), column, hover, &n});
+        regions.push_back({rect, std::move(a), column, hover, &n, radius});
     }
     void header(Node &n, Renderer &r, string title, string icon, float w) {
-        const Color railBg = look.light ? lerpColor(paper, inkColor, .06f) : lerpColor(paper, inkColor, .05f);
-        place(*box(n, railBg), 0, 0, w, 48);
+        // Quick BarPopupIdentity.qml: rail uses LazerTheme.settingsRail (look.headerFill).
+        place(*box(n, look.headerFill), 0, 0, w, 48);
         glyph(n, r, icon, 20, 24, 16, accent);
         line(n, r, title, 36, 24, w - 80, 13, FontWeight::Bold);
-        action(n, {w - 40, 8, 32, 32}, {Action::Dismiss});
+        action(n, {w - 40, 8, 32, 32}, {Action::Dismiss}, 4.f);
         glyph(n, r, "x", w - 24, 24, 14, secondary);
     }
     Node &pane(Node &layer, float w, float h, float top, float length, int which) {
@@ -308,8 +309,10 @@ class Flyout final : public Surface {
                 y += 9;
                 continue;
             }
+            // ContextMenuRow.qml: 6px-rounded card surface behind each row.
+            place(*box(n, look.face, 6.f), 6, y + 1, w - 12, 32);
             if (e.enabled)
-                action(n, {6, y, w - 12, 34}, {e.submenu ? Action::Submenu : Action::Menu, e.id});
+                action(n, {6, y + 1, w - 12, 32}, {e.submenu ? Action::Submenu : Action::Menu, e.id}, 6.f);
             if (e.checked)
                 glyph(n, r, "check", 22, y + 17, 16, accent);
             else if (!e.iconName.empty()) {
@@ -389,14 +392,15 @@ class Flyout final : public Surface {
         for (auto &item : host.tray->items) {
             const bool menu = item.hasMenu;
             const float mainW = menu ? rowW - 34 : rowW;
-            action(n, {6, y, mainW, 40}, {Action::TrayIcon, 0, Audio::Output, 0, item.key});
+            place(*box(n, look.face, 6.f), 6, y + 2, rowW, 36);
+            action(n, {6, y + 2, mainW, 36}, {Action::TrayIcon, 0, Audio::Output, 0, item.key}, 6.f);
             glyph(n, r, "app-window", 26, y + 20, 18, secondary);
             line(n, r, item.title.empty() ? item.key : item.title, 46, y + 20, mainW - 52);
             if (menu) {
                 // Dedicated menu affordance (Quick's drawer chevron button):
                 // a row without ItemIsMenu activates the app on left click, so
                 // this button is the only pointer path into its DBusMenu.
-                action(n, {6 + rowW - 34, y, 34, 40}, {Action::TrayMenu, 0, Audio::Output, 0, item.key});
+                action(n, {6 + rowW - 34, y + 2, 34, 36}, {Action::TrayMenu, 0, Audio::Output, 0, item.key}, 6.f);
                 glyph(n, r, "chevron-right", 6 + rowW - 20, y + 20, 16, secondary);
             }
             y += 40;
@@ -736,7 +740,9 @@ class Flyout final : public Surface {
                 place(*box(body, withAlpha(secondary, .23f)), 16, y + 4, w - 32, 1);
                 y += 9;
             }
-            action(body, {6, y, w - 12, 34}, {Action::ContextAction, owner.section, Audio::Output, uint32_t(max(0, owner.index)), row.id});
+            // ContextMenuRow.qml: 6px-rounded card surface, 32px tall, 10px glyph inset.
+            place(*box(body, look.face, 6.f), 6, y + 1, w - 12, 32);
+            action(body, {6, y + 1, w - 12, 32}, {Action::ContextAction, owner.section, Audio::Output, uint32_t(max(0, owner.index)), row.id}, 6.f);
             glyph(body, r, row.icon, 24, y + 17, 16, row.id == "remove" ? hex("#FF6680") : secondary);
             line(body, r, row.text, 44, y + 17, w - 58, 13, FontWeight::Normal);
             y += 34;
@@ -1225,7 +1231,9 @@ class Flyout final : public Surface {
         } else {
             accent = look.accent;
             selectedFill = look.selectedFill;
-            paper = look.face;
+            const bool menuCardPopup = (owner.type == Control::Context || owner.type == Control::Item ||
+                                        owner.type == Control::Drawer);
+            paper = menuCardPopup ? look.surface : look.face;
             inkColor = look.ink;
             secondary = look.muted;
         }
@@ -1369,7 +1377,7 @@ class Flyout final : public Surface {
             // identity and the click clock, not pointers into the old scene.
             if (!reduce && !closing && flash == h.action && elapsed(flashStart) < clickFlashDuration) {
                 if (!h.pulse.wash)
-                    h.pulse.mount(*h.overlay, look, 0);
+                    h.pulse.mount(*h.overlay, look, h.radius);
                 h.pulse.start = flashStart;
                 moving |= h.pulse.draw(h.hover->x(), h.hover->y(), h.rect.w, h.rect.h);
             } else if (h.pulse.start) {

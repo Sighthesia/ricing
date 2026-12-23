@@ -282,6 +282,25 @@ class BarScene {
         long long start = 0, dur = 0;
         bool animating = false;
     };
+    struct MarqueeState {
+        string text;
+        float overflow = 0;
+        long long start = 0;
+        bool active = false;
+        Label *label = nullptr;
+        float baseY = 0;
+        void reset() { label = nullptr; }
+    };
+    struct SlotMotion {
+        Tween x, w;
+        float targetX = 0, targetW = 0;
+        bool seen = false;
+        Node *clip = nullptr;
+        Node *inner = nullptr;
+    };
+    unordered_map<string, MarqueeState> marquees;
+    unordered_map<string, SlotMotion> slotMotions;
+    vector<SlotMotion *> activeMotions;
     vector<ClockDigit> clockDigits;
     Box *clockDialHand = nullptr;
     float clockDialFrom = 0, clockDialCurrent = 0, clockDialTarget = 0;
@@ -317,6 +336,86 @@ class BarScene {
     Color errorTone() const { return light ? hex("#BA1A1A") : hex("#FFB4AB"); }
     Color powerTone() const { return light ? hex("#966D12") : hex("#F0C078"); }
     Color secondaryTone() const { return light ? withAlpha(text, .55f) : blendColor(accentColor, hex("#FFFFFF"), .46f); }
+    // Quick LazerTheme.barSubtitleOutline: edge separation against animated bar surfaces.
+    Color subtitleOutline() const { return light ? rgba(1.f, 1.f, 1.f, .16f) : rgba(0.f, 0.f, 0.f, .24f); }
+    void applySubtitleStyle(Label *item) const {
+        if (item)
+            item->setShadow(subtitleOutline(), 0.f, 1.f);
+    }
+    // Shared second-line vertical band matching ActiveWindow/Media/Clock/Network QML.
+    float secondLineBandTop(float subLineH) const {
+        const float widgetH = max(1.f, float(bar.height()) - 6.f);
+        return 3.f + (widgetH - (2.f * subLineH + 1.f)) / 2.f + subLineH + 1.f;
+    }
+    // MarqueeLabel.qml ping-pong scrolling: hold 1400ms, linear 18ms/px (min 2000ms).
+    float marqueeOffset(const MarqueeState &m, long long now) const {
+        if (!m.active || m.overflow <= 0.5f || reduce)
+            return 0.f;
+        const float hold = marqueeHold;
+        const float leg = max(2000.f, m.overflow * 18.f);
+        const float cycle = 2.f * (hold + leg);
+        float age = fmodf(max(0.f, float(now - m.start) * 0.001f), cycle);
+        if (age < hold)
+            return 0.f;
+        age -= hold;
+        if (age < leg)
+            return m.overflow * (age / leg);
+        age -= leg;
+        if (age < hold)
+            return m.overflow;
+        age -= hold;
+        return m.overflow * (1.f - age / leg);
+    }
+    Label *mountMarquee(const string &key, const string &value, float x, float slotW, float size, Color color,
+                        FontWeight weight, bool uiFont, bool subtitle) {
+        auto *clip = child<Node>(*content);
+        const float lineH = max(1.f, ceil(size * 1.45f));
+        place(*clip, round(x), 0.f, max(1.f, slotW), float(bar.height()));
+        clip->setClipChildren(true);
+        clip->setHitTestVisible(false);
+        auto *l = label(*clip, value, size, color, weight);
+        if (uiFont)
+            applyUiFont(l);
+        if (subtitle)
+            applySubtitleStyle(l);
+        auto &m = marquees[key];
+        const bool sameText = (m.text == value);
+        m.text = value;
+        m.label = l;
+        m.baseY = round(mid - lineH / 2.f);
+        if (reduce) {
+            m.overflow = 0.f;
+            m.active = false;
+            l->setMaxWidth(max(1.f, slotW));
+        } else {
+            l->setMaxWidth(100000.f);
+        }
+        if (!sameText)
+            m.start = micros();
+        return l;
+    }
+    void finalizeMarquee(const string &key, Label *l, float slotW, float y, Renderer &cr) {
+        auto it = marquees.find(key);
+        if (it == marquees.end() || it->second.label != l)
+            return;
+        auto &m = it->second;
+        l->measure(cr);
+        m.baseY = round(y);
+        if (reduce) {
+            m.overflow = 0.f;
+            m.active = false;
+            l->setMaxWidth(max(1.f, slotW));
+            l->setPosition(0.f, m.baseY);
+            return;
+        }
+        const float overflow = max(0.f, l->width() - slotW);
+        const bool wasActive = m.active;
+        m.overflow = overflow;
+        m.active = overflow > 0.5f;
+        if (m.active && !wasActive)
+            m.start = micros();
+        l->setPosition(round(-marqueeOffset(m, micros())), m.baseY);
+    }
 
     float measureText(Renderer &r, const string &t, float size, FontWeight weight, const char *family = nullptr) {
         if (!content || t.empty())
@@ -716,10 +815,10 @@ class BarScene {
         if (lyric) {
             primary = view.lyric;
             secondary = !view.artist.empty() && !view.title.empty() ? view.artist + " - " + view.title
-                                                                    : (!view.artist.empty() ? view.artist : view.title);
+                                                                    : (!view.artist.empty() ? view.artist : view.identity);
         } else if (view.has) {
             primary = view.title.empty() ? view.identity : view.title;
-            secondary = view.artist;
+            secondary = view.artist.empty() ? view.identity : view.artist;
         }
         auto *probePrimary = label(*content, primary, uiSize(12), text, FontWeight::Bold);
         applyUiFont(probePrimary);
@@ -892,14 +991,15 @@ class BarScene {
                 primary->setFontFamily(monoFamily());
                 auto secondary = label(*content, deviceName, mono11(), sub);
                 secondary->setFontFamily(monoFamily());
+                applySubtitleStyle(secondary);
                 secondary->setMaxWidth(max(46.f, primaryW));
                 updates.emplace_back([=, this](Renderer &cr) {
                     primary->measure(cr);
                     secondary->measure(cr);
-                    const float total = primary->height() + 1 + secondary->height();
-                    const float top = 3 + (max(1.f, float(bar.height())) - 6 - total) / 2;
-                    primary->setPosition(round(textX), round(top));
-                    secondary->setPosition(round(textX), round(top + primary->height() + 1));
+                    const float subH = ceil(secondary->height());
+                    const float secondTop = secondLineBandTop(subH);
+                    primary->setPosition(round(textX), round(secondTop - 1.f - primary->height()));
+                    secondary->setPosition(round(textX), round(secondTop));
                 });
             }
         } else if (id == "notifications") {
@@ -970,28 +1070,26 @@ class BarScene {
             string primaryText = lyric ? view.lyric : (title.empty() ? identity : title);
             string secondaryText = lyric
                                        ? (!artist.empty() && !title.empty() ? artist + " - " + title
-                                                                            : (!artist.empty() ? artist : title))
-                                       : artist;
-            auto primary = label(*content, primaryText, uiSize(12), text, FontWeight::Bold);
-            applyUiFont(primary);
-            primary->setMaxWidth(textW);
+                                                                            : (!artist.empty() ? artist : identity))
+                                       : (artist.empty() ? identity : artist);
+            auto primary = mountMarquee("media-primary", primaryText, textX, textW, uiSize(12), text,
+                                        FontWeight::Bold, true, false);
             Label *secondary = nullptr;
-            if (!secondaryText.empty() || lyric) {
-                secondary = label(*content, secondaryText, uiSize(11), sub);
-                applyUiFont(secondary);
-                secondary->setMaxWidth(textW);
+            if (!secondaryText.empty()) {
+                secondary = mountMarquee("media-secondary", secondaryText, textX, textW, uiSize(11), sub,
+                                         FontWeight::Normal, true, true);
             }
             updates.emplace_back([=, this](Renderer &cr) {
                 primary->measure(cr);
                 if (secondary)
                     secondary->measure(cr);
                 if (secondary && !secondaryText.empty()) {
-                    const float total = primary->height() + 1 + secondary->height();
-                    const float top = 3 + (max(1.f, float(bar.height())) - 6 - total) / 2;
-                    primary->setPosition(round(textX), round(top));
-                    secondary->setPosition(round(textX), round(top + primary->height() + 1));
+                    const float subH = ceil(secondary->height());
+                    const float secondTop = secondLineBandTop(subH);
+                    finalizeMarquee("media-primary", primary, textW, secondTop - 1.f - primary->height(), cr);
+                    finalizeMarquee("media-secondary", secondary, textW, secondTop, cr);
                 } else {
-                    primary->setPosition(round(textX), round(mid - primary->height() / 2));
+                    finalizeMarquee("media-primary", primary, textW, mid - primary->height() / 2, cr);
                     if (secondary)
                         secondary->setVisible(false);
                 }
@@ -1051,20 +1149,18 @@ class BarScene {
                 icon(r, at.win, x + 5, 24);
             const float textX = x + (config.showActiveIcon ? 5 + 24 + 8 : 5);
             const float textW = max(1.f, x + w - 5 - textX);
-            auto titleLabel =
-                label(*content, at.title.empty() ? at.caption : at.title, uiSize(12), text, FontWeight::Bold);
-            applyUiFont(titleLabel);
-            auto captionLabel = label(*content, at.caption, uiSize(11), sub);
-            applyUiFont(captionLabel);
-            for (auto item : {titleLabel, captionLabel})
-                item->setMaxWidth(textW);
+            const string titleValue = at.title.empty() ? at.caption : at.title;
+            auto titleLabel = mountMarquee("active-title", titleValue, textX, textW, uiSize(12), text,
+                                           FontWeight::Bold, true, false);
+            auto captionLabel = mountMarquee("active-caption", at.caption, textX, textW, uiSize(11), sub,
+                                             FontWeight::Normal, true, true);
             updates.emplace_back([=, this](Renderer &cr) {
                 titleLabel->measure(cr);
                 captionLabel->measure(cr);
-                const float total = titleLabel->height() + 1 + captionLabel->height();
-                const float top = 3 + (max(1.f, float(bar.height())) - 6 - total) / 2;
-                titleLabel->setPosition(round(textX), round(top));
-                captionLabel->setPosition(round(textX), round(top + titleLabel->height() + 1));
+                const float subH = ceil(captionLabel->height());
+                const float secondTop = secondLineBandTop(subH);
+                finalizeMarquee("active-title", titleLabel, textW, secondTop - 1.f - titleLabel->height(), cr);
+                finalizeMarquee("active-caption", captionLabel, textW, secondTop, cr);
             });
         } else if (id == "clock") {
             const string family = monoFamily();
@@ -1083,6 +1179,7 @@ class BarScene {
                 if (config.showDate) {
                     dateLabel = label(*content, date, dateSize, sub);
                     dateLabel->setFontFamily(family);
+                    applySubtitleStyle(dateLabel);
                     dateLabel->setMaxWidth(max(1.f, right - (x + 5.f)));
                     dateLabel->measure(r);
                     dateW = dateLabel->width();
@@ -1164,6 +1261,7 @@ class BarScene {
                 if (config.showDate) {
                     bottom = label(*content, "", dateSize, sub);
                     bottom->setFontFamily(family);
+                    applySubtitleStyle(bottom);
                     bottom->setMaxWidth(w);
                     auto probe = label(*content, date, dateSize, sub);
                     probe->setFontFamily(family);
@@ -1261,6 +1359,7 @@ class BarScene {
                     arrow->setSourceRaw(r, rgba.data(), rgba.size(), px, px, px * 4, PixmapFormat::RGBA);
                     auto value = label(*content, textValue, mono11(), ink);
                     value->setFontFamily(monoFamily());
+                    applySubtitleStyle(value);
                     value->measure(r);
                     value->setPosition(round(colX + colW - value->width()), round(rowCenter - value->height() / 2));
                 };
@@ -1309,6 +1408,7 @@ class BarScene {
                 const auto device = brightnessDeviceLabel();
                 auto secondary = label(*content, device, mono11(), sub);
                 secondary->setFontFamily(monoFamily());
+                applySubtitleStyle(secondary);
                 secondary->setMaxWidth(max(46.f, measureText(r, percent(brightnessPercent()), mono11(), FontWeight::Bold,
                                                               monoFamily().c_str())));
                 updates.emplace_back([=, this](Renderer &cr) {
@@ -1318,10 +1418,10 @@ class BarScene {
                         secondary->setVisible(false);
                     } else {
                         secondary->measure(cr);
-                        const float total = primary->height() + 1 + secondary->height();
-                        const float top = 3 + (max(1.f, float(bar.height())) - 6 - total) / 2;
-                        primary->setPosition(round(textX), round(top));
-                        secondary->setPosition(round(textX), round(top + primary->height() + 1));
+                        const float subH = ceil(secondary->height());
+                        const float secondTop = secondLineBandTop(subH);
+                        primary->setPosition(round(textX), round(secondTop - 1.f - primary->height()));
+                        secondary->setPosition(round(textX), round(secondTop));
                     }
                 });
             }
@@ -1357,6 +1457,7 @@ class BarScene {
             primary->setFontFamily(monoFamily());
             auto secondary = label(*content, secondaryText, mono11(), sub, FontWeight::Normal);
             secondary->setFontFamily(monoFamily());
+            applySubtitleStyle(secondary);
             const bool showBolt = charging || plugged;
             Image *bolt = nullptr;
             if (showBolt) {
@@ -1365,14 +1466,15 @@ class BarScene {
             updates.emplace_back([=, this](Renderer &cr) {
                 primary->measure(cr);
                 secondary->measure(cr);
-                const float total = primary->height() + 1 + secondary->height();
-                const float top = 3 + (max(1.f, float(bar.height())) - 6 - total) / 2;
+                const float subH = ceil(secondary->height());
+                const float secondTop = secondLineBandTop(subH);
+                const float top = secondTop - 1.f - primary->height();
                 primary->setPosition(round(textX), round(top));
                 if (bolt) {
                     place(*bolt, round(textX + primary->width() + 2), round(top + primary->height() / 2 - 4), 9, 9);
                     bolt->setVisible(showBolt);
                 }
-                secondary->setPosition(round(textX), round(top + primary->height() + 1));
+                secondary->setPosition(round(textX), round(secondTop));
             });
         }
     }
@@ -1380,6 +1482,13 @@ class BarScene {
     void layout(Renderer &r) {
         dirty = false;
         spectrumView.reset();
+        for (auto &[k, m] : marquees)
+            m.reset();
+        activeMotions.clear();
+        for (auto &[k, sm] : slotMotions) {
+            sm.seen = false;
+            sm.clip = sm.inner = nullptr;
+        }
         progressTrack = progressBeatWash = progressFill = progressTick = nullptr;
         progressGlow = nullptr;
         progressColorsSet = progressGlowSet = false;
@@ -1482,11 +1591,48 @@ class BarScene {
             for (auto &slot : groups[i]) {
                 instance = slot.instance;
                 slotBounds.push_back({slot.key, slot.section, slot.index, x, slot.width});
-                draw(r, slot, x);
+                const string mkey = to_string(slot.section) + ":" + slot.key + ":" + to_string(slot.instance);
+                auto &sm = slotMotions[mkey];
+                const bool firstSeen = (sm.x.to == 0.f && sm.w.to == 0.f && !sm.seen && sm.x.current == 0.f && sm.w.current == 0.f);
+                sm.seen = true;
+                sm.targetX = x;
+                sm.targetW = slot.width;
+                if (firstSeen || reduce) {
+                    sm.x.jump(x);
+                    sm.w.jump(slot.width);
+                } else {
+                    sm.x.target(x);
+                    sm.w.target(slot.width);
+                }
+                if (slot.key == "workspaces") {
+                    // Workspaces own activeFill/underline animated directly in bar coords.
+                    draw(r, slot, x);
+                } else {
+                    auto *slotClip = child<Node>(*content);
+                    const bool clipElastic = (slot.key == "media" || slot.key == "active-window");
+                    place(*slotClip, round(sm.x.current), 0.f, max(1.f, round(sm.w.current)), h);
+                    slotClip->setClipChildren(clipElastic);
+                    auto *slotInner = child<Node>(*slotClip);
+                    slotInner->setPosition(-round(x), 0.f);
+                    sm.clip = slotClip;
+                    sm.inner = slotInner;
+                    activeMotions.push_back(&sm);
+                    Node *savedContent = content;
+                    content = slotInner;
+                    draw(r, slot, x);
+                    content = savedContent;
+                }
                 x += slot.width + 6;
             }
             if ((i == 0 || i == 1) && overflowed[i])
                 drawOverflow(x);
+        }
+        // Drop motions for widgets no longer present so re-appearing widgets snap cleanly.
+        for (auto it = slotMotions.begin(); it != slotMotions.end();) {
+            if (!it->second.seen)
+                it = slotMotions.erase(it);
+            else
+                ++it;
         }
         // The two outer edge rules belong to BarContent, not to the widgets.
         for (int i : {0, 2})
@@ -1706,6 +1852,22 @@ class BarScene {
             moving |= activeX.advance(travel, reduce);
             moving |= activeWidth.advance(travel, reduce);
             place(*activeFill, activeX.current, 5, activeWidth.current, bar.height() - 10);
+        }
+        for (auto *sm : activeMotions) {
+            if (!sm->clip || !sm->inner)
+                continue;
+            const bool mx = sm->x.advance(medium, reduce, Ease::OutQuad);
+            const bool mw = sm->w.advance(medium, reduce, Ease::OutQuad);
+            moving |= mx || mw;
+            place(*sm->clip, round(sm->x.current), 0.f, max(1.f, round(sm->w.current)), float(bar.height()));
+            sm->inner->setPosition(-round(sm->targetX), 0.f);
+        }
+        const long long nowMicros = micros();
+        for (auto &[k, m] : marquees) {
+            if (!m.label || !m.active || reduce)
+                continue;
+            m.label->setPosition(round(-marqueeOffset(m, nowMicros)), m.baseY);
+            moving = true;
         }
         if (underline)
             moving |= marker.paint(*underline, bar.height() - 9, 26, 3, false, light);
