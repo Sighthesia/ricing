@@ -14,6 +14,7 @@ class Audio {
         int volume; // Peak channel, 100 == PA_VOLUME_NORM.
         bool muted, active; // Default device, or uncorked playback stream.
         bool volumeWritable = true;
+        uint32_t sinkId = 0; // For Stream: current sink index.
         bool operator==(const Device &) const = default;
     };
 
@@ -33,6 +34,7 @@ class Audio {
     void setVolume(Kind kind, uint32_t id, int percent);
     void setMuted(Kind kind, uint32_t id, bool mute);
     void setDefault(Kind kind, uint32_t id);
+    void moveStream(uint32_t streamId, uint32_t sinkId);
 
   private:
     struct Backend;

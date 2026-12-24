@@ -679,6 +679,7 @@ struct Devices::Backend {
         uint64_t generation;
         Action action;
         string arg;
+        string extra;
         int value;
     };
     struct Snapshot {
@@ -726,14 +727,14 @@ struct Devices::Backend {
             close(ready);
     }
 
-    void send(Action action, string arg = {}, int value = 0) {
+    void send(Action action, string arg = {}, int value = 0, string extra = {}) {
         if (!displayed)
             return;
         {
             lock_guard lock(mailbox);
             if (action == Action::Brightness)
                 erase_if(commands, [](const Command &c) { return c.action == Action::Brightness; });
-            commands.push_back({1, action, std::move(arg), value});
+            commands.push_back({1, action, std::move(arg), std::move(extra), value});
         }
         notifyFd(wake);
     }
@@ -1191,7 +1192,7 @@ struct Devices::Backend {
         publishSnapshot();
     }
 
-    void actionWifiConnect(const string &ssid) {
+    void actionWifiConnect(const string &ssid, const string &password = {}) {
         if (ssid.empty()) {
             netActionErr = "未指定无线网络";
             publishSnapshot();
@@ -1201,7 +1202,12 @@ struct Devices::Backend {
         state.network.connecting = true;
         state.network.connectingTo = ssid;
         publishSnapshot();
-        Result res = runCommand({"nmcli", "device", "wifi", "connect", ssid}, 25000);
+        vector<string> args = {"nmcli", "device", "wifi", "connect", ssid};
+        if (!password.empty()) {
+            args.push_back("password");
+            args.push_back(password);
+        }
+        Result res = runCommand(args, 25000);
         state.network.connecting = false;
         state.network.connectingTo.clear();
         if (res.code == 0 && !res.timedOut) {
@@ -1520,7 +1526,7 @@ struct Devices::Backend {
             actionWifiScan();
             break;
         case Action::WifiConnect:
-            actionWifiConnect(command.arg);
+            actionWifiConnect(command.arg, command.extra);
             break;
         case Action::WifiDisconnect:
             actionWifiDisconnect(command.arg);
@@ -1614,7 +1620,9 @@ void Devices::setBrightness(int percent) { backend->send(Backend::Action::Bright
 void Devices::toggleLid() { backend->send(Backend::Action::Lid); }
 void Devices::toggleWifi() { backend->send(Backend::Action::WifiToggle); }
 void Devices::scanWifi() { backend->send(Backend::Action::WifiScan); }
-void Devices::connectWifi(string ssid) { backend->send(Backend::Action::WifiConnect, std::move(ssid)); }
+void Devices::connectWifi(string ssid, string password) {
+    backend->send(Backend::Action::WifiConnect, std::move(ssid), 0, std::move(password));
+}
 void Devices::disconnectWifi(string ssid) { backend->send(Backend::Action::WifiDisconnect, std::move(ssid)); }
 void Devices::toggleBluetooth() { backend->send(Backend::Action::BtToggle); }
 void Devices::scanBluetooth() { backend->send(Backend::Action::BtScan); }

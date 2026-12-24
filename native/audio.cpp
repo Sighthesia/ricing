@@ -40,7 +40,7 @@ constexpr unsigned groups[] = {PA_SUBSCRIPTION_MASK_SINK, PA_SUBSCRIPTION_MASK_S
 // All libpulse objects live on a single worker. The two eventfds carry
 // wakeups only; never hold the mailbox lock across a Pulse call or a poll.
 struct Audio::Backend {
-    enum Action { Volume, Mute, Default };
+    enum Action { Volume, Mute, Default, MoveStream };
     struct Command {
         uint64_t generation;
         Action action;
@@ -173,7 +173,7 @@ struct Audio::Backend {
                 const char *app = property(i.proplist, PA_PROP_APPLICATION_NAME, text(binary, name));
                 const char *icon = property(i.proplist, PA_PROP_APPLICATION_ICON_NAME, binary);
                 s.append({Stream, i.index, name, app, icon, 0, bool(i.mute), !i.corked,
-                          bool(i.has_volume && i.volume_writable)}, i.has_volume ? i.volume : pa_cvolume{});
+                          bool(i.has_volume && i.volume_writable), i.sink}, i.has_volume ? i.volume : pa_cvolume{});
             } else {
                 constexpr Kind kind = std::is_same_v<Info, pa_sink_info> ? Output : Input;
                 if constexpr (kind == Input)
@@ -253,6 +253,10 @@ struct Audio::Backend {
                     submit(pa_context_set_default_sink(context, d.name.c_str(), changed, nullptr));
                 else if (c.kind == Input)
                     submit(pa_context_set_default_source(context, d.name.c_str(), changed, nullptr));
+                return;
+            }
+            if (c.action == MoveStream && c.kind == Stream) {
+                submit(pa_context_move_sink_input_by_index(context, d.id, uint32_t(c.value), changed, nullptr));
                 return;
             }
             if (c.action == Volume) {
@@ -376,3 +380,4 @@ void Audio::drain() {
 void Audio::setVolume(Kind kind, uint32_t id, int percent) { backend->send(Backend::Volume, kind, id, percent); }
 void Audio::setMuted(Kind kind, uint32_t id, bool mute) { backend->send(Backend::Mute, kind, id, mute); }
 void Audio::setDefault(Kind kind, uint32_t id) { backend->send(Backend::Default, kind, id, 0); }
+void Audio::moveStream(uint32_t streamId, uint32_t sinkId) { backend->send(Backend::MoveStream, Stream, streamId, int(sinkId)); }

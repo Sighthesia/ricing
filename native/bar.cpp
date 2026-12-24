@@ -29,6 +29,9 @@ struct Hit {
     Box *hover;
     lazer::Pulse pulse;
     Tween level;
+    Node *scaleNode = nullptr;
+    Tween scaleT{};
+    bool iconHoverScale = false;
 };
 struct Slot {
     string key;
@@ -360,6 +363,8 @@ class BarScene {
     };
     CrossfadeImage activeIconFade, mediaCoverFade;
     Target hoveredForLayout{};
+    Node *currentSlotNode = nullptr;
+    bool currentSlotIconHover = false;
     uint64_t lastNoticeRev = 0;
     vector<ClockDigit> clockDigits;
     Box *clockDialHand = nullptr;
@@ -390,7 +395,9 @@ class BarScene {
         lazer::Pulse pulse;
         const auto look = host.controls.hostLook.value_or(lazer::Look{});
         pulse.mount(*content, look, 0.f);
-        hits.push_back({t, x, width, hover, pulse, {}});
+        Tween sc;
+        sc.jump(1.f);
+        hits.push_back({t, x, width, hover, pulse, {}, currentSlotNode, sc, currentSlotIconHover});
     }
 
     // Quick bar tokens derived from the palette; Look carries no error token,
@@ -2105,6 +2112,7 @@ class BarScene {
                                               slot.key == "brightness" || slot.key == "notifications");
                     const bool morphing = fabsf(sm.w.current - sm.targetW) > .5f || fabsf(sm.x.current - sm.targetX) > .5f;
                     place(*slotClip, round(sm.x.current), 0.f, max(1.f, round(sm.w.current)), h);
+                    slotClip->setTransformOrigin(max(1.f, round(sm.w.current)) / 2.f, h / 2.f);
                     slotClip->setClipChildren(clipElastic && morphing);
                     auto *slotInner = child<Node>(*slotClip);
                     slotInner->setPosition(-round(x), 0.f);
@@ -2113,7 +2121,11 @@ class BarScene {
                     activeMotions.push_back(&sm);
                     Node *savedContent = content;
                     content = slotInner;
+                    currentSlotNode = slotClip;
+                    currentSlotIconHover = (slot.key == "launcher" || slot.key == "settings");
                     draw(r, slot, x);
+                    currentSlotNode = nullptr;
+                    currentSlotIconHover = false;
                     content = savedContent;
                 }
                 x += slot.width + 6;
@@ -2342,9 +2354,20 @@ class BarScene {
             edgeHint->setOpacity(bar.reveal.hintOpacity);
         auto selected = bar.revealed() ? hit() : Target{};
         for (auto &h : hits) {
-            h.level.target(h.target == selected ? 1 : 0);
+            const bool isHovered = h.target == selected;
+            const bool isPressed = pressed.kind != Target::None && h.target == pressed;
+            h.level.target(isHovered ? 1 : 0);
             moving |= h.level.advance(fast, reduce);
             h.hover->setOpacity(.0941f * h.level.current);
+            if (h.scaleNode) {
+                const float targetScale = reduce ? 1.f
+                                        : isPressed ? (h.iconHoverScale ? .95f : .985f)
+                                        : (isHovered && h.iconHoverScale) ? 1.06f
+                                                                          : 1.f;
+                h.scaleT.target(targetScale);
+                moving |= h.scaleT.advance(fast, reduce);
+                h.scaleNode->setScale(h.scaleT.current);
+            }
             moving |= h.pulse.draw(h.x, 5, h.width, max(16.f, float(config.height) - 10));
         }
         for (auto *fade : {&activeIconFade, &mediaCoverFade}) {

@@ -25,7 +25,7 @@ class Devices {
     void toggleLid();
     void toggleWifi();
     void scanWifi();
-    void connectWifi(std::string ssid);
+    void connectWifi(std::string ssid, std::string password = {});
     void disconnectWifi(std::string ssid);
     void toggleBluetooth();
     void scanBluetooth();

@@ -2,6 +2,7 @@
 #include "cards.h"
 #include "config_lease.h"
 #include "config_store.h"
+#include "launcher_motion.h"
 #include "layout_edit.h"
 #include "style.h"
 #include "spectrum_view.h"
@@ -9,6 +10,7 @@
 #include "ui/controls/glyph.h"
 #include <functional>
 #include <linux/input-event-codes.h>
+#include <xkbcommon/xkbcommon.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
 #include <optional>
 
@@ -52,6 +54,11 @@ struct Action {
         BtDevice,
         OpenSidebar,
         AudioTab,
+        BtTab,
+        NetTab,
+        StreamRoute,
+        WifiPasswordSubmit,
+        WifiPasswordCancel,
         ContextAction,
         FocusWindow,
         SelectDay,
@@ -74,6 +81,10 @@ struct Region {
     Tween level{};
     Pulse pulse{};
     SliderTick slider{};
+    Node *pressNode = nullptr;
+    Tween pressT{};
+    Box *toggleCapsule = nullptr;
+    bool toggleChecked = false;
 };
 string percent(int n) { return n < 0 ? "—" : to_string(n) + "%"; }
 string encodeToken(string_view text) {
@@ -148,6 +159,28 @@ class Flyout final : public Surface {
     bool hasHeaderLayer = true, fromHasHeader = true;
     bool captureOutgoing = false;
     int audioTab = 0; // 0=output, 1=input, 2=apps
+    int btTab = 0;    // 0=paired, 1=nearby
+    int netTab = 0;   // 0=wifi, 1=wired
+    launcher::Trail tabTrail{};
+    Box *tabMark = nullptr;
+    float tabBarX = 8.f, tabBarY = 0.f, tabMarkW = 40.f;
+    Tween tabSlide{};
+    float tabSlideSign = 1.f;
+    Node *spinNode = nullptr;
+    long long spinStart = 0;
+    string wifiPromptSsid, wifiPassword;
+    bool leafDismissPending = false;
+    struct PopClockDigit {
+        Node *strip = nullptr;
+        float digitH = 28.f;
+        int target = 0;
+        float current = 0.f, from = 0.f;
+        long long start = 0;
+        bool active = false;
+    };
+    PopClockDigit popClockDigits[6]{};
+    string popClockDateKey;
+    bool popClockInit = false;
     Color paper, inkColor, secondary;
     Color accent, selectedFill;
     Look look;
@@ -199,7 +232,9 @@ class Flyout final : public Surface {
         hover->setOpacity(0);
         rect.x += originX;
         rect.y += originY;
-        regions.push_back({rect, std::move(a), column, hover, &n, radius});
+        Region reg{rect, std::move(a), column, hover, &n, radius};
+        reg.pressT.jump(1.f);
+        regions.push_back(std::move(reg));
     }
     void header(Renderer &r, string title, string icon, float w, bool showClose = false,
                 string_view sidebarPage = {}) {
@@ -265,50 +300,124 @@ class Flyout final : public Surface {
     // Shared LazerSettingsRow (inline, 44px) + LazerSettingsToggle (44x20 capsule, no knob).
     void toggleRow(Node &parent, Renderer &r, float x, float y, float w, string_view labelTxt, bool checked,
                    Action act, bool enabled = true) {
-        place(*box(parent, look.face, 6.f), x, y, w, 44.f);
-        if (enabled)
-            action(parent, {x, y, w, 44.f}, std::move(act), 6.f);
-        line(parent, r, labelTxt, x + 12.f, y + 22.f, w - 76.f, 14.f, FontWeight::Normal, !enabled);
-        auto *capsule = box(parent, checked ? accent : look.track, 10.f);
+        auto *row = child<Node>(parent);
+        place(*row, x, y, w, 44.f);
+        row->setTransformOrigin(w / 2.f, 22.f);
+        place(*box(*row, look.face, 6.f), 0.f, 0.f, w, 44.f);
+        auto *capsule = box(*row, checked ? accent : look.track, 10.f);
         if (checked)
             capsule->setBorder(accent, 1.5f);
-        place(*capsule, x + w - 12.f - 44.f, y + 12.f, 44.f, 20.f);
+        place(*capsule, w - 12.f - 44.f, 12.f, 44.f, 20.f);
+        if (enabled) {
+            const float savedX = originX, savedY = originY;
+            originX += x;
+            originY += y;
+            action(*row, {0.f, 0.f, w, 44.f}, std::move(act), 6.f);
+            originX = savedX;
+            originY = savedY;
+            regions.back().pressNode = row;
+            regions.back().toggleCapsule = capsule;
+            regions.back().toggleChecked = checked;
+        }
+        line(*row, r, labelTxt, 12.f, 22.f, w - 76.f, 14.f, FontWeight::Normal, !enabled);
     }
-    // Shared LazerSettingsActionButton (40px centered icon + bold 11px label).
+    // Shared LazerSettingsActionButton (40px centered icon/spinner + bold 11px label).
     void actionButton(Node &parent, Renderer &r, float x, float y, float w, string_view labelTxt,
-                      string_view iconSvg, Action act, bool active = false, bool enabled = true) {
-        place(*box(parent, active ? selectedFill : look.face, 6.f), x, y, w, 40.f);
-        if (enabled)
-            action(parent, {x, y, w, 40.f}, std::move(act), 6.f);
-        auto *lbl = label(parent, labelTxt, 11.f, enabled ? inkColor : secondary, FontWeight::Bold);
+                      string_view iconSvg, Action act, bool active = false, bool enabled = true, bool busy = false) {
+        auto *row = child<Node>(parent);
+        place(*row, x, y, w, 40.f);
+        row->setTransformOrigin(w / 2.f, 20.f);
+        place(*box(*row, active ? selectedFill : look.face, 6.f), 0.f, 0.f, w, 40.f);
+        if (enabled) {
+            const float savedX = originX, savedY = originY;
+            originX += x;
+            originY += y;
+            action(*row, {0.f, 0.f, w, 40.f}, std::move(act), 6.f);
+            originX = savedX;
+            originY = savedY;
+            regions.back().pressNode = row;
+        }
+        auto *lbl = label(*row, labelTxt, 11.f, enabled ? inkColor : secondary, FontWeight::Bold);
         lbl->measure(r);
-        const bool hasIcon = !iconSvg.empty();
-        const float groupW = lbl->width() + (hasIcon ? 14.f + 6.f : 0.f);
-        const float gx = round(x + (w - groupW) / 2.f);
-        if (hasIcon)
-            svg(parent, r, string(iconSvg), 14.f, enabled ? inkColor : secondary)->setPosition(gx, round(y + 13.f));
-        lbl->setPosition(gx + (hasIcon ? 20.f : 0.f), round(y + 20.f - lbl->height() / 2.f));
+        const bool hasLead = busy || !iconSvg.empty();
+        const float groupW = lbl->width() + (hasLead ? 14.f + 6.f : 0.f);
+        const float gx = round((w - groupW) / 2.f);
+        if (busy) {
+            // LazerLoadingRing-style rotating orbital dots next to the label.
+            auto *sp = child<Node>(*row);
+            place(*sp, gx, 13.f, 14.f, 14.f);
+            sp->setTransformOrigin(7.f, 7.f);
+            auto *ringBg = box(*sp, transparent, 7.f);
+            ringBg->setBorder(withAlpha(accent, .28f), 1.8f);
+            place(*ringBg, 0.f, 0.f, 14.f, 14.f);
+            place(*box(*sp, accent, 2.f), 5.f, 0.f, 4.f, 4.f);
+            spinNode = sp;
+            if (!spinStart)
+                spinStart = micros();
+        } else if (!iconSvg.empty()) {
+            svg(*row, r, string(iconSvg), 14.f, enabled ? inkColor : secondary)->setPosition(gx, 13.f);
+        }
+        lbl->setPosition(gx + (hasLead ? 20.f : 0.f), round(20.f - lbl->height() / 2.f));
     }
     // Shared LazerSelectableRow (36px card, trailing check when selected).
     void selectableRow(Node &parent, Renderer &r, float x, float y, float w, string_view labelTxt,
                        string_view stateTxt, bool selected, Action act, optional<Color> stateColor = nullopt) {
-        place(*box(parent, selected ? selectedFill : look.face, 6.f), x, y, w, 36.f);
-        action(parent, {x, y, w, 36.f}, std::move(act), 6.f);
-        float rightEdge = x + w - 10.f;
+        auto *row = child<Node>(parent);
+        place(*row, x, y, w, 36.f);
+        row->setTransformOrigin(w / 2.f, 18.f);
+        place(*box(*row, selected ? selectedFill : look.face, 6.f), 0.f, 0.f, w, 36.f);
+        const float savedX = originX, savedY = originY;
+        originX += x;
+        originY += y;
+        action(*row, {0.f, 0.f, w, 36.f}, std::move(act), 6.f);
+        originX = savedX;
+        originY = savedY;
+        regions.back().pressNode = row;
+        float rightEdge = w - 10.f;
         if (selected) {
-            svg(parent, r, "check.svg", 14.f, accent)->setPosition(round(rightEdge - 14.f), round(y + 11.f));
+            svg(*row, r, "check.svg", 14.f, accent)->setPosition(round(rightEdge - 14.f), 11.f);
             rightEdge -= 20.f;
         }
-        float stateW = 0.f;
         if (!stateTxt.empty()) {
-            auto *st = label(parent, stateTxt, 10.f, stateColor.value_or(selected ? accent : secondary),
+            auto *st = label(*row, stateTxt, 10.f, stateColor.value_or(selected ? accent : secondary),
                              FontWeight::Normal);
             st->measure(r);
-            stateW = st->width() + 8.f;
-            st->setPosition(round(rightEdge - st->width()), round(y + 18.f - st->height() / 2.f));
-            rightEdge -= stateW;
+            st->setPosition(round(rightEdge - st->width()), round(18.f - st->height() / 2.f));
+            rightEdge -= st->width() + 8.f;
         }
-        line(parent, r, labelTxt, x + 10.f, y + 18.f, max(1.f, rightEdge - (x + 10.f)), 11.f, FontWeight::Bold);
+        line(*row, r, labelTxt, 10.f, 18.f, max(1.f, rightEdge - 10.f), 11.f, FontWeight::Bold);
+    }
+    // Shared SegmentedTabBar with dual-speed TrailIndicator (launcher::Trail).
+    struct TabSpec {
+        const char *label;
+        int count;
+    };
+    void segmentedTabs(Node &parent, Renderer &r, float x, float y, float w, const vector<TabSpec> &tabs, int activeIdx,
+                       Action::Type actType) {
+        if (tabs.empty())
+            return;
+        const float tabW = w / float(tabs.size());
+        for (int t = 0; t < int(tabs.size()); ++t) {
+            const float tx = x + float(t) * tabW;
+            const bool sel = activeIdx == t;
+            action(parent, {tx, y, tabW, 30.f}, {actType, t}, 0.f);
+            string lblTxt = tabs[t].label;
+            if (tabs[t].count > 0)
+                lblTxt += " " + to_string(tabs[t].count);
+            alignText(r,
+                      *label(parent, lblTxt, 11.f, sel ? inkColor : look.inactive,
+                             sel ? FontWeight::SemiBold : FontWeight::Normal),
+                      tx + tabW / 2.f, y + 14.f, true);
+        }
+        place(*box(parent, withAlpha(secondary, .24f)), x, y + 29.f, w, 1.f);
+        tabBarX = x;
+        tabBarY = y + 27.f;
+        tabMarkW = max(16.f, tabW - 20.f);
+        const float targetLeft = x + float(activeIdx) * tabW + (tabW - tabMarkW) / 2.f;
+        tabTrail.pulse.mount(parent, look, 1.5f, true);
+        tabTrail.target(activeIdx, targetLeft, reduce);
+        tabMark = box(parent, accent, 1.5f);
+        tabTrail.paint(*tabMark, tabBarY, tabMarkW, 3.f, false, look.light);
     }
     Node &pane(Node &layer, float w, float h, float top, float length, int which) {
         auto clip = child<Node>(layer);
@@ -392,30 +501,14 @@ class Flyout final : public Surface {
                   activeSink ? Action{Action::Mute, 0, activeSink->kind, activeSink->id} : Action{Action::Mute},
                   activeSink != nullptr);
 
-        // SegmentedTabBar (Output / Input / Applications)
+        // SegmentedTabBar (Output / Input / Applications) with dual-speed TrailIndicator.
         const float tabY = 120.f;
-        const float tabW = innerW / 3.f;
-        static constexpr const char *tabLabels[] = {"输出设备", "输入设备", "应用音量"};
-        const int tabCounts[3] = {
-            int(ranges::count(audio.devices, Audio::Output, &Audio::Device::kind)),
-            int(ranges::count(audio.devices, Audio::Input, &Audio::Device::kind)),
-            int(ranges::count(audio.devices, Audio::Stream, &Audio::Device::kind)),
+        const vector<TabSpec> audioTabs = {
+            {"输出设备", int(ranges::count(audio.devices, Audio::Output, &Audio::Device::kind))},
+            {"输入设备", int(ranges::count(audio.devices, Audio::Input, &Audio::Device::kind))},
+            {"应用音量", int(ranges::count(audio.devices, Audio::Stream, &Audio::Device::kind))},
         };
-        for (int t = 0; t < 3; ++t) {
-            const float tx = 8.f + float(t) * tabW;
-            const bool sel = audioTab == t;
-            action(*bodyLayer, {tx, tabY, tabW, 30.f}, {Action::AudioTab, t}, 0.f);
-            string lblTxt = tabLabels[t];
-            if (tabCounts[t] > 0)
-                lblTxt += " " + to_string(tabCounts[t]);
-            alignText(r, *label(*bodyLayer, lblTxt, 11.f, sel ? inkColor : look.inactive,
-                                sel ? FontWeight::SemiBold : FontWeight::Normal),
-                      tx + tabW / 2.f, tabY + 14.f, true);
-        }
-        place(*box(*bodyLayer, withAlpha(secondary, .24f)), 8.f, tabY + 29.f, innerW, 1.f);
-        const float markW = max(16.f, tabW - 20.f);
-        place(*box(*bodyLayer, accent, 1.5f), 8.f + float(audioTab) * tabW + (tabW - markW) / 2.f, tabY + 27.f,
-              markW, 3.f);
+        segmentedTabs(*bodyLayer, r, 8.f, tabY, innerW, audioTabs, audioTab, Action::AudioTab);
 
         auto &body = pane(*bodyLayer, w, bodyHeight(), pinnedTop, listLen, 0);
         if (items.empty()) {
@@ -426,6 +519,10 @@ class Flyout final : public Surface {
             alignText(r, *label(body, emptyMsg, 11.f, secondary), w / 2.f, 18.f, true);
             return;
         }
+        vector<const Audio::Device *> sinks;
+        for (auto &s : audio.devices)
+            if (s.kind == Audio::Output)
+                sinks.push_back(&s);
         float y = 0.f;
         for (const auto *d : items) {
             const string title = d->title.empty() ? d->name : d->title;
@@ -434,8 +531,31 @@ class Flyout final : public Surface {
                               {Action::Device, 0, d->kind, d->id});
             } else {
                 place(*box(body, look.face, 6.f), 8.f, y, innerW, 66.f);
-                line(body, r, title, 50.f, y + 16.f, innerW - 110.f, 12.f, FontWeight::Bold);
-                line(body, r, percent(d->volume), w - 62.f, y + 16.f, 46.f, 11.f, FontWeight::SemiBold, d->muted);
+                const bool canRoute = sinks.size() > 1;
+                string sinkLabel;
+                uint32_t nextSinkId = 0;
+                for (size_t si = 0; si < sinks.size(); ++si) {
+                    if (sinks[si]->id == d->sinkId) {
+                        sinkLabel = sinks[si]->title.empty() ? sinks[si]->name : sinks[si]->title;
+                        if (canRoute)
+                            nextSinkId = sinks[(si + 1) % sinks.size()]->id;
+                        break;
+                    }
+                }
+                if (canRoute && !nextSinkId && !sinks.empty())
+                    nextSinkId = sinks.front()->id;
+                const float routeReserve = canRoute ? 96.f : 0.f;
+                line(body, r, title, 50.f, y + 16.f, max(40.f, innerW - 110.f - routeReserve), 12.f, FontWeight::Bold);
+                if (canRoute) {
+                    const float chipW = 88.f;
+                    const float chipX = w - 66.f - chipW;
+                    place(*box(body, look.track, 4.f), chipX, y + 6.f, chipW, 20.f);
+                    action(body, {chipX, y + 6.f, chipW, 20.f},
+                           {Action::StreamRoute, int(nextSinkId), Audio::Stream, d->id}, 4.f);
+                    line(body, r, sinkLabel.empty() ? "切换输出" : sinkLabel, chipX + 6.f, y + 16.f, chipW - 12.f,
+                         10.f, FontWeight::SemiBold, true);
+                }
+                line(body, r, percent(d->volume), w - 60.f, y + 16.f, 44.f, 11.f, FontWeight::SemiBold, d->muted);
                 action(body, {12.f, y + 12.f, 32.f, 42.f}, {Action::Mute, 0, d->kind, d->id}, 4.f);
                 glyph(body, r, soundGlyph(d->muted, d->volume), 28.f, y + 33.f, 16.f, d->muted ? secondary : inkColor);
                 const float slW = max(1.f, innerW - 56.f);
@@ -699,24 +819,32 @@ class Flyout final : public Surface {
     void networkPanel(Renderer &r) {
         const auto &n = host.devices.network;
         const bool wired = n.known ? n.ethernetConnected : host.status.network == "ethernet";
+        const bool hasWired = n.known ? (n.ethernetAvailable || n.ethernetConnected) : wired;
         const bool wifiOn = n.known ? n.wifiEnabled : host.status.network == "wifi";
         const bool wifiUp = n.known ? n.wifiConnected : host.status.network == "wifi";
         const bool showLink = wired || wifiUp || !n.ip.empty();
+        if (!hasWired)
+            netTab = 0;
         const float w = 260.f;
         const float innerW = w - 16.f;
-        const size_t listCount = wifiOn ? n.networks.size() : 0;
         const float linkH = showLink ? 52.f : 0.f;
-        const float ctrlH = 44.f;
-        const float listH = wifiOn ? (listCount ? float(listCount) * 42.f - 6.f : 28.f) : 0.f;
-        const float scanH = wifiOn ? 40.f : 0.f;
-        const float totalBody = 8.f + (showLink ? linkH + 8.f : 0.f) + ctrlH +
-                                (wifiOn ? 8.f + listH + 8.f + scanH : 0.f) + 8.f;
-        rootPanel(w, min(48.f + totalBody, 460.f));
+        const float tabH = hasWired ? 30.f : 0.f;
+        const float pinnedTop = 8.f + (showLink ? linkH + 8.f : 0.f) + (hasWired ? tabH + 8.f : 0.f);
+        float pageLen = 0.f;
+        if (netTab == 1 && hasWired) {
+            pageLen = 68.f + 8.f;
+        } else {
+            const size_t listCount = wifiOn ? n.networks.size() : 0;
+            const float promptH = !wifiPromptSsid.empty() ? 56.f : 0.f;
+            const float listH = wifiOn ? (listCount ? float(listCount) * 42.f - 6.f : 28.f) : 0.f;
+            const float scanH = wifiOn ? 40.f : 0.f;
+            pageLen = 44.f + promptH + (wifiOn ? 8.f + listH + 8.f + scanH : 0.f) + 8.f;
+        }
+        rootPanel(w, min(48.f + pinnedTop + pageLen, 480.f));
         header(r, "网络", wired ? "ethernet" : (wifiOn ? "wifi" : "wifi-off"), w, false, "network");
-        auto &body = pane(*bodyLayer, w, bodyHeight(), 0.f, totalBody, 0);
-        float y = 8.f;
+        float topY = 8.f;
         if (showLink) {
-            place(*box(body, look.face, 6.f), 8.f, y, innerW, linkH);
+            place(*box(*bodyLayer, look.face, 6.f), 8.f, topY, innerW, linkH);
             string linkTitle = wired          ? (n.ethernetName.empty() ? "有线已连接" : n.ethernetName)
                                : n.connecting ? ("正在连接 " + n.connectingTo)
                                               : (n.activeSsid.empty() ? "Wi-Fi 已连接" : n.activeSsid);
@@ -725,15 +853,51 @@ class Flyout final : public Surface {
                                            : ("信号 " + to_string(n.signal) + "%");
             if (!n.reason.empty() && !n.connecting)
                 linkSub = n.reason;
-            line(body, r, linkTitle, 18.f, y + 17.f, innerW - 20.f, 11.f, FontWeight::Bold);
-            auto *subLbl = label(body, linkSub, 10.f, secondary, FontWeight::Normal);
+            line(*bodyLayer, r, linkTitle, 18.f, topY + 17.f, innerW - 20.f, 11.f, FontWeight::Bold);
+            auto *subLbl = label(*bodyLayer, linkSub, 10.f, secondary, FontWeight::Normal);
             subLbl->setFontFamily("monospace");
             subLbl->setMaxWidth(innerW - 20.f);
-            alignText(r, *subLbl, 18.f, y + 36.f);
-            y += linkH + 8.f;
+            alignText(r, *subLbl, 18.f, topY + 36.f);
+            topY += linkH + 8.f;
+        }
+        if (hasWired) {
+            const vector<TabSpec> netTabs = {
+                {"Wi-Fi", wifiOn ? int(n.networks.size()) : 0},
+                {"有线", 1},
+            };
+            segmentedTabs(*bodyLayer, r, 8.f, topY, innerW, netTabs, netTab, Action::NetTab);
+        }
+        auto &body = pane(*bodyLayer, w, bodyHeight(), pinnedTop, pageLen, 0);
+        float y = 0.f;
+        if (netTab == 1 && hasWired) {
+            place(*box(body, look.face, 6.f), 8.f, y, innerW, 64.f);
+            line(body, r, n.ethernetName.empty() ? "以太网" : n.ethernetName, 18.f, y + 20.f, innerW - 56.f, 12.f,
+                 FontWeight::Bold);
+            line(body, r, wired ? (n.ip.empty() ? "已连接" : n.ip) : "未插入网线", 18.f, y + 42.f, innerW - 24.f, 10.f,
+                 FontWeight::Normal, true);
+            glyph(body, r, "ethernet", w - 24.f, y + 20.f, 15.f, wired ? accent : secondary);
+            return;
         }
         toggleRow(body, r, 8.f, y, innerW, "Wi-Fi", wifiOn, {Action::WifiToggle}, n.wifiAvailable || !n.known);
-        y += ctrlH + 8.f;
+        y += 52.f;
+        if (!wifiPromptSsid.empty()) {
+            // Inline Wi-Fi password row (BarPopupActions.qml wifiPasswordPanel).
+            auto *pwCard = box(body, look.face, 5.f);
+            pwCard->setBorder(accent, 1.5f);
+            place(*pwCard, 8.f, y, innerW, 48.f);
+            glyph(body, r, "lock", 24.f, y + 24.f, 15.f, accent);
+            string masked;
+            for (size_t i = 0; i < wifiPassword.size(); ++i)
+                masked += "•";
+            const bool emptyPw = masked.empty();
+            line(body, r, emptyPw ? ("输入 " + wifiPromptSsid + " 密码…") : masked, 38.f, y + 24.f, innerW - 108.f,
+                 11.f, FontWeight::Normal, emptyPw);
+            action(body, {w - 72.f, y + 8.f, 28.f, 32.f}, {Action::WifiPasswordSubmit}, 4.f);
+            svg(body, r, "check.svg", 14.f, emptyPw ? secondary : accent)->setPosition(w - 65.f, y + 17.f);
+            action(body, {w - 40.f, y + 8.f, 28.f, 32.f}, {Action::WifiPasswordCancel}, 4.f);
+            glyph(body, r, "x", w - 26.f, y + 24.f, 14.f, secondary);
+            y += 56.f;
+        }
         if (wifiOn) {
             if (n.networks.empty()) {
                 alignText(r, *label(body, n.scanning ? "正在扫描…" : "暂无可用无线网络", 11.f, secondary), w / 2.f,
@@ -741,16 +905,19 @@ class Flyout final : public Surface {
                 y += 28.f;
             } else {
                 for (const auto &net : n.networks) {
-                    selectableRow(body, r, 8.f, y, innerW, net.ssid, to_string(net.signal) + "%", net.connected,
-                                  {net.connected ? Action::WifiDisconnect : Action::WifiConnect, 0, Audio::Output, 0,
-                                   net.ssid});
+                    const string meta = (n.connecting && n.connectingTo == net.ssid)
+                                            ? "连接中…"
+                                            : (to_string(net.signal) + "%" + (net.secured && !net.saved ? " · 加密" : ""));
+                    selectableRow(body, r, 8.f, y, innerW, net.ssid, meta, net.connected,
+                                  {net.connected ? Action::WifiDisconnect : Action::WifiConnect,
+                                   (net.secured && !net.saved) ? 1 : 0, Audio::Output, 0, net.ssid});
                     y += 42.f;
                 }
                 y -= 6.f;
             }
             y += 8.f;
             actionButton(body, r, 8.f, y, innerW, n.scanning ? "正在扫描…" : "扫描设备", "search.svg",
-                         {Action::WifiScan}, n.scanning, true);
+                         {Action::WifiScan}, n.scanning, true, n.scanning);
         }
     }
     void bluetoothPanel(Renderer &r) {
@@ -759,42 +926,55 @@ class Flyout final : public Surface {
         const bool on = bt.known ? bt.enabled : host.bluetoothState == 2;
         const float w = 260.f;
         const float innerW = w - 16.f;
-        const size_t count = (avail && on) ? bt.devices.size() : 0;
-        const float ctrlH = 44.f;
-        const bool showNoAdapter = !avail;
-        const float listH = (avail && on) ? (count ? float(count) * 44.f - 8.f : 28.f) : 0.f;
-        const float scanH = (avail && on) ? 40.f : 0.f;
-        const float totalBody = 8.f + ctrlH + (showNoAdapter ? 30.f : 0.f) +
-                                ((avail && on) ? 8.f + listH + 8.f + scanH : 0.f) + 8.f;
-        rootPanel(w, min(48.f + totalBody, 440.f));
+        vector<const DeviceState::BtDevice *> pairedDevs, nearbyDevs;
+        if (avail && on) {
+            for (const auto &dev : bt.devices) {
+                if (dev.connected || dev.paired)
+                    pairedDevs.push_back(&dev);
+                else
+                    nearbyDevs.push_back(&dev);
+            }
+        }
+        const auto &activeList = btTab == 1 ? nearbyDevs : pairedDevs;
+        const float pinnedTop = 8.f + 44.f + (avail && on ? 8.f + 30.f + 8.f : 0.f);
+        const float listH = (avail && on) ? (activeList.empty() ? 28.f : float(activeList.size()) * 44.f - 8.f) : 0.f;
+        const float pageLen = !avail ? 30.f : (on ? listH + 8.f + 40.f + 8.f : 8.f);
+        rootPanel(w, min(48.f + pinnedTop + pageLen, 440.f));
         header(r, "蓝牙", "bluetooth", w, false, "bluetooth");
-        auto &body = pane(*bodyLayer, w, bodyHeight(), 0.f, totalBody, 0);
-        float y = 8.f;
-        toggleRow(body, r, 8.f, y, innerW, "蓝牙", avail && on, {Action::BtToggle}, avail);
-        y += ctrlH + 8.f;
+        toggleRow(*bodyLayer, r, 8.f, 8.f, innerW, "蓝牙", avail && on, {Action::BtToggle}, avail);
+        if (avail && on) {
+            const vector<TabSpec> btTabs = {
+                {"已配对", int(pairedDevs.size())},
+                {"附近设备", int(nearbyDevs.size())},
+            };
+            segmentedTabs(*bodyLayer, r, 8.f, 60.f, innerW, btTabs, btTab, Action::BtTab);
+        }
+        auto &body = pane(*bodyLayer, w, bodyHeight(), pinnedTop, pageLen, 0);
+        float y = 0.f;
         if (!avail) {
             alignText(r, *label(body, bt.reason.empty() ? "无蓝牙适配器" : bt.reason, 11.f, secondary), w / 2.f,
-                      y + 11.f, true);
+                      y + 14.f, true);
             return;
         }
         if (!on)
             return;
-        if (bt.devices.empty()) {
-            alignText(r, *label(body, bt.scanning ? "正在扫描…" : "暂无蓝牙设备", 11.f, secondary), w / 2.f, y + 14.f,
-                      true);
+        if (activeList.empty()) {
+            alignText(r, *label(body, bt.scanning ? "正在扫描…" : (btTab == 1 ? "暂无附近设备" : "暂无已配对设备"),
+                                11.f, secondary),
+                      w / 2.f, y + 14.f, true);
             y += 28.f;
         } else {
-            for (const auto &dev : bt.devices) {
-                string meta = dev.busy ? "处理中" : dev.battery >= 0 ? percent(dev.battery) : dev.paired ? "已配对" : "";
-                selectableRow(body, r, 8.f, y, innerW, dev.name.empty() ? dev.address : dev.name, meta, dev.connected,
-                              {Action::BtDevice, 0, Audio::Output, 0, dev.address});
+            for (const auto *dev : activeList) {
+                string meta = dev->busy ? "处理中" : dev->battery >= 0 ? percent(dev->battery) : dev->paired ? "已配对" : "";
+                selectableRow(body, r, 8.f, y, innerW, dev->name.empty() ? dev->address : dev->name, meta,
+                              dev->connected, {Action::BtDevice, 0, Audio::Output, 0, dev->address});
                 y += 44.f;
             }
             y -= 8.f;
         }
         y += 8.f;
         actionButton(body, r, 8.f, y, innerW, bt.scanning ? "正在扫描…" : "扫描设备", "search.svg", {Action::BtScan},
-                     bt.scanning, true);
+                     bt.scanning, true, bt.scanning);
     }
     void contextPanel(Renderer &r) {
         const bool hasWidget = !owner.key.empty() && owner.section >= 0 && owner.index >= 0;
@@ -1086,6 +1266,30 @@ class Flyout final : public Surface {
                 line(area, r, view.nextLyric, 26.f, ty + 7.f, w - 48.f, 11.f, FontWeight::Normal, true);
         }
     }
+    void syncPopClock(bool snap = false) {
+        g_autoptr(GDateTime) now = g_date_time_new_now_local();
+        const int h = g_date_time_get_hour(now);
+        const int mi = g_date_time_get_minute(now);
+        const int s = g_date_time_get_second(now);
+        const int vals[6] = {h / 10, h % 10, mi / 10, mi % 10, s / 10, s % 10};
+        const long long tnow = micros();
+        for (int i = 0; i < 6; ++i) {
+            auto &d = popClockDigits[i];
+            if (snap || !popClockInit || reduce) {
+                d.target = vals[i];
+                d.from = d.current = float(vals[i]);
+                d.active = false;
+            } else if (d.target != vals[i]) {
+                d.from = d.current;
+                d.target = vals[i];
+                d.start = tnow;
+                d.active = true;
+            }
+            if (d.strip)
+                d.strip->setPosition(0.f, round(-d.current * d.digitH));
+        }
+        popClockInit = true;
+    }
     void calendar(Renderer &r) {
         g_autoptr(GDateTime) now = g_date_time_new_now_local();
         lastClockSec = g_date_time_to_unix(now);
@@ -1097,6 +1301,7 @@ class Flyout final : public Surface {
         };
         const string todayKey = dateKeyOf(g_date_time_get_year(now), g_date_time_get_month(now),
                                           g_date_time_get_day_of_month(now));
+        popClockDateKey = todayKey;
         if (selectedDate.empty())
             selectedDate = todayKey;
 
@@ -1108,161 +1313,105 @@ class Flyout final : public Surface {
         int gridRows = (week + daysInMonth + 6) / 7;
 
         const auto &cal = host.calendar;
-        vector<const CalendarState::Event *> dayEvents;
-        for (const auto &ev : cal.events)
-            if (ev.date == selectedDate)
-                dayEvents.push_back(&ev);
-
-        const float w = 348.f;
-        const float clockCardH = cal.weather.available ? 104.f : 68.f;
-        const float gridCardH = 66.f + float(gridRows) * 34.f + 10.f;
-        const float eventsCardH = dayEvents.empty() ? 58.f : (34.f + float(min<size_t>(dayEvents.size(), 5)) * 34.f + 8.f);
-        const size_t zoneCount = min<size_t>(cal.zones.size(), 3);
-        const float worldCardH = zoneCount ? (30.f + float(zoneCount) * 28.f + 8.f) : 0.f;
-        const float bodyLen = 8.f + clockCardH + 8.f + gridCardH + 8.f + eventsCardH +
-                              (worldCardH > 0 ? 8.f + worldCardH : 0.f) + 8.f;
-        rootPanel(w, min(620.f, 48.f + bodyLen));
+        // Quick ClockPopupContent.qml: compact 260px two-card hover menu (rolling HH:MM:SS + month grid).
+        const float w = 260.f;
+        const float innerW = w - 16.f;
+        const float clockCardH = 66.f;
+        const float cellH = 26.f;
+        const float gridCardH = 60.f + float(gridRows) * cellH + 8.f;
+        const float bodyLen = 8.f + clockCardH + 10.f + gridCardH + 8.f;
+        rootPanel(w, 48.f + bodyLen);
         header(r, "时钟", "calendar", w, false, "calendar");
         auto &body = pane(*bodyLayer, w, bodyHeight(), 0.f, bodyLen, 0);
         const Color cardBg = look.face;
         float y = 8.f;
 
-        // Card 1: Live local clock + UTC offset + optional weather strip
-        place(*box(body, cardBg, 6), 12, y, w - 24, clockCardH);
-        g_autofree char *hms = g_date_time_format(now, "%H:%M:%S");
-        auto timeLbl = label(body, hms ? hms : "", 22, inkColor, FontWeight::Bold);
-        timeLbl->setFontFamily("monospace");
-        alignText(r, *timeLbl, 24, y + 22);
+        // Card 1: Rolling HH:MM:SS + UTC offset + date/weekday
+        place(*box(body, cardBg, 6.f), 8.f, y, innerW, clockCardH);
+        const float dSize = 22.f, dH = 28.f;
+        auto *probe = label(body, "8", dSize, inkColor, FontWeight::Bold);
+        probe->setFontFamily("monospace");
+        probe->measure(r);
+        const float dW = max(10.f, ceil(probe->width()));
+        body.removeChild(probe);
+        float dx = 18.f;
+        for (int i = 0; i < 6; ++i) {
+            if (i == 2 || i == 4) {
+                auto *col = label(body, ":", dSize, inkColor, FontWeight::Bold);
+                col->setFontFamily("monospace");
+                alignText(r, *col, dx + 3.f, y + 22.f, true);
+                dx += 8.f;
+            }
+            auto *win = child<Node>(body);
+            place(*win, dx, y + 8.f, dW, dH);
+            win->setClipChildren(true);
+            auto *strip = child<Node>(*win);
+            place(*strip, 0.f, 0.f, dW, dH * 10.f);
+            for (int n = 0; n < 10; ++n) {
+                auto *dl = label(*strip, to_string(n), dSize, inkColor, FontWeight::Bold);
+                dl->setFontFamily("monospace");
+                alignText(r, *dl, dW / 2.f, float(n) * dH + dH / 2.f, true);
+            }
+            popClockDigits[i].strip = strip;
+            popClockDigits[i].digitH = dH;
+            dx += dW;
+        }
+        syncPopClock(!popClockInit);
         const gint64 offMin = g_date_time_get_utc_offset(now) / (60LL * G_USEC_PER_SEC);
         char utcBuf[24];
         if (offMin % 60 == 0)
             snprintf(utcBuf, sizeof(utcBuf), "UTC%+lld", (long long)(offMin / 60));
         else
             snprintf(utcBuf, sizeof(utcBuf), "UTC%+.1f", double(offMin) / 60.0);
-        auto utcLbl = label(body, utcBuf, 11, accent, FontWeight::Bold);
+        auto *utcLbl = label(body, utcBuf, 11.f, accent, FontWeight::Bold);
         utcLbl->setFontFamily("monospace");
         utcLbl->measure(r);
-        utcLbl->setPosition(round(w - 24 - utcLbl->width()), round(y + 22 - utcLbl->height() / 2));
+        utcLbl->setPosition(round(w - 18.f - utcLbl->width()), round(y + 22.f - utcLbl->height() / 2.f));
         static constexpr const char *wkNames[] = {"星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"};
         int dow = clamp(g_date_time_get_day_of_week(now) - 1, 0, 6);
-        line(body, r, todayKey + "  " + wkNames[dow], 24, y + 48, w - 48, 12, FontWeight::Normal, true);
-        if (cal.weather.available) {
-            place(*box(body, withAlpha(secondary, .18f)), 22, y + 66, w - 44, 1);
-            char tempBuf[32];
-            snprintf(tempBuf, sizeof(tempBuf), "%.0f°C", cal.weather.temperature);
-            string wx = string(tempBuf);
-            if (!cal.weather.condition.empty()) {
-                string cond = cal.weather.condition;
-                if (cond == "clear") cond = "晴";
-                else if (cond == "partly-cloudy") cond = "多云";
-                else if (cond == "cloudy") cond = "阴";
-                else if (cond == "rain") cond = "雨";
-                else if (cond == "snow") cond = "雪";
-                else if (cond == "thunderstorm") cond = "雷暴";
-                wx += " · " + cond;
-            }
-            if (!cal.weather.location.empty())
-                wx += " · " + cal.weather.location;
-            glyph(body, r, "sun", 32, y + 85, 16, accent);
-            line(body, r, wx, 46, y + 85, w - 96, 12, FontWeight::SemiBold);
-            if (host.config.managed) {
-                action(body, {w - 46, y + 71, 28, 28}, {Action::WeatherRefresh});
-                glyph(body, r, "refresh", w - 32, y + 85, 15, secondary);
-            }
-        }
-        y += clockCardH + 8.f;
+        line(body, r, todayKey + " " + wkNames[dow], 18.f, y + 48.f, innerW - 20.f, 11.f, FontWeight::Normal, true);
+        y += clockCardH + 10.f;
 
-        // Card 2: Interactive month grid with event dots
-        place(*box(body, cardBg, 6), 12, y, w - 24, gridCardH);
-        const float gx0 = 20.f, step = (w - 40.f) / 7.f;
-        action(body, {16, y + 6, 32, 28}, {Action::Prev});
-        action(body, {w - 48, y + 6, 32, 28}, {Action::Next});
-        action(body, {w - 96, y + 6, 44, 28}, {Action::Today});
-        glyph(body, r, "chevron-left", 32, y + 20, 16, secondary);
-        glyph(body, r, "chevron-right", w - 32, y + 20, 16, secondary);
-        alignText(r, *label(body, "今天", 12, accent, FontWeight::SemiBold), w - 74, y + 20, true);
-        line(body, r, to_string(year) + " 年 " + to_string(m) + " 月", 54, y + 20, w - 156, 14, FontWeight::Bold);
-        float cx = gx0 + step / 2;
+        // Card 2: Compact 244px month grid (ClockPopupContent.qml)
+        place(*box(body, cardBg, 6.f), 8.f, y, innerW, gridCardH);
+        const float gx0 = 16.f, step = (w - 32.f) / 7.f;
+        action(body, {14.f, y + 8.f, 26.f, 26.f}, {Action::Prev}, 6.f);
+        action(body, {w - 40.f, y + 8.f, 26.f, 26.f}, {Action::Next}, 6.f);
+        action(body, {w - 84.f, y + 9.f, 40.f, 24.f}, {Action::Today}, 6.f);
+        glyph(body, r, "chevron-left", 27.f, y + 21.f, 13.f, secondary);
+        glyph(body, r, "chevron-right", w - 27.f, y + 21.f, 13.f, secondary);
+        alignText(r, *label(body, "今天", 11.f, accent, FontWeight::Bold), w - 64.f, y + 21.f, true);
+        auto *monLbl = label(body, to_string(year) + "年" + to_string(m) + "月", 12.f, inkColor, FontWeight::Bold);
+        monLbl->setFontFamily("monospace");
+        alignText(r, *monLbl, 108.f, y + 21.f, true);
+        float cx = gx0 + step / 2.f;
+        int wki = 0;
         for (auto day : {"一", "二", "三", "四", "五", "六", "日"}) {
-            alignText(r, *label(body, day, 11, secondary), cx, y + 48, true);
+            alignText(r, *label(body, day, 10.f, wki >= 5 ? accent : secondary, FontWeight::SemiBold), cx, y + 46.f,
+                      true);
             cx += step;
+            ++wki;
         }
         for (int d = 1; d <= daysInMonth; ++d) {
             int a = week + d - 1;
-            float x = gx0 + step * (a % 7 + .5f), cy = y + 74.f + 34.f * (a / 7);
+            float x = gx0 + step * (a % 7 + .5f), cy = y + 66.f + cellH * (a / 7);
             const string dk = dateKeyOf(year, m, d);
             const bool isToday = dk == todayKey;
             const bool isSel = dk == selectedDate;
             const bool hasEv = ranges::any_of(cal.events, [&](const auto &e) { return e.date == dk; });
-            if (isToday)
-                place(*box(body, accent, 4), x - 16, cy - 15, 32, 30);
-            else if (isSel) {
-                place(*box(body, selectedFill, 4), x - 16, cy - 15, 32, 30);
-                place(*box(body, accent), x - 16, cy + 13, 32, 2);
+            if (isToday) {
+                place(*box(body, selectedFill, 4.f), x - 14.f, cy - 12.f, 28.f, 24.f);
+                place(*box(body, accent), x - 14.f, cy + 10.f, 28.f, 2.f);
+            } else if (isSel) {
+                place(*box(body, withAlpha(accent, .18f), 4.f), x - 14.f, cy - 12.f, 28.f, 24.f);
             }
-            action(body, {x - 16, cy - 15, 32, 30}, {Action::SelectDay, 0, Audio::Output, 0, dk});
+            action(body, {x - 14.f, cy - 12.f, 28.f, 24.f}, {Action::SelectDay, 0, Audio::Output, 0, dk}, 4.f);
             alignText(r,
-                      *label(body, to_string(d), 13, inkColor,
+                      *label(body, to_string(d), 11.f, isToday ? inkColor : (a % 7 >= 5 ? accent : inkColor),
                              isToday || isSel ? FontWeight::Bold : FontWeight::Normal),
                       x, cy - (hasEv ? 2.f : 0.f), true);
             if (hasEv)
-                place(*box(body, isToday ? inkColor : accent, 2), x - 2, cy + 9, 4, 4);
-        }
-        y += gridCardH + 8.f;
-
-        // Card 3: Selected day events
-        place(*box(body, cardBg, 6), 12, y, w - 24, eventsCardH);
-        line(body, r, selectedDate + "  日程", 22, y + 17, w - 44, 12, FontWeight::SemiBold, true);
-        if (dayEvents.empty()) {
-            line(body, r, "当日无日程", 22, y + 40, w - 44, 12, FontWeight::Normal, true);
-        } else {
-            float ey = y + 32.f;
-            for (size_t i = 0; i < min<size_t>(dayEvents.size(), 5); ++i) {
-                const auto *ev = dayEvents[i];
-                if (!ev->id.empty() && host.config.managed)
-                    action(body, {16, ey, w - 32, 32}, {Action::ToggleEvent, 0, Audio::Output, 0, ev->id});
-                place(*box(body, ev->done ? accent : withAlpha(secondary, .25f), 3), 24, ey + 9, 14, 14);
-                if (ev->done)
-                    glyph(body, r, "check", 31, ey + 16, 11, inkColor);
-                string timeTxt = ev->time.empty() ? "全天" : ev->time;
-                auto tm = label(body, timeTxt, 11, secondary, FontWeight::SemiBold);
-                tm->setFontFamily("monospace");
-                alignText(r, *tm, 46, ey + 16);
-                line(body, r, ev->title, 92, ey + 16, w - 114, 13, FontWeight::Normal, ev->done);
-                ey += 34.f;
-            }
-        }
-        y += eventsCardH + 8.f;
-
-        // Card 4: Live World Clocks (computed via GLib GTimeZone)
-        if (zoneCount > 0) {
-            place(*box(body, cardBg, 6), 12, y, w - 24, worldCardH);
-            line(body, r, "世界时钟", 22, y + 15, w - 44, 12, FontWeight::SemiBold, true);
-            float wy = y + 28.f;
-            for (size_t i = 0; i < zoneCount; ++i) {
-                const string &tzName = cal.zones[i];
-                string city = tzName;
-                if (auto slash = city.rfind('/'); slash != string::npos)
-                    city = city.substr(slash + 1);
-                ranges::replace(city, '_', ' ');
-                string formatted = "--:--";
-                if (GTimeZone *tz = g_time_zone_new_identifier(tzName.c_str())) {
-                    if (GDateTime *zt = g_date_time_new_now(tz)) {
-                        g_autofree char *s = g_date_time_format(zt, "%H:%M");
-                        if (s)
-                            formatted = s;
-                        g_date_time_unref(zt);
-                    }
-                    g_time_zone_unref(tz);
-                }
-                line(body, r, city, 24, wy + 13, w - 116, 13, FontWeight::Normal);
-                auto ztLbl = label(body, formatted, 13, inkColor, FontWeight::SemiBold);
-                ztLbl->setFontFamily("monospace");
-                ztLbl->measure(r);
-                ztLbl->setPosition(round(w - 24 - ztLbl->width()), round(wy + 13 - ztLbl->height() / 2));
-                wy += 28.f;
-            }
-            y += worldCardH + 8.f;
+                place(*box(body, accent, 2.f), x - 2.f, cy + 7.f, 4.f, 4.f);
         }
     }
 
@@ -1363,6 +1512,10 @@ class Flyout final : public Surface {
             face = headerLayer = bodyLayer = bodyContents = outHeader = outBody = nullptr;
         }
         captureOutgoing = false;
+        tabMark = nullptr;
+        spinNode = nullptr;
+        for (auto &d : popClockDigits)
+            d.strip = nullptr;
         mainRect = subRect = {};
         root.setSize(width(), height());
         look = host.hostLook.value_or(Look{});
@@ -1492,12 +1645,48 @@ class Flyout final : public Surface {
             if (!path.empty())
                 path.pop_back();
             scroll[1].jump(0);
+            if (leafDismissPending) {
+                leafDismissPending = false;
+                host.dismiss();
+                return;
+            }
             dirty = true;
         }
         if (dirty)
             rebuild(renderTarget().renderer());
         if (!face)
             return;
+        if (tabMark)
+            moving |= tabTrail.paint(*tabMark, tabBarY, tabMarkW, 3.f, false, look.light);
+        if (tabSlide.current != tabSlide.to) {
+            moving |= tabSlide.advance(slowMs, reduce, Ease::OutCubic);
+            if (bodyContents) {
+                const float dx = reduce ? 0.f : tabSlideSign * 36.f * (1.f - tabSlide.current);
+                bodyContents->setPosition(round(dx), -scroll[0].current);
+                bodyContents->setOpacity(tabSlide.current);
+            }
+        }
+        if (spinNode && !reduce) {
+            const float angle = fmodf(elapsed(spinStart) * 0.001f, 1.f) * 6.2831853f;
+            spinNode->setRotation(angle);
+            moving = true;
+        }
+        if (owner.type == Control::Calendar) {
+            for (auto &d : popClockDigits) {
+                if (!d.active)
+                    continue;
+                const float t = reduce ? 1.f : unit(elapsed(d.start) / 180.f);
+                d.current = lerp(d.from, float(d.target), easeInOutQuad(t));
+                if (d.strip)
+                    d.strip->setPosition(0.f, round(-d.current * d.digitH));
+                if (t >= 1.f) {
+                    d.current = float(d.target);
+                    d.active = false;
+                } else {
+                    moving = true;
+                }
+            }
+        }
         if (owner.type == Control::Music && host.spectrum) {
             auto &sp = *host.spectrum;
             const bool has = host.mediaView().has;
@@ -1525,6 +1714,17 @@ class Flyout final : public Surface {
             h.level.target(highlight == h.action || parent ? 1 : 0);
             moving |= h.level.advance(fast, reduce);
             h.hover->setOpacity(h.level.current);
+            if (h.pressNode) {
+                h.pressT.target(!reduce && pressed == h.action ? .985f : 1.f);
+                moving |= h.pressT.advance(fast, reduce);
+                h.pressNode->setScale(h.pressT.current);
+            }
+            if (h.toggleCapsule && !h.toggleChecked) {
+                if (h.level.current > .01f)
+                    h.toggleCapsule->setBorder(withAlpha(accent, h.level.current), 1.5f);
+                else
+                    h.toggleCapsule->clearBorder();
+            }
             if (h.slider.track) {
                 moving |= h.slider.draw(h.pulse, look, reduce || closing);
                 continue;
@@ -1676,7 +1876,13 @@ class Flyout final : public Surface {
             break;
         case Action::Menu:
             host.tray->click(owner.key, a.id);
-            host.dismiss();
+            if (level > 0 && !path.empty() && !reduce) {
+                // Quick BarTrayMenuContent leafDismissPending: retract submenu first, then close host.
+                leafDismissPending = true;
+                branch(-1, 0);
+            } else {
+                host.dismiss();
+            }
             break;
         case Action::TrayIcon:
             host.click({Control::Item, a.key}, anchor, BTN_LEFT);
@@ -1737,10 +1943,31 @@ class Flyout final : public Surface {
                 host.standalone->scanWifi();
             break;
         case Action::WifiConnect:
+            if (a.id == 1 && !a.key.empty() && !host.config.managed) {
+                wifiPromptSsid = a.key;
+                wifiPassword.clear();
+                setPin(true);
+                refresh();
+                break;
+            }
             if (host.config.managed && !a.key.empty())
                 sendHost("wifi-connect:" + encodeToken(a.key));
             else if (host.standalone && !a.key.empty())
                 host.standalone->connectWifi(a.key);
+            break;
+        case Action::WifiPasswordSubmit:
+            if (!wifiPromptSsid.empty() && !wifiPassword.empty()) {
+                if (host.standalone)
+                    host.standalone->connectWifi(wifiPromptSsid, wifiPassword);
+                wifiPromptSsid.clear();
+                wifiPassword.clear();
+                refresh();
+            }
+            break;
+        case Action::WifiPasswordCancel:
+            wifiPromptSsid.clear();
+            wifiPassword.clear();
+            refresh();
             break;
         case Action::WifiDisconnect:
             if (host.config.managed && !a.key.empty())
@@ -1774,10 +2001,42 @@ class Flyout final : public Surface {
             break;
         case Action::AudioTab:
             if (audioTab != clamp(a.id, 0, 2)) {
-                audioTab = clamp(a.id, 0, 2);
+                const int next = clamp(a.id, 0, 2);
+                tabSlideSign = next >= audioTab ? 1.f : -1.f;
+                audioTab = next;
+                tabSlide.jump(reduce ? 1.f : 0.f);
+                tabSlide.target(1.f);
                 scroll[0].jump(0);
                 refresh();
             }
+            break;
+        case Action::BtTab:
+            if (btTab != clamp(a.id, 0, 1)) {
+                const int next = clamp(a.id, 0, 1);
+                tabSlideSign = next >= btTab ? 1.f : -1.f;
+                btTab = next;
+                tabSlide.jump(reduce ? 1.f : 0.f);
+                tabSlide.target(1.f);
+                scroll[0].jump(0);
+                if (btTab == 1 && !host.devices.bluetooth.scanning && host.standalone)
+                    host.standalone->scanBluetooth();
+                refresh();
+            }
+            break;
+        case Action::NetTab:
+            if (netTab != clamp(a.id, 0, 1)) {
+                const int next = clamp(a.id, 0, 1);
+                tabSlideSign = next >= netTab ? 1.f : -1.f;
+                netTab = next;
+                tabSlide.jump(reduce ? 1.f : 0.f);
+                tabSlide.target(1.f);
+                scroll[0].jump(0);
+                refresh();
+            }
+            break;
+        case Action::StreamRoute:
+            if (host.audio && a.device && a.id > 0)
+                host.audio->moveStream(a.device, uint32_t(a.id));
             break;
         case Action::ContextAction:
             if (host.config.managed && !a.key.empty()) {
@@ -1916,6 +2175,14 @@ class Flyout final : public Surface {
             selectedDate.clear();
             clockDue = 0;
             audioTab = 0;
+            btTab = 0;
+            netTab = 0;
+            tabTrail = {};
+            tabSlide.jump(1.f);
+            wifiPromptSsid.clear();
+            wifiPassword.clear();
+            leafDismissPending = false;
+            popClockInit = false;
             hoveredParent = -1;
             submenuDue = 0;
             mediaSpectrum.clearWave();
@@ -1980,13 +2247,53 @@ class Flyout final : public Surface {
         if (!closing && owner.type == Control::Calendar && clockDue && micros() >= clockDue) {
             gint64 sec = g_get_real_time() / G_USEC_PER_SEC;
             clockDue = micros() + 1000000 - (g_get_real_time() % 1000000);
-            if (sec != lastClockSec)
-                refresh();
+            if (sec != lastClockSec) {
+                lastClockSec = sec;
+                g_autoptr(GDateTime) now = g_date_time_new_now_local();
+                char buf[16];
+                snprintf(buf, sizeof(buf), "%04d-%02d-%02d", g_date_time_get_year(now), g_date_time_get_month(now),
+                         g_date_time_get_day_of_month(now));
+                if (popClockDateKey != buf) {
+                    refresh();
+                } else {
+                    syncPopClock(false);
+                    requestUpdate();
+                }
+            }
         }
     }
     void keyboard(const KeyboardEvent &e) {
         if (!e.pressed || !pinned || closing)
             return;
+        if (!wifiPromptSsid.empty() && owner.type == Control::Network) {
+            if (e.sym == XKB_KEY_Escape) {
+                wifiPromptSsid.clear();
+                wifiPassword.clear();
+                refresh();
+                return;
+            }
+            if (e.sym == XKB_KEY_Return || e.sym == XKB_KEY_KP_Enter) {
+                invoke({Action::WifiPasswordSubmit}, 0);
+                return;
+            }
+            if (e.sym == XKB_KEY_BackSpace) {
+                if (!wifiPassword.empty()) {
+                    while (!wifiPassword.empty() && (static_cast<unsigned char>(wifiPassword.back()) & 0xC0) == 0x80)
+                        wifiPassword.pop_back();
+                    if (!wifiPassword.empty())
+                        wifiPassword.pop_back();
+                    refresh();
+                }
+                return;
+            }
+            char utf8[16]{};
+            int n = xkb_keysym_to_utf8(e.sym, utf8, sizeof(utf8));
+            if (n > 1 && (unsigned char)utf8[0] >= 0x20 && utf8[0] != 0x7f && wifiPassword.size() < 128) {
+                wifiPassword.append(utf8, size_t(n - 1));
+                refresh();
+            }
+            return;
+        }
         if (e.sym == XKB_KEY_Escape || e.sym == XKB_KEY_Left) {
             if (!path.empty() && !collapsing) {
                 hoveredParent = -1;
