@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <fcntl.h>
 #include <filesystem>
 #include <fstream>
@@ -184,6 +185,55 @@ int clampChargeLimit(int value) {
     return clamp(value, 60, 100);
 }
 
+int parseHHMMMinutes(string_view raw) {
+    string s = trim(raw);
+    auto colon = s.find(':');
+    if (colon == string::npos || colon == 0 || colon + 1 >= s.size())
+        return -1;
+    string hs = s.substr(0, colon);
+    string ms = s.substr(colon + 1);
+    if (hs.size() > 2 || ms.size() != 2)
+        return -1;
+    for (char c : hs)
+        if (!isdigit(static_cast<unsigned char>(c)))
+            return -1;
+    for (char c : ms)
+        if (!isdigit(static_cast<unsigned char>(c)))
+            return -1;
+    int h = stoi(hs);
+    int m = stoi(ms);
+    if (h < 0 || h >= 24 || m < 0 || m >= 60)
+        return -1;
+    return h * 60 + m;
+}
+
+string normalizeHHMM(string_view raw, string_view fallback) {
+    int mins = parseHHMMMinutes(raw);
+    if (mins < 0)
+        mins = parseHHMMMinutes(fallback);
+    if (mins < 0)
+        return "22:00";
+    char buf[8];
+    snprintf(buf, sizeof(buf), "%02d:%02d", mins / 60, mins % 60);
+    return buf;
+}
+
+int currentLocalMinutes() {
+    time_t now = time(nullptr);
+    struct tm tmNow{};
+    if (!localtime_r(&now, &tmNow))
+        return 0;
+    return tmNow.tm_hour * 60 + tmNow.tm_min;
+}
+
+bool isInChargeScheduleWindow(int nowMin, int startMin, int endMin) {
+    if (startMin < 0 || endMin < 0 || startMin == endMin)
+        return false;
+    if (startMin < endMin)
+        return nowMin >= startMin && nowMin < endMin;
+    return nowMin >= startMin || nowMin < endMin;
+}
+
 void parseUpowerInfoFields(const string &out, DeviceState::Battery &b) {
     for (const auto &raw : lines(out)) {
         auto pos = raw.find(':');
@@ -276,14 +326,59 @@ void parseChargeThresholdProps(const string &out, DeviceState::Battery &b) {
     b.chargeStartThreshold = uintAt(4);
 }
 
-int readSavedChargeLimit() {
+struct SavedPowerSettings {
+    bool lidScreenOff = true;
+    int chargeLimitPercent = 0;
+    bool chargeScheduleEnabled = false;
+    string chargeScheduleStart = "22:00";
+    string chargeScheduleEnd = "07:00";
+};
+
+SavedPowerSettings readSavedPowerSettings() {
+    SavedPowerSettings out;
     auto snap = ConfigSnapshot::read();
     if (snap.settings.data.contains("power") && snap.settings.data["power"].is_object()) {
         const auto &pw = snap.settings.data["power"];
+        if (pw.contains("lidScreenOff") && pw["lidScreenOff"].is_boolean())
+            out.lidScreenOff = pw["lidScreenOff"].get<bool>();
         if (pw.contains("chargeLimitPercent") && pw["chargeLimitPercent"].is_number())
-            return clampChargeLimit(int(llround(pw["chargeLimitPercent"].get<double>())));
+            out.chargeLimitPercent = clampChargeLimit(int(llround(pw["chargeLimitPercent"].get<double>())));
+        if (pw.contains("chargeScheduleEnabled") && pw["chargeScheduleEnabled"].is_boolean())
+            out.chargeScheduleEnabled = pw["chargeScheduleEnabled"].get<bool>();
+        if (pw.contains("chargeScheduleStart") && pw["chargeScheduleStart"].is_string())
+            out.chargeScheduleStart = normalizeHHMM(pw["chargeScheduleStart"].get<string>(), "22:00");
+        if (pw.contains("chargeScheduleEnd") && pw["chargeScheduleEnd"].is_string())
+            out.chargeScheduleEnd = normalizeHHMM(pw["chargeScheduleEnd"].get<string>(), "07:00");
     }
-    return 0;
+    return out;
+}
+
+bool readAcpiLidClosed(bool &outAvailable, bool &outClosed) {
+    error_code ec;
+    for (fs::directory_iterator it("/proc/acpi/button/lid", ec), end; !ec && it != end; it.increment(ec)) {
+        const auto stateFile = it->path() / "state";
+        if (!fs::exists(stateFile, ec))
+            continue;
+        outAvailable = true;
+        const string low = lower(readText(stateFile));
+        if (low.find("closed") != string::npos) {
+            outClosed = true;
+            return true;
+        }
+        if (low.find("open") != string::npos) {
+            outClosed = false;
+            return true;
+        }
+        return false;
+    }
+    outAvailable = false;
+    outClosed = false;
+    return false;
+}
+
+bool isInternalConnector(string_view name) {
+    string low = lower(string(name));
+    return low.starts_with("edp") || low.starts_with("lvds") || low.starts_with("dsi");
 }
 
 string btDevicePath(const string &adapterPath, const string &mac) {
@@ -676,32 +771,55 @@ bool readSysfsBrightness(DeviceState::Brightness &b) {
 bool parseUpower(const string &out, DeviceState::Battery &b) {
     vector<string> blocks;
     string current;
+    bool daemonOnBattery = false;
+    bool hasDaemonOnBattery = false;
     for (const auto &raw : lines(out)) {
         if (raw.starts_with("Device:")) {
             if (!current.empty())
                 blocks.push_back(current);
             current = raw + "\n";
-        } else if (!current.empty()) {
-            current += raw + "\n";
+        } else {
+            string t = trim(raw);
+            if (t.starts_with("on-battery:")) {
+                hasDaemonOnBattery = true;
+                daemonOnBattery = lower(trim(t.substr(11))) == "yes";
+            }
+            if (!current.empty())
+                current += raw + "\n";
         }
     }
     if (!current.empty())
         blocks.push_back(current);
 
+    // Two passes: line-power devices can appear after battery_BAT0 in `upower -d`.
     bool acOnline = false;
+    for (const auto &block : blocks) {
+        bool isMains = false, online = false;
+        for (const auto &raw : lines(block)) {
+            string text = trim(raw);
+            if (text == "line-power" || text == "mains") {
+                isMains = true;
+                continue;
+            }
+            auto pos = text.find(':');
+            if (pos == string::npos)
+                continue;
+            if (trim(text.substr(0, pos)) == "online")
+                online = lower(trim(text.substr(pos + 1))) == "yes";
+        }
+        if (isMains && online)
+            acOnline = true;
+    }
+
     bool found = false;
     for (const auto &block : blocks) {
-        bool isBattery = false, isMains = false;
-        bool present = true, online = false;
+        bool isBattery = false;
+        bool present = true;
         map<string, string> fields;
         for (const auto &raw : lines(block)) {
             string text = trim(raw);
             if (text == "battery") {
                 isBattery = true;
-                continue;
-            }
-            if (text == "line-power" || text == "mains") {
-                isMains = true;
                 continue;
             }
             auto pos = text.find(':');
@@ -711,12 +829,8 @@ bool parseUpower(const string &out, DeviceState::Battery &b) {
             string value = trim(text.substr(pos + 1));
             if (key == "present")
                 present = lower(value) == "yes";
-            if (key == "online")
-                online = lower(value) == "yes";
             fields[std::move(key)] = std::move(value);
         }
-        if (isMains && online)
-            acOnline = true;
         if (!isBattery || !present || found)
             continue;
         auto pctIt = fields.find("percentage");
@@ -729,10 +843,13 @@ bool parseUpower(const string &out, DeviceState::Battery &b) {
         double rate = fabs(leadingDouble(fields["energy-rate"]));
         bool charging = state == "charging" || state == "pending-charge";
         bool full = state == "fully-charged" || (pct >= 100 && !charging && state != "discharging" && state != "empty");
-        bool onAc = acOnline || charging || full || state == "pending-charge" || state == "pending-discharge";
+        bool onAc = hasDaemonOnBattery ? !daemonOnBattery
+                                       : (acOnline || charging || full || state == "pending-charge" ||
+                                          state == "pending-discharge");
         b.known = true;
         b.available = true;
         b.ready = true;
+        b.onAcPower = onAc;
         b.percent = pct;
         b.charging = charging;
         b.full = full;
@@ -795,6 +912,7 @@ bool readSysfsBattery(DeviceState::Battery &b) {
         b.known = true;
         b.available = true;
         b.ready = true;
+        b.onAcPower = onAc;
         b.percent = clamp(int(capacity), 0, 100);
         b.charging = charging;
         b.full = full;
@@ -822,6 +940,10 @@ struct Devices::Backend {
         BatteryHistorySpan,
         ChargeThresholdSet,
         ChargeLimitSet,
+        ChargeScheduleSet,
+        PowerProfileSet,
+        SyncPowerSettings,
+        OutputsChanged,
         WifiToggle,
         WifiScan,
         WifiConnect,
@@ -873,6 +995,7 @@ struct Devices::Backend {
     string btReadErr, btActionErr;
 
     long long nextPoll = 0;
+    long long nextLidPoll = 0;
     long long batteryDetailsDue = 0;
     long long profilesDue = 0;
     long long wifiScanUntil = 0, btScanUntil = 0;
@@ -881,9 +1004,24 @@ struct Devices::Backend {
     string wifiActionErr, wifiActionErrSsid;
     Child scanChild;
     Child lidChild;
+    bool lidDesiredEnabled = true;
+    bool lidKnown = false;
+    bool lidClosed = false;
+    bool lidDarkened = false;
+    bool lidStaleCleared = false;
+    long long lidRestartAt = 0;
+    bool scheduleAppliedThreshold = false;
 
     explicit Backend(int step) : brightnessStep(clamp(step, 1, 25)) {
-        state.battery.chargeLimitPercent = readSavedChargeLimit();
+        applySavedPowerSettings(readSavedPowerSettings());
+    }
+
+    void applySavedPowerSettings(const SavedPowerSettings &saved) {
+        lidDesiredEnabled = saved.lidScreenOff;
+        state.battery.chargeLimitPercent = saved.chargeLimitPercent;
+        state.battery.chargeScheduleEnabled = saved.chargeScheduleEnabled;
+        state.battery.chargeScheduleStart = saved.chargeScheduleStart;
+        state.battery.chargeScheduleEnd = saved.chargeScheduleEnd;
     }
     ~Backend() {
         if (worker.joinable()) {
@@ -900,7 +1038,7 @@ struct Devices::Backend {
     }
 
     void send(Action action, string arg = {}, int value = 0, string extra = {}, vector<string> more = {}) {
-        if (!displayed)
+        if (!displayed && action != Action::SyncPowerSettings && action != Action::OutputsChanged)
             return;
         {
             lock_guard lock(mailbox);
@@ -999,7 +1137,66 @@ struct Devices::Backend {
         publishSnapshot();
     }
 
-    void refreshLidState() {
+    void clearStaleLidInhibitors() {
+        if (lidStaleCleared)
+            return;
+        lidStaleCleared = true;
+        const char *iso = getenv("AFLOAT_ISOLATED_NIRI");
+        if (iso && strcmp(iso, "1") == 0)
+            return;
+        runCommand({"pkill", "-f", "^(/usr)?/bin/systemd-inhibit .*--why=Afloat: standalone lid switch"}, 1000);
+    }
+
+    bool hasExternalMonitor() {
+        Result res = runCommand({"niri", "msg", "-j", "outputs"}, 1500);
+        if (res.code != 0 || res.timedOut)
+            return true;
+        auto doc = nlohmann::json::parse(res.out, nullptr, false);
+        if (!doc.is_object() || doc.empty())
+            return true;
+        for (const auto &[name, _] : doc.items()) {
+            if (!isInternalConnector(name))
+                return true;
+        }
+        return false;
+    }
+
+    void darkenScreens() {
+        if (lidDarkened)
+            return;
+        Result res = runCommand({"niri", "msg", "action", "power-off-monitors"}, 2000);
+        if (res.code == 0 && !res.timedOut)
+            lidDarkened = true;
+        else
+            fprintf(stderr, "devices: power-off-monitors failed code=%d\n", res.code);
+    }
+
+    void restoreScreens() {
+        if (!lidDarkened)
+            return;
+        lidDarkened = false;
+        Result res = runCommand({"niri", "msg", "action", "power-on-monitors"}, 2000);
+        if (res.code != 0 || res.timedOut)
+            fprintf(stderr, "devices: power-on-monitors failed code=%d\n", res.code);
+    }
+
+    void applyLidScreenPolicy() {
+        if (!lidDesiredEnabled || !state.battery.lidAvailable || !lidKnown) {
+            restoreScreens();
+            return;
+        }
+        if (!lidClosed) {
+            restoreScreens();
+            return;
+        }
+        if (hasExternalMonitor()) {
+            restoreScreens();
+            return;
+        }
+        darkenScreens();
+    }
+
+    void syncLidInhibitor() {
         if (lidChild.pid > 0 || lidChild.exited) {
             pollChild(lidChild);
             if (lidChild.exited && lidChild.pid < 0) {
@@ -1015,11 +1212,46 @@ struct Devices::Backend {
                         lidActionErr = detail.empty() ? "合盖抑制不可用" : detail;
                 }
                 lidChild = Child{};
+                if (lidDesiredEnabled)
+                    lidRestartAt = nowMs() + 2000;
             }
         }
-        state.battery.lidAvailable = hasAcpiLid();
-        state.battery.lidEnabled = lidChild.pid > 0 && !lidChild.exited;
+        bool avail = false, closed = false;
+        bool readOk = readAcpiLidClosed(avail, closed);
+        state.battery.lidAvailable = avail;
+        if (!avail) {
+            if (lidChild.pid > 0)
+                stopChild(lidChild);
+            lidKnown = false;
+            lidClosed = false;
+            restoreScreens();
+            state.battery.lidEnabled = false;
+            return;
+        }
+        if (lidDesiredEnabled) {
+            if (lidChild.pid <= 0 && nowMs() >= lidRestartAt) {
+                clearStaleLidInhibitors();
+                lidActionErr.clear();
+                lidChild = startChild({"systemd-inhibit", "--what=handle-lid-switch", "--mode=block",
+                                       "--why=Afloat: standalone lid switch", "sleep", "infinity"}, true);
+                if (lidChild.pid <= 0) {
+                    lidActionErr = "合盖抑制不可用";
+                    lidRestartAt = nowMs() + 5000;
+                }
+            }
+        } else if (lidChild.pid > 0) {
+            stopChild(lidChild);
+            lidActionErr.clear();
+        }
+        state.battery.lidEnabled = lidDesiredEnabled && lidChild.pid > 0 && !lidChild.exited;
+        if (readOk && (!lidKnown || closed != lidClosed)) {
+            lidKnown = true;
+            lidClosed = closed;
+            applyLidScreenPolicy();
+        }
     }
+
+    void refreshLidState() { syncLidInhibitor(); }
 
     void actionLidToggle() {
         if (!hasAcpiLid()) {
@@ -1027,18 +1259,43 @@ struct Devices::Backend {
             publishSnapshot();
             return;
         }
-        if (lidChild.pid > 0) {
-            stopChild(lidChild);
-            lidActionErr.clear();
-        } else {
-            stopChild(lidChild);
-            lidActionErr.clear();
-            lidChild = startChild({"systemd-inhibit", "--what=handle-lid-switch", "--mode=block",
-                                   "--why=Afloat: standalone lid switch", "sleep", "infinity"}, true);
-            if (lidChild.pid <= 0)
-                lidActionErr = "合盖抑制不可用";
+        lidDesiredEnabled = !lidDesiredEnabled;
+        lidRestartAt = 0;
+        const bool next = lidDesiredEnabled;
+        ConfigStore::update("settings", [next](nlohmann::ordered_json &doc) {
+            if (!doc.contains("power") || !doc["power"].is_object())
+                doc["power"] = nlohmann::ordered_json::object();
+            doc["power"]["lidScreenOff"] = next;
+        });
+        syncLidInhibitor();
+        applyLidScreenPolicy();
+        publishSnapshot();
+    }
+
+    void pollPowerProfile() {
+        Result res = runCommand({"busctl", "--system", "get-property", "net.hadess.PowerProfiles",
+                                 "/net/hadess/PowerProfiles", "net.hadess.PowerProfiles", "ActiveProfile"},
+                                1500);
+        if (res.code == 0 && !res.timedOut) {
+            auto q1 = res.out.find('"');
+            auto q2 = q1 != string::npos ? res.out.find('"', q1 + 1) : string::npos;
+            if (q1 != string::npos && q2 != string::npos && q2 > q1 + 1) {
+                state.battery.powerProfileAvailable = true;
+                state.battery.powerProfile = res.out.substr(q1 + 1, q2 - q1 - 1);
+                return;
+            }
         }
-        refreshLidState();
+        state.battery.powerProfileAvailable = false;
+        state.battery.powerProfile.clear();
+    }
+
+    void actionPowerProfileSet(const string &profile) {
+        if (profile != "power-saver" && profile != "balanced" && profile != "performance")
+            return;
+        runCommand({"busctl", "--system", "set-property", "net.hadess.PowerProfiles", "/net/hadess/PowerProfiles",
+                    "net.hadess.PowerProfiles", "ActiveProfile", "s", profile},
+                   2000);
+        pollPowerProfile();
         publishSnapshot();
     }
 
@@ -1059,7 +1316,42 @@ struct Devices::Backend {
 
     void applyChargeLimitManagement() {
         auto &b = state.battery;
-        if (b.chargeLimitPercent <= 0 || !b.chargeThresholdSupported || !b.ready || b.upowerPath.empty())
+        int startMin = parseHHMMMinutes(b.chargeScheduleStart);
+        int endMin = parseHHMMMinutes(b.chargeScheduleEnd);
+        bool scheduleValid = b.chargeScheduleEnabled && startMin >= 0 && endMin >= 0 && startMin != endMin;
+        bool inWindow = scheduleValid && isInChargeScheduleWindow(currentLocalMinutes(), startMin, endMin);
+        b.chargeScheduleInWindow = inWindow;
+        if (!b.chargeThresholdSupported || !b.ready || b.upowerPath.empty())
+            return;
+        if (scheduleValid) {
+            if (inWindow) {
+                if (b.chargeLimitPercent > 0) {
+                    if (!b.chargeThresholdEnabled && b.percent >= b.chargeLimitPercent) {
+                        scheduleAppliedThreshold = true;
+                        actionChargeThresholdSet(true);
+                    } else if (b.chargeThresholdEnabled && b.percent <= b.chargeLimitPercent - 5) {
+                        scheduleAppliedThreshold = false;
+                        actionChargeThresholdSet(false);
+                    }
+                } else if (!b.chargeThresholdEnabled) {
+                    scheduleAppliedThreshold = true;
+                    actionChargeThresholdSet(true);
+                }
+            } else {
+                if (b.chargeThresholdEnabled) {
+                    scheduleAppliedThreshold = false;
+                    actionChargeThresholdSet(false);
+                }
+            }
+            return;
+        }
+        if (scheduleAppliedThreshold && b.chargeLimitPercent <= 0) {
+            scheduleAppliedThreshold = false;
+            if (b.chargeThresholdEnabled)
+                actionChargeThresholdSet(false);
+            return;
+        }
+        if (b.chargeLimitPercent <= 0)
             return;
         if (!b.chargeThresholdEnabled && b.percent >= b.chargeLimitPercent) {
             actionChargeThresholdSet(true);
@@ -1136,11 +1428,37 @@ struct Devices::Backend {
         publishSnapshot();
     }
 
+    void actionChargeScheduleSet(bool enabled, const string &start, const string &end) {
+        string normStart = normalizeHHMM(start, state.battery.chargeScheduleStart);
+        string normEnd = normalizeHHMM(end, state.battery.chargeScheduleEnd);
+        state.battery.chargeScheduleEnabled = enabled;
+        state.battery.chargeScheduleStart = normStart;
+        state.battery.chargeScheduleEnd = normEnd;
+        ConfigStore::update("settings", [enabled, normStart, normEnd](nlohmann::ordered_json &doc) {
+            if (!doc.contains("power") || !doc["power"].is_object())
+                doc["power"] = nlohmann::ordered_json::object();
+            doc["power"]["chargeScheduleEnabled"] = enabled;
+            doc["power"]["chargeScheduleStart"] = normStart;
+            doc["power"]["chargeScheduleEnd"] = normEnd;
+        });
+        applyChargeLimitManagement();
+        publishSnapshot();
+    }
+
+    void actionSyncPowerSettings() {
+        applySavedPowerSettings(readSavedPowerSettings());
+        syncLidInhibitor();
+        applyLidScreenPolicy();
+        applyChargeLimitManagement();
+        publishSnapshot();
+    }
+
     void pollBattery() {
         DeviceState::Battery fresh = state.battery;
         fresh.known = false;
         fresh.available = false;
         fresh.ready = false;
+        fresh.onAcPower = true;
         fresh.charging = false;
         fresh.full = false;
         fresh.pluggedIn = false;
@@ -1165,10 +1483,17 @@ struct Devices::Backend {
         } else {
             DeviceState::Battery next;
             next.known = true;
+            next.onAcPower = true;
             next.lidAvailable = state.battery.lidAvailable;
             next.lidEnabled = state.battery.lidEnabled;
             next.lidReason = state.battery.lidReason;
+            next.powerProfileAvailable = state.battery.powerProfileAvailable;
+            next.powerProfile = state.battery.powerProfile;
             next.chargeLimitPercent = state.battery.chargeLimitPercent;
+            next.chargeScheduleEnabled = state.battery.chargeScheduleEnabled;
+            next.chargeScheduleStart = state.battery.chargeScheduleStart;
+            next.chargeScheduleEnd = state.battery.chargeScheduleEnd;
+            next.chargeScheduleInWindow = state.battery.chargeScheduleInWindow;
             state.battery = next;
             if (res.timedOut)
                 batteryReadErr = "读取电源状态超时";
@@ -1185,6 +1510,7 @@ struct Devices::Backend {
                     batteryReadErr = detail;
             }
         }
+        pollPowerProfile();
         refreshLidState();
     }
 
@@ -2175,6 +2501,21 @@ struct Devices::Backend {
         case Action::ChargeLimitSet:
             actionChargeLimitSet(command.value);
             break;
+        case Action::ChargeScheduleSet:
+            actionChargeScheduleSet(command.value != 0, command.arg, command.extra);
+            break;
+        case Action::PowerProfileSet:
+            actionPowerProfileSet(command.arg);
+            break;
+        case Action::SyncPowerSettings:
+            actionSyncPowerSettings();
+            break;
+        case Action::OutputsChanged:
+            if (lidDesiredEnabled && lidClosed) {
+                applyLidScreenPolicy();
+                publishSnapshot();
+            }
+            break;
         case Action::WifiToggle:
             actionWifiToggle();
             break;
@@ -2236,6 +2577,7 @@ struct Devices::Backend {
 
     void run(stop_token stop) {
         nextPoll = 0;
+        nextLidPoll = 0;
         while (!stop.stop_requested()) {
             long long now = nowMs();
             collectChildren(now);
@@ -2255,9 +2597,15 @@ struct Devices::Backend {
             if (now >= nextPoll) {
                 pollAll(now);
                 nextPoll = now + 2500;
+                nextLidPoll = now + 500;
+            } else if (now >= nextLidPoll) {
+                syncLidInhibitor();
+                nextLidPoll = now + 500;
             }
             publishSnapshot();
             long long waitUntil = nextPoll;
+            if (state.battery.lidAvailable && nextLidPoll < waitUntil)
+                waitUntil = nextLidPoll;
             if (wifiScanUntil > 0 && wifiScanUntil < waitUntil)
                 waitUntil = wifiScanUntil;
             if (btScanUntil > 0 && btScanUntil < waitUntil)
@@ -2265,7 +2613,7 @@ struct Devices::Backend {
             if (btDevicesDue > 0 && btDevicesDue < waitUntil)
                 waitUntil = btDevicesDue;
             long long remain = max<long long>(1, waitUntil - nowMs());
-            long long cap = scanChild.pid > 0 ? 300 : 2000;
+            long long cap = scanChild.pid > 0 ? 300 : (state.battery.lidAvailable ? 500 : 2000);
             pollfd p{wake, POLLIN, 0};
             int polled = poll(&p, 1, int(min<long long>(remain, cap)));
             if (polled > 0 && (p.revents & POLLIN))
@@ -2315,6 +2663,12 @@ void Devices::setChargeThresholdEnabled(bool enabled) {
     backend->send(Backend::Action::ChargeThresholdSet, {}, enabled ? 1 : 0);
 }
 void Devices::setChargeLimitPercent(int percent) { backend->send(Backend::Action::ChargeLimitSet, {}, percent); }
+void Devices::setChargeSchedule(bool enabled, string start, string end) {
+    backend->send(Backend::Action::ChargeScheduleSet, std::move(start), enabled ? 1 : 0, std::move(end));
+}
+void Devices::setPowerProfile(string profile) { backend->send(Backend::Action::PowerProfileSet, std::move(profile)); }
+void Devices::syncPowerSettings() { backend->send(Backend::Action::SyncPowerSettings); }
+void Devices::notifyOutputsChanged() { backend->send(Backend::Action::OutputsChanged); }
 
 void Devices::toggleWifi() { backend->send(Backend::Action::WifiToggle); }
 void Devices::scanWifi() { backend->send(Backend::Action::WifiScan); }

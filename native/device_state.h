@@ -30,6 +30,7 @@ struct DeviceState {
         bool known = false;
         bool available = false;
         bool ready = false;
+        bool onAcPower = true;
         bool charging = false;
         bool full = false;
         bool pluggedIn = false;
@@ -42,6 +43,9 @@ struct DeviceState {
         bool lidEnabled = false;
         std::string reason;
         std::string lidReason;
+        // System power-profiles-daemon active profile ("power-saver" | "balanced" | "performance").
+        bool powerProfileAvailable = false;
+        std::string powerProfile;
         // Extended UPower health & charge-limit telemetry
         std::string upowerPath;
         std::string vendor, model, technology;
@@ -55,6 +59,10 @@ struct DeviceState {
         int chargeStartThreshold = 0;
         int chargeEndThreshold = 0;
         int chargeLimitPercent = 0; // 0 = off, else 60..100
+        bool chargeScheduleEnabled = false;
+        std::string chargeScheduleStart = "22:00";
+        std::string chargeScheduleEnd = "07:00";
+        bool chargeScheduleInWindow = false;
         int historySpanSec = 86400;
         bool historyLoading = false;
         std::vector<BatteryHistoryPoint> history;

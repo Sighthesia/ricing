@@ -27,6 +27,10 @@ class Devices {
     void setBatteryHistorySpan(int seconds);
     void setChargeThresholdEnabled(bool enabled);
     void setChargeLimitPercent(int percent);
+    void setChargeSchedule(bool enabled, std::string start, std::string end);
+    void setPowerProfile(std::string profile);
+    void syncPowerSettings();
+    void notifyOutputsChanged();
 
     void toggleWifi();
     void scanWifi();
