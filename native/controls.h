@@ -39,6 +39,7 @@ struct Control {
 
 class Flyout;
 class MusicOverlay;
+class RightSidebar;
 class ToastStack;
 
 // Shared lifecycle for non-grabbing previews and click-pinned system panels.
@@ -47,6 +48,7 @@ class Controls {
     RenderContext &context;
     std::unique_ptr<Flyout> flyout;
     std::unique_ptr<MusicOverlay> overlay;
+    std::unique_ptr<RightSidebar> sidebar;
     float musicAnchor = 0;
     Control hovered;
     wl_output *hoverOutput = nullptr;
@@ -132,6 +134,8 @@ class Controls {
     void showMusicOverlay(wl_output *output, float anchorX);
     void closeMusicOverlay(bool immediate = false);
     void openMusicPanel(wl_output *output = nullptr, float anchorX = 0);
+    void openSidebar(std::string_view page, wl_output *output = nullptr);
+    void closeSidebar(bool immediate = false);
     void wheel(Control, const PointerEvent &);
     void dismiss(bool immediate = false);
     void outputRemoved(wl_output *output);

@@ -1,4 +1,5 @@
 #include "controls.h"
+#include "right_sidebar.h"
 #include "cards.h"
 #include "config_lease.h"
 #include "config_store.h"
@@ -250,7 +251,7 @@ class Flyout final : public Surface {
         hasHeaderLayer = true;
         place(*box(*hl, look.railInk), 0.f, 0.f, w, 48.f);
         glyph(*hl, r, icon, 20.f, 24.f, 16.f, inkColor);
-        const bool hasBtn = showClose || (!sidebarPage.empty() && host.config.managed);
+        const bool hasBtn = showClose || !sidebarPage.empty();
         line(*hl, r, title, 36.f, 24.f, w - (hasBtn ? 88.f : 48.f), 13.f, FontWeight::Bold);
         if (hasBtn) {
             const float savedOriginY = originY;
@@ -2053,9 +2054,12 @@ class Flyout final : public Surface {
                 host.standalone->toggleBluetoothDevice(a.key);
             break;
         case Action::OpenSidebar:
-            if (host.config.managed && !a.key.empty()) {
+            if (!a.key.empty()) {
                 host.dismiss();
-                sendHost("sidebar:" + a.key);
+                if (host.config.managed)
+                    sendHost("sidebar:" + a.key);
+                else
+                    host.openSidebar(a.key, output);
             }
             break;
         case Action::AudioTab:
@@ -2910,6 +2914,7 @@ void Controls::syncLyrics() {
 }
 Controls::~Controls() {
     lyrics.reset();
+    sidebar.reset();
     overlay.reset();
     flyout.reset();
     toasts.reset();
@@ -2992,7 +2997,7 @@ Controls::MediaView Controls::mediaView() const {
 }
 void Controls::command(string_view cmd, wl_output *output) {
     if (cmd == "notifications")
-        click({Control::Center}, 100000, BTN_LEFT, output);
+        openSidebar("notifications", output);
     else if (cmd == "dnd")
         notices->setDnd(!notices->dnd);
     else if (cmd == "media")
@@ -3004,7 +3009,7 @@ void Controls::command(string_view cmd, wl_output *output) {
     else if (cmd == "next")
         media->next();
     else if (cmd == "volume")
-        click({Control::Volume}, 100000, BTN_LEFT, output);
+        openSidebar("audio", output);
     else if (audio) {
         if (cmd == "toggleSourceMute") {
             for (auto &d : audio->devices)
@@ -3080,7 +3085,44 @@ void Controls::openMusicPanel(wl_output *output, float anchorX) {
     deadline = 0;
     if (overlay)
         closeMusicOverlay(false);
+    if (sidebar)
+        closeSidebar(false);
     show({Control::Music}, anchorX, true, output);
+}
+void Controls::openSidebar(string_view page, wl_output *output) {
+    deadline = 0;
+    if (flyout) {
+        flyout->hide();
+        if (!flyoutDispatching)
+            flyout.reset();
+    }
+    if (overlay)
+        closeMusicOverlay(false);
+    if (sidebar && !sidebar->isFinished() && (!output || sidebar->targetOutput() == output)) {
+        if (sidebar->isOpenPage(page)) {
+            sidebar->hide();
+            return;
+        }
+        sidebar->selectPage(page);
+        return;
+    }
+    sidebar = make_unique<RightSidebar>(*this, wayland, context, output);
+    if (!sidebar->initialize()) {
+        trace("sidebar_unavailable");
+        sidebar.reset();
+        return;
+    }
+    sidebar->open(page);
+}
+void Controls::closeSidebar(bool immediate) {
+    if (!sidebar)
+        return;
+    if (immediate) {
+        sidebar.reset();
+        trace("sidebar_unmapped");
+        return;
+    }
+    sidebar->hide();
 }
 bool Controls::updateDevices(string_view body) {
     if (standalone)
@@ -3326,6 +3368,24 @@ void Controls::click(Control c, float x, uint32_t button, wl_output *output) {
             return;
         }
     }
+    // Standalone left-click on the 6 sidebar-backed bar widgets opens the right
+    // system sidebar directly on the matching page (Quick TopBar.qml).
+    if (!config.managed && button == BTN_LEFT) {
+        string_view page;
+        switch (c.type) {
+        case Control::Center: page = "notifications"; break;
+        case Control::Volume: page = "audio"; break;
+        case Control::Network: page = "network"; break;
+        case Control::Bluetooth: page = "bluetooth"; break;
+        case Control::Battery: page = "battery"; break;
+        case Control::Calendar: page = "calendar"; break;
+        default: break;
+        }
+        if (!page.empty()) {
+            openSidebar(page, output);
+            return;
+        }
+    }
     if (flyout && flyout->owner == c && flyout->pinned && (!output || flyout->targetOutput() == output)) {
         dismiss();
         return;
@@ -3362,6 +3422,8 @@ void Controls::dismiss(bool immediate) {
     }
     if (overlay)
         closeMusicOverlay(immediate);
+    if (sidebar)
+        closeSidebar(immediate);
 }
 void Controls::outputRemoved(wl_output *output) {
     if (!output)
@@ -3379,6 +3441,10 @@ void Controls::outputRemoved(wl_output *output) {
         overlay.reset();
         trace("music_overlay_unmapped", "reason=output_removed");
     }
+    if (sidebar && sidebar->targetOutput() == output) {
+        sidebar.reset();
+        trace("sidebar_unmapped", "reason=output_removed");
+    }
     if (toasts && toasts->targetOutput() == output)
         toasts.reset();
 }
@@ -3386,9 +3452,15 @@ bool Controls::isOpenOn(wl_output *output) const {
     const bool barOpen = flyout && (!output || !flyout->targetOutput() || flyout->targetOutput() == output);
     const bool overlayOpen =
         overlay && (!output || !overlay->targetOutput() || overlay->targetOutput() == output);
-    return barOpen || overlayOpen;
+    const bool sidebarOpen =
+        sidebar && (!output || !sidebar->targetOutput() || sidebar->targetOutput() == output);
+    return barOpen || overlayOpen || sidebarOpen;
 }
 void Controls::pointer(const PointerEvent &e) {
+    if (sidebar && e.surface == sidebar->wlSurface()) {
+        sidebar->pointer(e);
+        return;
+    }
     if (overlay && e.surface == overlay->wlSurface()) {
         overlay->pointer(e);
         return;
@@ -3402,6 +3474,10 @@ void Controls::pointer(const PointerEvent &e) {
     }
 }
 void Controls::keyboard(const KeyboardEvent &e) {
+    if (sidebar && !sidebar->isClosing()) {
+        sidebar->keyboard(e);
+        return;
+    }
     if (overlay && !overlay->isClosing()) {
         overlay->keyboard(e);
         return;
@@ -3426,6 +3502,8 @@ void Controls::refresh(Control::Type type) {
         flyout->refresh();
     if (overlay && (type == Control::None || type == Control::Music))
         overlay->refresh();
+    if (sidebar && !sidebar->isClosing())
+        sidebar->refresh();
 }
 void Controls::addPoll(vector<pollfd> &fds) {
     fds.push_back({notices->fd, POLLIN, 0});
@@ -3519,7 +3597,8 @@ bool Controls::tick() {
             }
         }
     }
-    bool center = flyout && !flyout->closing && flyout->owner.type == Control::Center;
+    bool center = (flyout && !flyout->closing && flyout->owner.type == Control::Center) ||
+                  (sidebar && !sidebar->isClosing());
     if (holding != center) {
         holding = center;
         notices->suppress(center);
@@ -3532,9 +3611,10 @@ bool Controls::tick() {
         refresh(Control::Center);
         changed = true;
     }
-    if (suppressed || (flyout && !flyout->finished) || notices->dnd || (toasts && toasts->finished))
+    if (suppressed || (flyout && !flyout->finished) || (sidebar && !sidebar->isFinished()) || notices->dnd ||
+        (toasts && toasts->finished))
         toasts.reset();
-    if (!suppressed && !flyout && !notices->dnd && !toasts &&
+    if (!suppressed && !flyout && !sidebar && !notices->dnd && !toasts &&
         ranges::any_of(notices->history, &Notices::Entry::popup)) {
         wl_output *primary = wayland.outputs().empty() ? nullptr : wayland.outputs().front().output;
         toasts = make_unique<ToastStack>(*this, wayland, context, primary);
@@ -3574,6 +3654,12 @@ bool Controls::tick() {
     }
     if (overlay)
         overlay->tick();
+    if (sidebar && sidebar->isFinished()) {
+        sidebar.reset();
+        trace("sidebar_unmapped");
+    }
+    if (sidebar)
+        sidebar->tick();
     if (deadline && micros() >= deadline) {
         deadline = 0;
         if (hovered.type == Control::None || suppressed)
@@ -3589,5 +3675,7 @@ int Controls::timeoutMs() const {
     auto next = deadline;
     if (flyout && flyout->due() && (!next || flyout->due() < next))
         next = flyout->due();
+    if (sidebar && sidebar->due() && (!next || sidebar->due() < next))
+        next = sidebar->due();
     return next ? max(0LL, (next - micros() + 999) / 1000) : -1;
 }
