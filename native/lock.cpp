@@ -67,6 +67,7 @@ constexpr long long kExitFailsafeUs = 2'890'000;
 constexpr long long kWorkspaceCommitAtUs = 620'000;
 constexpr long long kOverlayConfigureTimeoutUs = 450'000;
 constexpr long long kOverlayExitHoldTimeoutUs = 250'000;
+constexpr long long kWorkspaceRestoreDelayUs = 320'000;
 constexpr long long kOverlayExitFailsafeUs = 900'000;
 constexpr long long kMaxDecodePixels = 8LL * 1024 * 1024;
 
@@ -1904,7 +1905,9 @@ struct LockScreen::Impl {
     long long seamlessEntryStart = 0;
     long long overlayConfigureDeadline = 0;
     long long overlayExitHoldDeadline = 0;
+    long long overlayRestoreAt = 0;
     long long overlayExitFailsafeAt = 0;
+    bool overlayStandbyHeld = false;
     uint64_t captureGeneration = 0;
     long long standdownDeadline = 0;
     long long prepareDeadline = 0;
@@ -2344,7 +2347,7 @@ struct LockScreen::Impl {
 
     void finishToIdle() {
         const bool wasHolding =
-            (state == State::Preparing || state == State::Locked || state == State::Exiting);
+            (state == State::Preparing || state == State::Locked || state == State::Exiting || overlayStandbyHeld);
         abortCaptures();
         clearPreDecodes();
         overlaySurfaces.clear();
@@ -2358,7 +2361,9 @@ struct LockScreen::Impl {
         seamlessEntryStart = 0;
         overlayConfigureDeadline = 0;
         overlayExitHoldDeadline = 0;
+        overlayRestoreAt = 0;
         overlayExitFailsafeAt = 0;
+        overlayStandbyHeld = false;
         lockedEvent = false;
         startupFlag = false;
         selfTestActive = false;
@@ -2761,12 +2766,14 @@ struct LockScreen::Impl {
                     surfaces.clear();
                     lockedEvent = false;
                     exitFailsafeAt = 0;
-                    restoreWorkspacesOnce();
-                    if (onStandby)
-                        onStandby(false, false);
                     for (auto &o : overlaySurfaces)
                         o->startOverlayExitWave();
                     state = State::OverlayExiting;
+                    // Delay workspace restore + bar return until the descending 4-band
+                    // wave actually clears the top edge of the screen (~300ms into the
+                    // 500ms InSine exit), so the full downward workspace slide is visible.
+                    overlayRestoreAt = now + kWorkspaceRestoreDelayUs;
+                    overlayStandbyHeld = true;
                     overlayExitFailsafeAt = now + kOverlayExitFailsafeUs;
                     wl_display_flush(connection.display());
                     return;
@@ -2784,6 +2791,15 @@ struct LockScreen::Impl {
         }
 
         if (state == State::OverlayExiting) {
+            if (overlayRestoreAt > 0 && now >= overlayRestoreAt) {
+                overlayRestoreAt = 0;
+                restoreWorkspacesOnce();
+                if (overlayStandbyHeld) {
+                    overlayStandbyHeld = false;
+                    if (onStandby)
+                        onStandby(false, false);
+                }
+            }
             for (auto &o : overlaySurfaces)
                 if (o->isAnimating())
                     o->requestUpdate();
@@ -3090,7 +3106,7 @@ bool LockScreen::active() const {
     return impl->state == Impl::State::Preparing || impl->state == Impl::State::Locked ||
            impl->state == Impl::State::Exiting;
 }
-bool LockScreen::holdsDesktop() const { return active(); }
+bool LockScreen::holdsDesktop() const { return active() || impl->overlayStandbyHeld; }
 bool LockScreen::photographsDesktop() const { return active() && impl->screenshotMode; }
 bool LockScreen::locked() const {
     return impl->state == Impl::State::Locked || impl->state == Impl::State::Exiting;
