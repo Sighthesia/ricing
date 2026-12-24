@@ -51,6 +51,7 @@ struct Action {
         BtScan,
         BtDevice,
         OpenSidebar,
+        AudioTab,
         ContextAction,
         FocusWindow,
         SelectDay,
@@ -140,7 +141,10 @@ class Flyout final : public Surface {
     wl_output *output = nullptr;
     Node root;
     Node *face = nullptr, *sub = nullptr;
-    Node *headerLayer = nullptr, *bodyContents = nullptr;
+    Node *headerLayer = nullptr, *bodyLayer = nullptr, *bodyContents = nullptr;
+    float headerBaseY = 0.f, bodyBaseY = 0.f;
+    bool hasHeaderLayer = true;
+    int audioTab = 0; // 0=output, 1=input, 2=apps
     Color paper, inkColor, secondary;
     Color accent, selectedFill;
     Look look;
@@ -187,23 +191,120 @@ class Flyout final : public Surface {
         mark->setPosition(round(cx - mark->width() / 2), round(cy - mark->height() / 2));
     }
     void action(Node &n, Rect rect, Action a, float radius = 0.f) {
-        auto hover = box(n, inkColor, radius);
+        auto hover = box(n, look.hoverWash, radius);
         place(*hover, rect.x, rect.y, rect.w, rect.h);
         hover->setOpacity(0);
         rect.x += originX;
         rect.y += originY;
         regions.push_back({rect, std::move(a), column, hover, &n, radius});
     }
-    void header(Node &n, Renderer &r, string title, string icon, float w) {
-        // Quick BarPopupIdentity.qml: dedicated header rail layer above body.
-        auto *hl = child<Node>(n);
-        place(*hl, 0, 0, w, 48);
+    void header(Renderer &r, string title, string icon, float w, bool showClose = false,
+                string_view sidebarPage = {}) {
+        // Quick BarPopupIdentity.qml: dedicated 48px settingsRail layer above body.
+        // Icon uses barIcon (inkColor), never accent. Close button is context-menu only;
+        // hover menus with a sidebar counterpart show sidebar-right.svg instead.
+        auto *hl = child<Node>(*face);
+        headerBaseY = bottom() ? max(0.f, mainRect.h - 48.f) : 0.f;
+        place(*hl, 0.f, headerBaseY, w, 48.f);
         headerLayer = hl;
-        place(*box(*hl, look.headerFill), 0, 0, w, 48);
-        glyph(*hl, r, icon, 20, 24, 16, accent);
-        line(*hl, r, title, 36, 24, w - 80, 13, FontWeight::Bold);
-        action(*hl, {w - 40, 8, 32, 32}, {Action::Dismiss}, 4.f);
-        glyph(*hl, r, "x", w - 24, 24, 14, secondary);
+        hasHeaderLayer = true;
+        place(*box(*hl, look.railInk), 0.f, 0.f, w, 48.f);
+        glyph(*hl, r, icon, 20.f, 24.f, 16.f, inkColor);
+        const bool hasBtn = showClose || (!sidebarPage.empty() && host.config.managed);
+        line(*hl, r, title, 36.f, 24.f, w - (hasBtn ? 88.f : 48.f), 13.f, FontWeight::Bold);
+        if (hasBtn) {
+            const float savedOriginY = originY;
+            originY = mainRect.y + headerBaseY;
+            if (showClose) {
+                action(*hl, {w - 40.f, 8.f, 32.f, 32.f}, {Action::Dismiss}, 0.f);
+                glyph(*hl, r, "x", w - 24.f, 24.f, 14.f, secondary);
+            } else {
+                action(*hl, {w - 40.f, 8.f, 32.f, 32.f},
+                       {Action::OpenSidebar, 0, Audio::Output, 0, string(sidebarPage)}, 0.f);
+                svg(*hl, r, "sidebar-right.svg", 14.f, secondary)->setPosition(w - 31.f, 17.f);
+            }
+            originY = savedOriginY;
+        }
+    }
+    // Shared LazerSettingsRow (split, 52px) + LazerSettingsSlider (30px).
+    void splitSliderRow(Node &parent, Renderer &r, float x, float y, float w, string_view labelTxt,
+                        string_view valueTxt, float frac, Action act, int sliderVal, bool muted = false,
+                        bool enabled = true) {
+        place(*box(parent, look.face, 6.f), x, y, w, 52.f);
+        const float contentW = max(1.f, w - 24.f);
+        const float trackW = min(240.f, floor(contentW * 0.55f));
+        const float labelMaxW = max(1.f, contentW - trackW - 8.f);
+        auto *lbl = label(parent, labelTxt, 11.f, look.inactive, FontWeight::Normal);
+        lbl->setMaxWidth(labelMaxW);
+        alignText(r, *lbl, x + 12.f, y + 17.f);
+        auto *val = label(parent, valueTxt, 14.f, muted ? secondary : inkColor, FontWeight::SemiBold);
+        val->setMaxWidth(labelMaxW);
+        alignText(r, *val, x + 12.f, y + 35.f);
+        const float tx = x + w - 12.f - trackW;
+        const float ty = y + 11.f;
+        if (enabled)
+            action(parent, {tx, ty, trackW, 30.f}, std::move(act), 4.f);
+        auto *track = child<Node>(parent);
+        place(*track, tx, ty, trackW, 30.f);
+        track->setTransformOrigin(trackW / 2.f, 15.f);
+        place(*box(*track, look.track, 4.f), 0.f, 0.f, trackW, 30.f);
+        constexpr float rangePad = 8.f;
+        const float usable = max(0.f, trackW - 2.f * rangePad);
+        const float fillW = rangePad + clamp(frac, 0.f, 1.f) * usable;
+        auto *fill = box(*track, muted ? secondary : accent, 4.f);
+        place(*fill, 0.f, 0.f, fillW, 30.f);
+        const float thumbX = clamp(fillW - 5.f, 0.f, max(0.f, trackW - 10.f));
+        place(*box(*track, muted ? secondary : look.sliderThumb, 5.f), thumbX, 0.f, 10.f, 30.f);
+        if (enabled)
+            regions.back().slider = {track, fill, sliderVal};
+    }
+    // Shared LazerSettingsRow (inline, 44px) + LazerSettingsToggle (44x20 capsule, no knob).
+    void toggleRow(Node &parent, Renderer &r, float x, float y, float w, string_view labelTxt, bool checked,
+                   Action act, bool enabled = true) {
+        place(*box(parent, look.face, 6.f), x, y, w, 44.f);
+        if (enabled)
+            action(parent, {x, y, w, 44.f}, std::move(act), 6.f);
+        line(parent, r, labelTxt, x + 12.f, y + 22.f, w - 76.f, 14.f, FontWeight::Normal, !enabled);
+        auto *capsule = box(parent, checked ? accent : look.track, 10.f);
+        if (checked)
+            capsule->setBorder(accent, 1.5f);
+        place(*capsule, x + w - 12.f - 44.f, y + 12.f, 44.f, 20.f);
+    }
+    // Shared LazerSettingsActionButton (40px centered icon + bold 11px label).
+    void actionButton(Node &parent, Renderer &r, float x, float y, float w, string_view labelTxt,
+                      string_view iconSvg, Action act, bool active = false, bool enabled = true) {
+        place(*box(parent, active ? selectedFill : look.face, 6.f), x, y, w, 40.f);
+        if (enabled)
+            action(parent, {x, y, w, 40.f}, std::move(act), 6.f);
+        auto *lbl = label(parent, labelTxt, 11.f, enabled ? inkColor : secondary, FontWeight::Bold);
+        lbl->measure(r);
+        const bool hasIcon = !iconSvg.empty();
+        const float groupW = lbl->width() + (hasIcon ? 14.f + 6.f : 0.f);
+        const float gx = round(x + (w - groupW) / 2.f);
+        if (hasIcon)
+            svg(parent, r, string(iconSvg), 14.f, enabled ? inkColor : secondary)->setPosition(gx, round(y + 13.f));
+        lbl->setPosition(gx + (hasIcon ? 20.f : 0.f), round(y + 20.f - lbl->height() / 2.f));
+    }
+    // Shared LazerSelectableRow (36px card, trailing check when selected).
+    void selectableRow(Node &parent, Renderer &r, float x, float y, float w, string_view labelTxt,
+                       string_view stateTxt, bool selected, Action act, optional<Color> stateColor = nullopt) {
+        place(*box(parent, selected ? selectedFill : look.face, 6.f), x, y, w, 36.f);
+        action(parent, {x, y, w, 36.f}, std::move(act), 6.f);
+        float rightEdge = x + w - 10.f;
+        if (selected) {
+            svg(parent, r, "check.svg", 14.f, accent)->setPosition(round(rightEdge - 14.f), round(y + 11.f));
+            rightEdge -= 20.f;
+        }
+        float stateW = 0.f;
+        if (!stateTxt.empty()) {
+            auto *st = label(parent, stateTxt, 10.f, stateColor.value_or(selected ? accent : secondary),
+                             FontWeight::Normal);
+            st->measure(r);
+            stateW = st->width() + 8.f;
+            st->setPosition(round(rightEdge - st->width()), round(y + 18.f - st->height() / 2.f));
+            rightEdge -= stateW;
+        }
+        line(parent, r, labelTxt, x + 10.f, y + 18.f, max(1.f, rightEdge - (x + 10.f)), 11.f, FontWeight::Bold);
     }
     Node &pane(Node &layer, float w, float h, float top, float length, int which) {
         auto clip = child<Node>(layer);
@@ -224,76 +325,119 @@ class Flyout final : public Surface {
         }
         return *contents;
     }
-    void rootPanel(float w, float h) {
+    void rootPanel(float w, float h, bool withHeader = true) {
         w = min(w, float(width()));
         h = min(h, float(height()));
         float x = round(clamp(anchor - w / 2, 0.f, float(width()) - w));
         mainRect = {x, bottom() ? height() - h : 0, w, h};
         column = 0;
-        originX = x;
-        originY = mainRect.y;
-        face = box(root, paper);
-        place(*face, x, originY, w, h);
+        hasHeaderLayer = withHeader;
+        face = child<Node>(root);
+        place(*face, x, mainRect.y, w, h);
         face->setClipChildren(true);
+        // Body layer sits beneath headerLayer (z=0), tucked 1px under the 48px
+        // rail so no dark seam appears between the two layers during reveal.
+        bodyBaseY = withHeader ? (bottom() ? 0.f : 47.f) : 0.f;
+        const float bodyH = withHeader ? max(1.f, h - 47.f) : h;
+        bodyLayer = box(*face, paper);
+        place(*bodyLayer, 0.f, bodyBaseY, w, bodyH);
+        bodyLayer->setClipChildren(true);
+        originX = x;
+        originY = mainRect.y + bodyBaseY;
     }
+    float bodyHeight() const { return hasHeaderLayer ? max(1.f, mainRect.h - 47.f) : mainRect.h; }
     void audioPanel(Renderer &r) {
         auto &audio = *host.audio;
-        float length = 8;
-        for (auto kind : {Audio::Output, Audio::Input, Audio::Stream}) {
-            auto count = ranges::count(audio.devices, kind, &Audio::Device::kind);
-            if (count)
-                length += 28 + count * 72;
+        const auto *activeSink = host.sink();
+        const int masterVol = activeSink ? activeSink->volume : 0;
+        const bool masterMuted = activeSink ? activeSink->muted : false;
+        const Audio::Kind tabKind = audioTab == 1 ? Audio::Input : audioTab == 2 ? Audio::Stream : Audio::Output;
+        vector<const Audio::Device *> items;
+        for (auto &d : audio.devices)
+            if (d.kind == tabKind)
+                items.push_back(&d);
+        const float w = 360.f;
+        const float innerW = w - 16.f;
+        // Fixed top inside bodyLayer: 8px margin + 52px master slider + 8px gap + 44px mute row + 8px gap + 30px tab bar + 8px gap = 158px
+        const float pinnedTop = 158.f;
+        const float rowH = tabKind == Audio::Stream ? 66.f : 36.f;
+        const float rowGap = 6.f;
+        const float listLen = items.empty() ? 38.f : (float(items.size()) * (rowH + rowGap) - rowGap + 8.f);
+        const float listViewport = min(listLen, 340.f);
+        rootPanel(w, 48.f + pinnedTop + listViewport);
+        header(r, "音量", soundGlyph(masterMuted, masterVol), w, false, "audio");
+
+        // Pinned master slider + mute toggle row (BarPopupSlider.qml)
+        splitSliderRow(*bodyLayer, r, 8.f, 8.f, innerW, "音量", percent(masterVol),
+                       clamp(masterVol / 150.f, 0.f, 1.f),
+                       activeSink ? Action{Action::Volume, 0, activeSink->kind, activeSink->id} : Action{Action::Volume},
+                       masterVol, masterMuted, activeSink && activeSink->volumeWritable);
+        toggleRow(*bodyLayer, r, 8.f, 68.f, innerW, "静音", masterMuted,
+                  activeSink ? Action{Action::Mute, 0, activeSink->kind, activeSink->id} : Action{Action::Mute},
+                  activeSink != nullptr);
+
+        // SegmentedTabBar (Output / Input / Applications)
+        const float tabY = 120.f;
+        const float tabW = innerW / 3.f;
+        static constexpr const char *tabLabels[] = {"输出设备", "输入设备", "应用音量"};
+        const int tabCounts[3] = {
+            int(ranges::count(audio.devices, Audio::Output, &Audio::Device::kind)),
+            int(ranges::count(audio.devices, Audio::Input, &Audio::Device::kind)),
+            int(ranges::count(audio.devices, Audio::Stream, &Audio::Device::kind)),
+        };
+        for (int t = 0; t < 3; ++t) {
+            const float tx = 8.f + float(t) * tabW;
+            const bool sel = audioTab == t;
+            action(*bodyLayer, {tx, tabY, tabW, 30.f}, {Action::AudioTab, t}, 0.f);
+            string lblTxt = tabLabels[t];
+            if (tabCounts[t] > 0)
+                lblTxt += " " + to_string(tabCounts[t]);
+            alignText(r, *label(*bodyLayer, lblTxt, 11.f, sel ? inkColor : look.inactive,
+                                sel ? FontWeight::SemiBold : FontWeight::Normal),
+                      tx + tabW / 2.f, tabY + 14.f, true);
         }
-        if (audio.devices.empty())
-            length = 72;
-        rootPanel(300, min(48 + length, 620.f));
-        float w = mainRect.w;
-        header(*face, r, "音频", "adjustments-horizontal", w);
-        auto &body = pane(*face, w, mainRect.h, 48, length, 0);
-        if (audio.devices.empty())
-            line(body, r, audio.connected ? "暂无音频设备" : "音频服务未连接", 20, 34, w - 40, 14, FontWeight::Normal,
-                 true);
-        float y = 0;
-        for (auto kind : {Audio::Output, Audio::Input, Audio::Stream}) {
-            bool section = false;
-            for (auto &d : audio.devices) {
-                if (d.kind != kind)
-                    continue;
-                bool stream = kind == Audio::Stream;
-                if (!section) {
-                    line(body, r,
-                         stream                 ? "应用音量"
-                         : kind == Audio::Input ? "输入设备"
-                                                : "输出设备",
-                         16, y + 16, w - 32, 12, FontWeight::SemiBold, true);
-                    y += 30;
-                    section = true;
-                }
-                place(*box(body, d.active && !stream ? selectedFill : look.face, 6.f), 8, y, w - 16, 66);
-                if (!stream)
-                    action(body, {48, y, w - 58, 30}, {Action::Device, 0, kind, d.id}, 6.f);
-                line(body, r, d.title.empty() ? d.name : d.title, 50, y + 16, w - 118, 12, FontWeight::Bold);
-                line(body, r, percent(d.volume), w - 60, y + 16, 52, 12, FontWeight::SemiBold, d.muted);
-                action(body, {10, y + 12, 34, 42}, {Action::Mute, 0, kind, d.id}, 4.f);
-                glyph(body, r,
-                      kind == Audio::Input ? (d.muted ? "microphone-off" : "microphone")
-                                           : soundGlyph(d.muted, d.volume),
-                      27, y + 33, 18, d.muted ? secondary : inkColor);
-                float length = max(1.f, w - 66), level = length * clamp(d.volume / 150.f, 0.f, 1.f);
-                if (d.volumeWritable)
-                    action(body, {50, y + 32, length, 30}, {Action::Volume, 0, kind, d.id});
-                auto track = child<Node>(body);
-                place(*track, 50, y + 32, length, 30);
-                track->setTransformOrigin(length / 2, 15);
-                place(*box(*track, withAlpha(secondary, .22f), 4), 0, 0, length, 30);
-                auto fill = box(*track, d.muted ? secondary : accent, 4);
-                place(*fill, 0, 0, level, 30);
-                place(*box(*track, withAlpha(inkColor, .35f)), length * 2 / 3, 6, 1, 18);
-                place(*box(*track, d.muted ? secondary : inkColor, 5), clamp(level - 5.f, 0.f, max(0.f, length - 10.f)), 0, 10, 30);
-                if (d.volumeWritable)
-                    regions.back().slider = {track, fill, d.volume};
-                y += 72;
+        place(*box(*bodyLayer, withAlpha(secondary, .24f)), 8.f, tabY + 29.f, innerW, 1.f);
+        const float markW = max(16.f, tabW - 20.f);
+        place(*box(*bodyLayer, accent, 1.5f), 8.f + float(audioTab) * tabW + (tabW - markW) / 2.f, tabY + 27.f,
+              markW, 3.f);
+
+        auto &body = pane(*bodyLayer, w, bodyHeight(), pinnedTop, listLen, 0);
+        if (items.empty()) {
+            const char *emptyMsg = !audio.connected        ? "音频服务未连接"
+                                   : tabKind == Audio::Stream ? "暂无应用音频流"
+                                   : tabKind == Audio::Input  ? "暂无输入设备"
+                                                              : "暂无输出设备";
+            alignText(r, *label(body, emptyMsg, 11.f, secondary), w / 2.f, 18.f, true);
+            return;
+        }
+        float y = 0.f;
+        for (const auto *d : items) {
+            const string title = d->title.empty() ? d->name : d->title;
+            if (tabKind != Audio::Stream) {
+                selectableRow(body, r, 8.f, y, innerW, title, percent(d->volume), d->active,
+                              {Action::Device, 0, d->kind, d->id});
+            } else {
+                place(*box(body, look.face, 6.f), 8.f, y, innerW, 66.f);
+                line(body, r, title, 50.f, y + 16.f, innerW - 110.f, 12.f, FontWeight::Bold);
+                line(body, r, percent(d->volume), w - 62.f, y + 16.f, 46.f, 11.f, FontWeight::SemiBold, d->muted);
+                action(body, {12.f, y + 12.f, 32.f, 42.f}, {Action::Mute, 0, d->kind, d->id}, 4.f);
+                glyph(body, r, soundGlyph(d->muted, d->volume), 28.f, y + 33.f, 16.f, d->muted ? secondary : inkColor);
+                const float slW = max(1.f, innerW - 56.f);
+                const float fillW = 8.f + clamp(d->volume / 150.f, 0.f, 1.f) * max(0.f, slW - 16.f);
+                if (d->volumeWritable)
+                    action(body, {50.f, y + 32.f, slW, 26.f}, {Action::Volume, 0, d->kind, d->id}, 4.f);
+                auto *track = child<Node>(body);
+                place(*track, 50.f, y + 32.f, slW, 26.f);
+                track->setTransformOrigin(slW / 2.f, 13.f);
+                place(*box(*track, look.track, 4.f), 0.f, 0.f, slW, 26.f);
+                auto *fill = box(*track, d->muted ? secondary : accent, 4.f);
+                place(*fill, 0.f, 0.f, fillW, 26.f);
+                place(*box(*track, d->muted ? secondary : look.sliderThumb, 5.f),
+                      clamp(fillW - 5.f, 0.f, max(0.f, slW - 10.f)), 0.f, 10.f, 26.f);
+                if (d->volumeWritable)
+                    regions.back().slider = {track, fill, d->volume};
             }
+            y += rowH + rowGap;
         }
     }
 
@@ -372,8 +516,8 @@ class Flyout final : public Surface {
             originX = mainRect.x;
             face->setPosition(originX, originY);
         }
-        header(*face, r, title, "apps", w);
-        auto &body = pane(*face, w, mainRect.h, 48, menuHeight(*parent), 0);
+        header(r, title, "apps", w);
+        auto &body = pane(*bodyLayer, w, bodyHeight(), 0, menuHeight(*parent), 0);
         menuRows(body, r, *parent, w);
         if (!sub)
             return;
@@ -389,9 +533,9 @@ class Flyout final : public Surface {
     }
     void drawer(Renderer &r) {
         float h = host.tray->items.size() * 40 + 12;
-        rootPanel(290, h + 48);
-        header(*face, r, "系统托盘", "apps", mainRect.w);
-        auto &n = pane(*face, mainRect.w, mainRect.h, 48, h, 0);
+        rootPanel(260, h + 48);
+        header(r, "系统托盘", "apps", mainRect.w);
+        auto &n = pane(*bodyLayer, mainRect.w, bodyHeight(), 0, h, 0);
         float y = 6;
         const float rowW = mainRect.w - 12;
         for (auto &item : host.tray->items) {
@@ -426,48 +570,41 @@ class Flyout final : public Surface {
             rows.emplace_back("网络链路", s.network == "wifi"       ? "Wi-Fi"
                                           : s.network == "ethernet" ? "以太网"
                                                                     : "未连接");
-        rootPanel(304, 62 + max<size_t>(1, rows.size()) * 38);
-        header(*face, r, "系统状态", "device-desktop", mainRect.w);
-        float y = 74;
+        rootPanel(260, 48 + 16 + max<size_t>(1, rows.size()) * 36);
+        header(r, "系统状态", "device-desktop", mainRect.w);
+        float y = 8;
         if (rows.empty())
-            line(*face, r, "正在读取系统状态", 18, y, 260);
+            line(*bodyLayer, r, "正在读取系统状态", 16, y + 16, 228, 12, FontWeight::Normal, true);
         for (auto &[key, value] : rows) {
-            line(*face, r, key, 18, y, 170);
-            line(*face, r, value, mainRect.w - 84, y, 80, 14, FontWeight::SemiBold);
-            y += 38;
+            place(*box(*bodyLayer, look.face, 6.f), 8, y, mainRect.w - 16, 32);
+            line(*bodyLayer, r, key, 18, y + 16, 150, 12);
+            line(*bodyLayer, r, value, mainRect.w - 76, y + 16, 60, 12, FontWeight::SemiBold);
+            y += 36;
         }
     }
     void brightnessPanel(Renderer &r) {
         const auto &b = host.devices.brightness;
         const int pct = b.known && b.percent >= 0 ? b.percent : host.status.brightness;
         const bool avail = b.known ? b.available : pct >= 0;
-        const float w = 260;
+        const float w = 260.f;
         const bool showReason = avail && !b.reason.empty();
-        const float cardH = avail ? (showReason ? 98.f : 80.f) : 56.f;
-        rootPanel(w, 48 + 10 + cardH + 10);
-        header(*face, r, "屏幕亮度", "sun", w);
-        const Color cardBg = look.face;
-        place(*box(*face, cardBg, 6), 8, 58, w - 16, cardH);
+        // Quick BarPopupSlider.qml: 8px inset + 52px split LazerSettingsRow (+ optional footer) + 8px bottom.
+        const float cardH = avail ? (showReason ? 72.f : 52.f) : 44.f;
+        rootPanel(w, 48.f + 16.f + cardH);
+        header(r, "屏幕亮度", "sun", w);
         if (!avail) {
-            line(*face, r, b.reason.empty() ? "未检测到背光设备" : b.reason, 20, 86, w - 40, 12, FontWeight::Normal,
-                 true);
+            place(*box(*bodyLayer, look.face, 6.f), 8.f, 8.f, w - 16.f, cardH);
+            line(*bodyLayer, r, b.reason.empty() ? "未检测到背光设备" : b.reason, 18.f, 30.f, w - 36.f, 12.f,
+                 FontWeight::Normal, true);
             return;
         }
         const int shown = clamp(pct, 1, 100);
-        line(*face, r, b.device.empty() ? "亮度" : b.device, 18, 76, w - 88, 12, FontWeight::Bold);
-        line(*face, r, percent(shown), w - 60, 76, 44, 12, FontWeight::SemiBold);
-        float length = w - 36, level = length * clamp(shown / 100.f, 0.f, 1.f);
-        action(*face, {18, 94, length, 30}, {Action::BrightnessSet});
-        auto track = child<Node>(*face);
-        place(*track, 18, 94, length, 30);
-        track->setTransformOrigin(length / 2, 15);
-        place(*box(*track, withAlpha(secondary, .24f), 4), 0, 0, length, 30);
-        auto fill = box(*track, accent, 4);
-        place(*fill, 0, 0, level, 30);
-        place(*box(*track, inkColor, 5), clamp(level - 5.f, 0.f, max(0.f, length - 10.f)), 0, 10, 30);
-        regions.back().slider = {track, fill, shown};
-        if (showReason)
-            line(*face, r, b.reason, 18, 136, w - 36, 11, FontWeight::Normal, true);
+        if (showReason) {
+            place(*box(*bodyLayer, look.face, 6.f), 8.f, 8.f, w - 16.f, cardH);
+            line(*bodyLayer, r, b.reason, 20.f, 68.f, w - 40.f, 11.f, FontWeight::Normal, true);
+        }
+        splitSliderRow(*bodyLayer, r, 8.f, 8.f, w - 16.f, "亮度", percent(shown), clamp(shown / 100.f, 0.f, 1.f),
+                       {Action::BrightnessSet}, shown);
     }
     void batteryPanel(Renderer &r) {
         const auto &b = host.devices.battery;
@@ -479,220 +616,169 @@ class Flyout final : public Surface {
         const bool full = useHost && b.full;
         const bool plugged = useHost && b.pluggedIn;
         const bool warn = useHost ? (b.low || b.critical) : (pct >= 0 && pct <= 20 && !charging);
-        const Color amber = hex("#FFB04F"), pink = hex("#FF6680");
+        const Color amber = look.light ? hex("#966D12") : hex("#F0C078");
+        const Color pink = hex("#FF6680");
         const Color stateColor = (charging || plugged) ? amber : warn ? pink : accent;
-        const string stateText = !avail      ? "无电池"
-                                 : !ready    ? "读取中"
-                                 : charging  ? "充电中"
-                                 : full      ? "已充满"
-                                 : plugged   ? "已接电源"
+        const string stateText = !avail       ? "无电池"
+                                 : !ready     ? "读取中"
+                                 : charging   ? "充电中"
+                                 : full       ? "已充满"
+                                 : plugged    ? "已接电源"
                                  : b.critical ? "电量极低"
-                                 : b.low     ? "电量低"
-                                             : "使用电池";
+                                 : b.low      ? "电量低"
+                                              : "使用电池";
         const bool showRate = avail && ready && !(full && b.rateW <= 0.05) && b.rateW > 0.05;
         const bool showTime = avail && ready && !full && b.timeSec > 0;
-        float cardH = 68.f + (showRate ? 20.f : 0.f) + (showTime ? 20.f : 0.f) + ((showRate || showTime) ? 12.f : 0.f);
-        float lidH = 40.f;
-        float footerH = host.config.managed ? 34.f : 0.f;
-        float totalH = 48 + 12 + cardH + 8 + lidH + (footerH > 0 ? 8 + footerH : 0) + 12;
-        const float w = 260;
-        rootPanel(w, totalH);
-        header(*face, r, "电池", charging ? "battery-charging" : "battery-3", w);
-        const Color cardBg = look.face;
-        float y = 60;
-        place(*box(*face, cardBg, 6), 12, y, w - 24, cardH);
+        const float cardH = 68.f + (showRate ? 18.f : 0.f) + (showTime ? 18.f : 0.f) + ((showRate || showTime) ? 12.f : 0.f);
+        const float lidH = 44.f;
+        const float w = 260.f;
+        const float innerW = w - 16.f;
+        rootPanel(w, 48.f + 8.f + cardH + 8.f + lidH + 8.f);
+        header(r, "电池", charging ? "battery-charging" : "battery-3", w, false, "battery");
+        float y = 8.f;
+        place(*box(*bodyLayer, look.face, 6.f), 8.f, y, innerW, cardH);
         if (!avail) {
-            line(*face, r, b.reason.empty() ? "无电池" : b.reason, 24, y + 24, w - 48, 12, FontWeight::Normal, true);
+            line(*bodyLayer, r, b.reason.empty() ? "无电池" : b.reason, 20.f, y + 24.f, innerW - 24.f, 12.f,
+                 FontWeight::Normal, true);
         } else {
-            auto pctLabel = label(*face, ready && pct >= 0 ? to_string(pct) + "%" : "—", 22,
+            auto pctLabel = label(*bodyLayer, ready && pct >= 0 ? to_string(pct) + "%" : "—", 24.f,
                                   (charging || plugged) ? amber : warn ? pink : inkColor, FontWeight::Bold);
             pctLabel->setFontFamily("monospace");
-            alignText(r, *pctLabel, 24, y + 24);
-            line(*face, r, stateText, w - 96, y + 24, 72, 12, FontWeight::SemiBold, !(charging || plugged || warn));
-            place(*box(*face, withAlpha(secondary, .24f), 3), 24, y + 48, w - 48, 6);
-            float fillW = ready && pct >= 0 ? (w - 48) * clamp(pct / 100.f, 0.f, 1.f) : 0.f;
+            alignText(r, *pctLabel, 20.f, y + 24.f);
+            auto *stLbl = label(*bodyLayer, stateText, 11.f,
+                                (charging || plugged) ? amber : warn ? pink : secondary, FontWeight::SemiBold);
+            stLbl->measure(r);
+            stLbl->setPosition(round(w - 20.f - stLbl->width()), round(y + 24.f - stLbl->height() / 2.f));
+            place(*box(*bodyLayer, look.track, 3.f), 20.f, y + 48.f, innerW - 24.f, 6.f);
+            float fillW = ready && pct >= 0 ? (innerW - 24.f) * clamp(pct / 100.f, 0.f, 1.f) : 0.f;
             if (fillW > 0)
-                place(*box(*face, stateColor, 3), 24, y + 48, fillW, 6);
-            float ty = y + 66;
+                place(*box(*bodyLayer, stateColor, 3.f), 20.f, y + 48.f, fillW, 6.f);
+            float ty = y + 66.f;
             if (showRate || showTime) {
-                place(*box(*face, withAlpha(secondary, .2f)), 24, ty - 4, w - 48, 1);
+                place(*box(*bodyLayer, withAlpha(secondary, .2f)), 20.f, ty - 4.f, innerW - 24.f, 1.f);
                 if (showRate) {
-                    line(*face, r, charging ? "充电功率" : "放电功率", 24, ty + 10, 120, 11, FontWeight::Normal, true);
-                    line(*face, r, formatWatts(b.rateW), w - 88, ty + 10, 64, 11, FontWeight::SemiBold);
-                    ty += 20;
+                    line(*bodyLayer, r, charging ? "充电功率" : "放电功率", 20.f, ty + 8.f, 120.f, 10.f,
+                         FontWeight::Normal, true);
+                    auto *v = label(*bodyLayer, formatWatts(b.rateW), 10.f, inkColor, FontWeight::Normal);
+                    v->setFontFamily("monospace");
+                    v->measure(r);
+                    v->setPosition(round(w - 20.f - v->width()), round(ty + 8.f - v->height() / 2.f));
+                    ty += 18.f;
                 }
                 if (showTime) {
-                    line(*face, r, charging ? "预计充满" : "预计剩余", 24, ty + 10, 120, 11, FontWeight::Normal, true);
-                    line(*face, r, formatDuration(b.timeSec), w - 88, ty + 10, 64, 11, FontWeight::SemiBold);
+                    line(*bodyLayer, r, charging ? "预计充满" : "预计剩余", 20.f, ty + 8.f, 120.f, 10.f,
+                         FontWeight::Normal, true);
+                    auto *v = label(*bodyLayer, formatDuration(b.timeSec), 10.f, inkColor, FontWeight::Normal);
+                    v->setFontFamily("monospace");
+                    v->measure(r);
+                    v->setPosition(round(w - 20.f - v->width()), round(ty + 8.f - v->height() / 2.f));
                 }
             }
         }
-        y += cardH + 8;
-        place(*box(*face, cardBg, 6), 12, y, w - 24, lidH);
-        if (b.lidAvailable) {
-            action(*face, {12, y, w - 24, lidH}, {Action::LidToggle}, 6.f);
-            line(*face, r, b.lidReason.empty() ? "合盖关屏不休眠" : b.lidReason, 24, y + 20, w - 96, 13, FontWeight::Normal);
-            place(*box(*face, b.lidEnabled ? accent : withAlpha(secondary, .32f), 9), w - 54, y + 11, 32, 18);
-            place(*box(*face, inkColor, 7), b.lidEnabled ? w - 38 : w - 52, y + 13, 14, 14);
-        } else {
-            line(*face, r, "合盖策略不可用", 24, y + 20, w - 48, 12, FontWeight::Normal, true);
-        }
-        if (host.config.managed) {
-            y += lidH + 8;
-            place(*box(*face, withAlpha(inkColor, .05f), 4), 12, y, w - 24, footerH);
-            action(*face, {12, y, w - 24, footerH}, {Action::OpenSidebar, 0, Audio::Output, 0, "battery"});
-            alignText(r, *label(*face, "打开电源面板", 12, inkColor, FontWeight::SemiBold), w / 2, y + footerH / 2, true);
-        }
+        y += cardH + 8.f;
+        toggleRow(*bodyLayer, r, 8.f, y, innerW,
+                  b.lidAvailable ? (b.lidReason.empty() ? "合盖关屏不休眠" : b.lidReason) : "合盖策略不可用",
+                  b.lidAvailable && b.lidEnabled, {Action::LidToggle}, b.lidAvailable);
     }
     void networkPanel(Renderer &r) {
         const auto &n = host.devices.network;
         const bool wired = n.known ? n.ethernetConnected : host.status.network == "ethernet";
         const bool wifiOn = n.known ? n.wifiEnabled : host.status.network == "wifi";
         const bool wifiUp = n.known ? n.wifiConnected : host.status.network == "wifi";
-        const float w = 260;
+        const bool showLink = wired || wifiUp || !n.ip.empty();
+        const float w = 260.f;
+        const float innerW = w - 16.f;
         const size_t listCount = wifiOn ? n.networks.size() : 0;
-        const float linkH = 54.f;
-        const float ctrlH = 38.f;
-        const float listH = listCount ? float(listCount) * 40.f + 4.f : 34.f;
-        const float footerH = host.config.managed ? 34.f : 0.f;
-        const float totalBody = 12 + linkH + 8 + ctrlH + 8 + listH + (footerH > 0 ? 8 + footerH : 0) + 12;
-        rootPanel(w, min(48 + totalBody, 460.f));
-        header(*face, r, "网络", wired ? "ethernet" : (wifiOn ? "wifi" : "wifi-off"), w);
-        auto &body = pane(*face, w, mainRect.h, 48, totalBody, 0);
-        const Color cardBg = look.face;
-        float y = 12;
-        place(*box(body, cardBg, 6), 12, y, w - 24, linkH);
-        string linkTitle = wired          ? (n.ethernetName.empty() ? "有线已连接" : n.ethernetName)
-                           : n.connecting ? ("正在连接 " + n.connectingTo)
-                           : wifiUp       ? (n.activeSsid.empty() ? "Wi-Fi 已连接" : n.activeSsid)
-                           : wifiOn       ? "未连接网络"
-                                          : "Wi-Fi 已关闭";
-        string linkSub = !n.ip.empty() ? n.ip
-                         : wired       ? "以太网链路就绪"
-                         : wifiUp      ? ("信号 " + to_string(n.signal) + "%")
-                                       : (n.wifiAvailable ? "点击下方网络以连接" : "未检测到无线网卡");
-        if (!n.reason.empty() && !n.connecting)
-            linkSub = n.reason;
-        line(body, r, linkTitle, 24, y + 18, w - 48, 14, FontWeight::SemiBold);
-        line(body, r, linkSub, 24, y + 38, w - 48, 11, FontWeight::Normal, true);
-        y += linkH + 8;
-
-        place(*box(body, cardBg, 6), 12, y, w - 84, ctrlH);
-        if (n.wifiAvailable || !n.known)
-            action(body, {12, y, w - 84, ctrlH}, {Action::WifiToggle}, 6.f);
-        line(body, r, "Wi-Fi", 24, y + 19, 100, 13, FontWeight::SemiBold, !(n.wifiAvailable || !n.known));
-        auto wifiPill = box(body, wifiOn ? accent : withAlpha(secondary, .22f), 10);
-        wifiPill->setBorder(wifiOn ? accent : withAlpha(secondary, .45f), 1.5f);
-        place(*wifiPill, w - 122, y + 9, 44, 20);
-        place(*box(body, inkColor, 7), wifiOn ? w - 96 : w - 119, y + 12, 14, 14);
-
-        place(*box(body, cardBg, 6), w - 66, y, 54, ctrlH);
-        if (wifiOn)
-            action(body, {w - 66, y, 54, ctrlH}, {Action::WifiScan}, 6.f);
-        alignText(r, *label(body, n.scanning ? "…" : "扫描", 12, wifiOn ? inkColor : secondary, FontWeight::SemiBold),
-                  w - 39, y + 19, true);
-        y += ctrlH + 8;
-
-        if (!wifiOn) {
-            line(body, r, "开启 Wi-Fi 以查看附近网络", 24, y + 16, w - 48, 12, FontWeight::Normal, true);
-            y += 34;
-        } else if (n.networks.empty()) {
-            line(body, r, n.scanning ? "正在扫描网络…" : "暂无可用无线网络", 24, y + 16, w - 48, 12, FontWeight::Normal,
-                 true);
-            y += 34;
-        } else {
-            for (const auto &net : n.networks) {
-                place(*box(body, net.connected ? selectedFill : look.face, 6), 8, y, w - 16, 36);
-                action(body, {8, y, w - 16, 36},
-                       {net.connected ? Action::WifiDisconnect : Action::WifiConnect, 0, Audio::Output, 0, net.ssid},
-                       6.f);
-                line(body, r, net.ssid, 18, y + 18, w - 104, 11, FontWeight::Bold);
-                line(body, r, to_string(net.signal) + "%", w - 74, y + 18, 38, 10, FontWeight::Normal, true);
-                if (net.connected)
-                    glyph(body, r, "check", w - 22, y + 18, 15, accent);
-                y += 40;
-            }
-            y += 4;
+        const float linkH = showLink ? 52.f : 0.f;
+        const float ctrlH = 44.f;
+        const float listH = wifiOn ? (listCount ? float(listCount) * 42.f - 6.f : 28.f) : 0.f;
+        const float scanH = wifiOn ? 40.f : 0.f;
+        const float totalBody = 8.f + (showLink ? linkH + 8.f : 0.f) + ctrlH +
+                                (wifiOn ? 8.f + listH + 8.f + scanH : 0.f) + 8.f;
+        rootPanel(w, min(48.f + totalBody, 460.f));
+        header(r, "网络", wired ? "ethernet" : (wifiOn ? "wifi" : "wifi-off"), w, false, "network");
+        auto &body = pane(*bodyLayer, w, bodyHeight(), 0.f, totalBody, 0);
+        float y = 8.f;
+        if (showLink) {
+            place(*box(body, look.face, 6.f), 8.f, y, innerW, linkH);
+            string linkTitle = wired          ? (n.ethernetName.empty() ? "有线已连接" : n.ethernetName)
+                               : n.connecting ? ("正在连接 " + n.connectingTo)
+                                              : (n.activeSsid.empty() ? "Wi-Fi 已连接" : n.activeSsid);
+            string linkSub = !n.ip.empty() ? n.ip
+                             : wired       ? "以太网链路就绪"
+                                           : ("信号 " + to_string(n.signal) + "%");
+            if (!n.reason.empty() && !n.connecting)
+                linkSub = n.reason;
+            line(body, r, linkTitle, 18.f, y + 17.f, innerW - 20.f, 11.f, FontWeight::Bold);
+            auto *subLbl = label(body, linkSub, 10.f, secondary, FontWeight::Normal);
+            subLbl->setFontFamily("monospace");
+            subLbl->setMaxWidth(innerW - 20.f);
+            alignText(r, *subLbl, 18.f, y + 36.f);
+            y += linkH + 8.f;
         }
-        if (host.config.managed) {
-            y += 8;
-            place(*box(body, withAlpha(inkColor, .05f), 4), 12, y, w - 24, footerH);
-            action(body, {12, y, w - 24, footerH}, {Action::OpenSidebar, 0, Audio::Output, 0, "network"}, 4.f);
-            alignText(r, *label(body, "打开网络面板", 12, inkColor, FontWeight::SemiBold), w / 2, y + footerH / 2, true);
+        toggleRow(body, r, 8.f, y, innerW, "Wi-Fi", wifiOn, {Action::WifiToggle}, n.wifiAvailable || !n.known);
+        y += ctrlH + 8.f;
+        if (wifiOn) {
+            if (n.networks.empty()) {
+                alignText(r, *label(body, n.scanning ? "正在扫描…" : "暂无可用无线网络", 11.f, secondary), w / 2.f,
+                          y + 14.f, true);
+                y += 28.f;
+            } else {
+                for (const auto &net : n.networks) {
+                    selectableRow(body, r, 8.f, y, innerW, net.ssid, to_string(net.signal) + "%", net.connected,
+                                  {net.connected ? Action::WifiDisconnect : Action::WifiConnect, 0, Audio::Output, 0,
+                                   net.ssid});
+                    y += 42.f;
+                }
+                y -= 6.f;
+            }
+            y += 8.f;
+            actionButton(body, r, 8.f, y, innerW, n.scanning ? "正在扫描…" : "扫描设备", "search.svg",
+                         {Action::WifiScan}, n.scanning, true);
         }
     }
     void bluetoothPanel(Renderer &r) {
         const auto &bt = host.devices.bluetooth;
         const bool avail = bt.known ? bt.available : host.bluetoothState > 0;
         const bool on = bt.known ? bt.enabled : host.bluetoothState == 2;
-        const float w = 260;
-        const size_t count = on ? bt.devices.size() : 0;
-        const float ctrlH = 40.f;
-        const bool showReason = avail && on && !bt.reason.empty();
-        const float reasonH = showReason ? 24.f : 0.f;
-        const float listH = count ? float(count) * 40.f + 4.f : 36.f;
-        const float footerH = host.config.managed ? 34.f : 0.f;
-        const float totalBody = 12 + ctrlH + 8 + reasonH + listH + (footerH > 0 ? 8 + footerH : 0) + 12;
-        rootPanel(w, min(48 + totalBody, 440.f));
-        header(*face, r, "蓝牙", "bluetooth", w);
-        auto &body = pane(*face, w, mainRect.h, 48, totalBody, 0);
-        const Color cardBg = look.face;
-        float y = 12;
-
-        place(*box(body, cardBg, 6), 12, y, w - 84, ctrlH);
-        if (avail)
-            action(body, {12, y, w - 84, ctrlH}, {Action::BtToggle}, 6.f);
-        line(body, r, avail ? (on ? "蓝牙已开启" : "蓝牙已关闭") : (bt.reason.empty() ? "无蓝牙适配器" : bt.reason),
-             24, y + 20, w - 138, 13, FontWeight::SemiBold, !avail);
-        if (avail) {
-            auto btPill = box(body, on ? accent : withAlpha(secondary, .22f), 10);
-            btPill->setBorder(on ? accent : withAlpha(secondary, .45f), 1.5f);
-            place(*btPill, w - 122, y + 10, 44, 20);
-            place(*box(body, inkColor, 7), on ? w - 96 : w - 119, y + 13, 14, 14);
-        }
-        place(*box(body, cardBg, 6), w - 66, y, 54, ctrlH);
-        if (avail && on)
-            action(body, {w - 66, y, 54, ctrlH}, {Action::BtScan}, 6.f);
-        alignText(r, *label(body, bt.scanning ? "…" : "扫描", 12, avail && on ? inkColor : secondary, FontWeight::SemiBold),
-                  w - 39, y + 20, true);
-        y += ctrlH + 8;
-        if (showReason) {
-            line(body, r, bt.reason, 24, y + 10, w - 48, 11, FontWeight::Normal, true);
-            y += reasonH;
-        }
-
+        const float w = 260.f;
+        const float innerW = w - 16.f;
+        const size_t count = (avail && on) ? bt.devices.size() : 0;
+        const float ctrlH = 44.f;
+        const bool showNoAdapter = !avail;
+        const float listH = (avail && on) ? (count ? float(count) * 44.f - 8.f : 28.f) : 0.f;
+        const float scanH = (avail && on) ? 40.f : 0.f;
+        const float totalBody = 8.f + ctrlH + (showNoAdapter ? 30.f : 0.f) +
+                                ((avail && on) ? 8.f + listH + 8.f + scanH : 0.f) + 8.f;
+        rootPanel(w, min(48.f + totalBody, 440.f));
+        header(r, "蓝牙", "bluetooth", w, false, "bluetooth");
+        auto &body = pane(*bodyLayer, w, bodyHeight(), 0.f, totalBody, 0);
+        float y = 8.f;
+        toggleRow(body, r, 8.f, y, innerW, "蓝牙", avail && on, {Action::BtToggle}, avail);
+        y += ctrlH + 8.f;
         if (!avail) {
-            line(body, r, bt.reason.empty() ? "未检测到蓝牙硬件或服务" : bt.reason, 24, y + 18, w - 48, 12,
-                 FontWeight::Normal, true);
-            y += 36;
-        } else if (!on) {
-            line(body, r, "开启蓝牙以连接设备", 24, y + 18, w - 48, 12, FontWeight::Normal, true);
-            y += 36;
-        } else if (bt.devices.empty()) {
-            line(body, r, bt.scanning ? "正在搜索蓝牙设备…" : "暂无已配对或附近设备", 24, y + 18, w - 48, 12,
-                 FontWeight::Normal, true);
-            y += 36;
+            alignText(r, *label(body, bt.reason.empty() ? "无蓝牙适配器" : bt.reason, 11.f, secondary), w / 2.f,
+                      y + 11.f, true);
+            return;
+        }
+        if (!on)
+            return;
+        if (bt.devices.empty()) {
+            alignText(r, *label(body, bt.scanning ? "正在扫描…" : "暂无蓝牙设备", 11.f, secondary), w / 2.f, y + 14.f,
+                      true);
+            y += 28.f;
         } else {
             for (const auto &dev : bt.devices) {
-                place(*box(body, dev.connected ? selectedFill : look.face, 6), 12, y, w - 24, 36);
-                action(body, {12, y, w - 24, 36}, {Action::BtDevice, 0, Audio::Output, 0, dev.address}, 6.f);
-                line(body, r, dev.name.empty() ? dev.address : dev.name, 24, y + 18, w - 116, 13,
-                     dev.connected ? FontWeight::SemiBold : FontWeight::Normal);
                 string meta = dev.busy ? "处理中" : dev.battery >= 0 ? percent(dev.battery) : dev.paired ? "已配对" : "";
-                if (!meta.empty())
-                    line(body, r, meta, w - 84, y + 18, 44, 11, FontWeight::Normal, true);
-                if (dev.connected)
-                    glyph(body, r, "check", w - 26, y + 18, 15, accent);
-                y += 40;
+                selectableRow(body, r, 8.f, y, innerW, dev.name.empty() ? dev.address : dev.name, meta, dev.connected,
+                              {Action::BtDevice, 0, Audio::Output, 0, dev.address});
+                y += 44.f;
             }
-            y += 4;
+            y -= 8.f;
         }
-        if (host.config.managed) {
-            y += 8;
-            place(*box(body, withAlpha(inkColor, .05f), 4), 12, y, w - 24, footerH);
-            action(body, {12, y, w - 24, footerH}, {Action::OpenSidebar, 0, Audio::Output, 0, "bluetooth"}, 4.f);
-            alignText(r, *label(body, "打开蓝牙面板", 12, inkColor, FontWeight::SemiBold), w / 2, y + footerH / 2, true);
-        }
+        y += 8.f;
+        actionButton(body, r, 8.f, y, innerW, bt.scanning ? "正在扫描…" : "扫描设备", "search.svg", {Action::BtScan},
+                     bt.scanning, true);
     }
     void contextPanel(Renderer &r) {
         const bool hasWidget = !owner.key.empty() && owner.section >= 0 && owner.index >= 0;
@@ -711,15 +797,17 @@ class Flyout final : public Surface {
                 rows.push_back({"remove", "移除组件", "trash", 1});
         }
         rows.push_back({"shell-settings", "壳层设置", "settings", host.config.managed ? 2 : 1});
-        float h = 12;
+        float h = 16;
         int prevBlock = -1;
         for (const auto &row : rows) {
             if (prevBlock >= 0 && row.block != prevBlock)
                 h += 9;
-            h += 34;
+            h += 38;
             prevBlock = row.block;
         }
-        const float w = 236;
+        if (!rows.empty())
+            h -= 6;
+        const float w = 260;
         rootPanel(w, 48 + h);
         auto widgetTitle = [](string_view id) -> string {
             if (id == "brightness") return "屏幕亮度";
@@ -739,9 +827,9 @@ class Flyout final : public Surface {
             if (id == "divider") return "分隔线";
             return string(id);
         };
-        header(*face, r, hasWidget ? widgetTitle(owner.key) : "顶栏", "settings", w);
-        auto &body = pane(*face, w, mainRect.h, 48, h, 0);
-        float y = 6;
+        header(r, hasWidget ? widgetTitle(owner.key) : "顶栏", "settings", w, true);
+        auto &body = pane(*bodyLayer, w, bodyHeight(), 0, h, 0);
+        float y = 8;
         prevBlock = -1;
         for (const auto &row : rows) {
             if (prevBlock >= 0 && row.block != prevBlock) {
@@ -749,11 +837,12 @@ class Flyout final : public Surface {
                 y += 9;
             }
             // ContextMenuRow.qml: 6px-rounded card surface, 32px tall, 10px glyph inset.
-            place(*box(body, look.face, 6.f), 6, y + 1, w - 12, 32);
-            action(body, {6, y + 1, w - 12, 32}, {Action::ContextAction, owner.section, Audio::Output, uint32_t(max(0, owner.index)), row.id}, 6.f);
-            glyph(body, r, row.icon, 24, y + 17, 16, row.id == "remove" ? hex("#FF6680") : secondary);
-            line(body, r, row.text, 44, y + 17, w - 58, 13, FontWeight::Normal);
-            y += 34;
+            place(*box(body, look.face, 6.f), 8, y, w - 16, 32);
+            action(body, {8, y, w - 16, 32},
+                   {Action::ContextAction, owner.section, Audio::Output, uint32_t(max(0, owner.index)), row.id}, 6.f);
+            glyph(body, r, row.icon, 26, y + 16, 16, row.id == "remove" ? hex("#FF6680") : secondary);
+            line(body, r, row.text, 44, y + 16, w - 60, 13, FontWeight::Normal);
+            y += 38;
             prevBlock = row.block;
         }
     }
@@ -766,18 +855,19 @@ class Flyout final : public Surface {
         const float w = min(float(width()) - 24.f, max(320.f, float(cols) * cardW + float(cols - 1) * gap + 24.f));
         const float headerH = h.summary.empty() ? 48.f : 56.f;
         const float bodyH = count ? (float(rows) * cardH + float(rows - 1) * gap + 24.f) : 58.f;
-        rootPanel(w, min(headerH + bodyH, 360.f));
+        rootPanel(w, min(headerH + bodyH, 360.f), false);
 
         // Shared osu!lazer header rail: 4px accent bar, keyboard glyph, title + key sequence.
-        place(*box(*face, accent), 0, 0, 4, headerH);
-        svg(*face, r, "keyboard.svg", 20, accent)->setPosition(16, round(headerH / 2 - 10));
+        place(*box(*bodyLayer, look.railInk), 0, 0, w, headerH);
+        place(*box(*bodyLayer, accent), 0, 0, 4, headerH);
+        svg(*bodyLayer, r, "keyboard.svg", 20, inkColor)->setPosition(16, round(headerH / 2 - 10));
         const float badgeReserve = (h.prevCount > 0 || h.nextCount > 0) ? 92.f : 16.f;
         const string titleText = h.title.empty() ? "概览" : h.title;
         if (h.summary.empty()) {
-            line(*face, r, titleText, 46, headerH / 2, w - 46 - badgeReserve, 15, FontWeight::Bold);
+            line(*bodyLayer, r, titleText, 46, headerH / 2, w - 46 - badgeReserve, 15, FontWeight::Bold);
         } else {
-            line(*face, r, titleText, 46, 20, w - 46 - badgeReserve, 15, FontWeight::Bold);
-            auto seq = label(*face, h.summary, 11, secondary, FontWeight::SemiBold);
+            line(*bodyLayer, r, titleText, 46, 20, w - 46 - badgeReserve, 15, FontWeight::Bold);
+            auto seq = label(*bodyLayer, h.summary, 11, secondary, FontWeight::SemiBold);
             seq->setFontFamily("monospace");
             seq->setMaxWidth(max(1.f, w - 46 - badgeReserve));
             alignText(r, *seq, 46, 40);
@@ -791,13 +881,13 @@ class Flyout final : public Surface {
                     adj += "  ";
                 adj += to_string(h.nextCount) + "→";
             }
-            auto badge = label(*face, adj, 11, secondary, FontWeight::SemiBold);
+            auto badge = label(*bodyLayer, adj, 11, secondary, FontWeight::SemiBold);
             badge->setFontFamily("monospace");
             alignText(r, *badge, w - 46, headerH / 2, true);
         }
-        place(*box(*face, withAlpha(secondary, .18f)), 12, headerH - 1, w - 24, 1);
+        place(*box(*bodyLayer, withAlpha(secondary, .18f)), 12, headerH - 1, w - 24, 1);
 
-        auto &body = pane(*face, w, mainRect.h, headerH, bodyH, 0);
+        auto &body = pane(*bodyLayer, w, mainRect.h, headerH, bodyH, 0);
         const Color cardBg = look.face;
         if (!count) {
             alignText(r, *label(body, "当前工作区无窗口", 13, secondary), w / 2, 29, true);
@@ -832,22 +922,33 @@ class Flyout final : public Surface {
     }
     void notificationCenter(Renderer &r) {
         auto &server = *host.notices;
+        if (!pinned) {
+            // Quick BarPopupActions.qml notificationsContent: compact DND toggle + Clear action.
+            const float w = 260.f;
+            const float innerW = w - 16.f;
+            rootPanel(w, 48.f + 8.f + 44.f + 8.f + 40.f + 8.f);
+            header(r, "通知", "bell", w, false, "notifications");
+            toggleRow(*bodyLayer, r, 8.f, 8.f, innerW, "勿扰模式", server.dnd, {Action::Dnd});
+            actionButton(*bodyLayer, r, 8.f, 60.f, innerW, "清除通知", "check.svg", {Action::Mark});
+            return;
+        }
         float total = 12;
         for (auto &n : server.history)
             total += cardHeight(n) + gapBetweenCards;
         rootPanel(424, min(680.f, max(236.f, 94 + total)));
         float w = mainRect.w;
-        header(*face, r, "通知中心", "bell", w);
+        header(r, "通知中心", "bell", w, false, "notifications");
         auto chip = [&](float x, float length, Action::Type cmd, string_view name, bool active = false) {
-            place(*box(*face, active ? selectedFill : look.face, 4), x, 54, length, 32);
-            action(*face, {x, 54, length, 32}, {cmd}, 4.f);
-            alignText(r, *label(*face, name, 13, active ? accent : inkColor), x + length / 2, 70, true);
+            place(*box(*bodyLayer, active ? selectedFill : look.face, 6.f), x, 8.f, length, 32.f);
+            action(*bodyLayer, {x, 8.f, length, 32.f}, {cmd}, 6.f);
+            alignText(r, *label(*bodyLayer, name, 12.f, active ? accent : inkColor, FontWeight::Bold),
+                      x + length / 2.f, 24.f, true);
         };
-        float step = (w - 24) / 3;
-        chip(12, step - 4, Action::Dnd, server.dnd ? "勿扰已开启" : "勿扰模式", server.dnd);
-        chip(12 + step, step - 4, Action::Mark, "全部已读");
-        chip(12 + step * 2, step - 4, Action::Clear, "清空通知");
-        auto &area = pane(*face, w, mainRect.h, 94, total, 0);
+        float step = (w - 16.f) / 3.f;
+        chip(8.f, step - 4.f, Action::Dnd, server.dnd ? "勿扰已开启" : "勿扰模式", server.dnd);
+        chip(8.f + step, step - 4.f, Action::Mark, "全部已读");
+        chip(8.f + step * 2.f, step - 4.f, Action::Clear, "清空通知");
+        auto &area = pane(*bodyLayer, w, bodyHeight(), 46.f, total, 0);
         if (server.history.empty()) {
             glyph(area, r, "bell", w / 2, 40, 28, secondary);
             alignText(r, *label(area, server.connected ? "暂无通知" : "通知服务不可用", 14, secondary), w / 2, 80,
@@ -861,15 +962,15 @@ class Flyout final : public Surface {
                 float h = cardHeight(n);
                 // Only construct visible cards. Scrolling a 120-entry history
                 // must not upload every notification image on every frame.
-                if (y + h >= scroll[0].current && y < scroll[0].current + mainRect.h - 94) {
+                if (y + h >= scroll[0].current && y < scroll[0].current + bodyHeight() - 46.f) {
                     auto cardNode = child<Node>(area);
-                    place(*cardNode, 10, y, w - 20, h);
-                    renderCard(*cardNode, r, host.index, n, w - 20, host.light, [&](CardHit a) {
-                        action(area, {10 + a.x, y + a.y, a.w, a.h},
+                    place(*cardNode, 8, y, w - 16, h);
+                    renderCard(*cardNode, r, host.index, n, w - 16, host.light, [&](CardHit a) {
+                        action(area, {8 + a.x, y + a.y, a.w, a.h},
                                {Action::Notice, int(a.kind), Audio::Output, n.id, a.key});
                     });
                     if (n.unread)
-                        place(*box(area, accent, 4), 42, y + 6, 8, 8);
+                        place(*box(area, accent, 4), 40, y + 6, 8, 8);
                 }
                 y += h + gapBetweenCards;
             }
@@ -887,88 +988,86 @@ class Flyout final : public Surface {
         const string &identity = view.identity;
         const bool hasLyric = view.hasLyric;
         const float lyricH = hasLyric
-                                 ? 12.f + (view.lyric.empty() ? 0.f : 20.f) + (view.nextLyric.empty() ? 0.f : 18.f) +
+                                 ? 10.f + (view.lyric.empty() ? 0.f : 18.f) + (view.nextLyric.empty() ? 0.f : 16.f) +
                                        6.f
                                  : 0.f;
-        const size_t rows = p ? host.media->players.size() : (has ? 1 : 0);
+        const size_t rows = p && host.media->players.size() > 1 ? host.media->players.size() : 0;
         const bool spectrumBand = has && host.spectrum && host.config.showAudioSpectrum && !reduce;
         const float bandOffset = spectrumBand ? 44.f : 0.f;
-        float length = has ? (208.f + rows * 40.f) + lyricH + bandOffset : 100.f;
-        rootPanel(380, min(558.f, 48 + length));
-        float w = mainRect.w;
-        header(*face, r, "正在播放", "music", w);
-        auto &area = pane(*face, w, mainRect.h, 48, length, 0);
+        const float sourcesH = rows ? float(rows) * 28.f + 8.f : 0.f;
+        const float cardInnerH = has ? (156.f + bandOffset + sourcesH + lyricH) : 72.f;
+        const float length = 16.f + cardInnerH;
+        const float w = 420.f;
+        rootPanel(w, min(558.f, 48.f + length));
+        header(r, "媒体", "music", w);
+        auto &area = pane(*bodyLayer, w, bodyHeight(), 0.f, length, 0);
+        // Quick BarPopupActions.qml mediaCard: single 6px card inside 8px section margin.
+        place(*box(area, look.face, 6.f), 8.f, 8.f, w - 16.f, cardInnerH);
         if (!has) {
-            alignText(r, *label(area, "暂无播放器", 14, secondary), w / 2, 46, true);
+            alignText(r, *label(area, "暂无播放器", 13.f, secondary), w / 2.f, 8.f + cardInnerH / 2.f, true);
             return;
         }
-        place(*box(area, withAlpha(inkColor, .06f), 6), 16, 14, 78, 78);
-        glyph(area, r, "music", 55, 53, 32, secondary);
+        place(*box(area, look.track, 4.f), 16.f, 16.f, 100.f, 100.f);
+        glyph(area, r, "music", 66.f, 66.f, 32.f, secondary);
         if (!art.empty()) {
             auto image = child<Image>(area);
-            place(*image, 16, 14, 78, 78);
+            place(*image, 16.f, 16.f, 100.f, 100.f);
             image->setSourceFile(r, art);
         }
-        line(area, r, title.empty() ? identity : title, 108, 30, w - 126, 16, FontWeight::Bold);
-        line(area, r, artist, 108, 56, w - 126, 14, FontWeight::Normal, true);
-        line(area, r, album, 108, 79, w - 126, 12, FontWeight::Normal, true);
+        line(area, r, title.empty() ? identity : title, 128.f, 30.f, w - 148.f, 14.f, FontWeight::Bold);
+        line(area, r, artist, 128.f, 52.f, w - 148.f, 12.f, FontWeight::Normal, true);
+        if (!album.empty())
+            line(area, r, album, 128.f, 70.f, w - 148.f, 11.f, FontWeight::Normal, true);
+        for (int k = -1; k <= 1; ++k) {
+            float x = 160.f + float(k + 1) * 52.f;
+            bool enabled = p && (k < 0 ? p->canPrev : k > 0 ? p->canNext : playing ? p->canPause : p->canPlay);
+            if (!k)
+                place(*box(area, accent, 18.f), x - 18.f, 80.f, 36.f, 36.f);
+            if (enabled)
+                action(area, {x - 18.f, 80.f, 36.f, 36.f}, {Action::Transport, k}, k ? 6.f : 18.f);
+            svg(area, r,
+                k < 0     ? "previous.svg"
+                : k > 0   ? "next.svg"
+                : playing ? "pause.svg"
+                          : "play.svg",
+                18.f, !enabled ? secondary : inkColor)
+                ->setPosition(x - 9.f, 89.f);
+        }
+        float curY = 124.f;
         if (spectrumBand) {
             mediaSpectrum.mount(area);
             if (auto *band = mediaSpectrum.rootNode())
-                place(*band, 16, 102, max(1.f, w - 32), 40);
+                place(*band, 16.f, curY, max(1.f, w - 32.f), 36.f);
+            curY += bandOffset;
         }
         float progress = p && p->length > 0 ? unit(float(p->position) / p->length) : 0;
-        place(*box(area, withAlpha(secondary, .2f), 2), 18, 115 + bandOffset, w - 36, 4);
-        place(*box(area, accent, 2), 18, 115 + bandOffset, (w - 36) * progress, 4);
+        place(*box(area, look.track, 2.f), 16.f, curY + 8.f, w - 32.f, 4.f);
+        place(*box(area, accent, 2.f), 16.f, curY + 8.f, (w - 32.f) * progress, 4.f);
         if (p && p->canSeek && p->length > 0)
-            action(area, {18, 104 + bandOffset, w - 36, 26}, {Action::Seek, 0, Audio::Output, 0, p->key});
-        for (int k = -1; k <= 1; ++k) {
-            float x = w / 2 + k * 70;
-            bool enabled = p && (k < 0 ? p->canPrev : k > 0 ? p->canNext : playing ? p->canPause : p->canPlay);
-            if (!k)
-                place(*box(area, accent, 23), x - 23, 142 + bandOffset, 46, 46);
-            if (enabled)
-                action(area, {x - 24, 141 + bandOffset, 48, 48}, {Action::Transport, k});
-            svg(area, r,
-                k < 0        ? "previous.svg"
-                : k > 0      ? "next.svg"
-                : playing ? "pause.svg"
-                              : "play.svg",
-                22,
-                !enabled ? secondary
-                : k      ? inkColor
-                         : inkColor)
-                ->setPosition(x - 11, 154 + bandOffset);
-        }
-        float y = 200 + bandOffset;
-        if (p) {
+            action(area, {16.f, curY - 2.f, w - 32.f, 24.f}, {Action::Seek, 0, Audio::Output, 0, p->key}, 4.f);
+        curY += 24.f;
+        if (rows > 0 && p) {
             for (auto &item : host.media->players) {
-                place(*box(area, item.key == p->key ? selectedFill : look.face, 6.f), 10, y, w - 20, 36);
-                action(area, {10, y, w - 20, 36}, {Action::Track, 0, Audio::Output, 0, item.key}, 6.f);
-                line(area, r, item.identity, 24, y + 18, w - 80);
-                if (item.key == p->key)
-                    glyph(area, r, "check", w - 30, y + 18, 17, accent);
-                y += 40;
+                const bool active = item.key == p->key;
+                if (active)
+                    place(*box(area, selectedFill, 6.f), 16.f, curY, w - 32.f, 26.f);
+                action(area, {16.f, curY, w - 32.f, 26.f}, {Action::Track, 0, Audio::Output, 0, item.key}, 6.f);
+                line(area, r, item.identity, 26.f, curY + 13.f, w - 80.f, 11.f, FontWeight::Bold);
+                if (active)
+                    svg(area, r, "check.svg", 14.f, accent)->setPosition(w - 38.f, curY + 6.f);
+                curY += 28.f;
             }
-        } else {
-            place(*box(area, selectedFill), 10, y, w - 20, 36);
-            line(area, r, identity.empty() ? "播放器" : identity, 24, y + 18, w - 80);
-            glyph(area, r, "check", w - 30, y + 18, 17, accent);
-            y += 40;
+            curY += 4.f;
         }
         if (hasLyric) {
-            // Collapses to zero height without lyrics so the panel keeps its
-            // previous layout instead of reserving an empty slot.
-            float top = length - lyricH;
-            place(*box(area, withAlpha(inkColor, .05f), 6), 12, top, w - 24, lyricH - 8);
-            place(*box(area, accent, 2), 16, top + 8, 3, lyricH - 24);
-            float ty = top + 10;
+            place(*box(area, accent, 2.f), 16.f, curY + 4.f, 3.f, max(12.f, lyricH - 12.f));
+            float ty = curY + 4.f;
             if (!view.lyric.empty()) {
-                line(area, r, view.lyric, 28, ty + 8, w - 52, 14, FontWeight::SemiBold);
-                ty += 20;
+                line(area, r, view.lyric, 26.f, ty + 8.f, w - 48.f, 12.f, FontWeight::SemiBold);
+                ty += 18.f;
             }
             if (!view.nextLyric.empty())
-                line(area, r, view.nextLyric, 28, ty + 8, w - 52, 12, FontWeight::Normal, true);
+                line(area, r, view.nextLyric, 26.f, ty + 7.f, w - 48.f, 11.f, FontWeight::Normal, true);
         }
     }
     void calendar(Renderer &r) {
@@ -1004,14 +1103,13 @@ class Flyout final : public Surface {
         const float eventsCardH = dayEvents.empty() ? 58.f : (34.f + float(min<size_t>(dayEvents.size(), 5)) * 34.f + 8.f);
         const size_t zoneCount = min<size_t>(cal.zones.size(), 3);
         const float worldCardH = zoneCount ? (30.f + float(zoneCount) * 28.f + 8.f) : 0.f;
-        const float footerH = host.config.managed ? 44.f : 10.f;
-        const float bodyLen = 10.f + clockCardH + 8.f + gridCardH + 8.f + eventsCardH +
-                              (worldCardH > 0 ? 8.f + worldCardH : 0.f) + footerH;
+        const float bodyLen = 8.f + clockCardH + 8.f + gridCardH + 8.f + eventsCardH +
+                              (worldCardH > 0 ? 8.f + worldCardH : 0.f) + 8.f;
         rootPanel(w, min(620.f, 48.f + bodyLen));
-        header(*face, r, "时钟与日历", "calendar", w);
-        auto &body = pane(*face, w, mainRect.h, 48, bodyLen, 0);
+        header(r, "时钟", "calendar", w, false, "calendar");
+        auto &body = pane(*bodyLayer, w, bodyHeight(), 0.f, bodyLen, 0);
         const Color cardBg = look.face;
-        float y = 10.f;
+        float y = 8.f;
 
         // Card 1: Live local clock + UTC offset + optional weather strip
         place(*box(body, cardBg, 6), 12, y, w - 24, clockCardH);
@@ -1150,22 +1248,21 @@ class Flyout final : public Surface {
             }
             y += worldCardH + 8.f;
         }
-
-        if (host.config.managed) {
-            action(body, {12, y, w - 24, 34}, {Action::OpenSidebar, 0, Audio::Output, 0, "calendar"});
-            line(body, r, "打开日历侧栏", 22, y + 17, w - 64, 13, FontWeight::SemiBold);
-            glyph(body, r, "chevron-right", w - 28, y + 17, 16, secondary);
-        }
     }
 
     const Region *hit() const {
         for (auto &r : regions) {
             if (r.column && collapsing)
                 continue;
-            if (r.action.type == Action::Notice && py < mainRect.y + 94)
+            const bool headerAct = r.action.type == Action::Dismiss || r.action.type == Action::OpenSidebar;
+            if (r.action.type == Action::Notice && py < mainRect.y + bodyBaseY + 46.f)
                 continue;
-            if (r.column == 0 && r.action.type != Action::Dismiss && py < mainRect.y + 48)
-                continue;
+            if (r.column == 0 && hasHeaderLayer && !headerAct) {
+                if (bottom() && py >= mainRect.y + mainRect.h - 48.f)
+                    continue;
+                if (!bottom() && py < mainRect.y + 48.f)
+                    continue;
+            }
             if ((r.column ? subRect : mainRect).contains(px, py) && r.rect.contains(px, py))
                 return &r;
         }
@@ -1218,7 +1315,7 @@ class Flyout final : public Surface {
         if (sub)
             root.removeChild(sub);
         face = sub = nullptr;
-        headerLayer = bodyContents = nullptr;
+        headerLayer = bodyLayer = bodyContents = nullptr;
         mainRect = subRect = {};
         root.setSize(width(), height());
         look = host.hostLook.value_or(Look{});
@@ -1228,18 +1325,24 @@ class Flyout final : public Surface {
                 look.wash = lazer::accent;
                 look.halo = rgba(std::lerp(lazer::accent.r, 1.f, .95f), std::lerp(lazer::accent.g, 1.f, .95f),
                                  std::lerp(lazer::accent.b, 1.f, .95f), 1.f);
+                look.railInk = hex("#DDD8E6");
+                look.section = hex("#F5F3F9");
+                look.face = hex("#ECE8F2");
+                look.track = hex("#DDD8E6");
+                look.sliderThumb = hex("#654CD9");
+                look.hoverWash = rgba(railInk.r, railInk.g, railInk.b, 0x14 / 255.f);
             }
             if (!host.config.flashGlow)
                 look.halo = look.tickHalo = transparent;
             accent = lazer::accent;
             selectedFill = lazer::selectedFill;
-            paper = host.light ? barLight : card;
+            paper = look.section;
             inkColor = host.light ? railInk : ink;
             secondary = host.light ? hex("#625D70") : muted;
         } else {
             accent = look.accent;
             selectedFill = look.selectedFill;
-            paper = look.surface;
+            paper = look.section;
             inkColor = look.ink;
             secondary = look.muted;
         }
@@ -1374,7 +1477,7 @@ class Flyout final : public Surface {
             bool parent = !h.column && h.action.type == Action::Submenu && !path.empty() && path.back() == h.action.id;
             h.level.target(highlight == h.action || parent ? 1 : 0);
             moving |= h.level.advance(fast, reduce);
-            h.hover->setOpacity(.12f * h.level.current);
+            h.hover->setOpacity(h.level.current);
             if (h.slider.track) {
                 moving |= h.slider.draw(h.pulse, look, reduce || closing);
                 continue;
@@ -1390,10 +1493,13 @@ class Flyout final : public Surface {
                 h.pulse.cancel();
             }
         }
-        // Clip the reveal at the physical bar edge. This layer never paints
-        // on the bar, even when attached to a floating bottom edge.
-        float extent = sub ? (bottom() ? height() - subRect.y : subRect.y + subRect.h) : 0;
-        float dy = (1 - reveal.current) * (bottom() ? 1 : -1) * max(mainRect.h, extent);
+        // Quick TwoLayerPopup.qml + BarPopupHost.qml:
+        // Keep the clip frame anchored to the bar edge; translate headerLayer by
+        // its own height (49px) and bodyLayer by the full popup height (mainRect.h+1)
+        // on the same reveal clock, with zero layer opacity fade and zero delay.
+        const float revP = reveal.current;
+        const float sign = bottom() ? 1.f : -1.f;
+        face->setOpacity(revP > 0.001f ? 1.f : 0.f);
         if (handoff) {
             moving |= handoffT.advance(page, reduce, Ease::OutCubic);
             const float p = handoffT.current;
@@ -1401,33 +1507,25 @@ class Flyout final : public Surface {
             const float cw = lerp(fromW, mainRect.w, p);
             const float ch = lerp(fromH, mainRect.h, p);
             const float cy = bottom() ? height() - ch : mainRect.y;
-            place(*face, round(cx), round(cy + dy), round(cw), round(ch));
+            place(*face, round(cx), round(cy), round(cw), round(ch));
             if (p >= 1.f)
                 handoff = false;
         } else {
-            place(*face, mainRect.x, mainRect.y + dy, mainRect.w, mainRect.h);
+            place(*face, mainRect.x, mainRect.y, mainRect.w, mainRect.h);
         }
+        const float headerDy = reduce ? 0.f : sign * 49.f * (1.f - revP);
+        const float bodyDy = reduce ? 0.f : sign * (mainRect.h + 1.f) * (1.f - revP);
+        if (headerLayer)
+            headerLayer->setPosition(0.f, round(headerBaseY + headerDy));
+        if (bodyLayer)
+            bodyLayer->setPosition(0.f, round(bodyBaseY + bodyDy));
         if (sub) {
+            float extent = bottom() ? height() - subRect.y : subRect.y + subRect.h;
+            float subDy = reduce ? 0.f : sign * max(mainRect.h, extent) * (1.f - revP);
             float scale = .7f + .3f * slide.current;
             sub->setScale(scale);
             sub->setTransformOrigin(submenuLeft ? subRect.w : 0, 0);
-            sub->setPosition(subRect.x + (submenuLeft ? 1 : -1) * (1 - slide.current) * subRect.w, subRect.y + dy);
-        }
-        // Two-layer staggered reveal (TwoLayerPopup.qml + BarPopupIdentity.qml):
-        // Header rail leads immediately; body content emerges from behind the
-        // rail with a delayed slide + opacity fade on open, and retracts cleanly
-        // together on close (no double delay on exit).
-        const float revP = reveal.current;
-        if (headerLayer) {
-            const float hp = (reduce || closing) ? revP : unit(revP / 0.45f);
-            headerLayer->setOpacity(hp);
-        }
-        if (bodyContents) {
-            constexpr float delayFrac = 0.22f;
-            const float cp = (reduce || closing) ? revP : unit((revP - delayFrac) / (1.f - delayFrac));
-            const float slideOffset = reduce ? 0.f : (1.f - cp) * 18.f * (bottom() ? 1.f : -1.f);
-            bodyContents->setOpacity(cp);
-            bodyContents->setPosition(0.f, round(-scroll[0].current + slideOffset));
+            sub->setPosition(subRect.x + (submenuLeft ? 1 : -1) * (1 - slide.current) * subRect.w, subRect.y + subDy);
         }
         if (closing && !moving)
             finished = true;
@@ -1451,8 +1549,10 @@ class Flyout final : public Surface {
     }
     void adjust(const Region &h) {
         auto &a = h.action;
+        constexpr float rangePad = 8.f;
+        const float sliderFrac = unit((px - (h.rect.x + rangePad)) / max(1.f, h.rect.w - 2.f * rangePad));
         if (a.type == Action::BrightnessSet) {
-            int pct = clamp<int>(lround(unit((px - h.rect.x) / h.rect.w) * 100), 1, 100);
+            int pct = clamp<int>(lround(sliderFrac * 100.f), 1, 100);
             host.setBrightnessPercent(pct);
             return;
         }
@@ -1462,7 +1562,7 @@ class Flyout final : public Surface {
             return;
         }
         if (auto d = device(*host.audio, a.kind, a.device); d && d->volumeWritable)
-            host.audio->setVolume(a.kind, a.device, lround(unit((px - h.rect.x) / h.rect.w) * 150));
+            host.audio->setVolume(a.kind, a.device, lround(sliderFrac * 150.f));
     }
     void invoke(Action a, int level) {
         flash = a;
@@ -1596,6 +1696,13 @@ class Flyout final : public Surface {
             if (host.config.managed && !a.key.empty()) {
                 host.dismiss();
                 sendHost("sidebar:" + a.key);
+            }
+            break;
+        case Action::AudioTab:
+            if (audioTab != clamp(a.id, 0, 2)) {
+                audioTab = clamp(a.id, 0, 2);
+                scroll[0].jump(0);
+                refresh();
             }
             break;
         case Action::ContextAction:
@@ -1734,6 +1841,7 @@ class Flyout final : public Surface {
             monthOffset = 0;
             selectedDate.clear();
             clockDue = 0;
+            audioTab = 0;
             hoveredParent = -1;
             submenuDue = 0;
             mediaSpectrum.clearWave();

@@ -327,6 +327,10 @@ lazer::Look NativePalette::look(bool reduce) const {
     l.tickHalo = glowFor(flashWash, &settingsRail);
     l.logoTint = osuPink;
     l.hoverWash = hoverFill;
+    l.section = adapted ? (light ? mixColor(surfaceContainerHigh, white, .84f) : surfaceContainerHigh) : hex("#282532");
+    l.track = adapted ? (light ? settingsRail : surfaceContainerHighest) : hex("#2E2A3A");
+    l.sliderThumb = adapted ? (light ? darker(primary, 1.15f) : lighter(primary, 1.35f)) : hex("#EBE5FF");
+    l.rowHover = light ? hoverFill : (adapted ? surfaceContainerHighest : hex("#363842"));
     l.curtains[0] = adapted ? mixColor(osuPink, white, .30f) : hex("#F492B8");
     l.curtains[1] = adapted ? mixColor(osuPink, white, .12f) : hex("#E56E97");
     l.curtains[2] = adapted ? mixColor(osuPink, black, .25f) : hex("#AC3F63");

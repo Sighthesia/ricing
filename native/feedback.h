@@ -11,7 +11,8 @@ struct Look {
     Color surface = hex("#1B1922"), headerFill = hex("#0B0A0F"), railInk = lazer::railInk, face = lazer::card,
           hoverFill = hex("#272332"), ink = lazer::ink, muted = lazer::muted, inactive = lazer::inactive,
           accent = lazer::accent, selectedFill = lazer::selectedFill, wash = lazer::ink, halo = lazer::ink,
-          tick = lazer::ink, tickHalo = hex("#DCDCDD"), logoTint = hex("#FF66AA"), hoverWash = hex("#FFFFFF14");
+          tick = lazer::ink, tickHalo = hex("#DCDCDD"), logoTint = hex("#FF66AA"), hoverWash = hex("#FFFFFF14"),
+          section = hex("#282532"), track = hex("#2E2A3A"), sliderThumb = hex("#EBE5FF"), rowHover = hex("#363842");
     Color curtains[4]{hex("#F492B8"), hex("#E56E97"), hex("#AC3F63"), hex("#75293F")};
     bool light = false, reduce = lazer::reducedMotion();
 
@@ -31,6 +32,16 @@ struct Look {
                            colorByte(hexByte(encoded[4], encoded[5])), colorByte(hexByte(encoded[6], encoded[7])));
             encoded.remove_prefix(8);
         }
+        // Derive settings-ladder popup tokens when receiving a 20-slot host Look.
+        section = light ? rgba(std::lerp(surface.r, 1.f, .45f), std::lerp(surface.g, 1.f, .45f),
+                               std::lerp(surface.b, 1.f, .45f), 1.f)
+                        : hoverFill;
+        track = light ? railInk : rgba(std::min(1.f, hoverFill.r * 1.15f), std::min(1.f, hoverFill.g * 1.15f),
+                                       std::min(1.f, hoverFill.b * 1.15f), 1.f);
+        sliderThumb = light ? rgba(accent.r / 1.15f, accent.g / 1.15f, accent.b / 1.15f, 1.f)
+                            : rgba(std::min(1.f, accent.r * 1.35f), std::min(1.f, accent.g * 1.35f),
+                                   std::min(1.f, accent.b * 1.35f), 1.f);
+        rowHover = light ? hoverWash : track;
     }
 };
 
