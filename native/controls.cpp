@@ -142,8 +142,11 @@ class Flyout final : public Surface {
     Node root;
     Node *face = nullptr, *sub = nullptr;
     Node *headerLayer = nullptr, *bodyLayer = nullptr, *bodyContents = nullptr;
+    Node *outHeader = nullptr, *outBody = nullptr;
     float headerBaseY = 0.f, bodyBaseY = 0.f;
-    bool hasHeaderLayer = true;
+    float fromBodyY = 0.f, fromBodyH = 0.f, fromFaceW = 0.f;
+    bool hasHeaderLayer = true, fromHasHeader = true;
+    bool captureOutgoing = false;
     int audioTab = 0; // 0=output, 1=input, 2=apps
     Color paper, inkColor, secondary;
     Color accent, selectedFill;
@@ -204,6 +207,7 @@ class Flyout final : public Surface {
         // Icon uses barIcon (inkColor), never accent. Close button is context-menu only;
         // hover menus with a sidebar counterpart show sidebar-right.svg instead.
         auto *hl = child<Node>(*face);
+        hl->setZIndex(2);
         headerBaseY = bottom() ? max(0.f, mainRect.h - 48.f) : 0.f;
         place(*hl, 0.f, headerBaseY, w, 48.f);
         headerLayer = hl;
@@ -325,6 +329,15 @@ class Flyout final : public Surface {
         }
         return *contents;
     }
+    void clearOutgoing() {
+        if (face) {
+            if (outHeader)
+                face->removeChild(outHeader);
+            if (outBody)
+                face->removeChild(outBody);
+        }
+        outHeader = outBody = nullptr;
+    }
     void rootPanel(float w, float h, bool withHeader = true) {
         w = min(w, float(width()));
         h = min(h, float(height()));
@@ -332,14 +345,17 @@ class Flyout final : public Surface {
         mainRect = {x, bottom() ? height() - h : 0, w, h};
         column = 0;
         hasHeaderLayer = withHeader;
-        face = child<Node>(root);
+        if (!face) {
+            face = child<Node>(root);
+            face->setClipChildren(true);
+        }
         place(*face, x, mainRect.y, w, h);
-        face->setClipChildren(true);
         // Body layer sits beneath headerLayer (z=0), tucked 1px under the 48px
         // rail so no dark seam appears between the two layers during reveal.
         bodyBaseY = withHeader ? (bottom() ? 0.f : 47.f) : 0.f;
         const float bodyH = withHeader ? max(1.f, h - 47.f) : h;
         bodyLayer = box(*face, paper);
+        bodyLayer->setZIndex(1);
         place(*bodyLayer, 0.f, bodyBaseY, w, bodyH);
         bodyLayer->setClipChildren(true);
         originX = x;
@@ -1310,12 +1326,43 @@ class Flyout final : public Surface {
         dirty = false;
         auto previous = std::move(regions);
         regions.clear();
-        if (face)
-            root.removeChild(face);
-        if (sub)
+        if (sub) {
             root.removeChild(sub);
-        face = sub = nullptr;
-        headerLayer = bodyLayer = bodyContents = nullptr;
+            sub = nullptr;
+        }
+        if (captureOutgoing && face && (headerLayer || bodyLayer)) {
+            // Preserve the departing panel's header and body inside `face` so
+            // both faces can slide across the shared seam (BarPopupMotion.js).
+            clearOutgoing();
+            outHeader = headerLayer;
+            outBody = bodyLayer;
+            fromBodyY = bodyBaseY;
+            fromBodyH = outBody ? outBody->height() : 0.f;
+            fromFaceW = mainRect.w > 0.f ? mainRect.w : fromW;
+            fromHasHeader = hasHeaderLayer;
+            if (outHeader) {
+                outHeader->setHitTestVisible(false);
+                outHeader->setZIndex(2);
+            }
+            if (outBody) {
+                outBody->setHitTestVisible(false);
+                outBody->setZIndex(0);
+            }
+            headerLayer = bodyLayer = bodyContents = nullptr;
+        } else if (handoff && face && (outHeader || outBody)) {
+            // Live refresh of the arriving panel while an exchange is in flight:
+            // keep `face` and the departing layers intact, only rebuild incoming.
+            if (headerLayer)
+                face->removeChild(headerLayer);
+            if (bodyLayer)
+                face->removeChild(bodyLayer);
+            headerLayer = bodyLayer = bodyContents = nullptr;
+        } else {
+            if (face)
+                root.removeChild(face);
+            face = headerLayer = bodyLayer = bodyContents = outHeader = outBody = nullptr;
+        }
+        captureOutgoing = false;
         mainRect = subRect = {};
         root.setSize(width(), height());
         look = host.hostLook.value_or(Look{});
@@ -1500,25 +1547,52 @@ class Flyout final : public Surface {
         const float revP = reveal.current;
         const float sign = bottom() ? 1.f : -1.f;
         face->setOpacity(revP > 0.001f ? 1.f : 0.f);
+        float frameH = mainRect.h;
+        float inX = 0.f, outX = 0.f;
         if (handoff) {
             moving |= handoffT.advance(page, reduce, Ease::OutCubic);
             const float p = handoffT.current;
             const float cx = lerp(fromX, mainRect.x, p);
             const float cw = lerp(fromW, mainRect.w, p);
             const float ch = lerp(fromH, mainRect.h, p);
+            frameH = ch;
             const float cy = bottom() ? height() - ch : mainRect.y;
             place(*face, round(cx), round(cy), round(cw), round(ch));
-            if (p >= 1.f)
+            // Quick BarPopupMotion.exchangeGeometry: one seam shared by both faces
+            // so the outgoing panel pushes out as the incoming panel slides in.
+            const float outW = fromFaceW > 0.f ? fromFaceW : fromW;
+            const float seam = handoffDir > 0.f ? (1.f - p) * fromW : p * mainRect.w;
+            inX = handoffDir > 0.f ? seam : seam - mainRect.w;
+            outX = handoffDir > 0.f ? seam - outW : seam;
+            if (outBody) {
+                const float needH = max(fromBodyH, ch - (fromHasHeader ? 47.f : 0.f));
+                outBody->setSize(outW, max(1.f, needH));
+            }
+            if (bodyLayer) {
+                const float needInH = max(bodyHeight(), ch - (hasHeaderLayer ? 47.f : 0.f));
+                bodyLayer->setSize(mainRect.w, max(1.f, needInH));
+            }
+            if (p >= 1.f) {
                 handoff = false;
+                clearOutgoing();
+                if (bodyLayer)
+                    bodyLayer->setSize(mainRect.w, bodyHeight());
+                inX = 0.f;
+            }
         } else {
             place(*face, mainRect.x, mainRect.y, mainRect.w, mainRect.h);
         }
         const float headerDy = reduce ? 0.f : sign * 49.f * (1.f - revP);
-        const float bodyDy = reduce ? 0.f : sign * (mainRect.h + 1.f) * (1.f - revP);
+        const float bodyDy = reduce ? 0.f : sign * (frameH + 1.f) * (1.f - revP);
+        const float liveHeaderY = bottom() ? max(0.f, frameH - 48.f) : 0.f;
         if (headerLayer)
-            headerLayer->setPosition(0.f, round(headerBaseY + headerDy));
+            headerLayer->setPosition(round(inX), round(liveHeaderY + headerDy));
+        if (outHeader)
+            outHeader->setPosition(round(outX), round(liveHeaderY + headerDy));
         if (bodyLayer)
-            bodyLayer->setPosition(0.f, round(bodyBaseY + bodyDy));
+            bodyLayer->setPosition(round(inX), round(bodyBaseY + bodyDy));
+        if (outBody)
+            outBody->setPosition(round(outX), round(fromBodyY + bodyDy));
         if (sub) {
             float extent = bottom() ? height() - subRect.y : subRect.y + subRect.h;
             float subDy = reduce ? 0.f : sign * max(mainRect.h, extent) * (1.f - revP);
@@ -1855,10 +1929,13 @@ class Flyout final : public Surface {
                 fromH = handoff ? face->height() : mainRect.h;
                 handoffDir = (x + host.config.margin >= anchor) ? 1.f : -1.f;
                 handoff = true;
+                captureOutgoing = true;
                 handoffT.jump(0);
                 handoffT.target(1);
             } else {
                 handoff = false;
+                captureOutgoing = false;
+                clearOutgoing();
                 reveal.jump(0);
                 reveal.target(1);
             }
