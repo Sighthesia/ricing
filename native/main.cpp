@@ -221,6 +221,12 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     unique_ptr<Panel> panel;
     unique_ptr<LockScreen> lock;
     unique_ptr<ClockPlacementService> clockPlacement;
+    struct SavedLockWorkspace {
+        string output;
+        uint64_t wsId = 0;
+        bool focused = false;
+    };
+    vector<SavedLockWorkspace> savedLockWorkspaces;
     bool lockReflowActive = false;
     long long lockReflowUntil = 0;
     Panel::ReturnState interrupted;
@@ -808,6 +814,54 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 if (lockReflowActive && micros() < lockReflowUntil)
                     return false;
                 return true;
+            });
+        lock->setWorkspaceHooks(
+            [&]() -> bool { return niri.connected && !niri.workspaces.empty(); },
+            [&]() {
+                if (!niri.connected)
+                    return;
+                savedLockWorkspaces.clear();
+                niri.closeOverview();
+                unordered_map<string, const Niri::Workspace *> activeByOut;
+                unordered_map<string, const Niri::Workspace *> emptyByOut;
+                auto hasWindows = [&](uint64_t wsId) {
+                    return ranges::any_of(niri.windows, [wsId](const Niri::Window &w) { return w.workspace == wsId; });
+                };
+                for (const auto &ws : niri.workspaces) {
+                    if (ws.active)
+                        activeByOut[ws.output] = &ws;
+                    if (ws.activeWindow == 0 && !hasWindows(ws.id)) {
+                        auto it = emptyByOut.find(ws.output);
+                        if (it == emptyByOut.end() || ws.index > it->second->index)
+                            emptyByOut[ws.output] = &ws;
+                    }
+                }
+                for (const auto &[out, activeWs] : activeByOut) {
+                    auto it = emptyByOut.find(out);
+                    if (it == emptyByOut.end() || !it->second || it->second->id == activeWs->id)
+                        continue;
+                    savedLockWorkspaces.push_back({out, activeWs->id, activeWs->focused});
+                    niri.focusWorkspace(it->second->id);
+                }
+                niri.tick();
+                trace("lock_workspace_push", "saved=%zu", savedLockWorkspaces.size());
+            },
+            [&]() {
+                if (!niri.connected || savedLockWorkspaces.empty()) {
+                    savedLockWorkspaces.clear();
+                    return;
+                }
+                const size_t count = savedLockWorkspaces.size();
+                // Restore unfocused outputs first, then the originally-focused output last.
+                for (const auto &entry : savedLockWorkspaces)
+                    if (!entry.focused)
+                        niri.focusWorkspace(entry.wsId);
+                for (const auto &entry : savedLockWorkspaces)
+                    if (entry.focused)
+                        niri.focusWorkspace(entry.wsId);
+                savedLockWorkspaces.clear();
+                niri.tick();
+                trace("lock_workspace_restore", "count=%zu", count);
             });
         syncLockBackdrop();
         lock->startup();

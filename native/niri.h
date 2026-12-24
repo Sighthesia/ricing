@@ -1,6 +1,7 @@
 #pragma once
 #include <chrono>
 #include <cstdint>
+#include <deque>
 #include <poll.h>
 #include <string>
 #include <vector>
@@ -38,6 +39,7 @@ class Niri {
     void dispatch(const std::vector<pollfd> &fds);
     void focusWorkspace(uint64_t id);
     void focusWindow(uint64_t id);
+    void closeOverview();
 
   private:
     using Clock = std::chrono::steady_clock;
@@ -51,7 +53,8 @@ class Niri {
         bool pump(const std::vector<pollfd> &fds);
     };
 
-    std::string path, nextAction;
+    std::string path;
+    std::deque<std::string> actionQueue;
     Channel stream, request;
     Clock::time_point retry{};
     bool refresh = false, fetching = false;

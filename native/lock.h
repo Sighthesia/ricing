@@ -53,6 +53,8 @@ class LockScreen {
 
     void setStandbyHooks(std::function<void(bool active, bool photograph)> onStandby,
                          std::function<bool()> isDesktopClear);
+    void setWorkspaceHooks(std::function<bool()> available, std::function<void()> pushToEmpty,
+                           std::function<void()> restoreSaved);
 
     bool available() const;
     bool active() const;

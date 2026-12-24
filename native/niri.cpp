@@ -79,7 +79,7 @@ bool Niri::Channel::pump(const std::vector<pollfd> &fds) {
 void Niri::disconnect() {
     stream.reset();
     request.reset();
-    nextAction.clear();
+    actionQueue.clear();
     refresh = fetching = false;
     retry = Clock::now() + 2s;
     if (connected) {
@@ -106,20 +106,25 @@ void Niri::tick() {
     }
     if (now >= request.deadline)
         request.reset();
-    if (request.fd < 0 && (refresh || !nextAction.empty())) {
-        fetching = nextAction.empty();
+    if (request.fd < 0 && (refresh || !actionQueue.empty())) {
+        fetching = actionQueue.empty();
         requestedEpoch = windowEpoch;
-        request.start(path, fetching ? R"("Windows")" : std::move(nextAction));
-        nextAction.clear();
-        if (fetching)
+        std::string cmd;
+        if (fetching) {
+            cmd = R"("Windows")";
             refresh = false;
+        } else {
+            cmd = std::move(actionQueue.front());
+            actionQueue.pop_front();
+        }
+        request.start(path, std::move(cmd));
     }
 }
 
 int Niri::timeoutMs() const {
     if (path.empty())
         return -1;
-    if (request.fd < 0 && (refresh || !nextAction.empty()))
+    if (request.fd < 0 && (refresh || !actionQueue.empty()))
         return 0;
     auto deadline = stream.fd < 0 ? retry : std::min(stream.deadline, request.deadline);
     if (deadline == Clock::time_point::max())
@@ -143,12 +148,17 @@ void Niri::dispatch(const std::vector<pollfd> &fds) {
 
 void Niri::focusWorkspace(uint64_t id) {
     if (connected)
-        nextAction = Json{{"Action", {{"FocusWorkspace", {{"reference", {{"Id", id}}}}}}}}.dump();
+        actionQueue.push_back(Json{{"Action", {{"FocusWorkspace", {{"reference", {{"Id", id}}}}}}}}.dump());
 }
 
 void Niri::focusWindow(uint64_t id) {
     if (connected)
-        nextAction = Json{{"Action", {{"FocusWindow", {{"id", id}}}}}}.dump();
+        actionQueue.push_back(Json{{"Action", {{"FocusWindow", {{"id", id}}}}}}.dump());
+}
+
+void Niri::closeOverview() {
+    if (connected)
+        actionQueue.push_back(Json{{"Action", {{"CloseOverview", Json::object()}}}}.dump());
 }
 
 namespace {

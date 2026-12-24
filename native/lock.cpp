@@ -64,6 +64,10 @@ constexpr long long kStanddownBudgetUs = 650'000;
 constexpr long long kPrepareScreenshotFailsafeUs = 2'400'000;
 constexpr long long kPrepareWallpaperFailsafeUs = 400'000;
 constexpr long long kExitFailsafeUs = 2'890'000;
+constexpr long long kWorkspaceCommitAtUs = 620'000;
+constexpr long long kOverlayConfigureTimeoutUs = 450'000;
+constexpr long long kOverlayExitHoldTimeoutUs = 250'000;
+constexpr long long kOverlayExitFailsafeUs = 900'000;
 constexpr long long kMaxDecodePixels = 8LL * 1024 * 1024;
 
 // MotionTokens durations (ms) matching modules/lock/* + MotionTokens.qml.
@@ -169,11 +173,17 @@ string sessionKey() {
     return {};
 }
 
-string configuredBackgroundMode() {
+string configuredBackgroundMode(bool workspaceAvailable) {
     const char *env = g_getenv("AFLOAT_LOCK_BACKGROUND");
-    if (env && g_ascii_strcasecmp(env, "wallpaper") == 0)
-        return "wallpaper";
-    return "screenshot";
+    if (env && *env) {
+        if (g_ascii_strcasecmp(env, "wallpaper") == 0)
+            return "wallpaper";
+        if (g_ascii_strcasecmp(env, "screenshot") == 0)
+            return "screenshot";
+        if (g_ascii_strcasecmp(env, "workspace") == 0)
+            return workspaceAvailable ? "workspace" : "screenshot";
+    }
+    return workspaceAvailable ? "workspace" : "screenshot";
 }
 
 bool selfTestEnabled() {
@@ -381,6 +391,7 @@ struct LockView {
     string uiFont;
     bool lockClockAutoPlacement = true;
     bool screenshotMode = false;
+    bool workspaceMode = false;
     bool reducedMotion = false;
     ClockPlacementService *clockPlacement = nullptr;
 
@@ -404,6 +415,10 @@ struct LockView {
 };
 
 class LockSurface final : public Surface {
+  public:
+    enum class Role { SessionLock, OverlayEntry, OverlayExit };
+
+  private:
     enum class Phase {
         WaitingCommit,
         WaitingGrace,
@@ -412,6 +427,8 @@ class LockSurface final : public Surface {
         UnlockFeedback,
         UnlockCollapse,
         ContentFall,
+        WaitOverlayExit,
+        OverlayExitHold,
         ExitWave,
         ExitSettle,
         ReleaseReady,
@@ -454,7 +471,9 @@ class LockSurface final : public Surface {
         uint64_t seenFlashSerial = 0;
     };
 
-    ext_session_lock_surface_v1 *role = nullptr;
+    Role surfaceRole = Role::SessionLock;
+    ext_session_lock_surface_v1 *lockRole = nullptr;
+    zwlr_layer_surface_v1 *layerRole = nullptr;
     wl_output *output = nullptr;
     string outputName;
     RenderContext &renderer;
@@ -471,6 +490,7 @@ class LockSurface final : public Surface {
     array<Box *, 4> waveBands{};
     Node *openedRegion = nullptr;
     Node *openedContent = nullptr;
+    Box *openedFloor = nullptr;
     Node *wallpaperHost = nullptr;
     Image *wallpaperImg = nullptr;
     Node *foregroundBody = nullptr;
@@ -571,6 +591,23 @@ class LockSurface final : public Surface {
         self->syncPlacement(false);
         self->requestUpdate();
         self->requestRedraw();
+    }
+
+    static void handleLayerConfigure(void *data, zwlr_layer_surface_v1 *surface, uint32_t serial, uint32_t width,
+                                     uint32_t height) {
+        auto *self = static_cast<LockSurface *>(data);
+        zwlr_layer_surface_v1_ack_configure(surface, serial);
+        self->onConfigure(width, height);
+        self->configured = true;
+        self->dirty = true;
+        self->syncPlacement(false);
+        self->requestUpdate();
+        self->requestRedraw();
+    }
+
+    static void handleLayerClosed(void *data, zwlr_layer_surface_v1 *) {
+        auto *self = static_cast<LockSurface *>(data);
+        self->phase = Phase::ReleaseReady;
     }
 
     void releaseTextureReq(optional<ImageDecodeRequest> &req, AsyncTextureCache::ReadySubscription &sub,
@@ -1267,6 +1304,13 @@ class LockSurface final : public Surface {
             contentFallProgress = t;
             if (t >= 1.f) {
                 contentFallProgress = 1.f;
+                if (surfaceRole == Role::SessionLock && view.workspaceMode) {
+                    // Hold pure opaque wallpaper on SessionLock until the transparent
+                    // LAYER_OVERLAY exit curtain has committed frame 0 underneath.
+                    phase = Phase::WaitOverlayExit;
+                    phaseStart = now;
+                    return false;
+                }
                 exitWaveActive = true;
                 waveExitFrom = waveProgress;
                 exitBodyProgress = 1.f;
@@ -1279,6 +1323,10 @@ class LockSurface final : public Surface {
             return true;
         }
 
+        case Phase::WaitOverlayExit:
+        case Phase::OverlayExitHold:
+            return false;
+
         case Phase::ExitWave: {
             const float age = float(now - phaseStart) * 0.001f;
             const float t = lazer::unit(age / kWaveExitMs);
@@ -1287,6 +1335,10 @@ class LockSurface final : public Surface {
             if (t >= 1.f) {
                 exitBodyProgress = 0.f;
                 waveProgress = 0.f;
+                if (surfaceRole == Role::OverlayExit) {
+                    phase = Phase::ReleaseReady;
+                    return false;
+                }
                 phase = Phase::ExitSettle;
                 phaseStart = now;
             }
@@ -1319,17 +1371,19 @@ class LockSurface final : public Surface {
 
         bool moving = advanceTimeline(reduce);
 
-        // Root & opaque floor.
+        // Root & opaque floor (hidden on transparent OverlayEntry/OverlayExit so
+        // live Niri workspaces are visible above the wave curtain).
+        const bool isOverlay = surfaceRole != Role::SessionLock;
         lazer::place(root, 0.f, 0.f, w, h);
         lazer::place(*baseRect, 0.f, 0.f, w, h);
         baseRect->setFill(view.theme.surface);
-        const bool hideFloor = exiting && exitWaveActive && exitDesktopReady();
+        const bool hideFloor = isOverlay || (exiting && exitWaveActive && exitDesktopReady());
         baseRect->setVisible(!hideFloor);
 
         // Covered pre-lock screenshot (shrinking from bottom as wave passes 0.3..1.0).
         const float maskProgress = lazer::unit((waveProgress - 0.3f) / 0.7f);
         const float coveredH = h * (1.f - maskProgress);
-        const bool showCovered = !exitWaveActive && coveredH > 0.5f && screenshotTex.valid();
+        const bool showCovered = !isOverlay && !exitWaveActive && coveredH > 0.5f && screenshotTex.valid();
         coveredBaseClip->setVisible(showCovered);
         if (showCovered) {
             lazer::place(*coveredBaseClip, 0.f, 0.f, w, coveredH);
@@ -1338,8 +1392,8 @@ class LockSurface final : public Surface {
                 screenshotImg->setExternalTexture(r, screenshotTex);
         }
 
-        // Exit desktop image (snapshot if captured, else wallpaper).
-        const bool showExitDesktop = exitWaveActive && exitDesktopReady();
+        // Exit desktop image (snapshot if captured, else wallpaper; omitted on OverlayExit).
+        const bool showExitDesktop = !isOverlay && exitWaveActive && exitDesktopReady();
         exitDesktopImg->setVisible(showExitDesktop);
         if (showExitDesktop) {
             const TextureHandle &exitTex = screenshotTex.valid() ? screenshotTex : wallpaperTex;
@@ -1349,7 +1403,8 @@ class LockSurface final : public Surface {
         }
 
         // Four-band osu!lazer fullscreen wave curtain.
-        const bool showWave = waveProgress > 0.0005f && (phase != Phase::Settled || exitWaveActive);
+        const bool showWave =
+            waveProgress > 0.0005f && phase != Phase::OverlayExitHold && (phase != Phase::Settled || exitWaveActive);
         waveLayer->setVisible(showWave);
         if (showWave) {
             lazer::place(*waveLayer, 0.f, 0.f, w, h);
@@ -1360,7 +1415,8 @@ class LockSurface final : public Surface {
         }
 
         // Opened two-viewport body containing pinned wallpaper + moving foreground UI.
-        const float bodyProgress = exitWaveActive ? exitBodyProgress : entryBodyProgress;
+        const float bodyProgress =
+            (surfaceRole == Role::OverlayExit || exitWaveActive) ? exitBodyProgress : entryBodyProgress;
         const bool showOpened = bodyProgress > 0.0005f;
         openedRegion->setVisible(showOpened);
         if (showOpened) {
@@ -1368,6 +1424,11 @@ class LockSurface final : public Surface {
             const float bodyY = reduce ? 0.f : h * 2.f * (1.f - bodyProgress);
             lazer::place(*openedContent, 0.f, bodyY, w, h);
             openedContent->setOpacity(reduce ? bodyProgress : 1.f);
+
+            // Solid theme floor inside openedContent guarantees zero bleed if no wallpaper is set.
+            lazer::place(*openedFloor, 0.f, 0.f, w, h);
+            openedFloor->setFill(view.theme.surface);
+            openedFloor->setVisible(!wallpaperTex.valid());
 
             // Wallpaper pinned to viewport coordinates while clipped by openedContent.
             lazer::place(*wallpaperHost, 0.f, -bodyY, w, h);
@@ -1379,30 +1440,34 @@ class LockSurface final : public Surface {
                     wallpaperImg->setExternalTexture(r, wallpaperTex);
             }
 
-            lazer::place(*foregroundBody, 0.f, 0.f, w, h);
+            const bool showForeground = surfaceRole != Role::OverlayExit;
+            foregroundBody->setVisible(showForeground);
+            if (showForeground) {
+                lazer::place(*foregroundBody, 0.f, 0.f, w, h);
 
-            // Staggered rise/fall vertical offsets (bottom-to-top: actions -> control -> clock).
-            const float controlDist = lock_theme::travelBelow(h, h - kControlBottomMargin, kControlHeight);
-            const float actionDist = controlDist;
-            // Estimate clock block height for travel distance (exact after buildClock).
-            const float estClockH = clockHost->height() > 1.f ? clockHost->height() : 160.f;
-            const float clockBottom = clockCenterY.current * h + estClockH * 0.5f;
-            const float clockDist = lock_theme::travelBelow(h, clockBottom, estClockH);
+                // Staggered rise/fall vertical offsets (bottom-to-top: actions -> control -> clock).
+                const float controlDist = lock_theme::travelBelow(h, h - kControlBottomMargin, kControlHeight);
+                const float actionDist = controlDist;
+                const float estClockH = clockHost->height() > 1.f ? clockHost->height() : 160.f;
+                const float clockBottom = clockCenterY.current * h + estClockH * 0.5f;
+                const float clockDist = lock_theme::travelBelow(h, clockBottom, estClockH);
 
-            auto blockOffset = [&](int idx, float dist) {
-                if (reduce)
-                    return 0.f;
-                const float riseOff =
-                    entryContentProgress < 1.f ? (1.f - lock_theme::contentSlot(entryContentProgress, idx, true)) * dist
-                                               : 0.f;
-                const float fallOff =
-                    contentFallProgress > 0.f ? lock_theme::contentSlot(contentFallProgress, idx, false) * dist : 0.f;
-                return riseOff + fallOff;
-            };
+                auto blockOffset = [&](int idx, float dist) {
+                    if (reduce)
+                        return 0.f;
+                    const float riseOff = entryContentProgress < 1.f
+                                              ? (1.f - lock_theme::contentSlot(entryContentProgress, idx, true)) * dist
+                                              : 0.f;
+                    const float fallOff =
+                        contentFallProgress > 0.f ? lock_theme::contentSlot(contentFallProgress, idx, false) * dist
+                                                  : 0.f;
+                    return riseOff + fallOff;
+                };
 
-            moving |= advanceClock(r, w, h, reduce, blockOffset(0, clockDist));
-            moving |= advanceAuthControl(r, w, h, reduce, blockOffset(1, controlDist));
-            moving |= advanceActionBar(r, w, h, reduce, blockOffset(2, actionDist));
+                moving |= advanceClock(r, w, h, reduce, blockOffset(0, clockDist));
+                moving |= advanceAuthControl(r, w, h, reduce, blockOffset(1, controlDist));
+                moving |= advanceActionBar(r, w, h, reduce, blockOffset(2, actionDist));
+            }
         }
 
         animating = moving;
@@ -1417,13 +1482,15 @@ class LockSurface final : public Surface {
 
   public:
     LockSurface(WaylandConnection &connection, RenderContext &renderContext, LockView &sharedView,
-                string initialScreenshot, function<void()> exitWaveCb)
-        : Surface(connection), renderer(renderContext), cache(renderContext.asyncTextureCache()), view(sharedView),
-          screenshotPath(std::move(initialScreenshot)), onExitWaveStarted(std::move(exitWaveCb)) {
-        setDebugName("afloat-native-lock");
+                string initialScreenshot, function<void()> exitWaveCb, Role roleKind = Role::SessionLock)
+        : Surface(connection), surfaceRole(roleKind), renderer(renderContext), cache(renderContext.asyncTextureCache()),
+          view(sharedView), screenshotPath(std::move(initialScreenshot)), onExitWaveStarted(std::move(exitWaveCb)) {
+        setDebugName(roleKind == Role::SessionLock   ? "afloat-native-lock"
+                     : roleKind == Role::OverlayEntry ? "afloat-native-lock-entry"
+                                                      : "afloat-native-lock-exit");
         setRenderContext(&renderer);
         setHoldFirstFrameForPendingContent(false);
-        setOpaque(true);
+        setOpaque(roleKind == Role::SessionLock);
 
         clockCenterX.jump(0.5f);
         clockCenterY.jump(0.5f);
@@ -1463,6 +1530,8 @@ class LockSurface final : public Surface {
         openedRegion->setVisible(false);
         openedContent = lazer::child<Node>(*openedRegion);
         openedContent->setClipChildren(true);
+        openedFloor = lazer::box(*openedContent, view.theme.surface);
+        openedFloor->setVisible(false);
         wallpaperHost = lazer::child<Node>(*openedContent);
         wallpaperImg = lazer::child<Image>(*wallpaperHost);
         wallpaperImg->setFit(ImageFit::Cover);
@@ -1533,9 +1602,12 @@ class LockSurface final : public Surface {
         releaseTextureReq(wallpaperReq, wallpaperSub, wallpaperTex);
         if (m_surface)
             m_connection.unregisterSurface(m_surface);
-        if (role)
-            ext_session_lock_surface_v1_destroy(role);
-        role = nullptr;
+        if (lockRole)
+            ext_session_lock_surface_v1_destroy(lockRole);
+        lockRole = nullptr;
+        if (layerRole)
+            zwlr_layer_surface_v1_destroy(layerRole);
+        layerRole = nullptr;
     }
 
     bool initialize() override { return false; }
@@ -1545,15 +1617,100 @@ class LockSurface final : public Surface {
         outputName = std::move(name);
         if (!createWlSurface())
             return false;
-        role = ext_session_lock_v1_get_lock_surface(lock, m_surface, output);
-        if (!role)
+        lockRole = ext_session_lock_v1_get_lock_surface(lock, m_surface, output);
+        if (!lockRole)
             return false;
         static const ext_session_lock_surface_v1_listener listener{
             .configure = &LockSurface::handleConfigure,
         };
-        ext_session_lock_surface_v1_add_listener(role, &listener, this);
+        ext_session_lock_surface_v1_add_listener(lockRole, &listener, this);
         setRunning(true);
         return true;
+    }
+
+    bool initializeOverlay(wl_output *target, string name) {
+        output = target;
+        outputName = std::move(name);
+        auto *shell = m_connection.extension<LayerShell>().shell;
+        if (!shell || !createWlSurface())
+            return false;
+        const char *ns = surfaceRole == Role::OverlayEntry ? "afloat-lock-entry" : "afloat-lock-exit";
+        layerRole = zwlr_layer_shell_v1_get_layer_surface(shell, m_surface, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, ns);
+        if (!layerRole)
+            return false;
+        static const zwlr_layer_surface_v1_listener listener{
+            .configure = &LockSurface::handleLayerConfigure,
+            .closed = &LockSurface::handleLayerClosed,
+        };
+        zwlr_layer_surface_v1_add_listener(layerRole, &listener, this);
+        zwlr_layer_surface_v1_set_anchor(layerRole, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP |
+                                                        ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
+                                                        ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
+                                                        ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
+        zwlr_layer_surface_v1_set_size(layerRole, 0, 0);
+        zwlr_layer_surface_v1_set_exclusive_zone(layerRole, -1);
+        zwlr_layer_surface_v1_set_keyboard_interactivity(
+            layerRole, surfaceRole == Role::OverlayEntry ? ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE
+                                                         : ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
+        if (surfaceRole == Role::OverlayExit) {
+            setInputRegion({});
+            waveProgress = 1.f;
+            exitBodyProgress = 1.f;
+            contentFallProgress = 1.f;
+            exiting = true;
+            phase = Phase::OverlayExitHold;
+            phaseStart = micros();
+        }
+        setRunning(true);
+        wl_surface_commit(m_surface);
+        return true;
+    }
+
+    void startSeamlessEntry(long long startUs) {
+        entryStart = startUs;
+        if (view.reducedMotion) {
+            waveProgress = 1.f;
+            entryBodyProgress = 1.f;
+            entryContentProgress = 1.f;
+            phase = Phase::Settled;
+        } else {
+            phase = Phase::Entering;
+        }
+        dirty = true;
+        requestUpdate();
+    }
+
+    void adoptSeamlessEntry(long long startUs) {
+        entryStart = startUs;
+        const float age = max(0.f, float(micros() - startUs) * 0.001f);
+        if (view.reducedMotion || age >= kWaveEnterMs) {
+            waveProgress = 1.f;
+            entryBodyProgress = 1.f;
+            entryContentProgress = 1.f;
+            phase = Phase::Settled;
+        } else {
+            waveProgress = 1.f;
+            entryBodyProgress = 1.f;
+            entryContentProgress = lazer::unit(age / kContentSpanMs);
+            phase = Phase::Entering;
+        }
+        dirty = true;
+        requestUpdate();
+    }
+
+    void startOverlayExitWave() {
+        if (surfaceRole != Role::OverlayExit)
+            return;
+        exiting = true;
+        exitWaveActive = true;
+        waveExitFrom = 1.f;
+        waveProgress = 1.f;
+        exitBodyProgress = 1.f;
+        phase = Phase::ExitWave;
+        phaseStart = micros();
+        trace("lock_overlay_exit_wave", "output=%s", outputName.c_str());
+        dirty = true;
+        requestUpdate();
     }
 
     void startEntryReveal() {
@@ -1631,9 +1788,15 @@ class LockSurface final : public Surface {
 
     const string &name() const { return outputName; }
     wl_output *targetOutput() const { return output; }
+    bool isConfigured() const { return configured; }
     bool committedFrame() const { return frameCommitted; }
+    bool waitingOverlayExit() const { return phase == Phase::WaitOverlayExit; }
     bool releaseReady() const { return phase == Phase::ReleaseReady; }
-    bool isAnimating() const { return animating || (phase != Phase::Settled && phase != Phase::WaitingCommit); }
+    bool isAnimating() const {
+        return animating ||
+               (phase != Phase::Settled && phase != Phase::WaitingCommit && phase != Phase::WaitOverlayExit &&
+                phase != Phase::OverlayExitHold && phase != Phase::ReleaseReady);
+    }
     bool interactive() const { return !exiting && (entryBodyProgress > 0.01f || view.reducedMotion); }
 
     int nextTimerMs() const {
@@ -1684,8 +1847,15 @@ class LockSurface final : public Surface {
 } // namespace
 
 struct LockScreen::Impl {
-    enum class State { Idle, Preparing, Locked, Exiting };
-    enum class PrepPhase { None, Standdown, Capturing, Decoding };
+    enum class State { Idle, Preparing, Locked, Exiting, OverlayExiting };
+    enum class PrepPhase {
+        None,
+        Standdown,
+        Capturing,
+        Decoding,
+        WorkspaceOverlayConfigure,
+        WorkspaceOverlaySweep,
+    };
 
     struct CaptureJob {
         wl_output *output = nullptr;
@@ -1709,6 +1879,8 @@ struct LockScreen::Impl {
     State state = State::Idle;
     PrepPhase prepPhase = PrepPhase::None;
     bool screenshotMode = false;
+    bool workspaceMode = false;
+    bool workspacePushed = false;
     bool lockedEvent = false;
     bool startupFlag = false;
     bool selfTestArmed = false;
@@ -1719,12 +1891,20 @@ struct LockScreen::Impl {
     Backdrop backdrop;
     LockView view;
     vector<unique_ptr<LockSurface>> surfaces;
+    vector<unique_ptr<LockSurface>> overlaySurfaces;
     vector<pid_t> zombies;
     ext_session_lock_v1 *lockObj = nullptr;
 
-    // Preparation: stand-down, grim capture, texture pre-decode.
+    // Preparation: stand-down, grim capture, texture pre-decode, workspace overlay.
     function<void(bool active, bool photograph)> onStandby;
     function<bool()> isDesktopClear;
+    function<bool()> workspaceAvailable;
+    function<void()> workspacePush;
+    function<void()> workspaceRestore;
+    long long seamlessEntryStart = 0;
+    long long overlayConfigureDeadline = 0;
+    long long overlayExitHoldDeadline = 0;
+    long long overlayExitFailsafeAt = 0;
     uint64_t captureGeneration = 0;
     long long standdownDeadline = 0;
     long long prepareDeadline = 0;
@@ -1761,6 +1941,7 @@ struct LockScreen::Impl {
         abortCaptures();
         clearPreDecodes();
         cleanupSnapshotFiles();
+        overlaySurfaces.clear();
         surfaces.clear();
         // Never send unlock_and_destroy from teardown: a graceful exit while
         // locked must leave the compositor session locked.
@@ -1778,8 +1959,26 @@ struct LockScreen::Impl {
             return "locked";
         case State::Exiting:
             return "exiting";
+        case State::OverlayExiting:
+            return "overlay_exiting";
         }
         return "idle";
+    }
+
+    void pushWorkspacesOnce() {
+        if (!workspaceMode || workspacePushed)
+            return;
+        workspacePushed = true;
+        if (workspacePush)
+            workspacePush();
+    }
+
+    void restoreWorkspacesOnce() {
+        if (!workspacePushed)
+            return;
+        workspacePushed = false;
+        if (workspaceRestore)
+            workspaceRestore();
     }
 
     void reapZombies() {
@@ -1849,6 +2048,7 @@ struct LockScreen::Impl {
         view.lockClockAutoPlacement = backdrop.lockClockAutoPlacement;
         view.clockPlacement = backdrop.clockPlacement;
         view.screenshotMode = screenshotMode;
+        view.workspaceMode = workspaceMode;
         view.reducedMotion = lazer::reducedMotion();
     }
 
@@ -1873,6 +2073,8 @@ struct LockScreen::Impl {
             view.actionError = false;
         }
         for (auto &surface : surfaces)
+            surface->applyView();
+        for (auto &surface : overlaySurfaces)
             surface->applyView();
     }
 
@@ -1910,13 +2112,62 @@ struct LockScreen::Impl {
             trace("lock_output_failed", "output=%s", wo.connectorName.c_str());
             return false;
         }
-        if (state == State::Locked)
+        if (workspaceMode && seamlessEntryStart > 0)
+            created->adoptSeamlessEntry(seamlessEntryStart);
+        else if (state == State::Locked)
             created->startEntryReveal();
         else if (state == State::Exiting)
             created->startUnlockSequence();
         trace("lock_output_added", "output=%s total=%zu", created->name().c_str(), surfaces.size() + 1);
         surfaces.push_back(std::move(created));
         return true;
+    }
+
+    void startWorkspaceEntryOverlay() {
+        overlaySurfaces.clear();
+        refreshClock(true);
+        for (const auto &wo : connection.outputs()) {
+            if (!wo.output)
+                continue;
+            auto created =
+                make_unique<LockSurface>(connection, renderer, view, string{}, nullptr, LockSurface::Role::OverlayEntry);
+            if (created->initializeOverlay(wo.output, wo.connectorName))
+                overlaySurfaces.push_back(std::move(created));
+        }
+        if (overlaySurfaces.empty()) {
+            pushWorkspacesOnce();
+            commitLock();
+            return;
+        }
+        prepPhase = PrepPhase::WorkspaceOverlayConfigure;
+        overlayConfigureDeadline = micros() + kOverlayConfigureTimeoutUs;
+        syncView();
+        wl_display_flush(connection.display());
+    }
+
+    void mountWorkspaceExitOverlay() {
+        overlaySurfaces.clear();
+        for (const auto &wo : connection.outputs()) {
+            if (!wo.output)
+                continue;
+            auto created =
+                make_unique<LockSurface>(connection, renderer, view, string{}, nullptr, LockSurface::Role::OverlayExit);
+            if (created->initializeOverlay(wo.output, wo.connectorName))
+                overlaySurfaces.push_back(std::move(created));
+        }
+        overlayExitHoldDeadline = micros() + kOverlayExitHoldTimeoutUs;
+        trace("lock_overlay_exit_mount", "outputs=%zu", overlaySurfaces.size());
+        wl_display_flush(connection.display());
+    }
+
+    void finishDecodingStage() {
+        if (workspaceMode && !view.reducedMotion)
+            startWorkspaceEntryOverlay();
+        else {
+            if (workspaceMode)
+                pushWorkspacesOnce();
+            commitLock();
+        }
     }
 
     void syncOutputs() {
@@ -1995,7 +2246,7 @@ struct LockScreen::Impl {
         clearPreDecodes();
         prepPhase = PrepPhase::Decoding;
         if (!cache) {
-            commitLock();
+            finishDecodingStage();
             return;
         }
         auto enqueue = [&](const string &path, int target) {
@@ -2032,7 +2283,7 @@ struct LockScreen::Impl {
         }
         const bool allReady = ranges::all_of(preDecodes, [](const auto &s) { return !s || s->done; });
         if (allReady)
-            commitLock();
+            finishDecodingStage();
     }
 
     void commitLock() {
@@ -2080,20 +2331,34 @@ struct LockScreen::Impl {
             selfTestDeadline = micros() + selfTestDelayUs();
         nextClock = 0;
         refreshClock(true);
-        for (auto &surface : surfaces)
-            surface->startEntryReveal();
+        if (workspaceMode && seamlessEntryStart > 0) {
+            for (auto &surface : surfaces)
+                surface->adoptSeamlessEntry(seamlessEntryStart);
+            overlaySurfaces.clear();
+        } else {
+            for (auto &surface : surfaces)
+                surface->startEntryReveal();
+        }
         clearPreDecodes();
     }
 
     void finishToIdle() {
-        const bool wasHolding = (state != State::Idle);
+        const bool wasHolding =
+            (state == State::Preparing || state == State::Locked || state == State::Exiting);
         abortCaptures();
         clearPreDecodes();
+        overlaySurfaces.clear();
         surfaces.clear();
         cleanupSnapshotFiles();
+        restoreWorkspacesOnce();
         state = State::Idle;
         prepPhase = PrepPhase::None;
         screenshotMode = false;
+        workspaceMode = false;
+        seamlessEntryStart = 0;
+        overlayConfigureDeadline = 0;
+        overlayExitHoldDeadline = 0;
+        overlayExitFailsafeAt = 0;
         lockedEvent = false;
         startupFlag = false;
         selfTestActive = false;
@@ -2125,6 +2390,10 @@ struct LockScreen::Impl {
     bool request(bool startup) {
         if (!enabled)
             return false;
+        if (state == State::OverlayExiting) {
+            overlaySurfaces.clear();
+            finishToIdle();
+        }
         if (state != State::Idle || lockObj)
             return false;
         auto *manager = connection.extension<SessionLockExtension>().manager;
@@ -2132,10 +2401,14 @@ struct LockScreen::Impl {
             trace("lock_unavailable");
             return false;
         }
-        const string mode = startup ? "wallpaper" : configuredBackgroundMode();
+        const bool canWs = !startup && !selfTestActive && workspaceAvailable && workspaceAvailable();
+        const string mode = startup ? "wallpaper" : configuredBackgroundMode(canWs);
         screenshotMode = (mode == "screenshot");
+        workspaceMode = (mode == "workspace") && canWs;
+        workspacePushed = false;
+        seamlessEntryStart = 0;
         state = State::Preparing;
-        prepPhase = PrepPhase::Standdown;
+        prepPhase = workspaceMode ? PrepPhase::Decoding : PrepPhase::Standdown;
         lockedEvent = false;
         startupFlag = startup;
         authRunning = false;
@@ -2152,6 +2425,11 @@ struct LockScreen::Impl {
 
         if (onStandby)
             onStandby(true, screenshotMode);
+
+        if (workspaceMode) {
+            beginPreDecode();
+            return true;
+        }
 
         // If desktop is already clear (e.g. startup before bars, or no bars), proceed immediately.
         if (!isDesktopClear || isDesktopClear()) {
@@ -2413,6 +2691,24 @@ struct LockScreen::Impl {
             } else if (prepPhase == PrepPhase::Decoding) {
                 const bool allReady = ranges::all_of(preDecodes, [](const auto &s) { return !s || s->done; });
                 if (allReady || now >= prepareDeadline)
+                    finishDecodingStage();
+            } else if (prepPhase == PrepPhase::WorkspaceOverlayConfigure) {
+                const bool allConf =
+                    !overlaySurfaces.empty() &&
+                    ranges::all_of(overlaySurfaces, [](const auto &s) { return s->isConfigured(); });
+                if (allConf || now >= overlayConfigureDeadline) {
+                    pushWorkspacesOnce();
+                    seamlessEntryStart = now;
+                    for (auto &o : overlaySurfaces)
+                        o->startSeamlessEntry(seamlessEntryStart);
+                    prepPhase = PrepPhase::WorkspaceOverlaySweep;
+                    trace("lock_workspace_sweep_start", "outputs=%zu", overlaySurfaces.size());
+                }
+            } else if (prepPhase == PrepPhase::WorkspaceOverlaySweep) {
+                for (auto &o : overlaySurfaces)
+                    if (o->isAnimating())
+                        o->requestUpdate();
+                if (now - seamlessEntryStart >= kWorkspaceCommitAtUs)
                     commitLock();
             }
         }
@@ -2443,14 +2739,60 @@ struct LockScreen::Impl {
             authFailed(nullptr, -1, 0);
         }
 
-        // Exit completion barrier: release once EVERY connected surface finishes or exit failsafe expires.
+        // Exit completion barrier: in workspaceMode, hand off to transparent
+        // LAYER_OVERLAY exit curtain once content has fallen off, then release
+        // the session lock + restore Niri workspaces + sweep wave off-screen.
         if (state == State::Exiting) {
-            const bool allReady =
-                !surfaces.empty() && ranges::all_of(surfaces, [](const auto &s) { return s->releaseReady(); });
-            if (allReady || (exitFailsafeAt > 0 && now >= exitFailsafeAt)) {
-                if (!allReady)
-                    trace("lock_exit_failsafe");
-                unlockNow();
+            if (workspaceMode && !view.reducedMotion && !surfaces.empty() &&
+                ranges::all_of(surfaces, [](const auto &s) { return s->waitingOverlayExit(); })) {
+                if (overlaySurfaces.empty()) {
+                    mountWorkspaceExitOverlay();
+                    if (overlaySurfaces.empty()) {
+                        unlockNow();
+                        return;
+                    }
+                }
+                const bool allCommitted =
+                    ranges::all_of(overlaySurfaces, [](const auto &o) { return o->committedFrame(); });
+                if (allCommitted || now >= overlayExitHoldDeadline) {
+                    trace("lock_unlocked", "mode=workspace outputs=%zu", overlaySurfaces.size());
+                    ext_session_lock_v1_unlock_and_destroy(lockObj);
+                    lockObj = nullptr;
+                    surfaces.clear();
+                    lockedEvent = false;
+                    exitFailsafeAt = 0;
+                    restoreWorkspacesOnce();
+                    if (onStandby)
+                        onStandby(false, false);
+                    for (auto &o : overlaySurfaces)
+                        o->startOverlayExitWave();
+                    state = State::OverlayExiting;
+                    overlayExitFailsafeAt = now + kOverlayExitFailsafeUs;
+                    wl_display_flush(connection.display());
+                    return;
+                }
+            } else {
+                const bool allReady =
+                    !surfaces.empty() && ranges::all_of(surfaces, [](const auto &s) { return s->releaseReady(); });
+                if (allReady || (exitFailsafeAt > 0 && now >= exitFailsafeAt)) {
+                    if (!allReady)
+                        trace("lock_exit_failsafe");
+                    unlockNow();
+                    return;
+                }
+            }
+        }
+
+        if (state == State::OverlayExiting) {
+            for (auto &o : overlaySurfaces)
+                if (o->isAnimating())
+                    o->requestUpdate();
+            const bool allDone =
+                overlaySurfaces.empty() ||
+                ranges::all_of(overlaySurfaces, [](const auto &o) { return o->releaseReady(); });
+            if (allDone || (overlayExitFailsafeAt > 0 && now >= overlayExitFailsafeAt)) {
+                trace("lock_overlay_exit_done");
+                finishToIdle();
                 return;
             }
         }
@@ -2458,12 +2800,16 @@ struct LockScreen::Impl {
         if (state == State::Preparing || state == State::Locked || state == State::Exiting) {
             if (nextClock == 0 || now >= nextClock) {
                 nextClock = now + 1'000'000;
-                if (lockObj)
+                if (lockObj || !overlaySurfaces.empty())
                     refreshClock(false);
             }
             for (auto &surface : surfaces) {
                 if (surface->isAnimating())
                     surface->requestUpdate();
+            }
+            for (auto &o : overlaySurfaces) {
+                if (o->isAnimating())
+                    o->requestUpdate();
             }
         }
     }
@@ -2730,12 +3076,22 @@ void LockScreen::setStandbyHooks(function<void(bool, bool)> onStandby, function<
     impl->isDesktopClear = std::move(isDesktopClear);
 }
 
+void LockScreen::setWorkspaceHooks(function<bool()> available, function<void()> pushToEmpty,
+                                   function<void()> restoreSaved) {
+    impl->workspaceAvailable = std::move(available);
+    impl->workspacePush = std::move(pushToEmpty);
+    impl->workspaceRestore = std::move(restoreSaved);
+}
+
 bool LockScreen::available() const {
     return impl->enabled && impl->connection.extension<SessionLockExtension>().manager != nullptr;
 }
-bool LockScreen::active() const { return impl->state != Impl::State::Idle; }
-bool LockScreen::holdsDesktop() const { return impl->state != Impl::State::Idle; }
-bool LockScreen::photographsDesktop() const { return impl->state != Impl::State::Idle && impl->screenshotMode; }
+bool LockScreen::active() const {
+    return impl->state == Impl::State::Preparing || impl->state == Impl::State::Locked ||
+           impl->state == Impl::State::Exiting;
+}
+bool LockScreen::holdsDesktop() const { return active(); }
+bool LockScreen::photographsDesktop() const { return active() && impl->screenshotMode; }
 bool LockScreen::locked() const {
     return impl->state == Impl::State::Locked || impl->state == Impl::State::Exiting;
 }
@@ -2752,6 +3108,8 @@ void LockScreen::notifyPlacementChanged() {
     if (impl->state == Impl::State::Idle)
         return;
     for (auto &surface : impl->surfaces)
+        surface->syncPlacement(true);
+    for (auto &surface : impl->overlaySurfaces)
         surface->syncPlacement(true);
 }
 
@@ -2794,6 +3152,9 @@ int LockScreen::timeoutMs() const {
     if (impl->state == Impl::State::Preparing && !impl->lockObj) {
         consider(16);
     }
+    if (impl->state == Impl::State::OverlayExiting) {
+        consider(16);
+    }
     if (impl->selfTestActive && impl->selfTestDeadline > 0) {
         consider(int(clamp<long long>((impl->selfTestDeadline - now + 999) / 1000, 0, 1000)));
     }
@@ -2806,6 +3167,8 @@ int LockScreen::timeoutMs() const {
         consider(int(clamp<long long>((impl->nextClock - now + 999) / 1000, 0, 1000)));
     }
     for (const auto &surface : impl->surfaces)
+        consider(surface->nextTimerMs());
+    for (const auto &surface : impl->overlaySurfaces)
         consider(surface->nextTimerMs());
     return best;
 }
