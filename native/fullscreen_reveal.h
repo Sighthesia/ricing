@@ -11,6 +11,7 @@ struct FullscreenReveal {
     static constexpr float armSlack = 2.f;
     static constexpr long long idleHideDelayUs = 200000;
     static constexpr float fastMs = 100.f;
+    static constexpr float standdownMs = 150.f;
     static constexpr float mediumMs = 160.f;
     static constexpr float slowMs = 240.f;
 
@@ -88,7 +89,8 @@ struct FullscreenReveal {
             animDurationMs = 0.f;
             return;
         }
-        animDurationMs = std::max(fastMs, std::round(slowMs * distance));
+        const float baseMs = (!show && owned) ? standdownMs : slowMs;
+        animDurationMs = std::max(fastMs, std::round(baseMs * distance));
     }
 
     // Apply post-transition edge effects matching TopBar.qml::_sendReveal.
@@ -241,7 +243,7 @@ struct FullscreenReveal {
                 progress = animTo;
             } else {
                 float t = lazer::unit(lazer::elapsed(animStartUs) / animDurationMs);
-                float k = animEntering ? easeOutCubic(t) : easeInOutQuad(t);
+                float k = (animEntering || owned) ? easeOutCubic(t) : easeInOutQuad(t);
                 progress = std::lerp(animFrom, animTo, k);
                 if (t >= 1.f)
                     progress = animTo;
