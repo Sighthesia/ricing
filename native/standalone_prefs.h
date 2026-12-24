@@ -4,12 +4,14 @@
 #include "palette.h"
 
 class AppIndex;
+class ClockPlacementService;
 
 struct StandalonePrefsContext {
     const NativePalette *palette = nullptr;
     const PaletteService *palettes = nullptr;
     const PresetCatalog *presets = nullptr;
     const FontCatalog *fonts = nullptr;
+    const ClockPlacementService *clockPlacement = nullptr;
     const std::string *locationError = nullptr;
 };
 

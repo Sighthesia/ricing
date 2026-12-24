@@ -2903,6 +2903,25 @@ void Bar::setLocalOverlayState(bool panelOpen, bool coverActive) {
         handleCollapse(collapsed, coverActive ? "cover" : nextPanelPin ? "panel_open" : "panel_close");
 }
 
+void Bar::setExclusiveReleased(bool released) {
+    if (exclusiveReleased == released)
+        return;
+    exclusiveReleased = released;
+    if (released) {
+        reclaimHold = true;
+        if (role && m_surface) {
+            zwlr_layer_surface_v1_set_exclusive_zone(role, 0);
+            wl_surface_commit(m_surface);
+        }
+    } else if (reclaimHold && reveal.progress >= 0.999f) {
+        reclaimHold = false;
+        if (role && m_surface) {
+            zwlr_layer_surface_v1_set_exclusive_zone(role, host.settings.height);
+            wl_surface_commit(m_surface);
+        }
+    }
+}
+
 void Bar::onPointerEnter(float distance) {
     syncPinned();
     const bool wasRevealed = reveal.revealed;
@@ -3017,7 +3036,7 @@ void Bar::applyGeometry() {
         role, ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT |
                   (settings.bottom ? ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM : ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP));
     zwlr_layer_surface_v1_set_keyboard_interactivity(role, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
-    zwlr_layer_surface_v1_set_exclusive_zone(role, settings.height);
+    zwlr_layer_surface_v1_set_exclusive_zone(role, (exclusiveReleased || reclaimHold) ? 0 : settings.height);
     int m = settings.margin;
     zwlr_layer_surface_v1_set_margin(role, settings.bottom ? 0 : m, m, settings.bottom ? m : 0, m);
 }
@@ -3043,6 +3062,13 @@ void Bar::tick() {
     syncPinned();
     if (reveal.tickIdle(micros(), reduceMotion()))
         handleCollapse(true, "idle");
+    if (!exclusiveReleased && reclaimHold && reveal.progress >= 0.999f) {
+        reclaimHold = false;
+        if (role && m_surface) {
+            zwlr_layer_surface_v1_set_exclusive_zone(role, host.settings.height);
+            wl_surface_commit(m_surface);
+        }
+    }
     scene->sync();
 }
 int Bar::timeoutMs() const {

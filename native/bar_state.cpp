@@ -278,6 +278,7 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
     out.flashGlow = value(appearance, "flashGlowEnabled", true);
     out.opacity = clamp(value(appearance, "panelOpacity", .9f), .35f, 1.f);
     out.wallpaperPath = value(appearance, "wallpaperPath", ""s);
+    out.lockClockAutoPlacement = value(appearance, "lockClockAutoPlacement", true);
     auto wallpaperMode = value(appearance, "wallpaperMode", "crop"s);
     if (wallpaperMode == "fit" || wallpaperMode == "stretch" || wallpaperMode == "tile" || wallpaperMode == "center" ||
         wallpaperMode == "crop")

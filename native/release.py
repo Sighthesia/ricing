@@ -10,7 +10,8 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 RESOURCES = ("modules/bar/icons", "modules/lazerbar/icons", "scripts/niri_config_dump.py", "scripts/theming",
-             "scripts/netease_web_lyrics_bridge.py", "Assets/ColorScheme", "assets/pam.d")
+             "scripts/netease_web_lyrics_bridge.py", "scripts/semantic_blank_region.py", "Assets/ColorScheme",
+             "assets/pam.d")
 NOTICE = "docs/native-launcher/NOTICE.txt"
 
 

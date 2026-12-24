@@ -32,6 +32,7 @@ struct BarSettings {
     float uiFontScale = 1;
     bool clockRolling = true, clockHasSeconds = false;
     std::string wallpaperPath, wallpaperMode = "crop";
+    bool lockClockAutoPlacement = true;
     std::string themeScheme = "tonal-spot", presetScheme;
     bool themeAdaptation = true;
     bool autoHideFullscreen = true;

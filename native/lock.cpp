@@ -1,29 +1,40 @@
 #include "lock.h"
+#include "clock_placement.h"
+#include "confirmation.h"
+#include "lock_theme.h"
 #include "pam_helper.h"
 #include "session_actions.h"
-#include "core/input/key_modifiers.h"
-#include "render/render_context.h"
 #include "style.h"
+#include "core/input/key_modifiers.h"
+#include "render/core/async_texture_cache.h"
+#include "render/render_context.h"
+#include "render/scene/rect_node.h"
 #include "ui/controls/box.h"
 #include "ui/controls/image.h"
 #include "ui/controls/label.h"
 #include "ui/palette.h"
 #include "ext-session-lock-client-protocol.h"
+
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <glib.h>
 #include <linux/input-event-codes.h>
+#include <numbers>
+#include <optional>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <unordered_map>
 #include <xkbcommon/xkbcommon-keysyms.h>
 
 extern char **environ;
@@ -43,13 +54,66 @@ void SessionLockExtension::releaseGlobals() {
 }
 
 namespace {
+
 constexpr const char *kMarkerName = "startup-lock-session";
 constexpr size_t kMaxInputChars = 128;
 constexpr size_t kMaskCells = 32;
 constexpr long long kAuthTimeoutUs = 30'000'000;
+constexpr long long kScreenshotTimeoutUs = 2'000'000;
+constexpr long long kStanddownBudgetUs = 650'000;
+constexpr long long kPrepareScreenshotFailsafeUs = 2'400'000;
+constexpr long long kPrepareWallpaperFailsafeUs = 400'000;
+constexpr long long kExitFailsafeUs = 2'890'000;
+constexpr long long kMaxDecodePixels = 8LL * 1024 * 1024;
+
+// MotionTokens durations (ms) matching modules/lock/* + MotionTokens.qml.
+constexpr float kInstantMs = 70.f;
+constexpr float kFastMs = 100.f;
+constexpr float kMediumMs = 160.f;
+constexpr float kWaveBackdropEnterMs = 600.f;
+constexpr float kWaveEnterMs = 800.f;
+constexpr float kWaveExitMs = 500.f;
+constexpr float kContentSpanMs = 720.f;
+constexpr float kDotGrowMs = 500.f;
+constexpr float kDotFallMs = 200.f;
+constexpr float kCaretGlideMs = 60.f;
+constexpr float kCaretFadeMs = 200.f;
+constexpr float kCaretBlinkMs = 300.f;
+constexpr float kClickFlashMs = 800.f;
+constexpr float kEntryFlashMs = 2000.f;
+constexpr float kClockHourRollMs = 2400.f;
+constexpr float kClockMinuteRollMs = 1200.f;
+constexpr float kClockSecondRollMs = 300.f;
+constexpr float kRevealGraceScreenshotMs = 250.f;
+constexpr float kExitReleaseSettleMs = 32.f;
+
+// Geometry matching LockSurface.qml + LockActionBar.qml + OsuPasswordDot.qml.
+constexpr float kControlBottomMargin = 56.f;
+constexpr float kControlHeight = 48.f;
+constexpr float kControlCollapsedW = 68.f;
+constexpr float kControlMaxW = 360.f;
+constexpr float kControlRadius = 6.f;
+constexpr float kIconSize = 22.f;
+constexpr float kPasswordLeftInset = 56.f;
+constexpr float kPasswordRightInset = 20.f;
+constexpr float kDotCellW = 9.f;
+constexpr float kDotCellH = 18.f;
+constexpr float kDotCapsuleW = 7.2f;
+constexpr float kDotCapsuleH = 14.4f;
+constexpr float kDotCapsuleRadius = 3.6f;
+constexpr float kCaretW = 3.f;
+constexpr float kCaretH = 16.2f;
+constexpr float kCaretRadius = 1.f;
+constexpr float kClockDigitSize = 72.f;
+constexpr float kClockDateSize = 36.f;
+constexpr float kClockOverscan = 1.35f;
+
 constexpr array<const char *, 3> kActionIds{"suspend", "shutdown", "logout"};
 constexpr array<const char *, 3> kActionGlyphs{"suspend.svg", "power.svg", "logout.svg"};
 constexpr float kActionWidth = 68.f, kActionHeight = 48.f, kActionGap = 10.f, kActionRight = 28.f;
+constexpr float kActionRowW = 3.f * kActionWidth + 2.f * kActionGap;
+constexpr float kActionBarPillW = 20.f, kActionBarPillH = 3.f, kActionBarPillBottom = 4.f;
+constexpr float kDisabledOpacity = 0.45f;
 
 string trimmed(string value) {
     while (!value.empty() && g_ascii_isspace(value.front()))
@@ -105,6 +169,29 @@ string sessionKey() {
     return {};
 }
 
+string configuredBackgroundMode() {
+    const char *env = g_getenv("AFLOAT_LOCK_BACKGROUND");
+    if (env && g_ascii_strcasecmp(env, "wallpaper") == 0)
+        return "wallpaper";
+    return "screenshot";
+}
+
+bool selfTestEnabled() {
+    const char *env = g_getenv("AFLOAT_LOCK_SELFTEST");
+    return env && strcmp(env, "1") == 0;
+}
+
+long long selfTestDelayUs() {
+    const char *env = g_getenv("AFLOAT_LOCK_SELFTEST_MS");
+    if (env && *env) {
+        char *end = nullptr;
+        const long ms = strtol(env, &end, 10);
+        if (end != env && ms >= 200 && ms <= 60000)
+            return static_cast<long long>(ms) * 1000LL;
+    }
+    return 5'000'000LL;
+}
+
 string formatUtf8(const u32string &input) {
     string out;
     for (char32_t c : input) {
@@ -133,268 +220,1317 @@ string helperPath() {
     return {};
 }
 
+string snapshotDir() {
+    const char *rt = g_getenv("XDG_RUNTIME_DIR");
+    return string(rt && *rt ? rt : "/tmp") + "/afloat-lock";
+}
+
+int computeDecodeTarget(uint32_t sw, uint32_t sh, float scale) {
+    if (sw == 0 || sh == 0)
+        return 0;
+    const float ratio = max(1.f, scale);
+    long long w = max(1LL, static_cast<long long>(floor(static_cast<double>(sw) * ratio)));
+    long long h = max(1LL, static_cast<long long>(floor(static_cast<double>(sh) * ratio)));
+    if (w * h > kMaxDecodePixels) {
+        const double factor = sqrt(static_cast<double>(kMaxDecodePixels) / static_cast<double>(w * h));
+        w = max(1LL, static_cast<long long>(floor(static_cast<double>(w) * factor)));
+        h = max(1LL, static_cast<long long>(floor(static_cast<double>(h) * factor)));
+        while (w * h > kMaxDecodePixels) {
+            if (w >= h && w > 1)
+                --w;
+            else if (h > 1)
+                --h;
+            else
+                break;
+        }
+    }
+    return static_cast<int>(max(w, h));
+}
+
+struct ColorTween {
+    Color current{}, from{}, to{};
+    long long start = 0;
+    bool initialized = false;
+    bool animating = false;
+
+    void jump(Color c) {
+        current = from = to = c;
+        initialized = true;
+        animating = false;
+    }
+    void target(Color c, bool reduce) {
+        if (!initialized || reduce) {
+            jump(c);
+            return;
+        }
+        if (to == c)
+            return;
+        from = current;
+        to = c;
+        start = micros();
+        animating = true;
+    }
+    bool advance(float durationMs, bool reduce) {
+        if (!animating)
+            return false;
+        if (reduce || durationMs <= 0.f) {
+            current = to;
+            animating = false;
+            return false;
+        }
+        const float t = lazer::unit(lazer::elapsed(start) / durationMs);
+        current = lazer::blendColor(from, to, t);
+        if (t >= 1.f) {
+            current = to;
+            animating = false;
+            return false;
+        }
+        return true;
+    }
+};
+
+// ClickFlash + GlowBleed host supporting both Click tier (800ms OutQuint,
+// washPeak 0.3, haloPeak 0.55) and Entry tier (2000ms OutQuart, washPeak 1.0,
+// haloPeak 1.0).
+struct LockPulse {
+    RectNode *bleed = nullptr;
+    Box *wash = nullptr;
+    float durationMs = kClickFlashMs;
+    float washPeak = 0.3f;
+    float haloPeak = 0.55f;
+    float spread = 8.f;
+    float radius = kControlRadius;
+    lazer::Ease easing = lazer::Ease::OutQuint;
+    long long start = 0;
+    bool active = false;
+
+    void mount(Node &parent, int zBase, float rad, float haloSpread, float durMs, float wPeak, float hPeak,
+               lazer::Ease easeKind) {
+        radius = rad;
+        spread = haloSpread;
+        durationMs = durMs;
+        washPeak = wPeak;
+        haloPeak = hPeak;
+        easing = easeKind;
+        wash = lazer::box(parent, lazer::transparent, radius);
+        wash->setZIndex(zBase);
+        wash->setHitTestVisible(false);
+        wash->setVisible(false);
+        bleed = lazer::child<RectNode>(parent);
+        bleed->setZIndex(zBase + 1);
+        bleed->setHitTestVisible(false);
+        bleed->setVisible(false);
+    }
+
+    void recolor(Color baseColor, Color glowColor, float edgeAlpha) {
+        if (!wash || !bleed)
+            return;
+        wash->setFill(baseColor);
+        wash->setRadius(radius);
+        bleed->setStyle({.fill = withAlpha(glowColor, glowColor.a * edgeAlpha),
+                         .radius = Radii(radius),
+                         .softness = spread * 1.25f,
+                         .outerShadow = true});
+    }
+
+    void restart(bool reduce) {
+        if (reduce) {
+            cancel();
+            return;
+        }
+        start = micros();
+        active = true;
+    }
+
+    void cancel() {
+        active = false;
+        start = 0;
+        if (wash)
+            wash->setVisible(false);
+        if (bleed)
+            bleed->setVisible(false);
+    }
+
+    bool draw(float x, float y, float w, float h, bool reduce) {
+        if (!active || !wash || !bleed)
+            return false;
+        if (reduce) {
+            cancel();
+            return false;
+        }
+        const float t = lazer::unit(lazer::elapsed(start) / durationMs);
+        const float level = 1.f - lazer::applyEase(easing, t);
+        if (t >= 1.f || level <= 0.0005f) {
+            cancel();
+            return false;
+        }
+        wash->setVisible(true);
+        lazer::place(*wash, x, y, w, h);
+        wash->setOpacity(washPeak * level);
+        bleed->setVisible(true);
+        lazer::place(*bleed, x, y, w, h);
+        bleed->setOpacity(min(1.f, 2.f * haloPeak * level));
+        return true;
+    }
+};
+
 struct LockView {
-    bool light = false;
-    Color floor = rgbHex(0x131217);
-    Color accent = rgbHex(0xb9a8ff);
+    lock_theme::Snapshot theme;
     string wallpaper;
-    string time = "--:--";
+    string monoFont = "monospace";
+    string uiFont;
+    bool lockClockAutoPlacement = true;
+    bool screenshotMode = false;
+    bool reducedMotion = false;
+    ClockPlacementService *clockPlacement = nullptr;
+
+    int hour = 0, minute = 0, second = 0;
     string date = "----.--.--";
+
     bool inputMode = false;
+    bool unlockedIcon = false;
     size_t inputCount = 0;
     bool authRunning = false;
-    string status;
-    bool statusError = false;
+    uint64_t failureSerial = 0;
+
     array<bool, 3> actionAvailable{false, false, false};
     bool actionRunning = false;
     int focusedAction = -1;
     int hoverAction = -1;
-    int pressedAction = -1;
     int pendingAction = -1;
+    array<uint64_t, 3> actionFlashSerial{0, 0, 0};
     string actionStatus;
     bool actionError = false;
 };
 
 class LockSurface final : public Surface {
+    enum class Phase {
+        WaitingCommit,
+        WaitingGrace,
+        Entering,
+        Settled,
+        UnlockFeedback,
+        UnlockCollapse,
+        ContentFall,
+        ExitWave,
+        ExitSettle,
+        ReleaseReady,
+    };
+
+    struct RollingDigit {
+        Node *clip = nullptr;
+        array<Label *, 10> strips{};
+        array<float, 10> stripW{};
+        float cellW = 0.f, cellH = 0.f, labelH = 0.f;
+        int target = 0;
+        float from = 0.f, display = 0.f;
+        long long start = 0;
+        float durationMs = 300.f;
+        bool animating = false;
+        bool initialized = false;
+    };
+
+    struct DotSlot {
+        RectNode *glow = nullptr;
+        Box *capsule = nullptr;
+        bool filled = false;
+        bool growing = false;
+        bool falling = false;
+        long long animStart = 0;
+        float fallStartY = 0.f;
+        float fallStartH = kDotCapsuleH;
+        float fallStartOpacity = 1.f;
+        long long glowStart = 0;
+        bool glowActive = false;
+    };
+
+    struct ActionBtn {
+        Box *box = nullptr;
+        Image *glyph = nullptr;
+        Box *indicator = nullptr;
+        LockPulse flash;
+        ColorTween fill, border, glyphTint, pillColor;
+        lazer::Tween pillOpacity;
+        uint64_t seenFlashSerial = 0;
+    };
+
     ext_session_lock_surface_v1 *role = nullptr;
     wl_output *output = nullptr;
     string outputName;
     RenderContext &renderer;
+    AsyncTextureCache *cache = nullptr;
     LockView &view;
+
+    // Scene tree matching LockBackdrop.qml + LockSurface.qml.
     Node root;
-    Box *floor = nullptr;
-    Image *wallpaper = nullptr;
-    Box *scrim = nullptr;
-    Label *clockTime = nullptr;
-    Label *clockDate = nullptr;
-    Box *control = nullptr;
-    Image *icon = nullptr;
-    array<Box *, kMaskCells> cells{};
+    Box *baseRect = nullptr;
+    Node *coveredBaseClip = nullptr;
+    Image *screenshotImg = nullptr;
+    Image *exitDesktopImg = nullptr;
+    Node *waveLayer = nullptr;
+    array<Box *, 4> waveBands{};
+    Node *openedRegion = nullptr;
+    Node *openedContent = nullptr;
+    Node *wallpaperHost = nullptr;
+    Image *wallpaperImg = nullptr;
+    Node *foregroundBody = nullptr;
+
+    // Clock & date.
+    Node *clockHost = nullptr;
+    Node *timeRow = nullptr;
+    array<RollingDigit, 6> clockDigits{};
+    Label *colon1 = nullptr;
+    Node *secondsClip = nullptr;
+    Label *colon2 = nullptr;
+    Label *dateLabel = nullptr;
+    bool clockBuilt = false;
+    float digitW = 0.f, digitH = 0.f, colonW = 0.f, digitInkBottom = 0.f;
+    float secondsFullW = 0.f;
+    lazer::Tween secondsReveal;
+    bool lastShowSeconds = false;
+    string lastDateText;
+    lazer::Tween clockCenterX, clockCenterY;
+    ColorTween clockColorTween;
+    float appliedLuminance = -2.f;
+    string appliedPlacementWp;
+    bool placementInitialized = false;
+
+    // Auth control, dots, caret, entry flashes.
+    Box *authControl = nullptr;
+    Image *lockIcon = nullptr;
+    Node *passwordClip = nullptr;
+    array<DotSlot, kMaskCells> dots{};
     Box *caret = nullptr;
-    Label *status = nullptr;
-    array<Box *, 3> actionBoxes{};
-    array<Image *, 3> actionIcons{};
+    LockPulse failureFlash;
+    LockPulse successFlash;
+    lazer::Tween controlW, iconX, caretX, caretOpacity;
+    bool controlInitialized = false;
+    bool caretVisibleTarget = false;
+    long long caretBlinkStart = 0;
+    bool lockIconUnlocked = false;
+    bool lockIconLoaded = false;
+    uint64_t seenFailureSerial = 0;
+    long long shakeStart = 0;
+    bool shaking = false;
+
+    // Action bar.
+    Node *actionBar = nullptr;
+    array<ActionBtn, 3> actionBtns{};
     Label *actionStatus = nullptr;
-    float actionX = 0, actionY = 0;
+    lazer::Tween actionStatusOpacity;
+    ColorTween actionStatusColor;
+    string lastActionStatus;
     bool actionIconsLoaded = false;
-    string actionStatusText;
-    bool layoutDirty = true;
+    float actionBarX = 0.f, actionBarY = 0.f;
+    float controlX = 0.f, controlY = 0.f, controlCurW = kControlCollapsedW;
+
+    // Texture cache tracking for screenshot + wallpaper.
+    string screenshotPath;
+    optional<ImageDecodeRequest> screenshotReq;
+    AsyncTextureCache::ReadySubscription screenshotSub;
+    TextureHandle screenshotTex;
+    bool screenshotFailed = false;
+
+    string wallpaperPath;
+    int wallpaperTarget = 0;
+    optional<ImageDecodeRequest> wallpaperReq;
+    AsyncTextureCache::ReadySubscription wallpaperSub;
+    TextureHandle wallpaperTex;
+    bool wallpaperFailed = false;
+
+    // Animation phase & timeline state.
+    Phase phase = Phase::WaitingCommit;
+    long long phaseStart = 0;
+    long long entryStart = 0;
+    int graceRetries = 0;
+    float waveProgress = 0.f;
+    float waveExitFrom = 1.f;
+    float entryBodyProgress = 0.f;
+    float entryContentProgress = 0.f;
+    float contentFallProgress = 0.f;
+    float exitBodyProgress = 1.f;
+    bool exitWaveActive = false;
+    bool exiting = false;
+    bool configured = false;
     bool frameCommitted = false;
-    string imagePath;
-    int imageSize = 0;
-    string iconTheme;
-    string statusText;
-    string timeText;
-    string dateText;
+    bool animating = false;
+    bool dirty = true;
+    bool localInputMode = false;
+    bool localUnlockedIcon = false;
+    bool placementRequested = false;
+
+    function<void()> onExitWaveStarted;
 
     static void handleConfigure(void *data, ext_session_lock_surface_v1 *surface, uint32_t serial, uint32_t width,
                                 uint32_t height) {
         auto *self = static_cast<LockSurface *>(data);
         ext_session_lock_surface_v1_ack_configure(surface, serial);
         self->onConfigure(width, height);
-        self->layoutDirty = true;
+        self->configured = true;
+        self->dirty = true;
+        self->syncPlacement(false);
         self->requestUpdate();
         self->requestRedraw();
     }
 
-    void layout(Renderer &r) {
-        const float w = float(width()), h = float(height());
-        if (w <= 0 || h <= 0)
+    void releaseTextureReq(optional<ImageDecodeRequest> &req, AsyncTextureCache::ReadySubscription &sub,
+                           TextureHandle &tex) {
+        sub.disconnect();
+        if (req && cache)
+            cache->release(*req);
+        req.reset();
+        tex = {};
+    }
+
+    void bindWallpaperTexture(Renderer &r) {
+        if (!configured || !cache)
             return;
-        lazer::place(root, 0, 0, w, h);
-        lazer::place(*floor, 0, 0, w, h);
-        floor->setFill(view.floor);
-        lazer::place(*scrim, 0, 0, w, h);
-        scrim->setFill(view.light ? rgba(0, 0, 0, 0.10f) : rgba(0, 0, 0, 0.34f));
-
-        const bool hasWallpaper = !view.wallpaper.empty();
-        wallpaper->setVisible(hasWallpaper);
-        if (hasWallpaper) {
-            lazer::place(*wallpaper, 0, 0, w, h);
-            const int target = int(max(w, h));
-            if (imagePath != view.wallpaper || imageSize != target) {
-                imagePath = view.wallpaper;
-                imageSize = target;
-                wallpaper->setSourceFile(r, imagePath, {.targetSize = target});
-            }
+        const int target = computeDecodeTarget(width(), height(), effectiveBufferScale());
+        if (wallpaperPath == view.wallpaper && wallpaperTarget == target &&
+            (wallpaperTex.valid() || wallpaperFailed || wallpaperReq.has_value()))
+            return;
+        releaseTextureReq(wallpaperReq, wallpaperSub, wallpaperTex);
+        wallpaperPath = view.wallpaper;
+        wallpaperTarget = target;
+        wallpaperFailed = false;
+        if (wallpaperPath.empty() || target <= 0) {
+            wallpaperImg->clear(r);
+            return;
+        }
+        ImageDecodeRequest req;
+        req.path = wallpaperPath;
+        req.targetSize = target;
+        req.generation = cache->generation(wallpaperPath);
+        wallpaperReq = req;
+        const TextureHandle h = cache->acquire(req);
+        if (h.valid()) {
+            wallpaperTex = h;
+            wallpaperImg->setExternalTexture(r, wallpaperTex);
+        } else if (cache->failed(req)) {
+            wallpaperFailed = true;
         } else {
-            imagePath.clear();
-            imageSize = 0;
-        }
-
-        const Color clockColor = view.light ? rgbHex(0x1b1a1f) : rgbHex(0xffffff);
-        if (timeText != view.time) {
-            timeText = view.time;
-            clockTime->setText(view.time);
-        }
-        if (dateText != view.date) {
-            dateText = view.date;
-            clockDate->setText(view.date);
-        }
-        clockTime->setColor(fixedColorSpec(clockColor));
-        clockDate->setColor(fixedColorSpec(clockColor));
-        clockTime->measure(r);
-        clockDate->measure(r);
-        const float gap = roundf(72.f * 0.33f);
-        const float total = clockTime->height() + gap + clockDate->height();
-        const float top = roundf(h * 0.5f - total * 0.5f);
-        lazer::place(*clockTime, roundf((w - clockTime->width()) * 0.5f), top, clockTime->width(), clockTime->height());
-        lazer::place(*clockDate, roundf((w - clockDate->width()) * 0.5f), top + clockTime->height() + gap,
-              clockDate->width(), clockDate->height());
-
-        const Color textColor = view.light ? rgbHex(0x1b1a1f) : rgbHex(0xffffff);
-        const Color controlFill = view.light ? hex("#FFFFFFF0") : hex("#221F2BE0");
-        const Color controlBorder = view.light ? hex("#00000026") : hex("#FFFFFF2E");
-        const Color iconColor = view.light ? rgbHex(0x5B4BD6) : rgbHex(0xD6CCFF);
-        const float cw = view.inputMode ? min(360.f, max(120.f, w - 48.f)) : 68.f;
-        const float ch = 48.f;
-        const float cx = roundf((w - cw) * 0.5f);
-        const float cy = h - 56.f - ch;
-        lazer::place(*control, cx, cy, cw, ch);
-        control->setFill(controlFill);
-        control->setBorder(controlBorder, 1.f);
-        control->setRadius(16.f);
-
-        const float iconSize = 22.f;
-        lazer::place(*icon, roundf(cx + (view.inputMode ? 16.f : (cw - iconSize) * 0.5f)), roundf(cy + (ch - iconSize) * 0.5f),
-              iconSize, iconSize);
-        if (iconTheme != (view.light ? "light" : "dark")) {
-            iconTheme = view.light ? "light" : "dark";
-            icon->setForegroundTint(fixedColorSpec(iconColor));
-            icon->setSourceFile(r, iconRoot() + "/lock.svg", {.targetSize = 22});
-        }
-
-        const float cellW = 9.f, cellH = 18.f, cellGap = 0.f;
-        const float cellsLeft = cx + 56.f;
-        const float cellsY = roundf(cy + (ch - cellH) * 0.5f);
-        for (size_t i = 0; i < kMaskCells; ++i) {
-            Box *cell = cells[i];
-            const bool fits = view.inputMode && cellsLeft + float(i) * cellW + cellW <= cx + cw - 8.f;
-            cell->setVisible(fits);
-            if (!fits)
-                continue;
-            lazer::place(*cell, cellsLeft + float(i) * cellW + cellGap, cellsY, cellW, cellH);
-            cell->setRadius(4.5f);
-            Color filled = textColor;
-            filled.a = i < view.inputCount ? 1.f : 0.20f;
-            cell->setFill(filled);
-        }
-        const bool caretVisible = view.inputMode && !view.authRunning && view.inputCount < kMaskCells &&
-                                  cellsLeft + float(view.inputCount) * cellW + 2.f <= cx + cw - 8.f;
-        caret->setVisible(caretVisible);
-        if (caretVisible)
-            lazer::place(*caret, cellsLeft + float(view.inputCount) * cellW, cellsY, 2.f, cellH);
-        caret->setFill(textColor);
-
-        const bool hasStatus = !view.status.empty();
-        status->setVisible(hasStatus);
-        if (hasStatus) {
-            if (statusText != view.status) {
-                statusText = view.status;
-                status->setText(view.status);
-            }
-            status->setColor(fixedColorSpec(view.statusError ? (view.light ? rgbHex(0xC62828) : rgbHex(0xFF8A8A))
-                                                             : (view.light ? rgbHex(0x5F5A66) : rgbHex(0xD6D2DC))));
-            status->measure(r);
-            lazer::place(*status, roundf((w - status->width()) * 0.5f), roundf(cy - 28.f), status->width(), status->height());
-        }
-
-        const float rowW = 3.f * kActionWidth + 2.f * kActionGap;
-        actionX = w - kActionRight - rowW;
-        actionY = cy;
-        const Color pink = rgbHex(0xFF66AA);
-        for (int i = 0; i < 3; ++i) {
-            const float bx = actionX + float(i) * (kActionWidth + kActionGap);
-            const bool interactive = view.actionAvailable[size_t(i)] && !view.actionRunning;
-            const bool armed = view.pendingAction == i;
-            const bool focused = view.focusedAction == i;
-            const bool hovered = view.hoverAction == i;
-            Box *button = actionBoxes[size_t(i)];
-            lazer::place(*button, bx, actionY, kActionWidth, kActionHeight);
-            button->setFill(armed ? (view.light ? hex("#FF66AA33") : hex("#FF66AA2E"))
-                                  : (hovered || focused) ? (view.light ? hex("#E9E5F5") : hex("#2E2A3C"))
-                                                         : controlFill);
-            button->setBorder(armed ? pink : focused ? textColor : controlBorder, focused ? 2.f : 1.f);
-            button->setRadius(16.f);
-            button->setOpacity(interactive ? 1.f : 0.45f);
-
-            Image *glyph = actionIcons[size_t(i)];
-            if (!actionIconsLoaded)
-                glyph->setSourceFile(r, iconRoot() + "/" + kActionGlyphs[size_t(i)], {.targetSize = 22});
-            lazer::place(*glyph, roundf(bx + (kActionWidth - 22.f) * 0.5f),
-                         roundf(actionY + (kActionHeight - 22.f) * 0.5f), 22.f, 22.f);
-            glyph->setForegroundTint(fixedColorSpec(armed ? pink : (hovered || focused) ? textColor : iconColor));
-            glyph->setOpacity(interactive ? 1.f : 0.45f);
-        }
-        actionIconsLoaded = true;
-        const bool hasActionStatus = !view.actionStatus.empty();
-        actionStatus->setVisible(hasActionStatus);
-        if (hasActionStatus) {
-            if (actionStatusText != view.actionStatus) {
-                actionStatusText = view.actionStatus;
-                actionStatus->setText(view.actionStatus);
-            }
-            actionStatus->setColor(fixedColorSpec(view.actionError ? (view.light ? rgbHex(0xC62828) : rgbHex(0xFF8A8A))
-                                                                  : (view.light ? rgbHex(0x5F5A66) : rgbHex(0xD6D2DC))));
-            actionStatus->measure(r);
-            lazer::place(*actionStatus, roundf(actionX + rowW - actionStatus->width()),
-                         roundf(actionY - 8.f - actionStatus->height()), actionStatus->width(), actionStatus->height());
-        }
-        static bool traced = false;
-        if (!traced) {
-            traced = true;
-            trace("lock_layout", "w=%.0f h=%.0f time=%.0fx%.0f cw=%.0f cy=%.0f wp=%d",
-                  w, h, clockTime->width(), clockTime->height(), cw, cy, hasWallpaper ? 1 : 0);
+            wallpaperSub = cache->subscribeReady(req, [this, req](TextureHandle ready) {
+                if (!wallpaperReq || !(*wallpaperReq == req))
+                    return;
+                wallpaperSub.disconnect();
+                if (ready.valid())
+                    wallpaperTex = ready;
+                else
+                    wallpaperFailed = true;
+                dirty = true;
+                requestUpdate();
+            });
         }
     }
 
+    void bindScreenshotTexture(Renderer &r) {
+        if (!configured || !cache)
+            return;
+        if (screenshotPath.empty())
+            return;
+        if (screenshotTex.valid() || screenshotFailed || screenshotReq.has_value())
+            return;
+        ImageDecodeRequest req;
+        req.path = screenshotPath;
+        req.targetSize = computeDecodeTarget(width(), height(), effectiveBufferScale());
+        req.generation = cache->generation(screenshotPath);
+        screenshotReq = req;
+        const TextureHandle h = cache->acquire(req);
+        if (h.valid()) {
+            screenshotTex = h;
+            screenshotImg->setExternalTexture(r, screenshotTex);
+        } else if (cache->failed(req)) {
+            screenshotFailed = true;
+        } else {
+            screenshotSub = cache->subscribeReady(req, [this, req](TextureHandle ready) {
+                if (!screenshotReq || !(*screenshotReq == req))
+                    return;
+                screenshotSub.disconnect();
+                if (ready.valid())
+                    screenshotTex = ready;
+                else
+                    screenshotFailed = true;
+                dirty = true;
+                requestUpdate();
+            });
+        }
+    }
+
+    bool imagesReadyForEntry() const {
+        const bool wpReady = view.wallpaper.empty() || wallpaperTex.valid() || wallpaperFailed;
+        const bool snapReady = !view.screenshotMode || screenshotPath.empty() || screenshotTex.valid() || screenshotFailed;
+        return wpReady && snapReady;
+    }
+
+    bool exitDesktopReady() const {
+        if (!screenshotPath.empty() && screenshotTex.valid())
+            return true;
+        if (!view.wallpaper.empty() && wallpaperTex.valid())
+            return true;
+        return false;
+    }
+
+    void buildClock(Renderer &r) {
+        if (clockBuilt)
+            return;
+        clockBuilt = true;
+        const string &mono = view.monoFont.empty() ? string("monospace") : view.monoFont;
+        digitH = roundf(kClockDigitSize * kClockOverscan);
+        auto measureChar = [&](const char *s, float &outH, float &outBaseline) {
+            Label probe;
+            probe.setFontSize(kClockDigitSize);
+            probe.setFontWeight(FontWeight::Heavy);
+            probe.setFontFamily(mono);
+            probe.setText(s);
+            probe.measure(r);
+            outH = probe.height();
+            outBaseline = probe.baselineOffset();
+            return probe.width();
+        };
+        float probeH = 0.f, probeBaseline = 0.f;
+        digitW = ceilf(measureChar("8", probeH, probeBaseline));
+        float colonH = 0.f, colonBase = 0.f;
+        colonW = ceilf(measureChar(":", colonH, colonBase));
+        digitInkBottom = (digitH - probeH) * 0.5f + probeBaseline;
+        secondsFullW = colonW + 2.f * digitW;
+
+        const float durs[6] = {kClockHourRollMs,   kClockHourRollMs,   kClockMinuteRollMs,
+                               kClockMinuteRollMs, kClockSecondRollMs, kClockSecondRollMs};
+        const int initDigits[6] = {view.hour / 10,   view.hour % 10,   view.minute / 10,
+                                   view.minute % 10, view.second / 10, view.second % 10};
+
+        colon1 = lazer::label(*timeRow, ":", kClockDigitSize, clockColorTween.current, FontWeight::Heavy);
+        colon1->setFontFamily(mono);
+        colon1->measure(r);
+        colon2 = lazer::label(*secondsClip, ":", kClockDigitSize, clockColorTween.current, FontWeight::Heavy);
+        colon2->setFontFamily(mono);
+        colon2->measure(r);
+
+        for (int i = 0; i < 6; ++i) {
+            RollingDigit &d = clockDigits[size_t(i)];
+            d.cellW = digitW;
+            d.cellH = digitH;
+            d.durationMs = durs[i];
+            d.target = initDigits[i];
+            d.from = d.display = float(d.target);
+            d.initialized = true;
+            Node &parent = i < 4 ? *timeRow : *secondsClip;
+            d.clip = lazer::child<Node>(parent);
+            d.clip->setClipChildren(true);
+            d.clip->setHitTestVisible(false);
+            for (int k = 0; k < 10; ++k) {
+                auto *lbl =
+                    lazer::label(*d.clip, to_string(k), kClockDigitSize, clockColorTween.current, FontWeight::Heavy);
+                lbl->setFontFamily(mono);
+                lbl->measure(r);
+                d.strips[size_t(k)] = lbl;
+                d.stripW[size_t(k)] = lbl->width();
+            }
+            d.labelH = d.strips[0]->height();
+        }
+
+        dateLabel = lazer::label(*clockHost, view.date, kClockDateSize, clockColorTween.current, FontWeight::Heavy);
+        dateLabel->setFontFamily(mono);
+        dateLabel->measure(r);
+        lastDateText = view.date;
+
+        const bool showSec = (view.minute == 0 || view.minute == 59);
+        lastShowSeconds = showSec;
+        secondsReveal.jump(showSec ? secondsFullW : 0.f);
+    }
+
+    void updateClockDigits(bool reduce) {
+        if (!clockBuilt)
+            return;
+        const int vals[6] = {view.hour / 10,   view.hour % 10,   view.minute / 10,
+                             view.minute % 10, view.second / 10, view.second % 10};
+        for (int i = 0; i < 6; ++i) {
+            RollingDigit &d = clockDigits[size_t(i)];
+            if (d.target != vals[i]) {
+                d.target = vals[i];
+                if (reduce || !d.initialized) {
+                    d.from = d.display = float(d.target);
+                    d.animating = false;
+                } else {
+                    d.from = d.display;
+                    d.start = micros();
+                    d.animating = true;
+                }
+            }
+        }
+        const bool showSec = (view.minute == 0 || view.minute == 59);
+        if (showSec != lastShowSeconds) {
+            lastShowSeconds = showSec;
+            if (reduce)
+                secondsReveal.jump(showSec ? secondsFullW : 0.f);
+            else
+                secondsReveal.target(showSec ? secondsFullW : 0.f);
+        }
+    }
+
+    bool advanceClock(Renderer &r, float w, float h, bool reduce, float travelY) {
+        buildClock(r);
+        updateClockDigits(reduce);
+        bool moving = false;
+
+        // Color tween for clock/date (160ms when auto-placement luminance arrives).
+        moving |= clockColorTween.advance(kMediumMs, reduce);
+        const Color col = clockColorTween.current;
+
+        // Seconds width wipe (160ms OutQuad).
+        moving |= secondsReveal.advance(kMediumMs, reduce, lazer::Ease::OutQuad);
+        const float secW = max(0.f, secondsReveal.current);
+
+        // Placement position tween (160ms OutQuint).
+        moving |= clockCenterX.advance(kMediumMs, reduce, lazer::Ease::OutQuint);
+        moving |= clockCenterY.advance(kMediumMs, reduce, lazer::Ease::OutQuint);
+
+        // Rolling digits (OutCubic).
+        for (int i = 0; i < 6; ++i) {
+            RollingDigit &d = clockDigits[size_t(i)];
+            if (d.animating) {
+                const float t = reduce ? 1.f : lazer::unit(lazer::elapsed(d.start) / d.durationMs);
+                d.display = lerp(d.from, float(d.target), lazer::easeOutCubic(t));
+                if (t >= 1.f) {
+                    d.display = float(d.target);
+                    d.animating = false;
+                } else {
+                    moving = true;
+                }
+            }
+            for (int k = 0; k < 10; ++k) {
+                Label *lbl = d.strips[size_t(k)];
+                lbl->setColor(fixedColorSpec(col));
+                lbl->setPosition(roundf((d.cellW - d.stripW[size_t(k)]) * 0.5f),
+                                 (d.cellH - d.labelH) * 0.5f + float(k) * d.cellH - d.display * d.cellH);
+            }
+        }
+        colon1->setColor(fixedColorSpec(col));
+        colon2->setColor(fixedColorSpec(col));
+
+        // Layout timeRow + secondsClip.
+        const float hmW = 4.f * digitW + colonW;
+        const float timeTotalW = hmW + secW;
+        lazer::place(*clockDigits[0].clip, 0.f, 0.f, digitW, digitH);
+        lazer::place(*clockDigits[1].clip, digitW, 0.f, digitW, digitH);
+        colon1->setPosition(roundf(2.f * digitW + (colonW - colon1->width()) * 0.5f),
+                            roundf((digitH - colon1->height()) * 0.5f));
+        lazer::place(*clockDigits[2].clip, 2.f * digitW + colonW, 0.f, digitW, digitH);
+        lazer::place(*clockDigits[3].clip, 3.f * digitW + colonW, 0.f, digitW, digitH);
+
+        secondsClip->setVisible(secW > 0.5f);
+        lazer::place(*secondsClip, hmW, 0.f, secW, digitH);
+        colon2->setPosition(roundf((colonW - colon2->width()) * 0.5f), roundf((digitH - colon2->height()) * 0.5f));
+        lazer::place(*clockDigits[4].clip, colonW, 0.f, digitW, digitH);
+        lazer::place(*clockDigits[5].clip, colonW + digitW, 0.f, digitW, digitH);
+
+        // Date label with exact 24px ink-to-ink air gap below 72px digits.
+        if (lastDateText != view.date) {
+            lastDateText = view.date;
+            dateLabel->setText(view.date);
+            dateLabel->measure(r);
+        }
+        dateLabel->setColor(fixedColorSpec(col));
+        const float lineGap = roundf(kClockDigitSize * 0.33f); // 24px
+        const float dateInkTop = max(0.f, dateLabel->baselineOffset() - 0.72f * kClockDateSize);
+        const float dateY = roundf(digitInkBottom + lineGap - dateInkTop);
+
+        const float hostW = max(timeTotalW, dateLabel->width());
+        const float hostH = dateY + dateLabel->height();
+        const float cx = clockCenterX.current * w;
+        const float cy = clockCenterY.current * h;
+        lazer::place(*clockHost, roundf(cx - hostW * 0.5f), roundf(cy - hostH * 0.5f), hostW, hostH);
+        clockHost->setTranslate(0.f, travelY);
+        lazer::place(*timeRow, roundf((hostW - timeTotalW) * 0.5f), 0.f, timeTotalW, digitH);
+        dateLabel->setPosition(roundf((hostW - dateLabel->width()) * 0.5f), dateY);
+        return moving;
+    }
+
+    bool advanceAuthControl(Renderer &r, float w, float h, bool reduce, float travelY) {
+        bool moving = false;
+        const bool effectiveInput = exiting ? localInputMode : view.inputMode;
+        const bool effectiveUnlocked = exiting ? localUnlockedIcon : view.unlockedIcon;
+
+        const float expandedW = max(0.f, min(kControlMaxW, w - 48.f));
+        const float targetW = effectiveInput ? expandedW : kControlCollapsedW;
+        const float targetIconX = effectiveInput ? 16.f : (kControlCollapsedW - kIconSize) * 0.5f;
+
+        if (!controlInitialized || reduce) {
+            controlW.jump(targetW);
+            iconX.jump(targetIconX);
+            controlInitialized = true;
+        } else {
+            controlW.target(targetW);
+            iconX.target(targetIconX);
+        }
+        moving |= controlW.advance(kMediumMs, reduce, lazer::Ease::OutQuint);
+        moving |= iconX.advance(kMediumMs, reduce, lazer::Ease::OutQuint);
+
+        controlCurW = controlW.current;
+        controlX = roundf((w - controlCurW) * 0.5f);
+        controlY = roundf(h - kControlBottomMargin - kControlHeight);
+
+        // Failure flash + horizontal shake trigger.
+        if (view.failureSerial != seenFailureSerial) {
+            seenFailureSerial = view.failureSerial;
+            failureFlash.recolor(view.theme.errorFlash,
+                                 view.theme.glow(view.theme.errorFlash, view.theme.control),
+                                 view.theme.flashGlowEdge());
+            failureFlash.restart(reduce);
+            if (!reduce) {
+                shakeStart = micros();
+                shaking = true;
+            } else {
+                shaking = false;
+            }
+        }
+        float shakeX = 0.f;
+        if (shaking) {
+            const float age = lazer::elapsed(shakeStart);
+            if (age >= 370.f || reduce) {
+                shaking = false;
+                shakeX = 0.f;
+            } else {
+                shakeX = lock_theme::failureShakeOffset(age);
+                moving = true;
+            }
+        }
+
+        lazer::place(*authControl, controlX, controlY, controlCurW, kControlHeight);
+        authControl->setFill(view.theme.control);
+        authControl->setBorder(view.theme.divider, 1.f);
+        authControl->setRadius(kControlRadius);
+        authControl->setTranslate(shakeX, travelY);
+
+        // Lock / Unlock icon.
+        if (!lockIconLoaded || lockIconUnlocked != effectiveUnlocked) {
+            lockIconLoaded = true;
+            lockIconUnlocked = effectiveUnlocked;
+            lockIcon->setSourceFile(r, iconRoot() + (lockIconUnlocked ? "/unlock.svg" : "/lock.svg"),
+                                    {.targetSize = int(kIconSize)});
+        }
+        lockIcon->setForegroundTint(fixedColorSpec(view.theme.icon));
+        const float iconPosX = effectiveInput ? iconX.current : (controlCurW - kIconSize) * 0.5f;
+        lazer::place(*lockIcon, roundf(iconPosX), roundf((kControlHeight - kIconSize) * 0.5f), kIconSize, kIconSize);
+
+        // Password dots + caret inside clipped passwordRow.
+        const float rowW = max(0.f, controlCurW - kPasswordLeftInset - kPasswordRightInset);
+        const bool showRow = effectiveInput && rowW > 1.f;
+        passwordClip->setVisible(showRow);
+        lazer::place(*passwordClip, kPasswordLeftInset, 0.f, rowW, kControlHeight);
+
+        const size_t activeCount = exiting ? 0 : min(view.inputCount, kMaskCells);
+        const float rowTop = (kControlHeight - kDotCellH) * 0.5f;
+        const Color dotGlowColor = view.theme.glow(view.theme.text, view.theme.control);
+        const float edgeAlpha = view.theme.flashGlowEdge();
+
+        for (size_t i = 0; i < kMaskCells; ++i) {
+            DotSlot &slot = dots[i];
+            const bool wantFilled = showRow && (i < activeCount);
+            if (wantFilled && !slot.filled) {
+                slot.filled = true;
+                slot.falling = false;
+                if (reduce) {
+                    slot.growing = false;
+                    slot.glowActive = false;
+                } else {
+                    slot.growing = true;
+                    slot.animStart = micros();
+                    slot.glowActive = view.theme.flashGlow;
+                    slot.glowStart = slot.animStart;
+                }
+            } else if (!wantFilled && slot.filled) {
+                slot.filled = false;
+                slot.glowActive = false;
+                if (reduce || !showRow) {
+                    slot.growing = false;
+                    slot.falling = false;
+                } else {
+                    float curH = kDotCapsuleH;
+                    float curOp = 1.f;
+                    if (slot.growing) {
+                        const float gt = lazer::unit(lazer::elapsed(slot.animStart) / kDotGrowMs);
+                        const float k = lazer::ease(gt);
+                        curH = kDotCapsuleH * k;
+                        curOp = k;
+                    }
+                    slot.growing = false;
+                    slot.falling = true;
+                    slot.animStart = micros();
+                    slot.fallStartY = 0.f;
+                    slot.fallStartH = max(0.5f, curH);
+                    slot.fallStartOpacity = curOp;
+                }
+            }
+
+            if (!showRow || (!slot.filled && !slot.falling)) {
+                slot.capsule->setVisible(false);
+                slot.glow->setVisible(false);
+                continue;
+            }
+
+            float capH = kDotCapsuleH;
+            float capOp = 1.f;
+            float fallY = 0.f;
+            if (slot.growing) {
+                const float t = lazer::unit(lazer::elapsed(slot.animStart) / kDotGrowMs);
+                const float k = lazer::ease(t);
+                capH = kDotCapsuleH * k;
+                capOp = k;
+                if (t >= 1.f)
+                    slot.growing = false;
+                else
+                    moving = true;
+            } else if (slot.falling) {
+                const float t = lazer::unit(lazer::elapsed(slot.animStart) / kDotFallMs);
+                capH = slot.fallStartH;
+                fallY = kDotCellH * lazer::easeInQuad(t);
+                capOp = slot.fallStartOpacity * (1.f - t);
+                if (t >= 1.f) {
+                    slot.falling = false;
+                    slot.capsule->setVisible(false);
+                    slot.glow->setVisible(false);
+                    continue;
+                }
+                moving = true;
+            }
+
+            const float cellX = float(i) * kDotCellW;
+            const float capX = cellX + (kDotCellW - kDotCapsuleW) * 0.5f;
+            const float capY = rowTop + fallY + (kDotCellH - capH) * 0.5f;
+            slot.capsule->setVisible(capOp > 0.005f && capH > 0.2f);
+            lazer::place(*slot.capsule, capX, capY, kDotCapsuleW, capH);
+            slot.capsule->setRadius(kDotCapsuleRadius);
+            slot.capsule->setFill(view.theme.text);
+            slot.capsule->setOpacity(capOp);
+
+            if (slot.glowActive && !reduce) {
+                const float gt = lazer::unit(lazer::elapsed(slot.glowStart) / kClickFlashMs);
+                const float gLevel = 1.f - lazer::ease(gt);
+                if (gt >= 1.f || gLevel <= 0.001f) {
+                    slot.glowActive = false;
+                    slot.glow->setVisible(false);
+                } else {
+                    slot.glow->setVisible(true);
+                    slot.glow->setStyle({.fill = withAlpha(dotGlowColor, dotGlowColor.a * edgeAlpha),
+                                         .radius = Radii(4.f),
+                                         .softness = 4.f * 1.25f,
+                                         .outerShadow = true});
+                    lazer::place(*slot.glow, capX, capY, kDotCapsuleW, max(1.f, capH));
+                    slot.glow->setOpacity(min(1.f, 2.f * 0.55f * gLevel));
+                    moving = true;
+                }
+            } else {
+                slot.glow->setVisible(false);
+            }
+        }
+
+        // OsuTextCaret: 3x16.2px, radius 1, 60ms OutQuad glide, 200ms fade, 300ms InOutSine blink 0.7 -> 0.4.
+        const bool wantCaret = showRow && !exiting && view.focusedAction < 0;
+        const float targetCaretX = min(float(activeCount) * kDotCellW, max(0.f, rowW - kCaretW));
+        if (wantCaret != caretVisibleTarget) {
+            caretVisibleTarget = wantCaret;
+            if (wantCaret) {
+                caretBlinkStart = micros();
+                if (reduce) {
+                    caretOpacity.jump(1.f);
+                    caretX.jump(targetCaretX);
+                } else {
+                    caretOpacity.target(1.f);
+                    if (caretOpacity.current <= 0.01f)
+                        caretX.jump(targetCaretX);
+                }
+            } else {
+                if (reduce)
+                    caretOpacity.jump(0.f);
+                else
+                    caretOpacity.target(0.f);
+            }
+        }
+        if (reduce)
+            caretX.jump(targetCaretX);
+        else
+            caretX.target(targetCaretX);
+
+        moving |= caretX.advance(kCaretGlideMs, reduce, lazer::Ease::OutQuad);
+        moving |= caretOpacity.advance(kCaretFadeMs, reduce,
+                                       caretVisibleTarget ? lazer::Ease::OutQuad : lazer::Ease::OutSine);
+        if (caretOpacity.current > 0.005f && showRow) {
+            float pulse = 1.f;
+            if (wantCaret && !reduce) {
+                const float cycle = fmodf(lazer::elapsed(caretBlinkStart), kCaretBlinkMs) / kCaretBlinkMs;
+                const float easeSin = 0.5f - 0.5f * cosf(cycle * std::numbers::pi_v<float>);
+                pulse = lerp(0.7f, 0.4f, easeSin);
+                moving = true;
+            }
+            caret->setVisible(true);
+            lazer::place(*caret, caretX.current, (kControlHeight - kCaretH) * 0.5f, kCaretW, kCaretH);
+            caret->setRadius(kCaretRadius);
+            caret->setFill(view.theme.text);
+            caret->setOpacity(caretOpacity.current * pulse);
+        } else {
+            caret->setVisible(false);
+        }
+
+        // Entry-tier flashes on authControl (z=4,5 so they paint over border/icon and bleed outside).
+        moving |= failureFlash.draw(0.f, 0.f, controlCurW, kControlHeight, reduce);
+        moving |= successFlash.draw(0.f, 0.f, controlCurW, kControlHeight, reduce);
+        return moving;
+    }
+
+    bool advanceActionBar(Renderer &r, float w, float h, bool reduce, float travelY) {
+        bool moving = false;
+        actionBarX = roundf(w - kActionRight - kActionRowW);
+        actionBarY = roundf(h - kControlBottomMargin - kActionHeight);
+        lazer::place(*actionBar, actionBarX, actionBarY, kActionRowW, kActionHeight);
+        actionBar->setTranslate(0.f, travelY);
+
+        const auto &t = view.theme;
+        const Color labelGlow = t.glow(t.label, lazer::transparent);
+        const float edgeAlpha = t.flashGlowEdge();
+
+        for (int i = 0; i < 3; ++i) {
+            ActionBtn &btn = actionBtns[size_t(i)];
+            const bool avail = view.actionAvailable[size_t(i)];
+            const bool interactive = avail && !view.actionRunning && !exiting;
+            const bool armed = view.pendingAction == i;
+            const bool focused = view.focusedAction == i;
+            const bool hovered = view.hoverAction == i && interactive;
+
+            const Color fillTarget = armed ? t.active : (hovered ? t.hover : t.control);
+            const Color borderTarget = armed ? t.pink : (focused ? t.focus : t.divider);
+            const Color glyphTarget = armed ? t.pink : ((hovered || focused) ? t.label : t.icon);
+            const Color pillTarget = armed ? t.pink : t.accent;
+            const float pillOpTarget = (armed || hovered || focused) ? 1.f : 0.f;
+
+            btn.fill.target(fillTarget, reduce);
+            btn.border.target(borderTarget, reduce);
+            btn.glyphTint.target(glyphTarget, reduce);
+            btn.pillColor.target(pillTarget, reduce);
+            if (reduce)
+                btn.pillOpacity.jump(pillOpTarget);
+            else
+                btn.pillOpacity.target(pillOpTarget);
+
+            moving |= btn.fill.advance(kFastMs, reduce);
+            moving |= btn.border.advance(kFastMs, reduce);
+            moving |= btn.glyphTint.advance(kFastMs, reduce);
+            moving |= btn.pillColor.advance(kFastMs, reduce);
+            moving |= btn.pillOpacity.advance(kFastMs, reduce, lazer::Ease::OutQuint);
+
+            const float bx = float(i) * (kActionWidth + kActionGap);
+            lazer::place(*btn.box, bx, 0.f, kActionWidth, kActionHeight);
+            btn.box->setFill(btn.fill.current);
+            btn.box->setBorder(btn.border.current, 1.f);
+            btn.box->setRadius(kControlRadius);
+            btn.box->setOpacity(avail ? 1.f : kDisabledOpacity);
+
+            if (!actionIconsLoaded)
+                btn.glyph->setSourceFile(r, iconRoot() + "/" + kActionGlyphs[size_t(i)], {.targetSize = int(kIconSize)});
+            lazer::place(*btn.glyph, roundf((kActionWidth - kIconSize) * 0.5f),
+                         roundf((kActionHeight - kIconSize) * 0.5f), kIconSize, kIconSize);
+            btn.glyph->setForegroundTint(fixedColorSpec(btn.glyphTint.current));
+
+            lazer::place(*btn.indicator, roundf((kActionWidth - kActionBarPillW) * 0.5f),
+                         kActionHeight - kActionBarPillBottom - kActionBarPillH, kActionBarPillW, kActionBarPillH);
+            btn.indicator->setRadius(kActionBarPillH * 0.5f);
+            btn.indicator->setFill(btn.pillColor.current);
+            btn.indicator->setOpacity(btn.pillOpacity.current);
+            btn.indicator->setVisible(btn.pillOpacity.current > 0.005f);
+
+            if (view.actionFlashSerial[size_t(i)] != btn.seenFlashSerial) {
+                btn.seenFlashSerial = view.actionFlashSerial[size_t(i)];
+                btn.flash.recolor(t.label, labelGlow, edgeAlpha);
+                btn.flash.restart(reduce);
+            }
+            moving |= btn.flash.draw(0.f, 0.f, kActionWidth, kActionHeight, reduce);
+        }
+        actionIconsLoaded = true;
+
+        // Floating status line 8px above actionBar, right-aligned, 11px.
+        const bool hasText = !view.actionStatus.empty();
+        if (hasText && lastActionStatus != view.actionStatus) {
+            lastActionStatus = view.actionStatus;
+            actionStatus->setText(view.actionStatus);
+            actionStatus->measure(r);
+        }
+        const Color stColor = view.actionError ? t.pink : t.sessionText;
+        actionStatusColor.target(stColor, reduce);
+        if (reduce)
+            actionStatusOpacity.jump(hasText ? 1.f : 0.f);
+        else
+            actionStatusOpacity.target(hasText ? 1.f : 0.f);
+        moving |= actionStatusColor.advance(kFastMs, reduce);
+        moving |= actionStatusOpacity.advance(kFastMs, reduce, lazer::Ease::OutQuint);
+        const bool stVis = actionStatusOpacity.current > 0.005f && !lastActionStatus.empty();
+        actionStatus->setVisible(stVis);
+        if (stVis) {
+            actionStatus->setColor(fixedColorSpec(actionStatusColor.current));
+            actionStatus->setOpacity(actionStatusOpacity.current);
+            const float stW = min(kActionRowW, actionStatus->width());
+            lazer::place(*actionStatus, roundf(kActionRowW - stW), roundf(-8.f - actionStatus->height()), stW,
+                         actionStatus->height());
+        }
+        return moving;
+    }
+
+    bool advanceTimeline(bool reduce) {
+        const long long now = micros();
+        bool moving = false;
+
+        switch (phase) {
+        case Phase::WaitingCommit:
+            return false;
+
+        case Phase::WaitingGrace: {
+            if (reduce) {
+                waveProgress = 1.f;
+                entryBodyProgress = 1.f;
+                entryContentProgress = 1.f;
+                phase = Phase::Settled;
+                return false;
+            }
+            const float graceMs = view.screenshotMode ? kRevealGraceScreenshotMs : 0.f;
+            const float waited = float(now - phaseStart) * 0.001f;
+            if (waited < graceMs)
+                return true;
+            if (!imagesReadyForEntry() && graceRetries < 12) {
+                ++graceRetries;
+                phaseStart = now;
+                return true;
+            }
+            phase = Phase::Entering;
+            entryStart = now;
+            trace("lock_wave_start", "output=%s screenshot=%d", outputName.c_str(), view.screenshotMode ? 1 : 0);
+            [[fallthrough]];
+        }
+
+        case Phase::Entering: {
+            const float age = float(now - entryStart) * 0.001f;
+            const float wt = lazer::unit(age / kWaveBackdropEnterMs);
+            const float bt = lazer::unit(age / kWaveEnterMs);
+            const float ct = lazer::unit(age / kContentSpanMs);
+            waveProgress = lazer::easeOutQuad(wt);
+            entryBodyProgress = lazer::ease(bt);
+            entryContentProgress = ct;
+            if (wt >= 1.f && bt >= 1.f && ct >= 1.f) {
+                waveProgress = 1.f;
+                entryBodyProgress = 1.f;
+                entryContentProgress = 1.f;
+                phase = Phase::Settled;
+                trace("lock_entry_done", "output=%s", outputName.c_str());
+            } else {
+                moving = true;
+            }
+            return moving;
+        }
+
+        case Phase::Settled:
+            return false;
+
+        case Phase::UnlockFeedback: {
+            const float age = float(now - phaseStart) * 0.001f;
+            if (age >= kMediumMs) {
+                // t = 160ms: collapse control to 68px and fire entry-tier successFlash.
+                localInputMode = false;
+                successFlash.recolor(view.theme.notificationFlash,
+                                     view.theme.glow(view.theme.notificationFlash, view.theme.control),
+                                     view.theme.flashGlowEdge());
+                successFlash.restart(reduce);
+                phase = Phase::UnlockCollapse;
+                phaseStart = now;
+            }
+            return true;
+        }
+
+        case Phase::UnlockCollapse: {
+            const float age = float(now - phaseStart) * 0.001f;
+            if (age >= kInstantMs) {
+                if (reduce) {
+                    contentFallProgress = 1.f;
+                    exitWaveActive = true;
+                    exitBodyProgress = 0.f;
+                    waveProgress = 0.f;
+                    phase = Phase::ReleaseReady;
+                    return false;
+                }
+                phase = Phase::ContentFall;
+                phaseStart = now;
+                contentFallProgress = 0.f;
+            }
+            return true;
+        }
+
+        case Phase::ContentFall: {
+            const float age = float(now - phaseStart) * 0.001f;
+            const float t = lazer::unit(age / kContentSpanMs);
+            contentFallProgress = t;
+            if (t >= 1.f) {
+                contentFallProgress = 1.f;
+                exitWaveActive = true;
+                waveExitFrom = waveProgress;
+                exitBodyProgress = 1.f;
+                phase = Phase::ExitWave;
+                phaseStart = now;
+                trace("lock_exit_wave_start", "output=%s", outputName.c_str());
+                if (onExitWaveStarted)
+                    onExitWaveStarted();
+            }
+            return true;
+        }
+
+        case Phase::ExitWave: {
+            const float age = float(now - phaseStart) * 0.001f;
+            const float t = lazer::unit(age / kWaveExitMs);
+            exitBodyProgress = 1.f - lazer::easeInQuad(t);
+            waveProgress = waveExitFrom * (1.f - lazer::easeInSine(t));
+            if (t >= 1.f) {
+                exitBodyProgress = 0.f;
+                waveProgress = 0.f;
+                phase = Phase::ExitSettle;
+                phaseStart = now;
+            }
+            return true;
+        }
+
+        case Phase::ExitSettle: {
+            const float age = float(now - phaseStart) * 0.001f;
+            if (age >= kExitReleaseSettleMs) {
+                phase = Phase::ReleaseReady;
+                return false;
+            }
+            return true;
+        }
+
+        case Phase::ReleaseReady:
+            return false;
+        }
+        return false;
+    }
+
+    void prepare(Renderer &r) {
+        const float w = float(width()), h = float(height());
+        if (w <= 0.f || h <= 0.f)
+            return;
+
+        const bool reduce = view.reducedMotion;
+        bindWallpaperTexture(r);
+        bindScreenshotTexture(r);
+
+        bool moving = advanceTimeline(reduce);
+
+        // Root & opaque floor.
+        lazer::place(root, 0.f, 0.f, w, h);
+        lazer::place(*baseRect, 0.f, 0.f, w, h);
+        baseRect->setFill(view.theme.surface);
+        const bool hideFloor = exiting && exitWaveActive && exitDesktopReady();
+        baseRect->setVisible(!hideFloor);
+
+        // Covered pre-lock screenshot (shrinking from bottom as wave passes 0.3..1.0).
+        const float maskProgress = lazer::unit((waveProgress - 0.3f) / 0.7f);
+        const float coveredH = h * (1.f - maskProgress);
+        const bool showCovered = !exitWaveActive && coveredH > 0.5f && screenshotTex.valid();
+        coveredBaseClip->setVisible(showCovered);
+        if (showCovered) {
+            lazer::place(*coveredBaseClip, 0.f, 0.f, w, coveredH);
+            lazer::place(*screenshotImg, 0.f, 0.f, w, h);
+            if (screenshotImg->textureId() != screenshotTex.id)
+                screenshotImg->setExternalTexture(r, screenshotTex);
+        }
+
+        // Exit desktop image (snapshot if captured, else wallpaper).
+        const bool showExitDesktop = exitWaveActive && exitDesktopReady();
+        exitDesktopImg->setVisible(showExitDesktop);
+        if (showExitDesktop) {
+            const TextureHandle &exitTex = screenshotTex.valid() ? screenshotTex : wallpaperTex;
+            lazer::place(*exitDesktopImg, 0.f, 0.f, w, h);
+            if (exitDesktopImg->textureId() != exitTex.id)
+                exitDesktopImg->setExternalTexture(r, exitTex);
+        }
+
+        // Four-band osu!lazer fullscreen wave curtain.
+        const bool showWave = waveProgress > 0.0005f && (phase != Phase::Settled || exitWaveActive);
+        waveLayer->setVisible(showWave);
+        if (showWave) {
+            lazer::place(*waveLayer, 0.f, 0.f, w, h);
+            for (int k = 0; k < 4; ++k) {
+                waveBands[size_t(k)]->setFill(view.theme.curtains[size_t(k)]);
+                lazer::placeBand(*waveBands[size_t(k)], k, w, h, waveProgress, reduce);
+            }
+        }
+
+        // Opened two-viewport body containing pinned wallpaper + moving foreground UI.
+        const float bodyProgress = exitWaveActive ? exitBodyProgress : entryBodyProgress;
+        const bool showOpened = bodyProgress > 0.0005f;
+        openedRegion->setVisible(showOpened);
+        if (showOpened) {
+            lazer::place(*openedRegion, 0.f, 0.f, w, h);
+            const float bodyY = reduce ? 0.f : h * 2.f * (1.f - bodyProgress);
+            lazer::place(*openedContent, 0.f, bodyY, w, h);
+            openedContent->setOpacity(reduce ? bodyProgress : 1.f);
+
+            // Wallpaper pinned to viewport coordinates while clipped by openedContent.
+            lazer::place(*wallpaperHost, 0.f, -bodyY, w, h);
+            const bool hasWp = wallpaperTex.valid();
+            wallpaperImg->setVisible(hasWp);
+            if (hasWp) {
+                lazer::place(*wallpaperImg, 0.f, 0.f, w, h);
+                if (wallpaperImg->textureId() != wallpaperTex.id)
+                    wallpaperImg->setExternalTexture(r, wallpaperTex);
+            }
+
+            lazer::place(*foregroundBody, 0.f, 0.f, w, h);
+
+            // Staggered rise/fall vertical offsets (bottom-to-top: actions -> control -> clock).
+            const float controlDist = lock_theme::travelBelow(h, h - kControlBottomMargin, kControlHeight);
+            const float actionDist = controlDist;
+            // Estimate clock block height for travel distance (exact after buildClock).
+            const float estClockH = clockHost->height() > 1.f ? clockHost->height() : 160.f;
+            const float clockBottom = clockCenterY.current * h + estClockH * 0.5f;
+            const float clockDist = lock_theme::travelBelow(h, clockBottom, estClockH);
+
+            auto blockOffset = [&](int idx, float dist) {
+                if (reduce)
+                    return 0.f;
+                const float riseOff =
+                    entryContentProgress < 1.f ? (1.f - lock_theme::contentSlot(entryContentProgress, idx, true)) * dist
+                                               : 0.f;
+                const float fallOff =
+                    contentFallProgress > 0.f ? lock_theme::contentSlot(contentFallProgress, idx, false) * dist : 0.f;
+                return riseOff + fallOff;
+            };
+
+            moving |= advanceClock(r, w, h, reduce, blockOffset(0, clockDist));
+            moving |= advanceAuthControl(r, w, h, reduce, blockOffset(1, controlDist));
+            moving |= advanceActionBar(r, w, h, reduce, blockOffset(2, actionDist));
+        }
+
+        animating = moving;
+        dirty = false;
+        requestRedraw();
+    }
+
+    void onFrameCallbackDone() override {
+        if (animating || dirty)
+            requestUpdate();
+    }
+
   public:
-    LockSurface(WaylandConnection &connection, RenderContext &renderContext, LockView &sharedView)
-        : Surface(connection), renderer(renderContext), view(sharedView) {
+    LockSurface(WaylandConnection &connection, RenderContext &renderContext, LockView &sharedView,
+                string initialScreenshot, function<void()> exitWaveCb)
+        : Surface(connection), renderer(renderContext), cache(renderContext.asyncTextureCache()), view(sharedView),
+          screenshotPath(std::move(initialScreenshot)), onExitWaveStarted(std::move(exitWaveCb)) {
         setDebugName("afloat-native-lock");
         setRenderContext(&renderer);
         setHoldFirstFrameForPendingContent(false);
         setOpaque(true);
-        floor = lazer::box(root, view.floor);
-        wallpaper = lazer::child<Image>(root);
-        wallpaper->setFit(ImageFit::Cover);
-        wallpaper->setVisible(false);
-        scrim = lazer::box(root, rgba(0, 0, 0, 0.34f));
-        clockTime = lazer::label(root, view.time, 72.f, rgbHex(0xffffff), FontWeight::Heavy);
-        clockTime->setFontFamily("monospace");
-        clockTime->setShadow(rgba(0, 0, 0, 0.45f), 0.f, 2.f);
-        clockDate = lazer::label(root, view.date, 36.f, rgbHex(0xffffff), FontWeight::Heavy);
-        clockDate->setFontFamily("monospace");
-        clockDate->setShadow(rgba(0, 0, 0, 0.45f), 0.f, 2.f);
-        control = lazer::box(root, rgba(0, 0, 0, 0.5f), 16.f);
-        icon = lazer::child<Image>(root);
-        icon->setSize(22.f, 22.f);
-        for (auto &cell : cells) {
-            cell = lazer::box(root, rgba(1, 1, 1, 0.2f), 4.5f);
-            cell->setVisible(false);
+
+        clockCenterX.jump(0.5f);
+        clockCenterY.jump(0.5f);
+        clockColorTween.jump(view.theme.clock);
+
+        // z=0: opaque theme floor.
+        baseRect = lazer::box(root, view.theme.surface);
+        baseRect->setZIndex(0);
+
+        // z=1: pre-lock screenshot (entry) + exit desktop image.
+        coveredBaseClip = lazer::child<Node>(root);
+        coveredBaseClip->setZIndex(1);
+        coveredBaseClip->setClipChildren(true);
+        coveredBaseClip->setVisible(false);
+        screenshotImg = lazer::child<Image>(*coveredBaseClip);
+        screenshotImg->setFit(ImageFit::Cover);
+
+        exitDesktopImg = lazer::child<Image>(root);
+        exitDesktopImg->setZIndex(1);
+        exitDesktopImg->setFit(ImageFit::Cover);
+        exitDesktopImg->setVisible(false);
+
+        // z=2: four-band osu!lazer wave curtain.
+        waveLayer = lazer::child<Node>(root);
+        waveLayer->setZIndex(2);
+        waveLayer->setClipChildren(true);
+        waveLayer->setVisible(false);
+        for (int k = 0; k < 4; ++k) {
+            waveBands[size_t(k)] = lazer::box(*waveLayer, view.theme.curtains[size_t(k)]);
+            waveBands[size_t(k)]->setRotation(lazer::angles[k] * std::numbers::pi_v<float> / 180.f);
         }
-        caret = lazer::box(root, rgbHex(0xffffff));
-        status = lazer::label(root, "", 14.f, rgbHex(0xFF8A8A));
-        status->setVisible(false);
-        for (size_t i = 0; i < actionBoxes.size(); ++i) {
-            actionBoxes[i] = lazer::box(root, rgba(0, 0, 0, 0.5f), 16.f);
-            actionIcons[i] = lazer::child<Image>(root);
-            actionIcons[i]->setSize(22.f, 22.f);
+
+        // z=3: openedRegion -> openedContent -> wallpaperHost + foregroundBody.
+        openedRegion = lazer::child<Node>(root);
+        openedRegion->setZIndex(3);
+        openedRegion->setClipChildren(true);
+        openedRegion->setVisible(false);
+        openedContent = lazer::child<Node>(*openedRegion);
+        openedContent->setClipChildren(true);
+        wallpaperHost = lazer::child<Node>(*openedContent);
+        wallpaperImg = lazer::child<Image>(*wallpaperHost);
+        wallpaperImg->setFit(ImageFit::Cover);
+        wallpaperImg->setVisible(false);
+        foregroundBody = lazer::child<Node>(*openedContent);
+
+        // Clock & date inside foregroundBody.
+        clockHost = lazer::child<Node>(*foregroundBody);
+        clockHost->setZIndex(1);
+        timeRow = lazer::child<Node>(*clockHost);
+        secondsClip = lazer::child<Node>(*timeRow);
+        secondsClip->setClipChildren(true);
+
+        // Auth control inside foregroundBody.
+        authControl = lazer::box(*foregroundBody, view.theme.control, kControlRadius);
+        authControl->setZIndex(2);
+        lockIcon = lazer::child<Image>(*authControl);
+        lockIcon->setSize(kIconSize, kIconSize);
+        passwordClip = lazer::child<Node>(*authControl);
+        passwordClip->setClipChildren(true);
+        passwordClip->setVisible(false);
+        for (auto &slot : dots) {
+            slot.glow = lazer::child<RectNode>(*passwordClip);
+            slot.glow->setHitTestVisible(false);
+            slot.glow->setVisible(false);
+            slot.capsule = lazer::box(*passwordClip, view.theme.text, kDotCapsuleRadius);
+            slot.capsule->setHitTestVisible(false);
+            slot.capsule->setVisible(false);
         }
-        actionStatus = lazer::label(root, "", 11.f, rgbHex(0xD6D2DC));
+        caret = lazer::box(*passwordClip, view.theme.text, kCaretRadius);
+        caret->setZIndex(2);
+        caret->setHitTestVisible(false);
+        caret->setVisible(false);
+        failureFlash.mount(*authControl, 4, kControlRadius, 8.f, kEntryFlashMs, 1.f, 1.f, lazer::Ease::OutQuart);
+        successFlash.mount(*authControl, 6, kControlRadius, 10.f, kEntryFlashMs, 1.f, 1.f, lazer::Ease::OutQuart);
+
+        // Action bar inside foregroundBody.
+        actionBar = lazer::child<Node>(*foregroundBody);
+        actionBar->setZIndex(3);
+        for (int i = 0; i < 3; ++i) {
+            ActionBtn &btn = actionBtns[size_t(i)];
+            btn.box = lazer::box(*actionBar, view.theme.control, kControlRadius);
+            btn.glyph = lazer::child<Image>(*btn.box);
+            btn.glyph->setSize(kIconSize, kIconSize);
+            btn.indicator = lazer::box(*btn.box, view.theme.accent, kActionBarPillH * 0.5f);
+            btn.indicator->setVisible(false);
+            btn.flash.mount(*btn.box, 10, kControlRadius, 8.f, kClickFlashMs, 0.3f, 0.55f, lazer::Ease::OutQuint);
+        }
+        actionStatus = lazer::label(*actionBar, "", 11.f, view.theme.sessionText);
+        if (!view.uiFont.empty())
+            actionStatus->setFontFamily(view.uiFont);
+        actionStatus->setTextAlign(TextAlign::End);
+        actionStatus->setEllipsize(TextEllipsize::End);
+        actionStatus->setMaxWidth(kActionRowW);
         actionStatus->setVisible(false);
+
         setSceneRoot(&root);
-        setPrepareFrameCallback([this](bool, bool) {
-            if (layoutDirty) {
-                layout(renderTarget().renderer());
-                layoutDirty = false;
-            }
+        setPrepareFrameCallback([this](bool, bool) { prepare(renderTarget().renderer()); });
+        setScaleChangedCallback([this](float) {
+            dirty = true;
+            requestUpdate();
         });
-        setScaleChangedCallback([this](float) { applyView(); });
     }
 
     ~LockSurface() override {
         setSceneRoot(nullptr);
+        releaseTextureReq(screenshotReq, screenshotSub, screenshotTex);
+        releaseTextureReq(wallpaperReq, wallpaperSub, wallpaperTex);
         if (m_surface)
             m_connection.unregisterSurface(m_surface);
         if (role)
@@ -403,6 +1539,7 @@ class LockSurface final : public Surface {
     }
 
     bool initialize() override { return false; }
+
     bool initializeLock(ext_session_lock_v1 *lock, wl_output *target, string name) {
         output = target;
         outputName = std::move(name);
@@ -419,15 +1556,75 @@ class LockSurface final : public Surface {
         return true;
     }
 
+    void startEntryReveal() {
+        if (phase != Phase::WaitingCommit)
+            return;
+        if (view.reducedMotion) {
+            waveProgress = 1.f;
+            entryBodyProgress = 1.f;
+            entryContentProgress = 1.f;
+            phase = Phase::Settled;
+        } else {
+            phase = Phase::WaitingGrace;
+            phaseStart = micros();
+            graceRetries = 0;
+        }
+        dirty = true;
+        requestUpdate();
+    }
+
+    void startUnlockSequence() {
+        if (exiting)
+            return;
+        exiting = true;
+        localInputMode = true;
+        localUnlockedIcon = true;
+        phase = Phase::UnlockFeedback;
+        phaseStart = micros();
+        dirty = true;
+        requestUpdate();
+    }
+
+    void syncPlacement(bool animate) {
+        if (!configured)
+            return;
+        float cx = 0.5f, cy = 0.5f, lum = -1.f;
+        if (view.lockClockAutoPlacement && view.clockPlacement && !view.wallpaper.empty()) {
+            const int w = int(width()), h = int(height());
+            if (auto found = view.clockPlacement->lookup(view.wallpaper, w, h)) {
+                cx = found->centerX;
+                cy = found->centerY;
+                lum = found->luminance;
+            } else if (!placementRequested) {
+                placementRequested = true;
+                view.clockPlacement->requestNow(view.wallpaper, w, h);
+            }
+        }
+        if (!placementInitialized || !animate || view.reducedMotion) {
+            clockCenterX.jump(cx);
+            clockCenterY.jump(cy);
+            placementInitialized = true;
+        } else {
+            clockCenterX.target(cx);
+            clockCenterY.target(cy);
+        }
+        if (lum != appliedLuminance || appliedPlacementWp != view.wallpaper) {
+            appliedLuminance = lum;
+            appliedPlacementWp = view.wallpaper;
+            const Color nextClock = lock_theme::clockThemeColor(view.theme.accent, lum, view.theme.light);
+            clockColorTween.target(nextClock, !animate || view.reducedMotion);
+        }
+        dirty = true;
+        requestUpdate();
+    }
+
     void applyView() {
-        layoutDirty = true;
+        dirty = true;
         requestUpdate();
         requestRedraw();
     }
 
     void render() override {
-        // Once a buffer reached the compositor the request may already be
-        // locked there; it can no longer be cancelled with destroy().
         frameCommitted = true;
         Surface::render();
     }
@@ -435,11 +1632,48 @@ class LockSurface final : public Surface {
     const string &name() const { return outputName; }
     wl_output *targetOutput() const { return output; }
     bool committedFrame() const { return frameCommitted; }
+    bool releaseReady() const { return phase == Phase::ReleaseReady; }
+    bool isAnimating() const { return animating || (phase != Phase::Settled && phase != Phase::WaitingCommit); }
+    bool interactive() const { return !exiting && (entryBodyProgress > 0.01f || view.reducedMotion); }
+
+    int nextTimerMs() const {
+        const long long now = micros();
+        auto leftMs = [&](long long targetUs) {
+            return int(clamp<long long>((targetUs - now + 999) / 1000, 0, 1000));
+        };
+        switch (phase) {
+        case Phase::WaitingGrace: {
+            const float graceMs = view.screenshotMode ? kRevealGraceScreenshotMs : 0.f;
+            return leftMs(phaseStart + static_cast<long long>(graceMs * 1000.f));
+        }
+        case Phase::UnlockFeedback:
+            return leftMs(phaseStart + static_cast<long long>(kMediumMs * 1000.f));
+        case Phase::UnlockCollapse:
+            return leftMs(phaseStart + static_cast<long long>(kInstantMs * 1000.f));
+        case Phase::ExitSettle:
+            return leftMs(phaseStart + static_cast<long long>(kExitReleaseSettleMs * 1000.f));
+        case Phase::Entering:
+        case Phase::ContentFall:
+        case Phase::ExitWave:
+            return 16;
+        default:
+            return animating ? 16 : -1;
+        }
+    }
+
+    bool hitControl(float x, float y) const {
+        if (!interactive())
+            return false;
+        return x >= controlX && x < controlX + controlCurW && y >= controlY && y < controlY + kControlHeight;
+    }
+
     int actionAt(float x, float y) const {
-        if (y < actionY || y >= actionY + kActionHeight)
+        if (!interactive())
+            return -1;
+        if (y < actionBarY || y >= actionBarY + kActionHeight)
             return -1;
         for (int i = 0; i < 3; ++i) {
-            const float bx = actionX + float(i) * (kActionWidth + kActionGap);
+            const float bx = actionBarX + float(i) * (kActionWidth + kActionGap);
             if (x >= bx && x < bx + kActionWidth)
                 return i;
         }
@@ -451,45 +1685,85 @@ class LockSurface final : public Surface {
 
 struct LockScreen::Impl {
     enum class State { Idle, Preparing, Locked, Exiting };
+    enum class PrepPhase { None, Standdown, Capturing, Decoding };
+
+    struct CaptureJob {
+        wl_output *output = nullptr;
+        string outputName;
+        string path;
+        pid_t pid = -1;
+        bool done = false;
+        bool ok = false;
+    };
+
+    struct PreDecodeSlot {
+        optional<ImageDecodeRequest> req;
+        AsyncTextureCache::ReadySubscription sub;
+        bool done = false;
+    };
 
     WaylandConnection &connection;
     RenderContext &renderer;
+    AsyncTextureCache *cache = nullptr;
     bool enabled;
     State state = State::Idle;
+    PrepPhase prepPhase = PrepPhase::None;
+    bool screenshotMode = false;
     bool lockedEvent = false;
     bool startupFlag = false;
+    bool selfTestArmed = false;
+    bool selfTestActive = false;
+    long long selfTestDeadline = 0;
     string startupSessionKey;
-    string errorText;
-    string statusText;
     u32string input;
     Backdrop backdrop;
     LockView view;
     vector<unique_ptr<LockSurface>> surfaces;
     vector<pid_t> zombies;
     ext_session_lock_v1 *lockObj = nullptr;
+
+    // Preparation: stand-down, grim capture, texture pre-decode.
+    function<void(bool active, bool photograph)> onStandby;
+    function<bool()> isDesktopClear;
+    uint64_t captureGeneration = 0;
+    long long standdownDeadline = 0;
+    long long prepareDeadline = 0;
+    long long captureDeadline = 0;
+    vector<CaptureJob> captures;
+    unordered_map<wl_output *, string> capturedPaths;
+    vector<string> tempSnapshotFiles;
+    vector<unique_ptr<PreDecodeSlot>> preDecodes;
+
+    // Clock & auth.
     long long nextClock = 0;
-    string clockText, dateText;
     int authFd = -1;
     pid_t authPid = -1;
     string authOut;
     long long authDeadline = 0;
     bool authRunning = false;
+    long long exitFailsafeAt = 0;
+
+    // Session actions.
     SessionActions *actions = nullptr;
     int pendingAction = -1, focusedAction = -1, hoverAction = -1, pressedAction = -1;
+    bool pressedControl = false;
     string actionError, actionResult;
     uint64_t seenActionSerial = 0;
 
     Impl(WaylandConnection &c, RenderContext &r, bool on, SessionActions *a)
-        : connection(c), renderer(r), enabled(on), actions(a) {
+        : connection(c), renderer(r), cache(r.asyncTextureCache()), enabled(on), actions(a) {
         seenActionSerial = actions ? actions->serial() : 0;
+        selfTestArmed = selfTestEnabled();
     }
 
     ~Impl() {
         cancelAuth();
+        abortCaptures();
+        clearPreDecodes();
+        cleanupSnapshotFiles();
         surfaces.clear();
         // Never send unlock_and_destroy from teardown: a graceful exit while
-        // locked must leave the compositor session locked. Dropping the proxy
-        // lets the display disconnect; the compositor keeps the lock.
+        // locked must leave the compositor session locked.
         lockObj = nullptr;
         reapZombies();
     }
@@ -519,36 +1793,80 @@ struct LockScreen::Impl {
         }
     }
 
+    void abortCaptures() {
+        for (auto &job : captures) {
+            if (job.pid > 0 && !job.done) {
+                kill(job.pid, SIGKILL);
+                int status = 0;
+                if (waitpid(job.pid, &status, WNOHANG) == 0)
+                    zombies.push_back(job.pid);
+                job.pid = -1;
+                job.done = true;
+            }
+        }
+        captures.clear();
+    }
+
+    void clearPreDecodes() {
+        for (auto &slot : preDecodes) {
+            if (!slot)
+                continue;
+            slot->sub.disconnect();
+            if (slot->req && cache)
+                cache->release(*slot->req);
+        }
+        preDecodes.clear();
+    }
+
+    void cleanupSnapshotFiles() {
+        error_code ec;
+        for (const auto &path : tempSnapshotFiles)
+            fs::remove(path, ec);
+        tempSnapshotFiles.clear();
+        capturedPaths.clear();
+    }
+
     void clearActionState() {
         pendingAction = focusedAction = hoverAction = pressedAction = -1;
+        pressedControl = false;
         actionError.clear();
         actionResult.clear();
     }
 
+    string effectiveWallpaper() const {
+        if (selfTestEnabled()) {
+            if (const char *overrideWp = g_getenv("AFLOAT_LOCK_WALLPAPER"); overrideWp && *overrideWp)
+                return overrideWp;
+        }
+        return backdrop.wallpaper;
+    }
+
+    void freezeThemeSnapshot() {
+        view.theme = lock_theme::buildSnapshot(backdrop.light, backdrop.adapt, backdrop.flashGlow, backdrop.palette);
+        view.wallpaper = effectiveWallpaper();
+        view.monoFont = backdrop.monoFontFamily.empty() ? "monospace" : backdrop.monoFontFamily;
+        view.uiFont = backdrop.uiFontFamily;
+        view.lockClockAutoPlacement = backdrop.lockClockAutoPlacement;
+        view.clockPlacement = backdrop.clockPlacement;
+        view.screenshotMode = screenshotMode;
+        view.reducedMotion = lazer::reducedMotion();
+    }
+
     void syncView() {
-        view.light = backdrop.light;
-        view.floor = backdrop.floor;
-        view.accent = backdrop.accent;
-        view.wallpaper = backdrop.wallpaper;
-        view.time = clockText.empty() ? view.time : clockText;
-        view.date = dateText.empty() ? view.date : dateText;
-        view.inputMode = !input.empty() || authRunning || !errorText.empty();
         view.inputCount = min(input.size(), kMaskCells);
         view.authRunning = authRunning;
-        view.status = statusText;
-        view.statusError = !errorText.empty();
-        view.actionAvailable = {actions && actions->available(kActionIds[0]), actions && actions->available(kActionIds[1]),
+        view.actionAvailable = {actions && actions->available(kActionIds[0]),
+                                actions && actions->available(kActionIds[1]),
                                 actions && actions->available(kActionIds[2])};
         view.actionRunning = actions && actions->running();
         view.focusedAction = focusedAction;
         view.hoverAction = hoverAction;
-        view.pressedAction = pressedAction;
         view.pendingAction = pendingAction;
         if (!actionError.empty()) {
             view.actionStatus = actionError;
             view.actionError = true;
         } else if (pendingAction >= 0) {
-            view.actionStatus = "确认" + SessionActions::label(kActionIds[pendingAction]) + "？";
+            view.actionStatus = "确认" + SessionActions::label(kActionIds[size_t(pendingAction)]) + "？";
             view.actionError = false;
         } else {
             view.actionStatus = actionResult;
@@ -561,12 +1879,17 @@ struct LockScreen::Impl {
     void refreshClock(bool force) {
         const gint64 now = g_get_real_time() / G_USEC_PER_SEC;
         g_autoptr(GDateTime) dt = g_date_time_new_from_unix_local(now);
-        g_autofree auto time = g_date_time_format(dt, "%H:%M");
+        const int h = g_date_time_get_hour(dt);
+        const int m = g_date_time_get_minute(dt);
+        const int s = g_date_time_get_second(dt);
         g_autofree auto day = g_date_time_format(dt, "%Y.%m.%d");
-        if (!force && clockText == (time ? time : "") && dateText == (day ? day : ""))
+        const string dateStr = day ? string(day) : string("----.--.--");
+        if (!force && view.hour == h && view.minute == m && view.second == s && view.date == dateStr)
             return;
-        clockText = time ? time : "";
-        dateText = day ? day : "";
+        view.hour = h;
+        view.minute = m;
+        view.second = s;
+        view.date = dateStr;
         syncView();
     }
 
@@ -576,11 +1899,21 @@ struct LockScreen::Impl {
         for (auto &existing : surfaces)
             if (existing->targetOutput() == wo.output)
                 return true;
-        auto created = make_unique<LockSurface>(connection, renderer, view);
+        string snapPath;
+        if (auto it = capturedPaths.find(wo.output); it != capturedPaths.end())
+            snapPath = it->second;
+        auto created = make_unique<LockSurface>(connection, renderer, view, snapPath, [this] {
+            if (state == State::Exiting)
+                exitFailsafeAt = micros() + kExitFailsafeUs;
+        });
         if (!created->initializeLock(lockObj, wo.output, wo.connectorName)) {
             trace("lock_output_failed", "output=%s", wo.connectorName.c_str());
             return false;
         }
+        if (state == State::Locked)
+            created->startEntryReveal();
+        else if (state == State::Exiting)
+            created->startUnlockSequence();
         trace("lock_output_added", "output=%s total=%zu", created->name().c_str(), surfaces.size() + 1);
         surfaces.push_back(std::move(created));
         return true;
@@ -606,6 +1939,134 @@ struct LockScreen::Impl {
                 createSurfaceFor(wo);
     }
 
+    void startGrimCaptures() {
+        abortCaptures();
+        cleanupSnapshotFiles();
+        ++captureGeneration;
+        const string dir = snapshotDir();
+        error_code ec;
+        fs::create_directories(dir, ec);
+        size_t idx = 0;
+        for (const auto &wo : connection.outputs()) {
+            if (!wo.output)
+                continue;
+            const string outPath = dir + "/afloat-lock-" + to_string(captureGeneration) + "-" + to_string(idx++) + ".jpg";
+            CaptureJob job;
+            job.output = wo.output;
+            job.outputName = wo.connectorName;
+            job.path = outPath;
+
+            vector<string> args = {"grim", "-t", "jpeg", "-q", "85"};
+            if (!wo.connectorName.empty()) {
+                args.push_back("-o");
+                args.push_back(wo.connectorName);
+            }
+            args.push_back(outPath);
+            vector<char *> argv;
+            argv.reserve(args.size() + 1);
+            for (auto &a : args)
+                argv.push_back(const_cast<char *>(a.c_str()));
+            argv.push_back(nullptr);
+
+            posix_spawn_file_actions_t fa;
+            posix_spawn_file_actions_init(&fa);
+            posix_spawn_file_actions_addopen(&fa, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+            posix_spawn_file_actions_addopen(&fa, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+            posix_spawn_file_actions_addopen(&fa, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+            pid_t pid = -1;
+            const int rc = posix_spawnp(&pid, "grim", &fa, nullptr, argv.data(), environ);
+            posix_spawn_file_actions_destroy(&fa);
+            if (rc == 0 && pid > 0) {
+                job.pid = pid;
+                tempSnapshotFiles.push_back(outPath);
+                captures.push_back(std::move(job));
+            } else {
+                trace("lock_grim_spawn_failed", "output=%s rc=%d", wo.connectorName.c_str(), rc);
+            }
+        }
+        captureDeadline = micros() + kScreenshotTimeoutUs;
+        prepareDeadline = micros() + kPrepareScreenshotFailsafeUs;
+        prepPhase = PrepPhase::Capturing;
+        if (captures.empty())
+            beginPreDecode();
+    }
+
+    void beginPreDecode() {
+        clearPreDecodes();
+        prepPhase = PrepPhase::Decoding;
+        if (!cache) {
+            commitLock();
+            return;
+        }
+        auto enqueue = [&](const string &path, int target) {
+            if (path.empty() || target <= 0)
+                return;
+            ImageDecodeRequest req;
+            req.path = path;
+            req.targetSize = target;
+            req.generation = cache->generation(path);
+            auto slot = make_unique<PreDecodeSlot>();
+            slot->req = req;
+            const TextureHandle h = cache->acquire(req);
+            if (h.valid() || cache->failed(req)) {
+                slot->done = true;
+            } else {
+                PreDecodeSlot *raw = slot.get();
+                slot->sub = cache->subscribeReady(req, [raw](TextureHandle) { raw->done = true; });
+            }
+            preDecodes.push_back(std::move(slot));
+        };
+        const string wp = effectiveWallpaper();
+        for (const auto &wo : connection.outputs()) {
+            if (!wo.output)
+                continue;
+            const uint32_t w =
+                uint32_t(max<int>(1, int(wo.logicalWidth > 0 ? wo.logicalWidth : wo.effectiveLogicalWidth())));
+            const uint32_t h =
+                uint32_t(max<int>(1, int(wo.logicalHeight > 0 ? wo.logicalHeight : wo.effectiveLogicalHeight())));
+            const int target = computeDecodeTarget(w, h, wo.configuredScale());
+            if (!wp.empty())
+                enqueue(wp, target);
+            if (auto it = capturedPaths.find(wo.output); it != capturedPaths.end())
+                enqueue(it->second, target);
+        }
+        const bool allReady = ranges::all_of(preDecodes, [](const auto &s) { return !s || s->done; });
+        if (allReady)
+            commitLock();
+    }
+
+    void commitLock() {
+        if (state != State::Preparing || lockObj)
+            return;
+        abortCaptures();
+        prepPhase = PrepPhase::None;
+        auto *manager = connection.extension<SessionLockExtension>().manager;
+        if (!manager) {
+            trace("lock_unavailable");
+            finishToIdle();
+            return;
+        }
+        lockObj = ext_session_lock_manager_v1_lock(manager);
+        if (!lockObj) {
+            finishToIdle();
+            return;
+        }
+        static const ext_session_lock_v1_listener listener{
+            .locked = [](void *data, ext_session_lock_v1 *) { static_cast<Impl *>(data)->onLocked(); },
+            .finished = [](void *data, ext_session_lock_v1 *) { static_cast<Impl *>(data)->onFinished(); },
+        };
+        ext_session_lock_v1_add_listener(lockObj, &listener, this);
+        refreshClock(true);
+        for (const auto &wo : connection.outputs())
+            if (wo.output)
+                createSurfaceFor(wo);
+        // Release pre-decode holds once surfaces hold their own references (or keep until locked).
+        trace("lock_commit", "startup=%d screenshot=%d outputs=%zu snapshots=%zu", startupFlag ? 1 : 0,
+              screenshotMode ? 1 : 0, surfaces.size(), capturedPaths.size());
+        syncView();
+        wl_display_flush(connection.display());
+    }
+
     void onLocked() {
         if (state != State::Preparing)
             return;
@@ -615,14 +2076,42 @@ struct LockScreen::Impl {
         if (startupFlag && !startupSessionKey.empty())
             writeMarker(startupSessionKey);
         startupFlag = false;
+        if (selfTestActive)
+            selfTestDeadline = micros() + selfTestDelayUs();
         nextClock = 0;
-        tick();
+        refreshClock(true);
+        for (auto &surface : surfaces)
+            surface->startEntryReveal();
+        clearPreDecodes();
+    }
+
+    void finishToIdle() {
+        const bool wasHolding = (state != State::Idle);
+        abortCaptures();
+        clearPreDecodes();
+        surfaces.clear();
+        cleanupSnapshotFiles();
+        state = State::Idle;
+        prepPhase = PrepPhase::None;
+        screenshotMode = false;
+        lockedEvent = false;
+        startupFlag = false;
+        selfTestActive = false;
+        selfTestDeadline = 0;
+        exitFailsafeAt = 0;
+        cancelAuth();
+        input.clear();
+        view.inputMode = false;
+        view.unlockedIcon = false;
+        authRunning = false;
+        clearActionState();
+        if (wasHolding && onStandby)
+            onStandby(false, false);
     }
 
     void onFinished() {
         const bool hadLocked = lockedEvent;
         trace("lock_finished", "state=%s locked_event=%d", stateName(), hadLocked ? 1 : 0);
-        surfaces.clear();
         if (lockObj) {
             if (hadLocked)
                 ext_session_lock_v1_unlock_and_destroy(lockObj);
@@ -630,16 +2119,7 @@ struct LockScreen::Impl {
                 ext_session_lock_v1_destroy(lockObj);
             lockObj = nullptr;
         }
-        state = State::Idle;
-        lockedEvent = false;
-        startupFlag = false;
-        cancelAuth();
-        input.clear();
-        errorText.clear();
-        statusText.clear();
-        authRunning = false;
-        clearActionState();
-        syncView();
+        finishToIdle();
     }
 
     bool request(bool startup) {
@@ -652,47 +2132,61 @@ struct LockScreen::Impl {
             trace("lock_unavailable");
             return false;
         }
-        lockObj = ext_session_lock_manager_v1_lock(manager);
-        if (!lockObj)
-            return false;
-        static const ext_session_lock_v1_listener listener{
-            .locked = [](void *data, ext_session_lock_v1 *) { static_cast<Impl *>(data)->onLocked(); },
-            .finished = [](void *data, ext_session_lock_v1 *) { static_cast<Impl *>(data)->onFinished(); },
-        };
-        ext_session_lock_v1_add_listener(lockObj, &listener, this);
+        const string mode = startup ? "wallpaper" : configuredBackgroundMode();
+        screenshotMode = (mode == "screenshot");
         state = State::Preparing;
+        prepPhase = PrepPhase::Standdown;
         lockedEvent = false;
         startupFlag = startup;
         authRunning = false;
         input.clear();
-        errorText.clear();
-        statusText.clear();
+        view.inputMode = false;
+        view.unlockedIcon = false;
         clearActionState();
-        for (const auto &wo : connection.outputs())
-            if (wo.output)
-                createSurfaceFor(wo);
-        trace("lock_request", "startup=%d outputs=%zu", startup ? 1 : 0, surfaces.size());
-        syncView();
+        freezeThemeSnapshot();
+
+        const long long now = micros();
+        standdownDeadline = now + kStanddownBudgetUs;
+        prepareDeadline = now + (screenshotMode ? kPrepareScreenshotFailsafeUs : kPrepareWallpaperFailsafeUs);
+        trace("lock_request", "startup=%d mode=%s", startup ? 1 : 0, mode.c_str());
+
+        if (onStandby)
+            onStandby(true, screenshotMode);
+
+        // If desktop is already clear (e.g. startup before bars, or no bars), proceed immediately.
+        if (!isDesktopClear || isDesktopClear()) {
+            if (screenshotMode)
+                startGrimCaptures();
+            else
+                beginPreDecode();
+        }
         return true;
     }
 
-    void unlockNow() {
+    void beginUnlockExit() {
         if (state != State::Locked || !lockObj)
+            return;
+        state = State::Exiting;
+        exitFailsafeAt = micros() + kExitFailsafeUs;
+        view.unlockedIcon = true;
+        view.inputMode = true;
+        clearActionState();
+        trace("lock_exit_begin", "outputs=%zu", surfaces.size());
+        if (surfaces.empty()) {
+            unlockNow();
+            return;
+        }
+        for (auto &surface : surfaces)
+            surface->startUnlockSequence();
+    }
+
+    void unlockNow() {
+        if ((state != State::Locked && state != State::Exiting) || !lockObj)
             return;
         trace("lock_unlocked", "outputs=%zu", surfaces.size());
         ext_session_lock_v1_unlock_and_destroy(lockObj);
         lockObj = nullptr;
-        surfaces.clear();
-        state = State::Idle;
-        lockedEvent = false;
-        startupFlag = false;
-        authRunning = false;
-        cancelAuth();
-        input.clear();
-        errorText.clear();
-        statusText.clear();
-        clearActionState();
-        syncView();
+        finishToIdle();
         wl_display_flush(connection.display());
     }
 
@@ -711,58 +2205,56 @@ struct LockScreen::Impl {
         authRunning = false;
     }
 
-    void authFailed(const string &message, const char *event, int status, int pamRc) {
+    void authFailed(const char *event, int status, int pamRc) {
         if (event)
             trace(event, "status=%d pam_rc=%d", status, pamRc);
         authRunning = false;
-        errorText = message;
-        statusText = message;
+        // QuickShell LockSurface.qml: refusal is visual (red entry flash + shake) and immediately re-enters inputMode.
+        ++view.failureSerial;
+        view.inputMode = true;
+        focusedAction = -1;
         syncView();
     }
 
     void startAuth(const string &password) {
         if (authRunning || state != State::Locked)
             return;
-        errorText.clear();
-        statusText.clear();
         const string helper = helperPath();
         if (helper.empty()) {
             trace("lock_auth_failed", "reason=helper_missing");
-            authFailed("认证服务不可用", nullptr, -1, 0);
+            authFailed(nullptr, -1, 0);
             return;
         }
         int inPipe[2] = {-1, -1}, outPipe[2] = {-1, -1};
         if (pipe2(inPipe, O_CLOEXEC) != 0) {
             trace("lock_auth_failed", "reason=pipe");
-            authFailed("认证服务不可用", nullptr, -1, 0);
+            authFailed(nullptr, -1, 0);
             return;
         }
         if (pipe2(outPipe, O_CLOEXEC) != 0) {
             close(inPipe[0]);
             close(inPipe[1]);
             trace("lock_auth_failed", "reason=pipe");
-            authFailed("认证服务不可用", nullptr, -1, 0);
+            authFailed(nullptr, -1, 0);
             return;
         }
-        posix_spawn_file_actions_t actions;
-        posix_spawn_file_actions_init(&actions);
-        posix_spawn_file_actions_adddup2(&actions, inPipe[0], STDIN_FILENO);
-        posix_spawn_file_actions_adddup2(&actions, outPipe[1], STDOUT_FILENO);
+        posix_spawn_file_actions_t fa;
+        posix_spawn_file_actions_init(&fa);
+        posix_spawn_file_actions_adddup2(&fa, inPipe[0], STDIN_FILENO);
+        posix_spawn_file_actions_adddup2(&fa, outPipe[1], STDOUT_FILENO);
         char *argv[] = {const_cast<char *>(helper.c_str()), nullptr};
         pid_t pid = -1;
-        const int spawnRc = posix_spawn(&pid, helper.c_str(), &actions, nullptr, argv, environ);
-        posix_spawn_file_actions_destroy(&actions);
+        const int spawnRc = posix_spawn(&pid, helper.c_str(), &fa, nullptr, argv, environ);
+        posix_spawn_file_actions_destroy(&fa);
         close(inPipe[0]);
         close(outPipe[1]);
         if (spawnRc != 0) {
             close(inPipe[1]);
             close(outPipe[0]);
             trace("lock_auth_failed", "reason=spawn");
-            authFailed("认证服务不可用", nullptr, -1, 0);
+            authFailed(nullptr, -1, 0);
             return;
         }
-        // Write the protocol frame with SIGPIPE blocked: a helper that exits
-        // early (version mismatch) must not kill the shell.
         sigset_t pipeMask{}, previousMask{};
         sigemptyset(&pipeMask);
         sigaddset(&pipeMask, SIGPIPE);
@@ -783,7 +2275,6 @@ struct LockScreen::Impl {
         authOut.clear();
         authDeadline = micros() + kAuthTimeoutUs;
         authRunning = true;
-        statusText = "验证中…";
         trace("lock_auth_start", "wrote=%d", wrote ? 1 : 0);
         syncView();
     }
@@ -807,19 +2298,15 @@ struct LockScreen::Impl {
         }
         authOut.clear();
         if (version != pam_helper::kProtocolVersion) {
-            authFailed("认证服务不可用", "lock_auth_failed", -2, 0);
+            authFailed("lock_auth_failed", -2, 0);
             return;
         }
         if (status == static_cast<uint8_t>(pam_helper::Status::Success)) {
             authRunning = false;
-            unlockNow();
+            beginUnlockExit();
             return;
         }
-        trace("lock_auth_failed", "status=%d pam_rc=%d", int(status), pamRc);
-        authRunning = false;
-        errorText = "认证失败，请重试";
-        statusText = errorText;
-        syncView();
+        authFailed("lock_auth_failed", int(status), pamRc);
     }
 
     void drainAuth() {
@@ -859,12 +2346,77 @@ struct LockScreen::Impl {
                 authPid = -1;
             }
             trace("lock_auth_failed", "reason=protocol");
-            authFailed("认证服务不可用", nullptr, -1, 0);
+            authFailed(nullptr, -1, 0);
         }
     }
 
     void tick() {
         reapZombies();
+        const long long now = micros();
+
+        // Optional AFLOAT_LOCK_SELFTEST=1 startup trigger.
+        if (selfTestArmed && state == State::Idle && !connection.outputs().empty() &&
+            enabled && connection.extension<SessionLockExtension>().manager != nullptr) {
+            selfTestArmed = false;
+            selfTestActive = true;
+            if (!request(false))
+                selfTestActive = false;
+        }
+        if (selfTestActive && selfTestDeadline > 0 && now >= selfTestDeadline) {
+            trace("lock_selftest_release");
+            selfTestActive = false;
+            selfTestDeadline = 0;
+            if (state == State::Locked || state == State::Exiting)
+                unlockNow();
+            else if (state == State::Preparing)
+                unlockIpc();
+            return;
+        }
+
+        // Preparation pipeline: Standdown -> Capturing -> Decoding -> commitLock().
+        if (state == State::Preparing && !lockObj) {
+            if (prepPhase == PrepPhase::Standdown) {
+                if (!isDesktopClear || isDesktopClear() || now >= standdownDeadline || now >= prepareDeadline) {
+                    if (screenshotMode)
+                        startGrimCaptures();
+                    else
+                        beginPreDecode();
+                }
+            } else if (prepPhase == PrepPhase::Capturing) {
+                bool allDone = true;
+                for (auto &job : captures) {
+                    if (job.done)
+                        continue;
+                    int st = 0;
+                    const pid_t r = waitpid(job.pid, &st, WNOHANG);
+                    if (r == job.pid) {
+                        job.done = true;
+                        job.pid = -1;
+                        job.ok = WIFEXITED(st) && WEXITSTATUS(st) == 0 && fs::is_regular_file(job.path);
+                        if (job.ok)
+                            capturedPaths[job.output] = job.path;
+                        else
+                            trace("lock_grim_failed", "output=%s", job.outputName.c_str());
+                    } else if (r < 0) {
+                        job.done = true;
+                        job.pid = -1;
+                    } else {
+                        allDone = false;
+                    }
+                }
+                if (allDone || now >= captureDeadline || now >= prepareDeadline) {
+                    if (!allDone)
+                        trace("lock_grim_timeout");
+                    abortCaptures();
+                    beginPreDecode();
+                }
+            } else if (prepPhase == PrepPhase::Decoding) {
+                const bool allReady = ranges::all_of(preDecodes, [](const auto &s) { return !s || s->done; });
+                if (allReady || now >= prepareDeadline)
+                    commitLock();
+            }
+        }
+
         if (actions && actions->serial() != seenActionSerial) {
             seenActionSerial = actions->serial();
             actionError = actions->errorText();
@@ -873,7 +2425,8 @@ struct LockScreen::Impl {
                 pendingAction = -1;
             syncView();
         }
-        if (authRunning && authFd >= 0 && micros() >= authDeadline) {
+
+        if (authRunning && authFd >= 0 && now >= authDeadline) {
             kill(authPid > 0 ? authPid : -1, SIGKILL);
             if (authFd >= 0) {
                 close(authFd);
@@ -887,17 +2440,30 @@ struct LockScreen::Impl {
             authOut.clear();
             authRunning = false;
             trace("lock_auth_timeout");
-            errorText = "认证超时，请重试";
-            statusText = errorText;
-            syncView();
+            authFailed(nullptr, -1, 0);
         }
-        if (state == State::Preparing || state == State::Locked) {
-            const long long now = micros();
+
+        // Exit completion barrier: release once EVERY connected surface finishes or exit failsafe expires.
+        if (state == State::Exiting) {
+            const bool allReady =
+                !surfaces.empty() && ranges::all_of(surfaces, [](const auto &s) { return s->releaseReady(); });
+            if (allReady || (exitFailsafeAt > 0 && now >= exitFailsafeAt)) {
+                if (!allReady)
+                    trace("lock_exit_failsafe");
+                unlockNow();
+                return;
+            }
+        }
+
+        if (state == State::Preparing || state == State::Locked || state == State::Exiting) {
             if (nextClock == 0 || now >= nextClock) {
                 nextClock = now + 1'000'000;
-                const bool force = clockText.empty();
-                if (state == State::Locked || force)
-                    refreshClock(force);
+                if (lockObj)
+                    refreshClock(false);
+            }
+            for (auto &surface : surfaces) {
+                if (surface->isAnimating())
+                    surface->requestUpdate();
             }
         }
     }
@@ -907,9 +2473,12 @@ struct LockScreen::Impl {
             return;
         const string id = kActionIds[size_t(index)];
         if (actions->running() || !actions->available(id)) {
-            trace("lock_action_refused", "action=%s reason=%s", id.c_str(), actions->running() ? "running" : "unavailable");
+            trace("lock_action_refused", "action=%s reason=%s", id.c_str(),
+                  actions->running() ? "running" : "unavailable");
             return;
         }
+        // QuickShell LockActionButton.qml: ClickFlash plays on every interactive activation.
+        ++view.actionFlashSerial[size_t(index)];
         if (pendingAction == index) {
             pendingAction = -1;
             actionError.clear();
@@ -925,6 +2494,7 @@ struct LockScreen::Impl {
         }
         if (pendingAction >= 0) {
             trace("lock_action_refused", "action=%s reason=pending", id.c_str());
+            syncView();
             return;
         }
         pendingAction = index;
@@ -947,8 +2517,9 @@ struct LockScreen::Impl {
     void pointer(const PointerEvent &e) {
         using P = PointerEvent::Type;
         if (state != State::Locked) {
-            if (hoverAction != -1 || pressedAction != -1) {
+            if (hoverAction != -1 || pressedAction != -1 || pressedControl) {
                 hoverAction = pressedAction = -1;
+                pressedControl = false;
                 syncView();
             }
             return;
@@ -962,16 +2533,20 @@ struct LockScreen::Impl {
         if (!target)
             return;
         if (e.type == P::Leave) {
-            if (hoverAction != -1 || pressedAction != -1) {
+            if (hoverAction != -1 || pressedAction != -1 || pressedControl) {
                 hoverAction = pressedAction = -1;
+                pressedControl = false;
                 syncView();
             }
             return;
         }
         const int hit = target->actionAt(float(e.sx), float(e.sy));
+        const bool onControl = target->hitControl(float(e.sx), float(e.sy));
         if (e.type == P::Enter || e.type == P::Motion) {
-            if (e.type == P::Enter)
+            if (e.type == P::Enter) {
                 pressedAction = -1;
+                pressedControl = false;
+            }
             if (hit != hoverAction) {
                 hoverAction = hit;
                 syncView();
@@ -979,19 +2554,26 @@ struct LockScreen::Impl {
         } else if (e.type == P::Button && e.button == BTN_LEFT) {
             if (e.pressed) {
                 pressedAction = hit;
-                if (hit != hoverAction) {
-                    hoverAction = hit;
-                }
-                syncView();
-            } else {
-                const bool activate = hit >= 0 && hit == pressedAction;
-                pressedAction = -1;
+                pressedControl = (!view.inputMode && onControl);
                 if (hit != hoverAction)
                     hoverAction = hit;
-                if (activate)
+                syncView();
+            } else {
+                const bool activateBtn = hit >= 0 && hit == pressedAction;
+                const bool activateCtrl = pressedControl && !view.inputMode && onControl;
+                pressedAction = -1;
+                pressedControl = false;
+                if (hit != hoverAction)
+                    hoverAction = hit;
+                if (activateBtn) {
                     activateAction(hit);
-                else
+                } else if (activateCtrl) {
+                    view.inputMode = true;
+                    focusedAction = -1;
                     syncView();
+                } else {
+                    syncView();
+                }
             }
         }
     }
@@ -1000,6 +2582,7 @@ struct LockScreen::Impl {
         if (state != State::Locked || !e.pressed || e.preedit)
             return;
         const bool ctrlAltSuper = (e.modifiers & (KeyMod::Ctrl | KeyMod::Alt | KeyMod::Super)) != 0;
+
         if ((e.sym == XKB_KEY_Tab || e.sym == XKB_KEY_ISO_Left_Tab) && !ctrlAltSuper) {
             const bool back = e.sym == XKB_KEY_ISO_Left_Tab || (e.modifiers & KeyMod::Shift) != 0;
             array<int, 4> order{};
@@ -1023,6 +2606,7 @@ struct LockScreen::Impl {
             }
             return;
         }
+
         if (focusedAction >= 0) {
             if (e.sym == XKB_KEY_Return || e.sym == XKB_KEY_KP_Enter ||
                 ((e.sym == XKB_KEY_space || e.utf32 == 0x20) && !ctrlAltSuper)) {
@@ -1038,58 +2622,62 @@ struct LockScreen::Impl {
                 }
                 return;
             }
+            // Forward any other key directly to auth prompt and return keyboard focus.
+            focusedAction = -1;
         }
-        if (e.sym == XKB_KEY_BackSpace) {
-            if (authRunning)
-                return;
-            if (!input.empty()) {
-                input.pop_back();
-                errorText.clear();
-                statusText.clear();
-                syncView();
-            }
-            return;
-        }
+
         if (e.sym == XKB_KEY_Escape) {
-            if (authRunning) {
-                cancelAuth();
-                errorText.clear();
-                statusText.clear();
-                trace("lock_input_clear", "reason=cancel");
-                syncView();
-                return;
-            }
             if (pendingAction >= 0) {
                 cancelAction();
                 return;
             }
-            if (!input.empty() || !errorText.empty() || !statusText.empty()) {
+            if (authRunning) {
+                cancelAuth();
                 input.clear();
-                errorText.clear();
-                statusText.clear();
+                view.inputMode = false;
+                trace("lock_input_clear", "reason=cancel");
+                syncView();
+                return;
+            }
+            if (view.inputMode || !input.empty()) {
+                input.clear();
+                view.inputMode = false;
                 trace("lock_input_clear", "reason=escape");
                 syncView();
             }
             return;
         }
+
+        if (e.sym == XKB_KEY_BackSpace) {
+            view.inputMode = true;
+            if (!authRunning && !input.empty())
+                input.pop_back();
+            syncView();
+            return;
+        }
+
         if (e.sym == XKB_KEY_Return || e.sym == XKB_KEY_KP_Enter) {
-            if (authRunning || input.empty())
+            view.inputMode = true;
+            if (authRunning) {
+                syncView();
                 return;
+            }
+            if (input.empty()) {
+                syncView();
+                return;
+            }
             const string password = formatUtf8(input);
             input.clear();
             startAuth(password);
             return;
         }
+
         if (ctrlAltSuper)
             return;
         if (e.utf32 >= 0x20 && e.utf32 != 0x7f && e.utf32 <= 0x10ffff) {
-            if (authRunning || input.size() >= kMaxInputChars)
-                return;
-            input.push_back(char32_t(e.utf32));
-            if (!errorText.empty()) {
-                errorText.clear();
-                statusText.clear();
-            }
+            view.inputMode = true;
+            if (!authRunning && input.size() < kMaxInputChars)
+                input.push_back(char32_t(e.utf32));
             syncView();
         }
     }
@@ -1101,43 +2689,32 @@ struct LockScreen::Impl {
                 return false;
             }
             input.clear();
-            errorText.clear();
-            statusText.clear();
+            view.inputMode = false;
+            focusedAction = -1;
             trace("lock_input_clear", "reason=unlock_ipc");
             syncView();
             return true;
         }
+        if (state == State::Exiting) {
+            trace("lock_unlock_refused", "reason=exiting");
+            return false;
+        }
         if (state == State::Preparing) {
             const bool committed =
-                ranges::any_of(surfaces, [](const unique_ptr<LockSurface> &s) { return s->committedFrame(); });
+                lockObj && ranges::any_of(surfaces, [](const unique_ptr<LockSurface> &s) { return s->committedFrame(); });
             if (committed) {
-                // A lock surface buffer is already on the wire; the compositor
-                // may have sent locked, and destroying the lock object now is a
-                // protocol error that would drop the connection. Stay locked and
-                // only clear the local prompt.
                 input.clear();
-                errorText.clear();
-                statusText.clear();
+                view.inputMode = false;
                 trace("lock_unlock_refused", "reason=committed");
                 syncView();
                 return false;
             }
             trace("lock_finished", "state=preparing locked_event=0");
-            surfaces.clear();
             if (lockObj) {
                 ext_session_lock_v1_destroy(lockObj);
                 lockObj = nullptr;
             }
-            state = State::Idle;
-            lockedEvent = false;
-            startupFlag = false;
-            cancelAuth();
-            input.clear();
-            errorText.clear();
-            statusText.clear();
-            authRunning = false;
-            clearActionState();
-            syncView();
+            finishToIdle();
             return true;
         }
         return false;
@@ -1148,17 +2725,40 @@ LockScreen::LockScreen(WaylandConnection &connection, RenderContext &renderer, b
     : impl(make_unique<Impl>(connection, renderer, enabled, actions)) {}
 LockScreen::~LockScreen() = default;
 
+void LockScreen::setStandbyHooks(function<void(bool, bool)> onStandby, function<bool()> isDesktopClear) {
+    impl->onStandby = std::move(onStandby);
+    impl->isDesktopClear = std::move(isDesktopClear);
+}
+
 bool LockScreen::available() const {
     return impl->enabled && impl->connection.extension<SessionLockExtension>().manager != nullptr;
 }
 bool LockScreen::active() const { return impl->state != Impl::State::Idle; }
-bool LockScreen::locked() const { return impl->state == Impl::State::Locked; }
+bool LockScreen::holdsDesktop() const { return impl->state != Impl::State::Idle; }
+bool LockScreen::photographsDesktop() const { return impl->state != Impl::State::Idle && impl->screenshotMode; }
+bool LockScreen::locked() const {
+    return impl->state == Impl::State::Locked || impl->state == Impl::State::Exiting;
+}
+
 void LockScreen::setBackdrop(const Backdrop &backdrop) {
     impl->backdrop = backdrop;
-    impl->syncView();
+    // Note: an active lock keeps its frozen theme snapshot for the cycle,
+    // matching LockSurface.qml's detached lockThemeSnapshot.
+    if (impl->state == Impl::State::Idle)
+        impl->freezeThemeSnapshot();
 }
+
+void LockScreen::notifyPlacementChanged() {
+    if (impl->state == Impl::State::Idle)
+        return;
+    for (auto &surface : impl->surfaces)
+        surface->syncPlacement(true);
+}
+
 void LockScreen::startup() {
     if (!impl->enabled)
+        return;
+    if (impl->selfTestArmed)
         return;
     const string key = sessionKey();
     if (key.empty()) {
@@ -1173,19 +2773,43 @@ void LockScreen::startup() {
     if (!impl->request(true))
         trace("lock_startup_failed");
 }
+
 bool LockScreen::request(bool startup) { return impl->request(startup); }
 bool LockScreen::unlockIpc() { return impl->unlockIpc(); }
 void LockScreen::keyboard(const KeyboardEvent &event) { impl->keyboard(event); }
 void LockScreen::pointer(const PointerEvent &event) { impl->pointer(event); }
 void LockScreen::tick() { impl->tick(); }
+
 int LockScreen::timeoutMs() const {
-    if (impl->state != Impl::State::Preparing && impl->state != Impl::State::Locked)
+    if (impl->selfTestArmed && impl->state == Impl::State::Idle)
+        return 100;
+    if (impl->state == Impl::State::Idle)
         return -1;
-    if (impl->nextClock == 0)
-        return 0;
-    const long long left = (impl->nextClock - micros()) / 1000;
-    return int(clamp<long long>(left, 0, 1000));
+    int best = -1;
+    auto consider = [&](int ms) {
+        if (ms >= 0 && (best < 0 || ms < best))
+            best = ms;
+    };
+    const long long now = micros();
+    if (impl->state == Impl::State::Preparing && !impl->lockObj) {
+        consider(16);
+    }
+    if (impl->selfTestActive && impl->selfTestDeadline > 0) {
+        consider(int(clamp<long long>((impl->selfTestDeadline - now + 999) / 1000, 0, 1000)));
+    }
+    if (impl->state == Impl::State::Exiting && impl->exitFailsafeAt > 0) {
+        consider(int(clamp<long long>((impl->exitFailsafeAt - now + 999) / 1000, 0, 1000)));
+    }
+    if (impl->nextClock == 0) {
+        consider(0);
+    } else {
+        consider(int(clamp<long long>((impl->nextClock - now + 999) / 1000, 0, 1000)));
+    }
+    for (const auto &surface : impl->surfaces)
+        consider(surface->nextTimerMs());
+    return best;
 }
+
 int LockScreen::authFd() const { return impl->authFd; }
 void LockScreen::drainAuth() { impl->drainAuth(); }
 void LockScreen::syncOutputs() { impl->syncOutputs(); }

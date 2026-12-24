@@ -35,6 +35,7 @@ class Bar final : public Surface {
     wl_output *targetOutput_ = nullptr;
     std::string output_;
     bool hostPinned = false, panelPinned = false;
+    bool exclusiveReleased = false, reclaimHold = false;
     struct RegionKey {
         uint32_t width = 0, height = 0;
         bool bottom = false, full = true, owned = false, applied = false;
@@ -67,6 +68,8 @@ class Bar final : public Surface {
     void setOutputChangedHandler(std::function<void()> cb) { onOutput = std::move(cb); }
     void setFullscreenState(bool enabled, bool fullscreen, bool pinnedByHost);
     void setLocalOverlayState(bool panelOpen, bool coverActive);
+    void setExclusiveReleased(bool released);
+    bool standdownCleared() const { return reveal.progress <= 0.001f; }
     void onPointerEnter(float distance);
     void onPointerMove(float distance);
     void onPointerLeave();

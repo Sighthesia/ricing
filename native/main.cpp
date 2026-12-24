@@ -2,6 +2,7 @@
 #include "app_theme.h"
 #include "appearance_sources.h"
 #include "bridge.h"
+#include "clock_placement.h"
 #include "config_lease.h"
 #include "config_snapshot.h"
 #include "config_store.h"
@@ -219,6 +220,9 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     wallpaperConfig.reducedMotion = lazer::reducedMotion();
     unique_ptr<Panel> panel;
     unique_ptr<LockScreen> lock;
+    unique_ptr<ClockPlacementService> clockPlacement;
+    bool lockReflowActive = false;
+    long long lockReflowUntil = 0;
     Panel::ReturnState interrupted;
     struct OutputFullscreen {
         bool fullscreen = false;
@@ -263,11 +267,26 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     auto syncPanelPin = [&] {
         const bool panelActive = panel && !panel->finished;
         const bool cover = panelActive && panel->coverActive();
+        const bool lockStandby = lock && lock->holdsDesktop();
         wl_output *panelOut = panelActive ? panel->targetOutput() : nullptr;
         for (auto &b : bars) {
             const bool onThis = panelActive && (!panelOut || !b->targetOutput() || panelOut == b->targetOutput());
-            b->setLocalOverlayState(onThis, onThis && cover);
+            b->setLocalOverlayState(onThis && !lockStandby, (onThis && cover) || lockStandby);
         }
+    };
+    auto syncClockPlacement = [&] {
+        if (!clockPlacement || !barHost)
+            return;
+        vector<pair<int, int>> sizes;
+        for (const auto &wo : wayland.outputs()) {
+            if (!wo.output)
+                continue;
+            const int w = int(lround(wo.logicalWidth > 0 ? wo.logicalWidth : wo.effectiveLogicalWidth()));
+            const int h = int(lround(wo.logicalHeight > 0 ? wo.logicalHeight : wo.effectiveLogicalHeight()));
+            if (w > 0 && h > 0)
+                sizes.emplace_back(w, h);
+        }
+        clockPlacement->configure(barHost->settings.lockClockAutoPlacement, wallpaperConfig.path, sizes);
     };
     bool barsStarted = false;
     bool wallpapersAllowed = !managed;
@@ -340,6 +359,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         }
         syncWallpapers();
         syncPanelPin();
+        syncClockPlacement();
     };
     auto recomputeStandaloneFullscreen = [&] {
         if (managed || !barHost)
@@ -524,8 +544,10 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         if (panel)
             panel->coverSessionFinished(action, ok);
     };
-    if (shell && !managed)
+    if (shell && !managed) {
+        clockPlacement = make_unique<ClockPlacementService>();
         lock = make_unique<LockScreen>(wayland, renderer, true, &sessionActions);
+    }
     auto syncStandaloneCover = [&] {
         if (managed || !shell)
             return;
@@ -547,10 +569,19 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             return;
         LockScreen::Backdrop backdrop;
         backdrop.light = wallpaperConfig.light;
-        backdrop.floor = wallpaperConfig.light ? wallpaperConfig.floorLight : wallpaperConfig.floorDark;
-        backdrop.accent = look.accent;
+        backdrop.adapt = barHost ? (barHost->settings.themeAdaptation || !barHost->settings.presetScheme.empty()) : true;
+        backdrop.flashGlow = barHost ? barHost->settings.flashGlow : true;
+        backdrop.lockClockAutoPlacement = barHost ? barHost->settings.lockClockAutoPlacement : true;
+        if (palettes && palettes->valid())
+            backdrop.palette = palettes->current();
         backdrop.wallpaper = wallpaperConfig.path;
+        if (barHost) {
+            backdrop.monoFontFamily = barHost->settings.monoFontFamily;
+            backdrop.uiFontFamily = barHost->settings.uiFontFamily;
+        }
+        backdrop.clockPlacement = clockPlacement.get();
         lock->setBackdrop(backdrop);
+        syncClockPlacement();
     };
     bool reported = false;
     bool managedPaletteReceived = false;
@@ -649,6 +680,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         ctx.palettes = palettes.get();
         ctx.presets = &presetCatalog;
         ctx.fonts = &fontCatalog;
+        ctx.clockPlacement = clockPlacement.get();
         ctx.locationError = &geocoder.error();
         refreshStandalonePreferences(index, barHost->controls.hostLook.value_or(look), ctx);
     };
@@ -736,6 +768,47 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     if (!managed && barHost && !index.preferences.revision)
         refreshPrefs();
     if (lock) {
+        lock->setStandbyHooks(
+            [&](bool active, bool photograph) {
+                if (active) {
+                    if (barHost) {
+                        barHost->controls.dismiss(true);
+                        barHost->controls.suppressed = true;
+                    }
+                    if (panel && panel->open)
+                        launch("close");
+                    syncPanelPin();
+                    if (photograph) {
+                        for (auto &b : bars)
+                            b->setExclusiveReleased(true);
+                        if (!niri.windows.empty()) {
+                            lockReflowActive = true;
+                            lockReflowUntil = micros() + 400'000;
+                        } else {
+                            lockReflowActive = false;
+                            lockReflowUntil = 0;
+                        }
+                    }
+                } else {
+                    lockReflowActive = false;
+                    lockReflowUntil = 0;
+                    for (auto &b : bars)
+                        b->setExclusiveReleased(false);
+                    if (barHost && !(panel && panel->open))
+                        barHost->controls.suppressed = false;
+                    syncPanelPin();
+                }
+            },
+            [&]() -> bool {
+                if (panel && !panel->finished)
+                    return false;
+                for (const auto &b : bars)
+                    if (!b->standdownCleared())
+                        return false;
+                if (lockReflowActive && micros() < lockReflowUntil)
+                    return false;
+                return true;
+            });
         syncLockBackdrop();
         lock->startup();
     }
@@ -1139,6 +1212,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             fds.push_back({fontCatalog.fd(), POLLIN, 0});
         if (geocoder.fd() >= 0)
             fds.push_back({geocoder.fd(), POLLIN, 0});
+        if (clockPlacement && clockPlacement->fd() >= 0)
+            fds.push_back({clockPlacement->fd(), POLLIN, 0});
         const bool lockPolling = lock && lock->authFd() >= 0;
         const size_t lockPollIndex = fds.size();
         if (lockPolling)
@@ -1473,6 +1548,15 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             }
         }
         if (polled(fontCatalog.fd()) && fontCatalog.drain()) {
+            if (!managed && barHost) {
+                refreshPrefs();
+                if (panel)
+                    panel->preferencesChanged();
+            }
+        }
+        if (clockPlacement && polled(clockPlacement->fd()) && clockPlacement->drain()) {
+            if (lock)
+                lock->notifyPlacementChanged();
             if (!managed && barHost) {
                 refreshPrefs();
                 if (panel)

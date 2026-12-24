@@ -1,5 +1,6 @@
 #include "standalone_prefs.h"
 #include "apps.h"
+#include "clock_placement.h"
 #include "config_snapshot.h"
 #include "palette.h"
 #include "theme_schedule.h"
@@ -294,6 +295,11 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look,
     choice(0, "wallpaperMode", "壁纸显示", "appearance.wallpaperMode",
            {"crop", "fit", "stretch", "tile", "center"}, {"裁剪填充", "完整显示", "拉伸", "平铺", "居中"}, "crop",
            true, "", "壁纸 wallpaper mode");
+    const bool lockClockAvail = !context.clockPlacement || context.clockPlacement->ready();
+    const string lockClockHint = context.clockPlacement ? context.clockPlacement->hint() : string();
+    toggle(0, "lockClockAutoPlacement", "锁屏时钟自动定位", "appearance.lockClockAutoPlacement", true,
+           lockClockAvail, lockClockAvail ? "" : lockClockHint,
+           "锁屏 时钟 自动定位 避让 lock clock auto placement");
     const string colorSchemeRaw = lowerText(stringValue("appearance.colorScheme", "auto"));
     const string colorScheme = colorSchemeRaw == "dark" || colorSchemeRaw == "light" ? colorSchemeRaw : "auto";
     choice(0, "colorScheme", "配色方案", "appearance.colorScheme", {"auto", "dark", "light"},
