@@ -53,6 +53,7 @@ class Notices {
     void invoke(std::uint32_t id, std::string action);
     void toggleSticky(std::uint32_t id);
     void markRead();
+    void markRead(std::uint32_t id);
     void clear();
     void hover(std::uint32_t id); // Zero resumes the paused popup.
 

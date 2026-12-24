@@ -19,6 +19,11 @@ inline const std::string &icons() {
     return path;
 }
 
+inline const std::string &barIcons() {
+    static const auto path = (root() / "modules/bar/icons").string();
+    return path;
+}
+
 inline const std::string &assets() {
     static const auto path = (root() / "noctalia-assets").string();
     return path;

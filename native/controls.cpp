@@ -2894,10 +2894,20 @@ void Controls::syncSources() {
         tray.reset();
     else if (!tray)
         tray = make_unique<Tray>();
-    if (config.managed)
+    if (config.managed) {
         standalone.reset();
-    else if (!standalone)
-        standalone = make_unique<Devices>(config.brightnessStep);
+        calendarStore.reset();
+    } else {
+        if (!standalone)
+            standalone = make_unique<Devices>(config.brightnessStep);
+        if (!calendarStore) {
+            calendarStore = make_unique<CalendarStore>();
+            calendar.known = true;
+            calendar.events = calendarStore->allEvents;
+            calendar.zones = calendarStore->worldClockZones;
+            calendarRevision = calendarStore->revision;
+        }
+    }
     syncLyrics();
 }
 void Controls::syncLyrics() {
@@ -3516,6 +3526,8 @@ void Controls::addPoll(vector<pollfd> &fds) {
         fds.push_back({tray->fd, POLLIN, 0});
     if (standalone)
         fds.push_back({standalone->fd, POLLIN, 0});
+    if (calendarStore && calendarStore->fd >= 0)
+        fds.push_back({calendarStore->fd, POLLIN, 0});
     if (spectrum)
         fds.push_back({spectrum->fd, POLLIN, 0});
 }
@@ -3548,6 +3560,16 @@ void Controls::dispatch(const vector<pollfd> &fds) {
                 refresh(Control::Bluetooth);
             }
         }
+        if (calendarStore && calendarStore->fd >= 0 && p.fd == calendarStore->fd) {
+            calendarStore->drain();
+            if (calendarStore->revision != calendarRevision) {
+                calendarRevision = calendarStore->revision;
+                calendar.known = true;
+                calendar.events = calendarStore->allEvents;
+                calendar.zones = calendarStore->worldClockZones;
+                refresh(Control::Calendar);
+            }
+        }
         if (spectrum && p.fd == spectrum->fd && spectrum->drain()) {
             if (onVisualUpdate)
                 onVisualUpdate();
@@ -3561,6 +3583,14 @@ bool Controls::tick() {
     syncSpectrum();
     if (lyrics)
         lyrics->update(lyricsPlayback(player()), micros() / 1000, config.preferTranslatedLyrics);
+    if (calendarStore && calendarStore->revision != calendarRevision) {
+        calendarRevision = calendarStore->revision;
+        calendar.known = true;
+        calendar.events = calendarStore->allEvents;
+        calendar.zones = calendarStore->worldClockZones;
+        refresh(Control::Calendar);
+        changed = true;
+    }
     if (deviceChanged) {
         deviceChanged = false;
         changed = true;

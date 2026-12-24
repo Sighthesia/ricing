@@ -93,6 +93,20 @@ inline Image *svg(Node &parent, Renderer &r, std::string name, float size, Color
     image->setSourceFile(r, iconRoot() + "/" + name, {.targetSize = int(std::ceil(size))});
     return image;
 }
+inline Image *barSvg(Node &parent, Renderer &r, std::string name, float size, Color tint) {
+    auto image = child<Image>(parent);
+    image->setSize(size, size);
+    image->setForegroundTint(fixedColorSpec(tint));
+    image->setSourceFile(r, resources::barIcons() + "/" + name, {.targetSize = int(std::ceil(size))});
+    return image;
+}
+inline Image *sidebarSvg(Node &parent, Renderer &r, std::string_view rel, float size, Color tint) {
+    if (rel.starts_with("../bar/icons/"))
+        return barSvg(parent, r, std::string(rel.substr(13)), size, tint);
+    if (rel.starts_with("icons/"))
+        return svg(parent, r, std::string(rel.substr(6)), size, tint);
+    return svg(parent, r, std::string(rel), size, tint);
+}
 
 struct Tween {
     float current = 0, from = 0, to = 0;

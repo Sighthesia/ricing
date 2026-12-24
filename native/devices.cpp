@@ -1,4 +1,6 @@
 #include "devices.h"
+#include "config_snapshot.h"
+#include "config_store.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -152,6 +154,144 @@ long long readIntFile(const fs::path &path, long long fallback = -1) {
     char *end = nullptr;
     long long value = strtoll(text.c_str(), &end, 10);
     return end == text.c_str() ? fallback : value;
+}
+
+int parseRssiValue(const string &value) {
+    auto open = value.find('(');
+    if (open != string::npos) {
+        auto close = value.find(')', open);
+        if (close != string::npos) {
+            string inside = trim(value.substr(open + 1, close - open - 1));
+            char *end = nullptr;
+            long long v = strtoll(inside.c_str(), &end, 10);
+            if (end != inside.c_str())
+                return int(clamp<long long>(v, -120, 0));
+        }
+    }
+    string text = trim(value);
+    if (!text.empty() && (text[0] == '-' || isdigit(static_cast<unsigned char>(text[0])))) {
+        char *end = nullptr;
+        long long v = strtoll(text.c_str(), &end, 10);
+        if (end != text.c_str() && v <= 0 && v >= -120)
+            return int(v);
+    }
+    return -1000;
+}
+
+int clampChargeLimit(int value) {
+    if (value <= 0)
+        return 0;
+    return clamp(value, 60, 100);
+}
+
+void parseUpowerInfoFields(const string &out, DeviceState::Battery &b) {
+    for (const auto &raw : lines(out)) {
+        auto pos = raw.find(':');
+        if (pos == string::npos || pos == 0)
+            continue;
+        string key = lower(trim(raw.substr(0, pos)));
+        string val = trim(raw.substr(pos + 1));
+        if (key == "vendor")
+            b.vendor = val;
+        else if (key == "model")
+            b.model = val;
+        else if (key == "technology")
+            b.technology = val;
+        else if (key == "energy")
+            b.energy = leadingDouble(val);
+        else if (key == "energy-full")
+            b.energyFull = leadingDouble(val);
+        else if (key == "energy-full-design")
+            b.energyFullDesign = leadingDouble(val);
+        else if (key == "capacity")
+            b.healthPct = clamp(leadingDouble(val), 0.0, 100.0);
+        else if (key == "voltage")
+            b.voltage = leadingDouble(val);
+        else if (key == "voltage-min-design")
+            b.voltageMinDesign = leadingDouble(val);
+        else if (key == "charge-cycles") {
+            long long cyc = leadingInt(val);
+            if (cyc >= 0)
+                b.cycles = int(cyc);
+        } else if (key == "charge-threshold-supported") {
+            if (lower(val) == "yes")
+                b.chargeThresholdSupported = true;
+        }
+    }
+    if (b.healthPct <= 0.0 && b.energyFull > 0.0 && b.energyFullDesign > 0.0)
+        b.healthPct = min(100.0, (b.energyFull / b.energyFullDesign) * 100.0);
+}
+
+vector<DeviceState::BatteryHistoryPoint> parseUpowerHistory(const string &out) {
+    vector<string> tokens;
+    string cur;
+    for (char c : out) {
+        if (static_cast<unsigned char>(c) <= ' ') {
+            if (!cur.empty()) {
+                tokens.push_back(std::move(cur));
+                cur.clear();
+            }
+        } else {
+            cur.push_back(c);
+        }
+    }
+    if (!cur.empty())
+        tokens.push_back(std::move(cur));
+    if (tokens.size() < 2)
+        return {};
+    size_t idx = tokens[0].starts_with("a(") ? 2 : 0;
+    vector<DeviceState::BatteryHistoryPoint> pts;
+    for (size_t i = idx; i + 2 < tokens.size(); i += 3) {
+        char *e1 = nullptr, *e2 = nullptr, *e3 = nullptr;
+        long long ts = strtoll(tokens[i].c_str(), &e1, 10);
+        double val = strtod(tokens[i + 1].c_str(), &e2);
+        long long st = strtoll(tokens[i + 2].c_str(), &e3, 10);
+        if (e1 == tokens[i].c_str() || e2 == tokens[i + 1].c_str() || e3 == tokens[i + 2].c_str())
+            continue;
+        if (st == 0 || (val <= 0.0 && st != 2))
+            continue;
+        pts.push_back({int64_t(ts), clamp(val, 0.0, 100.0), int(st)});
+    }
+    ranges::sort(pts, {}, &DeviceState::BatteryHistoryPoint::ts);
+    return pts;
+}
+
+void parseChargeThresholdProps(const string &out, DeviceState::Battery &b) {
+    auto ls = lines(out);
+    if (ls.size() < 5)
+        return;
+    auto boolAt = [&](size_t i) { return lower(trim(ls[i])).ends_with("true"); };
+    auto uintAt = [&](size_t i) -> int {
+        string s = trim(ls[i]);
+        auto sp = s.find(' ');
+        if (sp == string::npos)
+            return 0;
+        long long v = leadingInt(s.substr(sp + 1));
+        return v > 0 ? int(v) : 0;
+    };
+    b.chargeThresholdSupported = boolAt(0);
+    b.chargeThresholdSettingsSupported = uintAt(1);
+    b.chargeThresholdEnabled = boolAt(2);
+    b.chargeEndThreshold = uintAt(3);
+    b.chargeStartThreshold = uintAt(4);
+}
+
+int readSavedChargeLimit() {
+    auto snap = ConfigSnapshot::read();
+    if (snap.settings.data.contains("power") && snap.settings.data["power"].is_object()) {
+        const auto &pw = snap.settings.data["power"];
+        if (pw.contains("chargeLimitPercent") && pw["chargeLimitPercent"].is_number())
+            return clampChargeLimit(int(llround(pw["chargeLimitPercent"].get<double>())));
+    }
+    return 0;
+}
+
+string btDevicePath(const string &adapterPath, const string &mac) {
+    string base = adapterPath.empty() ? "/org/bluez/hci0" : adapterPath;
+    string suffix = "/dev_";
+    for (char c : mac)
+        suffix.push_back(c == ':' ? '_' : char(toupper(static_cast<unsigned char>(c))));
+    return base + suffix;
 }
 
 int parseBatteryValue(const string &value) {
@@ -674,13 +814,40 @@ bool readSysfsBattery(DeviceState::Battery &b) {
 } // namespace
 
 struct Devices::Backend {
-    enum class Action { Refresh, Brightness, Lid, WifiToggle, WifiScan, WifiConnect, WifiDisconnect, BtToggle, BtScan, BtDevice };
+    enum class Action {
+        Refresh,
+        Brightness,
+        Lid,
+        BatteryRefreshDetails,
+        BatteryHistorySpan,
+        ChargeThresholdSet,
+        ChargeLimitSet,
+        WifiToggle,
+        WifiScan,
+        WifiConnect,
+        WifiDisconnect,
+        WifiForget,
+        WifiClearError,
+        ConnectionToggle,
+        ProfileUpdate,
+        ProfileDelete,
+        BtToggle,
+        BtScan,
+        BtDevice,
+        BtPair,
+        BtDiscoverable,
+        BtTrusted,
+        BtBlocked,
+        BtAlias,
+        BtForget,
+    };
     struct Command {
         uint64_t generation;
         Action action;
         string arg;
         string extra;
         int value;
+        vector<string> more;
     };
     struct Snapshot {
         uint64_t generation;
@@ -706,13 +873,18 @@ struct Devices::Backend {
     string btReadErr, btActionErr;
 
     long long nextPoll = 0;
+    long long batteryDetailsDue = 0;
+    long long profilesDue = 0;
     long long wifiScanUntil = 0, btScanUntil = 0;
     long long btDevicesDue = 0;
     string activeWifiDevice;
+    string wifiActionErr, wifiActionErrSsid;
     Child scanChild;
     Child lidChild;
 
-    explicit Backend(int step) : brightnessStep(clamp(step, 1, 25)) {}
+    explicit Backend(int step) : brightnessStep(clamp(step, 1, 25)) {
+        state.battery.chargeLimitPercent = readSavedChargeLimit();
+    }
     ~Backend() {
         if (worker.joinable()) {
             worker.request_stop();
@@ -727,14 +899,14 @@ struct Devices::Backend {
             close(ready);
     }
 
-    void send(Action action, string arg = {}, int value = 0, string extra = {}) {
+    void send(Action action, string arg = {}, int value = 0, string extra = {}, vector<string> more = {}) {
         if (!displayed)
             return;
         {
             lock_guard lock(mailbox);
             if (action == Action::Brightness)
                 erase_if(commands, [](const Command &c) { return c.action == Action::Brightness; });
-            commands.push_back({1, action, std::move(arg), std::move(extra), value});
+            commands.push_back({1, action, std::move(arg), std::move(extra), value, std::move(more)});
         }
         notifyFd(wake);
     }
@@ -744,6 +916,8 @@ struct Devices::Backend {
         state.battery.reason = batteryReadErr;
         state.battery.lidReason = lidActionErr;
         state.network.reason = !netReadErr.empty() ? netReadErr : netActionErr;
+        state.network.wifiError = wifiActionErr;
+        state.network.wifiErrorSsid = wifiActionErrSsid;
         state.bluetooth.reason = !btReadErr.empty() ? btReadErr : btActionErr;
     }
 
@@ -868,8 +1042,113 @@ struct Devices::Backend {
         publishSnapshot();
     }
 
+    void ensureUpowerPath() {
+        if (!state.battery.upowerPath.empty())
+            return;
+        Result res = runCommand({"upower", "-e"}, 2000);
+        if (res.code == 0 && !res.timedOut) {
+            for (const auto &raw : lines(res.out)) {
+                string p = trim(raw);
+                if (p.find("/battery_") != string::npos) {
+                    state.battery.upowerPath = p;
+                    return;
+                }
+            }
+        }
+    }
+
+    void applyChargeLimitManagement() {
+        auto &b = state.battery;
+        if (b.chargeLimitPercent <= 0 || !b.chargeThresholdSupported || !b.ready || b.upowerPath.empty())
+            return;
+        if (!b.chargeThresholdEnabled && b.percent >= b.chargeLimitPercent) {
+            actionChargeThresholdSet(true);
+        } else if (b.chargeThresholdEnabled && b.percent <= b.chargeLimitPercent - 5) {
+            actionChargeThresholdSet(false);
+        }
+    }
+
+    void pollChargeThreshold() {
+        ensureUpowerPath();
+        if (state.battery.upowerPath.empty())
+            return;
+        Result res = runCommand(
+            {"busctl", "--system", "get-property", "org.freedesktop.UPower", state.battery.upowerPath,
+             "org.freedesktop.UPower.Device", "ChargeThresholdSupported", "ChargeThresholdSettingsSupported",
+             "ChargeThresholdEnabled", "ChargeEndThreshold", "ChargeStartThreshold"},
+            2000);
+        if (res.code == 0 && !res.timedOut)
+            parseChargeThresholdProps(res.out, state.battery);
+    }
+
+    void pollBatteryHistory() {
+        ensureUpowerPath();
+        if (state.battery.upowerPath.empty())
+            return;
+        state.battery.historyLoading = true;
+        publishSnapshot();
+        int span = max(3600, state.battery.historySpanSec);
+        string resArg = span >= 172800 ? "80" : "60";
+        Result res = runCommand({"busctl", "--system", "call", "org.freedesktop.UPower", state.battery.upowerPath,
+                                 "org.freedesktop.UPower.Device", "GetHistory", "suu", "charge", to_string(span),
+                                 resArg},
+                                3000);
+        state.battery.historyLoading = false;
+        if (res.code == 0 && !res.timedOut)
+            state.battery.history = parseUpowerHistory(res.out);
+    }
+
+    void pollBatteryDetails(bool fetchHistory) {
+        if (!state.battery.available)
+            return;
+        ensureUpowerPath();
+        if (!state.battery.upowerPath.empty()) {
+            Result infoRes = runCommand({"upower", "-i", state.battery.upowerPath}, 2500);
+            if (infoRes.code == 0 && !infoRes.timedOut)
+                parseUpowerInfoFields(infoRes.out, state.battery);
+            pollChargeThreshold();
+            if (fetchHistory)
+                pollBatteryHistory();
+        }
+        batteryDetailsDue = nowMs() + 30000;
+    }
+
+    void actionChargeThresholdSet(bool enabled) {
+        ensureUpowerPath();
+        if (!state.battery.chargeThresholdSupported || state.battery.upowerPath.empty())
+            return;
+        runCommand({"busctl", "--system", "call", "org.freedesktop.UPower", state.battery.upowerPath,
+                    "org.freedesktop.UPower.Device", "EnableChargeThreshold", "b", enabled ? "true" : "false"},
+                   2500);
+        pollChargeThreshold();
+        publishSnapshot();
+    }
+
+    void actionChargeLimitSet(int percent) {
+        int next = clampChargeLimit(percent);
+        state.battery.chargeLimitPercent = next;
+        ConfigStore::update("settings", [next](nlohmann::ordered_json &doc) {
+            if (!doc.contains("power") || !doc["power"].is_object())
+                doc["power"] = nlohmann::ordered_json::object();
+            doc["power"]["chargeLimitPercent"] = next;
+        });
+        applyChargeLimitManagement();
+        publishSnapshot();
+    }
+
     void pollBattery() {
-        DeviceState::Battery fresh;
+        DeviceState::Battery fresh = state.battery;
+        fresh.known = false;
+        fresh.available = false;
+        fresh.ready = false;
+        fresh.charging = false;
+        fresh.full = false;
+        fresh.pluggedIn = false;
+        fresh.low = false;
+        fresh.critical = false;
+        fresh.percent = -1;
+        fresh.rateW = 0.0;
+        fresh.timeSec = 0;
         bool parsed = false;
         Result res = runCommand({"upower", "-d"}, 3000);
         if (res.code == 0 && !res.timedOut && parseUpower(res.out, fresh))
@@ -877,17 +1156,19 @@ struct Devices::Backend {
         if (!parsed && readSysfsBattery(fresh))
             parsed = true;
         if (parsed) {
-            fresh.lidAvailable = state.battery.lidAvailable;
-            fresh.lidEnabled = state.battery.lidEnabled;
-            fresh.lidReason = state.battery.lidReason;
             state.battery = fresh;
             batteryReadErr.clear();
+            long long now = nowMs();
+            if (batteryDetailsDue == 0 || now >= batteryDetailsDue)
+                pollBatteryDetails(state.battery.history.empty());
+            applyChargeLimitManagement();
         } else {
             DeviceState::Battery next;
             next.known = true;
             next.lidAvailable = state.battery.lidAvailable;
             next.lidEnabled = state.battery.lidEnabled;
             next.lidReason = state.battery.lidReason;
+            next.chargeLimitPercent = state.battery.chargeLimitPercent;
             state.battery = next;
             if (res.timedOut)
                 batteryReadErr = "读取电源状态超时";
@@ -966,6 +1247,11 @@ struct Devices::Backend {
         bool wifiAvailable = false, ethAvailable = false, wifiConnected = false, ethConnected = false;
         bool connecting = false;
         string wifiDev, wifiState, wifiConn, ethDev, ethState, ethConn, connectingTo;
+        struct EthDev {
+            string dev, state, conn;
+            bool connected = false;
+        };
+        vector<EthDev> ethDevs;
         for (const auto &raw : lines(statusRes.out)) {
             if (raw.empty())
                 continue;
@@ -996,6 +1282,7 @@ struct Devices::Backend {
                 }
             } else if (isEth) {
                 ethAvailable = true;
+                ethDevs.push_back({dev, st, conn, st == "connected"});
                 if (st == "connected") {
                     ethConnected = true;
                     ethDev = dev;
@@ -1032,16 +1319,134 @@ struct Devices::Backend {
         }
         n.wifiEnabled = wifiEnabled;
 
+        // Fetch saved connections (for Wi-Fi saved flag, Wired ports, VPN & Saved Profiles)
+        vector<string> savedWifiNames;
+        if (profilesDue == 0 || now >= profilesDue || n.savedProfiles.empty()) {
+            Result profRes = runCommand(
+                {"nmcli", "-t", "-f", "UUID,NAME,TYPE,DEVICE,AUTOCONNECT", "connection", "show"}, 2500);
+            if (profRes.code == 0 && !profRes.timedOut) {
+                vector<DeviceState::SavedProfile> saved;
+                for (const auto &raw : lines(profRes.out)) {
+                    auto fields = splitFields(raw, ':', 5);
+                    if (fields.size() < 5)
+                        continue;
+                    string uuid = trim(fields[0]);
+                    string name = trim(fields[1]);
+                    string type = lower(trim(fields[2]));
+                    string dev = trim(fields[3]);
+                    if (dev == "--")
+                        dev.clear();
+                    bool autoconnect = lower(trim(fields[4])) == "yes";
+                    if (uuid.empty() || type == "loopback" || type == "bridge" || type == "tun")
+                        continue;
+                    string kind = type;
+                    if (type.find("wireless") != string::npos || type == "wifi" || type.find("802-11") != string::npos) {
+                        kind = "wifi";
+                        savedWifiNames.push_back(name);
+                    } else if (type.find("ethernet") != string::npos || type.find("802-3") != string::npos) {
+                        kind = "ethernet";
+                    } else if (type == "wireguard") {
+                        kind = "wireguard";
+                    } else if (type == "vpn") {
+                        kind = "vpn";
+                    } else {
+                        continue;
+                    }
+                    DeviceState::SavedProfile sp;
+                    sp.uuid = uuid;
+                    sp.name = name;
+                    sp.kind = kind;
+                    sp.device = dev;
+                    sp.active = !dev.empty();
+                    sp.autoconnect = autoconnect;
+                    sp.isVpn = (kind == "vpn" || kind == "wireguard");
+                    sp.ip4Method = "auto";
+                    // Read ipv4 detail for manageable profiles (cap at 24 to stay fast)
+                    if (saved.size() < 24) {
+                        Result det = runCommand({"nmcli", "-t", "-f",
+                                                 "ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,connection.interface-name",
+                                                 "connection", "show", "uuid", uuid},
+                                                1200);
+                        if (det.code == 0 && !det.timedOut) {
+                            for (const auto &dl : lines(det.out)) {
+                                auto p = dl.find(':');
+                                if (p == string::npos)
+                                    continue;
+                                string k = trim(dl.substr(0, p));
+                                string v = trim(dl.substr(p + 1));
+                                if (v == "--")
+                                    v.clear();
+                                if (k == "ipv4.method" && !v.empty())
+                                    sp.ip4Method = v;
+                                else if (k == "ipv4.addresses")
+                                    sp.addresses = v;
+                                else if (k == "ipv4.gateway")
+                                    sp.gateway = v;
+                                else if (k == "ipv4.dns")
+                                    sp.dns = v;
+                                else if (k == "connection.interface-name" && sp.device.empty() && !v.empty())
+                                    sp.device = v;
+                            }
+                        }
+                    }
+                    saved.push_back(std::move(sp));
+                }
+                ranges::stable_sort(saved, [](const auto &a, const auto &b) {
+                    if (a.active != b.active)
+                        return a.active;
+                    return a.name < b.name;
+                });
+                n.savedProfiles = std::move(saved);
+                profilesDue = now + 15000;
+            }
+        } else {
+            for (const auto &sp : n.savedProfiles)
+                if (sp.kind == "wifi")
+                    savedWifiNames.push_back(sp.name);
+        }
+
+        // Build wiredPorts with carrier + matching profiles
+        vector<DeviceState::WiredPort> ports;
+        for (const auto &ed : ethDevs) {
+            DeviceState::WiredPort port;
+            port.device = ed.dev;
+            port.state = ed.state;
+            port.connected = ed.connected;
+            port.managed = ed.state != "unmanaged";
+            port.activeConnection = ed.conn == "--" ? "" : ed.conn;
+            long long carrier = readIntFile(fs::path("/sys/class/net") / ed.dev / "carrier", -1);
+            port.carrier = (carrier == 1) || ed.connected;
+            for (const auto &sp : n.savedProfiles) {
+                if (sp.kind != "ethernet")
+                    continue;
+                if (!sp.device.empty() && sp.device != ed.dev)
+                    continue;
+                DeviceState::WiredProfile wp;
+                wp.uuid = sp.uuid;
+                wp.name = sp.name;
+                wp.device = sp.device;
+                wp.ip4Method = sp.ip4Method;
+                wp.addresses = sp.addresses;
+                wp.gateway = sp.gateway;
+                wp.dns = sp.dns;
+                wp.active = sp.active && (sp.name == port.activeConnection || sp.device == ed.dev);
+                wp.autoconnect = sp.autoconnect;
+                port.profiles.push_back(std::move(wp));
+            }
+            ports.push_back(std::move(port));
+        }
+        n.wiredPorts = std::move(ports);
+
         vector<DeviceState::WifiEntry> entries;
         if (wifiAvailable && wifiEnabled) {
             Result listRes = runCommand(
-                {"nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list", "--rescan", "no"},
+                {"nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY,RATE", "device", "wifi", "list", "--rescan", "no"},
                 3000);
             if (listRes.code == 0 && !listRes.timedOut) {
                 for (const auto &raw : lines(listRes.out)) {
                     if (raw.empty())
                         continue;
-                    auto fields = splitFields(raw, ':', 4);
+                    auto fields = splitFields(raw, ':', 5);
                     if (fields.size() < 4)
                         continue;
                     string inUse = trim(fields[0]);
@@ -1050,18 +1455,25 @@ struct Devices::Backend {
                         continue;
                     int signal = clamp(int(leadingInt(trim(fields[2]))), 0, 100);
                     string security = trim(fields[3]);
+                    string rate = fields.size() >= 5 ? trim(fields[4]) : string{};
+                    if (rate == "--")
+                        rate.clear();
                     bool secured = !security.empty() && security != "--";
                     bool connected = inUse == "*";
                     auto it = find_if(entries.begin(), entries.end(),
                                       [&](const DeviceState::WifiEntry &e) { return e.ssid == ssid; });
                     if (it == entries.end()) {
-                        entries.push_back({ssid, signal, connected, secured, false});
+                        entries.push_back({ssid, signal, connected, secured, false, rate, security});
                     } else {
                         if (connected) {
                             it->connected = true;
                             it->signal = signal;
+                            if (!rate.empty())
+                                it->rate = rate;
                         } else if (!it->connected && signal > it->signal) {
                             it->signal = signal;
+                            if (!rate.empty())
+                                it->rate = rate;
                         }
                         it->secured |= secured;
                     }
@@ -1090,25 +1502,11 @@ struct Devices::Backend {
             n.activeSsid = activeSsid;
             n.signal = wifiConnected ? activeSignal : 0;
 
-            Result profRes = runCommand({"nmcli", "-t", "-f", "NAME,TYPE", "connection", "show"}, 2500);
-            vector<string> savedNames;
-            if (profRes.code == 0 && !profRes.timedOut) {
-                for (const auto &raw : lines(profRes.out)) {
-                    auto fields = splitFields(raw, ':', 2);
-                    if (fields.size() < 2)
-                        continue;
-                    string type = lower(trim(fields[1]));
-                    if (type.find("wireless") != string::npos || type == "wifi" || type.find("802-11") != string::npos)
-                        savedNames.push_back(trim(fields[0]));
-                }
-            }
             for (auto &entry : entries) {
-                for (const auto &name : savedNames) {
-                    if (name == entry.ssid || name.starts_with(entry.ssid + " ") || name == wifiConn) {
-                        if (name == entry.ssid || name.starts_with(entry.ssid + " ") ||
-                            (entry.connected && name == wifiConn))
-                            entry.saved = true;
-                    }
+                for (const auto &name : savedWifiNames) {
+                    if (name == entry.ssid || name.starts_with(entry.ssid + " ") ||
+                        (entry.connected && name == wifiConn))
+                        entry.saved = true;
                 }
             }
             stable_sort(entries.begin(), entries.end(), [](const auto &a, const auto &b) {
@@ -1116,8 +1514,8 @@ struct Devices::Backend {
                     return a.connected;
                 return a.signal > b.signal;
             });
-            if (entries.size() > 12)
-                entries.resize(12);
+            if (entries.size() > 16)
+                entries.resize(16);
             n.networks = std::move(entries);
         } else {
             n.networks.clear();
@@ -1125,27 +1523,62 @@ struct Devices::Backend {
             n.signal = 0;
         }
 
-        string activeDev = ethConnected ? ethDev : wifiConnected ? wifiDev : "";
-        string ip;
-        if (!activeDev.empty()) {
-            Result ipRes = runCommand({"nmcli", "-t", "-f", "IP4.ADDRESS", "device", "show", activeDev}, 1800);
-            if (ipRes.code == 0 && !ipRes.timedOut) {
-                for (const auto &raw : lines(ipRes.out)) {
-                    auto pos = raw.find(':');
-                    if (pos == string::npos)
-                        continue;
-                    string value = trim(raw.substr(pos + 1));
-                    auto slash = value.find('/');
-                    if (slash != string::npos)
-                        value.resize(slash);
-                    if (!value.empty()) {
-                        ip = value;
-                        break;
-                    }
+        // Read IP4.ADDRESS, IP4.GATEWAY, IP4.DNS for active link (precedence: wired w/ gateway > wired > wifi)
+        auto readDevIp = [&](const string &dev, string &outIp, string &outGw, vector<string> &outDns) {
+            if (dev.empty())
+                return;
+            Result ipRes =
+                runCommand({"nmcli", "-t", "-f", "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS", "device", "show", dev}, 1800);
+            if (ipRes.code != 0 || ipRes.timedOut)
+                return;
+            for (const auto &raw : lines(ipRes.out)) {
+                auto pos = raw.find(':');
+                if (pos == string::npos)
+                    continue;
+                string k = trim(raw.substr(0, pos));
+                string v = trim(raw.substr(pos + 1));
+                if (v.empty() || v == "--")
+                    continue;
+                if (k.starts_with("IP4.ADDRESS") && outIp.empty()) {
+                    auto slash = v.find('/');
+                    outIp = slash == string::npos ? v : v.substr(0, slash);
+                } else if (k.starts_with("IP4.GATEWAY") && outGw.empty()) {
+                    outGw = v;
+                } else if (k.starts_with("IP4.DNS")) {
+                    if (ranges::find(outDns, v) == outDns.end())
+                        outDns.push_back(v);
                 }
             }
+        };
+        string ethIp, ethGw, wifiIp, wifiGw;
+        vector<string> ethDns, wifiDns;
+        if (ethConnected)
+            readDevIp(ethDev, ethIp, ethGw, ethDns);
+        if (wifiConnected)
+            readDevIp(wifiDev, wifiIp, wifiGw, wifiDns);
+        for (auto &port : n.wiredPorts) {
+            if (port.device == ethDev && ethConnected) {
+                port.ip = ethIp;
+                port.gateway = ethGw;
+                port.dns = ethDns;
+            }
         }
-        n.ip = std::move(ip);
+        if (ethConnected && (!ethGw.empty() || !wifiConnected)) {
+            n.activeDevice = ethDev;
+            n.ip = ethIp;
+            n.gateway = ethGw;
+            n.dns = ethDns;
+        } else if (wifiConnected) {
+            n.activeDevice = wifiDev;
+            n.ip = wifiIp;
+            n.gateway = wifiGw;
+            n.dns = wifiDns;
+        } else {
+            n.activeDevice.clear();
+            n.ip.clear();
+            n.gateway.clear();
+            n.dns.clear();
+        }
     }
 
     void actionWifiToggle() {
@@ -1192,13 +1625,15 @@ struct Devices::Backend {
         publishSnapshot();
     }
 
-    void actionWifiConnect(const string &ssid, const string &password = {}) {
+    void actionWifiConnect(const string &ssid, const string &password = {}, bool hidden = false) {
         if (ssid.empty()) {
             netActionErr = "未指定无线网络";
             publishSnapshot();
             return;
         }
         netActionErr.clear();
+        wifiActionErr.clear();
+        wifiActionErrSsid.clear();
         state.network.connecting = true;
         state.network.connectingTo = ssid;
         publishSnapshot();
@@ -1207,18 +1642,110 @@ struct Devices::Backend {
             args.push_back("password");
             args.push_back(password);
         }
+        if (hidden) {
+            args.push_back("hidden");
+            args.push_back("yes");
+        }
         Result res = runCommand(args, 25000);
         state.network.connecting = false;
         state.network.connectingTo.clear();
+        profilesDue = 0;
         if (res.code == 0 && !res.timedOut) {
             netActionErr.clear();
+            wifiActionErr.clear();
+            wifiActionErrSsid.clear();
             pollNetwork(nowMs());
         } else {
-            netActionErr = mapNetworkError(res, "连接失败");
+            string err = mapNetworkError(res, "连接失败");
+            netActionErr = err;
+            wifiActionErr = err;
+            wifiActionErrSsid = ssid;
             pollNetwork(nowMs());
             state.network.connecting = false;
             state.network.connectingTo.clear();
         }
+        publishSnapshot();
+    }
+
+    void actionWifiForget(const string &ssid) {
+        if (ssid.empty())
+            return;
+        vector<string> uuids;
+        for (const auto &sp : state.network.savedProfiles)
+            if (sp.kind == "wifi" && (sp.name == ssid || sp.name.starts_with(ssid + " ")))
+                uuids.push_back(sp.uuid);
+        if (!uuids.empty()) {
+            for (const auto &u : uuids)
+                runCommand({"nmcli", "connection", "delete", "uuid", u}, 5000);
+        } else {
+            runCommand({"nmcli", "connection", "delete", "id", ssid}, 5000);
+        }
+        if (wifiActionErrSsid == ssid) {
+            wifiActionErr.clear();
+            wifiActionErrSsid.clear();
+        }
+        profilesDue = 0;
+        pollNetwork(nowMs());
+        publishSnapshot();
+    }
+
+    void actionConnectionToggle(const string &uuid, bool activate) {
+        if (uuid.empty())
+            return;
+        netActionErr.clear();
+        Result res = runCommand({"nmcli", "connection", activate ? "up" : "down", "uuid", uuid}, 12000);
+        if (res.code != 0 || res.timedOut)
+            netActionErr = mapNetworkError(res, activate ? "激活配置失败" : "断开配置失败");
+        profilesDue = 0;
+        pollNetwork(nowMs());
+        publishSnapshot();
+    }
+
+    void actionProfileUpdate(const string &uuid, bool autoconnect, const vector<string> &fields) {
+        if (uuid.empty() || fields.size() < 4)
+            return;
+        const string &method = fields[0];
+        const string &addrs = fields[1];
+        const string &gw = fields[2];
+        const string &dns = fields[3];
+        vector<string> args = {"nmcli", "connection", "modify", "uuid", uuid,
+                               "connection.autoconnect", autoconnect ? "yes" : "no",
+                               "ipv4.method", method == "manual" ? "manual" : "auto"};
+        if (method == "manual") {
+            args.push_back("ipv4.addresses");
+            args.push_back(addrs);
+            args.push_back("ipv4.gateway");
+            args.push_back(gw);
+            args.push_back("ipv4.dns");
+            args.push_back(dns);
+        } else {
+            args.push_back("ipv4.addresses");
+            args.push_back("");
+            args.push_back("ipv4.gateway");
+            args.push_back("");
+            args.push_back("ipv4.dns");
+            args.push_back(dns);
+        }
+        Result res = runCommand(args, 8000);
+        if (res.code != 0 || res.timedOut)
+            netActionErr = mapNetworkError(res, "保存网络配置失败");
+        else
+            netActionErr.clear();
+        profilesDue = 0;
+        pollNetwork(nowMs());
+        publishSnapshot();
+    }
+
+    void actionProfileDelete(const string &uuid) {
+        if (uuid.empty())
+            return;
+        Result res = runCommand({"nmcli", "connection", "delete", "uuid", uuid}, 6000);
+        if (res.code != 0 || res.timedOut)
+            netActionErr = mapNetworkError(res, "删除网络配置失败");
+        else
+            netActionErr.clear();
+        profilesDue = 0;
+        pollNetwork(nowMs());
         publishSnapshot();
     }
 
@@ -1302,18 +1829,29 @@ struct Devices::Backend {
                         continue;
                     string key = trim(entry.substr(0, pos));
                     string value = trim(entry.substr(pos + 1));
-                    if (key == "Name" || key == "Alias") {
-                        if (!value.empty() && (device.name.empty() || device.name == "Name"))
+                    if (key == "Name") {
+                        if (!value.empty())
                             device.name = value;
+                    } else if (key == "Alias") {
+                        if (!value.empty())
+                            device.alias = value;
                     } else if (key == "Paired") {
                         device.paired = lower(value) == "yes";
+                    } else if (key == "Trusted") {
+                        device.trusted = lower(value) == "yes";
+                    } else if (key == "Blocked") {
+                        device.blocked = lower(value) == "yes";
                     } else if (key == "Connected") {
                         device.connected = lower(value) == "yes";
                     } else if (key == "Battery Percentage") {
                         device.battery = parseBatteryValue(value);
+                    } else if (key == "RSSI") {
+                        device.rssi = parseRssiValue(value);
                     }
                 }
             }
+            if (!device.alias.empty() && device.alias != device.address)
+                device.name = device.alias;
             out.push_back(std::move(device));
             if (out.size() >= 24)
                 break;
@@ -1323,12 +1861,14 @@ struct Devices::Backend {
                 return a.connected;
             if (a.paired != b.paired)
                 return a.paired;
+            if (a.rssi != b.rssi)
+                return a.rssi > b.rssi;
             if (a.name != b.name)
                 return a.name < b.name;
             return a.address < b.address;
         });
-        if (out.size() > 12)
-            out.resize(12);
+        if (out.size() > 16)
+            out.resize(16);
         bt.devices = std::move(out);
         btDevicesDue = now + 5000;
     }
@@ -1336,6 +1876,13 @@ struct Devices::Backend {
     void pollBluetooth(long long now) {
         auto &bt = state.bluetooth;
         bt.known = true;
+        bt.blocked = false;
+        Result rfRes = runCommand({"rfkill", "list", "bluetooth"}, 1200);
+        if (rfRes.code == 0 && !rfRes.timedOut) {
+            string low = lower(rfRes.out);
+            bt.blocked = low.find("soft blocked: yes") != string::npos ||
+                         low.find("hard blocked: yes") != string::npos;
+        }
         Result res = runCommand({"bluetoothctl", "show"}, 2500);
         if (res.timedOut || res.code != 0 || res.out.find("Controller") == string::npos) {
             string detail = cleanDetail(res.err.empty() ? res.out : res.err);
@@ -1352,6 +1899,7 @@ struct Devices::Backend {
                 btReadErr = detail.empty() ? "未检测到蓝牙适配器" : detail;
             bt.available = false;
             bt.enabled = false;
+            bt.discoverable = false;
             bt.scanning = false;
             bt.devices.clear();
             btScanUntil = 0;
@@ -1360,7 +1908,8 @@ struct Devices::Backend {
         }
         btReadErr.clear();
         bt.available = true;
-        bool powered = false, discovering = false;
+        bt.adapterPath = "/org/bluez/hci0";
+        bool powered = false, discovering = false, discoverable = false;
         for (const auto &raw : lines(res.out)) {
             string text = trim(raw);
             auto pos = text.find(':');
@@ -1372,8 +1921,11 @@ struct Devices::Backend {
                 powered = value == "yes";
             if (key == "discovering")
                 discovering = value == "yes";
+            if (key == "discoverable")
+                discoverable = value == "yes";
         }
         bt.enabled = powered;
+        bt.discoverable = powered && discoverable;
         if (!powered) {
             btScanUntil = 0;
             state.bluetooth.scanning = false;
@@ -1508,6 +2060,95 @@ struct Devices::Backend {
         pollBluetooth(now);
     }
 
+    void actionBtPair(const string &address) {
+        if (address.empty())
+            return;
+        btActionErr.clear();
+        for (auto &d : state.bluetooth.devices)
+            if (d.address == address)
+                d.busy = true;
+        publishSnapshot();
+        Result res = runCommand({"bluetoothctl", "pair", address}, 15000);
+        if (res.code == 0 && !res.timedOut)
+            runCommand({"bluetoothctl", "connect", address}, 10000);
+        for (auto &d : state.bluetooth.devices)
+            if (d.address == address)
+                d.busy = false;
+        if (res.code != 0 || res.timedOut)
+            btActionErr = res.timedOut ? "配对超时"
+                                       : mapBluetoothError(res.code, res.err.empty() ? res.out : res.err, "配对失败");
+        btDevicesDue = 0;
+        pollBluetooth(nowMs());
+        publishSnapshot();
+    }
+
+    void actionBtDiscoverable(bool enabled) {
+        if (!state.bluetooth.available)
+            return;
+        Result res = runCommand({"bluetoothctl", "discoverable", enabled ? "on" : "off"}, 4000);
+        if (res.code != 0 || res.timedOut)
+            btActionErr = mapBluetoothError(res.code, res.err.empty() ? res.out : res.err, "切换可被发现失败");
+        else
+            btActionErr.clear();
+        pollBluetooth(nowMs());
+        publishSnapshot();
+    }
+
+    void actionBtTrusted(const string &address, bool trusted) {
+        if (address.empty())
+            return;
+        Result res = runCommand({"bluetoothctl", trusted ? "trust" : "untrust", address}, 5000);
+        if (res.code != 0 || res.timedOut)
+            btActionErr = mapBluetoothError(res.code, res.err.empty() ? res.out : res.err, "更新信任状态失败");
+        else
+            btActionErr.clear();
+        btDevicesDue = 0;
+        pollBluetooth(nowMs());
+        publishSnapshot();
+    }
+
+    void actionBtBlocked(const string &address, bool blocked) {
+        if (address.empty())
+            return;
+        Result res = runCommand({"bluetoothctl", blocked ? "block" : "unblock", address}, 5000);
+        if (res.code != 0 || res.timedOut)
+            btActionErr = mapBluetoothError(res.code, res.err.empty() ? res.out : res.err, "更新屏蔽状态失败");
+        else
+            btActionErr.clear();
+        btDevicesDue = 0;
+        pollBluetooth(nowMs());
+        publishSnapshot();
+    }
+
+    void actionBtAlias(const string &address, const string &alias) {
+        if (address.empty())
+            return;
+        string path = btDevicePath(state.bluetooth.adapterPath, address);
+        Result res = runCommand({"busctl", "--system", "set-property", "org.bluez", path, "org.bluez.Device1", "Alias",
+                                 "s", alias},
+                                4000);
+        if (res.code != 0 || res.timedOut)
+            btActionErr = mapBluetoothError(res.code, res.err.empty() ? res.out : res.err, "修改设备别名失败");
+        else
+            btActionErr.clear();
+        btDevicesDue = 0;
+        pollBluetooth(nowMs());
+        publishSnapshot();
+    }
+
+    void actionBtForget(const string &address) {
+        if (address.empty())
+            return;
+        Result res = runCommand({"bluetoothctl", "remove", address}, 6000);
+        if (res.code != 0 || res.timedOut)
+            btActionErr = mapBluetoothError(res.code, res.err.empty() ? res.out : res.err, "移除设备失败");
+        else
+            btActionErr.clear();
+        btDevicesDue = 0;
+        pollBluetooth(nowMs());
+        publishSnapshot();
+    }
+
     void handle(const Command &command) {
         switch (command.action) {
         case Action::Refresh:
@@ -1519,6 +2160,21 @@ struct Devices::Backend {
         case Action::Lid:
             actionLidToggle();
             break;
+        case Action::BatteryRefreshDetails:
+            pollBatteryDetails(true);
+            publishSnapshot();
+            break;
+        case Action::BatteryHistorySpan:
+            state.battery.historySpanSec = max(3600, command.value);
+            pollBatteryHistory();
+            publishSnapshot();
+            break;
+        case Action::ChargeThresholdSet:
+            actionChargeThresholdSet(command.value != 0);
+            break;
+        case Action::ChargeLimitSet:
+            actionChargeLimitSet(command.value);
+            break;
         case Action::WifiToggle:
             actionWifiToggle();
             break;
@@ -1526,10 +2182,27 @@ struct Devices::Backend {
             actionWifiScan();
             break;
         case Action::WifiConnect:
-            actionWifiConnect(command.arg, command.extra);
+            actionWifiConnect(command.arg, command.extra, command.value != 0);
             break;
         case Action::WifiDisconnect:
             actionWifiDisconnect(command.arg);
+            break;
+        case Action::WifiForget:
+            actionWifiForget(command.arg);
+            break;
+        case Action::WifiClearError:
+            wifiActionErr.clear();
+            wifiActionErrSsid.clear();
+            publishSnapshot();
+            break;
+        case Action::ConnectionToggle:
+            actionConnectionToggle(command.arg, command.value != 0);
+            break;
+        case Action::ProfileUpdate:
+            actionProfileUpdate(command.arg, command.value != 0, command.more);
+            break;
+        case Action::ProfileDelete:
+            actionProfileDelete(command.arg);
             break;
         case Action::BtToggle:
             actionBtToggle();
@@ -1539,6 +2212,24 @@ struct Devices::Backend {
             break;
         case Action::BtDevice:
             actionBtDevice(command.arg);
+            break;
+        case Action::BtPair:
+            actionBtPair(command.arg);
+            break;
+        case Action::BtDiscoverable:
+            actionBtDiscoverable(command.value != 0);
+            break;
+        case Action::BtTrusted:
+            actionBtTrusted(command.arg, command.value != 0);
+            break;
+        case Action::BtBlocked:
+            actionBtBlocked(command.arg, command.value != 0);
+            break;
+        case Action::BtAlias:
+            actionBtAlias(command.arg, command.extra);
+            break;
+        case Action::BtForget:
+            actionBtForget(command.arg);
             break;
         }
     }
@@ -1618,12 +2309,45 @@ void Devices::drain() {
 
 void Devices::setBrightness(int percent) { backend->send(Backend::Action::Brightness, {}, percent); }
 void Devices::toggleLid() { backend->send(Backend::Action::Lid); }
+void Devices::refreshBatteryDetails() { backend->send(Backend::Action::BatteryRefreshDetails); }
+void Devices::setBatteryHistorySpan(int seconds) { backend->send(Backend::Action::BatteryHistorySpan, {}, seconds); }
+void Devices::setChargeThresholdEnabled(bool enabled) {
+    backend->send(Backend::Action::ChargeThresholdSet, {}, enabled ? 1 : 0);
+}
+void Devices::setChargeLimitPercent(int percent) { backend->send(Backend::Action::ChargeLimitSet, {}, percent); }
+
 void Devices::toggleWifi() { backend->send(Backend::Action::WifiToggle); }
 void Devices::scanWifi() { backend->send(Backend::Action::WifiScan); }
-void Devices::connectWifi(string ssid, string password) {
-    backend->send(Backend::Action::WifiConnect, std::move(ssid), 0, std::move(password));
+void Devices::connectWifi(string ssid, string password, bool hidden) {
+    backend->send(Backend::Action::WifiConnect, std::move(ssid), hidden ? 1 : 0, std::move(password));
 }
 void Devices::disconnectWifi(string ssid) { backend->send(Backend::Action::WifiDisconnect, std::move(ssid)); }
+void Devices::forgetWifi(string ssid) { backend->send(Backend::Action::WifiForget, std::move(ssid)); }
+void Devices::clearWifiError() { backend->send(Backend::Action::WifiClearError); }
+void Devices::toggleConnection(string uuid, bool activate) {
+    backend->send(Backend::Action::ConnectionToggle, std::move(uuid), activate ? 1 : 0);
+}
+void Devices::updateProfile(string uuid, bool autoconnect, string ip4Method, string addresses, string gateway,
+                            string dns) {
+    backend->send(Backend::Action::ProfileUpdate, std::move(uuid), autoconnect ? 1 : 0, {},
+                  {std::move(ip4Method), std::move(addresses), std::move(gateway), std::move(dns)});
+}
+void Devices::deleteProfile(string uuid) { backend->send(Backend::Action::ProfileDelete, std::move(uuid)); }
+
 void Devices::toggleBluetooth() { backend->send(Backend::Action::BtToggle); }
 void Devices::scanBluetooth() { backend->send(Backend::Action::BtScan); }
 void Devices::toggleBluetoothDevice(string address) { backend->send(Backend::Action::BtDevice, std::move(address)); }
+void Devices::pairBluetoothDevice(string address) { backend->send(Backend::Action::BtPair, std::move(address)); }
+void Devices::setBluetoothDiscoverable(bool enabled) {
+    backend->send(Backend::Action::BtDiscoverable, {}, enabled ? 1 : 0);
+}
+void Devices::setBluetoothTrusted(string address, bool trusted) {
+    backend->send(Backend::Action::BtTrusted, std::move(address), trusted ? 1 : 0);
+}
+void Devices::setBluetoothBlocked(string address, bool blocked) {
+    backend->send(Backend::Action::BtBlocked, std::move(address), blocked ? 1 : 0);
+}
+void Devices::setBluetoothAlias(string address, string alias) {
+    backend->send(Backend::Action::BtAlias, std::move(address), 0, std::move(alias));
+}
+void Devices::forgetBluetoothDevice(string address) { backend->send(Backend::Action::BtForget, std::move(address)); }

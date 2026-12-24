@@ -23,13 +23,31 @@ class Devices {
     void drain();
     void setBrightness(int percent);
     void toggleLid();
+    void refreshBatteryDetails();
+    void setBatteryHistorySpan(int seconds);
+    void setChargeThresholdEnabled(bool enabled);
+    void setChargeLimitPercent(int percent);
+
     void toggleWifi();
     void scanWifi();
-    void connectWifi(std::string ssid, std::string password = {});
+    void connectWifi(std::string ssid, std::string password = {}, bool hidden = false);
     void disconnectWifi(std::string ssid);
+    void forgetWifi(std::string ssid);
+    void clearWifiError();
+    void toggleConnection(std::string uuid, bool activate);
+    void updateProfile(std::string uuid, bool autoconnect, std::string ip4Method, std::string addresses,
+                       std::string gateway, std::string dns);
+    void deleteProfile(std::string uuid);
+
     void toggleBluetooth();
     void scanBluetooth();
     void toggleBluetoothDevice(std::string address);
+    void pairBluetoothDevice(std::string address);
+    void setBluetoothDiscoverable(bool enabled);
+    void setBluetoothTrusted(std::string address, bool trusted);
+    void setBluetoothBlocked(std::string address, bool blocked);
+    void setBluetoothAlias(std::string address, std::string alias);
+    void forgetBluetoothDevice(std::string address);
 
   private:
     struct Backend;

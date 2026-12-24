@@ -1,12 +1,14 @@
 #include "audio.h"
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cerrno>
 #include <cstdio>
 #include <mutex>
 #include <optional>
 #include <poll.h>
 #include <pulse/pulseaudio.h>
+#include <string_view>
 #include <sys/eventfd.h>
 #include <system_error>
 #include <thread>
@@ -32,25 +34,66 @@ const char *property(pa_proplist *props, const char *key, const char *fallback =
     return text(props ? pa_proplist_gets(props, key) : nullptr, fallback);
 }
 
+std::string normalizeBtMac(std::string_view raw) {
+    std::string hex;
+    hex.reserve(12);
+    for (char c : raw) {
+        if (std::isxdigit(static_cast<unsigned char>(c)))
+            hex.push_back(char(std::toupper(static_cast<unsigned char>(c))));
+    }
+    if (hex.size() != 12)
+        return {};
+    std::string out;
+    out.reserve(17);
+    for (size_t i = 0; i < 12; i += 2) {
+        if (i)
+            out.push_back(':');
+        out.push_back(hex[i]);
+        out.push_back(hex[i + 1]);
+    }
+    return out;
+}
+
+std::string extractBtMac(const char *cardName, pa_proplist *props) {
+    for (const char *key : {"api.bluez5.address", "device.string"}) {
+        const char *val = property(props, key);
+        if (auto mac = normalizeBtMac(val); !mac.empty())
+            return mac;
+    }
+    std::string_view name = cardName ? cardName : "";
+    if (auto dot = name.find('.'); dot != std::string_view::npos) {
+        auto rest = name.substr(dot + 1);
+        if (rest.size() >= 17) {
+            if (auto mac = normalizeBtMac(rest.substr(0, 17)); !mac.empty())
+                return mac;
+        }
+    }
+    return {};
+}
+
 constexpr unsigned subscriptions = PA_SUBSCRIPTION_MASK_SINK | PA_SUBSCRIPTION_MASK_SOURCE |
-                                   PA_SUBSCRIPTION_MASK_SINK_INPUT | PA_SUBSCRIPTION_MASK_SERVER;
-constexpr unsigned groups[] = {PA_SUBSCRIPTION_MASK_SINK, PA_SUBSCRIPTION_MASK_SOURCE, PA_SUBSCRIPTION_MASK_SINK_INPUT};
+                                   PA_SUBSCRIPTION_MASK_SINK_INPUT | PA_SUBSCRIPTION_MASK_SOURCE_OUTPUT |
+                                   PA_SUBSCRIPTION_MASK_CARD | PA_SUBSCRIPTION_MASK_SERVER;
+constexpr unsigned groups[] = {PA_SUBSCRIPTION_MASK_SINK, PA_SUBSCRIPTION_MASK_SOURCE,
+                               PA_SUBSCRIPTION_MASK_SINK_INPUT, PA_SUBSCRIPTION_MASK_SOURCE_OUTPUT};
 } // namespace
 
 // All libpulse objects live on a single worker. The two eventfds carry
 // wakeups only; never hold the mailbox lock across a Pulse call or a poll.
 struct Audio::Backend {
-    enum Action { Volume, Mute, Default, MoveStream };
+    enum Action { Volume, Mute, Default, MoveStream, MoveCapture, SetPort, SetCardProfile };
     struct Command {
         uint64_t generation;
         Action action;
         Kind kind;
         uint32_t id;
         int value;
+        std::string textArg;
     };
     struct Snapshot {
         uint64_t generation; // Zero is offline. Never reuse an old server's indices.
         std::vector<Device> devices;
+        std::vector<Card> cards;
     };
 
     int ready = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
@@ -73,7 +116,7 @@ struct Audio::Backend {
             close(ready);
     }
 
-    void send(Action action, Kind kind, uint32_t id, int value) {
+    void send(Action action, Kind kind, uint32_t id, int value, std::string textArg = {}) {
         if (!displayed)
             return;
         {
@@ -82,7 +125,7 @@ struct Audio::Backend {
             std::erase_if(commands, [&](const Command &c) {
                 return c.kind == kind && c.action == action && (action == Default || c.id == id);
             });
-            commands.push_back({displayed, action, kind, id, value});
+            commands.push_back({displayed, action, kind, id, value, std::move(textArg)});
         }
         notify(wake);
     }
@@ -110,8 +153,10 @@ struct Audio::Backend {
         bool failed = false, online = false;
         unsigned dirty = subscriptions, batch = 0, pending = 0;
         std::string defaults[2];
-        std::array<std::vector<Row>, 3> rows, incoming;
-        std::vector<Device> previous;
+        std::array<std::vector<Row>, 4> rows, incoming;
+        std::vector<Card> cards, incomingCards;
+        std::vector<Device> previousDevices;
+        std::vector<Card> previousCards;
 
         Session(Backend &owner, uint64_t generation, pa_mainloop_api *api)
             : owner(owner), generation(generation), context(pa_context_new(api, "Afloat")) {}
@@ -172,16 +217,82 @@ struct Audio::Backend {
                 const char *binary = property(i.proplist, PA_PROP_APPLICATION_PROCESS_BINARY);
                 const char *app = property(i.proplist, PA_PROP_APPLICATION_NAME, text(binary, name));
                 const char *icon = property(i.proplist, PA_PROP_APPLICATION_ICON_NAME, binary);
-                s.append({Stream, i.index, name, app, icon, 0, bool(i.mute), !i.corked,
-                          bool(i.has_volume && i.volume_writable), i.sink}, i.has_volume ? i.volume : pa_cvolume{});
+                const char *media = property(i.proplist, PA_PROP_MEDIA_NAME);
+                Device d{Stream, i.index, name, app, icon, 0, bool(i.mute), !i.corked,
+                         bool(i.has_volume && i.volume_writable), i.sink};
+                if (*media && std::string_view(media) != app)
+                    d.mediaName = media;
+                s.append(std::move(d), i.has_volume ? i.volume : pa_cvolume{});
+            } else if constexpr (std::is_same_v<Info, pa_source_output_info>) {
+                // Skip internal peak-level monitors (e.g. pavucontrol/afloat spectrum).
+                const char *appId = property(i.proplist, PA_PROP_APPLICATION_ID);
+                const char *media = property(i.proplist, PA_PROP_MEDIA_NAME);
+                if (std::string_view(appId) == "org.PulseAudio.pavucontrol" ||
+                    std::string_view(media).find("Peak detect") != std::string_view::npos)
+                    return;
+                const char *binary = property(i.proplist, PA_PROP_APPLICATION_PROCESS_BINARY);
+                const char *app = property(i.proplist, PA_PROP_APPLICATION_NAME, text(binary, name));
+                const char *icon = property(i.proplist, PA_PROP_APPLICATION_ICON_NAME, binary);
+                Device d{CaptureStream, i.index, name, app, icon, 0, bool(i.mute), !i.corked,
+                         bool(i.has_volume && i.volume_writable), i.source};
+                if (*media && std::string_view(media) != app)
+                    d.mediaName = media;
+                s.append(std::move(d), i.has_volume ? i.volume : pa_cvolume{});
             } else {
                 constexpr Kind kind = std::is_same_v<Info, pa_sink_info> ? Output : Input;
                 if constexpr (kind == Input)
                     if (i.monitor_of_sink != PA_INVALID_INDEX)
                         return;
                 const char *icon = property(i.proplist, PA_PROP_DEVICE_ICON_NAME);
-                s.append({kind, i.index, name, text(i.description, name), icon, 0, bool(i.mute), false}, i.volume);
+                Device d{kind, i.index, name, text(i.description, name), icon, 0, bool(i.mute), false};
+                if (i.active_port && i.active_port->name)
+                    d.activePort = i.active_port->name;
+                for (uint32_t p = 0; p < i.n_ports && i.ports && i.ports[p]; ++p) {
+                    const auto *port = i.ports[p];
+                    if (!port->name)
+                        continue;
+                    d.ports.push_back({port->name, text(port->description, port->name),
+                                       port->available != PA_PORT_AVAILABLE_NO});
+                }
+                s.append(std::move(d), i.volume);
             }
+        }
+
+        static void cardInfo(pa_context *, const pa_card_info *info, int eol, void *data) {
+            auto &s = *static_cast<Session *>(data);
+            if (eol || !info) {
+                s.failed |= eol <= 0;
+                --s.pending;
+                return;
+            }
+            Card c;
+            c.id = info->index;
+            c.name = text(info->name);
+            c.title = property(info->proplist, PA_PROP_DEVICE_DESCRIPTION,
+                               property(info->proplist, "device.nick", c.name.c_str()));
+            if (info->active_profile2 && info->active_profile2->name)
+                c.activeProfile = info->active_profile2->name;
+            else if (info->active_profile && info->active_profile->name)
+                c.activeProfile = info->active_profile->name;
+            const char *api = property(info->proplist, "device.api");
+            c.btAddress = extractBtMac(info->name, info->proplist);
+            c.isBluetooth = std::string_view(api) == "bluez5" ||
+                            c.name.starts_with("bluez_card.") || !c.btAddress.empty();
+            if (info->profiles2) {
+                for (uint32_t i = 0; info->profiles2[i]; ++i) {
+                    const auto *pr = info->profiles2[i];
+                    if (!pr->name)
+                        continue;
+                    c.profiles.push_back({pr->name, text(pr->description, pr->name),
+                                          pr->available != 0, pr->priority});
+                }
+            }
+            std::ranges::stable_sort(c.profiles, [](const CardProfile &a, const CardProfile &b) {
+                if (a.available != b.available)
+                    return a.available;
+                return a.priority > b.priority;
+            });
+            s.incomingCards.push_back(std::move(c));
         }
 
         void refresh() {
@@ -211,27 +322,41 @@ struct Audio::Backend {
                 ++pending;
                 submit(pa_context_get_sink_input_info_list(context, deviceInfo<pa_sink_input_info>, this));
             }
+            if (batch & PA_SUBSCRIPTION_MASK_SOURCE_OUTPUT) {
+                ++pending;
+                submit(pa_context_get_source_output_info_list(context, deviceInfo<pa_source_output_info>, this));
+            }
+            if (batch & PA_SUBSCRIPTION_MASK_CARD) {
+                ++pending;
+                submit(pa_context_get_card_info_list(context, cardInfo, this));
+            }
         }
 
         void commit() {
             std::vector<Device> devices;
-            for (Kind kind : {Output, Input, Stream}) {
+            for (Kind kind : {Output, Input, Stream, CaptureStream}) {
                 if (batch & groups[kind]) {
                     rows[kind].swap(incoming[kind]);
                     incoming[kind].clear();
                     std::ranges::sort(rows[kind], {}, [](const Row &row) { return row.device.id; });
                 }
                 for (auto &[d, balance] : rows[kind]) {
-                    if (kind != Stream)
+                    if (kind == Output || kind == Input)
                         d.active = !d.name.empty() && d.name == defaults[kind];
                     devices.push_back(d);
                 }
             }
+            if (batch & PA_SUBSCRIPTION_MASK_CARD) {
+                cards.swap(incomingCards);
+                incomingCards.clear();
+                std::ranges::sort(cards, {}, &Card::id);
+            }
             batch = 0;
-            if (!online || previous != devices) {
+            if (!online || previousDevices != devices || previousCards != cards) {
                 online = true;
-                previous = devices;
-                owner.publish({generation, std::move(devices)});
+                previousDevices = devices;
+                previousCards = cards;
+                owner.publish({generation, std::move(devices), cards});
             }
         }
 
@@ -241,7 +366,14 @@ struct Audio::Backend {
         }
 
         void apply(const Command &c) {
-            if (c.generation != generation || c.kind < Output || c.kind > Stream)
+            if (c.generation != generation)
+                return;
+            if (c.action == SetCardProfile) {
+                if (!c.textArg.empty())
+                    submit(pa_context_set_card_profile_by_index(context, c.id, c.textArg.c_str(), changed, nullptr));
+                return;
+            }
+            if (c.kind < Output || c.kind > CaptureStream)
                 return;
             auto &list = rows[c.kind];
             auto it = std::ranges::find_if(list, [&](const Row &row) { return row.device.id == c.id; });
@@ -255,8 +387,19 @@ struct Audio::Backend {
                     submit(pa_context_set_default_source(context, d.name.c_str(), changed, nullptr));
                 return;
             }
+            if (c.action == SetPort) {
+                if (c.kind == Output && !c.textArg.empty())
+                    submit(pa_context_set_sink_port_by_index(context, d.id, c.textArg.c_str(), changed, nullptr));
+                else if (c.kind == Input && !c.textArg.empty())
+                    submit(pa_context_set_source_port_by_index(context, d.id, c.textArg.c_str(), changed, nullptr));
+                return;
+            }
             if (c.action == MoveStream && c.kind == Stream) {
                 submit(pa_context_move_sink_input_by_index(context, d.id, uint32_t(c.value), changed, nullptr));
+                return;
+            }
+            if (c.action == MoveCapture && c.kind == CaptureStream) {
+                submit(pa_context_move_source_output_by_index(context, d.id, uint32_t(c.value), changed, nullptr));
                 return;
             }
             if (c.action == Volume) {
@@ -264,15 +407,19 @@ struct Audio::Backend {
                 const auto volume = pa_volume_t((std::clamp(c.value, 0, 150) * PA_VOLUME_NORM + 50) / 100);
                 if (!d.volumeWritable || !pa_cvolume_scale(&channels, volume))
                     return;
-                auto set = c.kind == Output ? pa_context_set_sink_volume_by_index :
-                           c.kind == Input  ? pa_context_set_source_volume_by_index : pa_context_set_sink_input_volume;
+                auto set = c.kind == Output        ? pa_context_set_sink_volume_by_index
+                           : c.kind == Input       ? pa_context_set_source_volume_by_index
+                           : c.kind == Stream      ? pa_context_set_sink_input_volume
+                                                   : pa_context_set_source_output_volume;
                 submit(set(context, c.id, &channels, changed, nullptr));
                 if (!d.muted)
                     return;
             }
             // Like VolumeService.qml, adjusting a muted control unmutes it.
-            auto mute = c.kind == Output ? pa_context_set_sink_mute_by_index :
-                        c.kind == Input  ? pa_context_set_source_mute_by_index : pa_context_set_sink_input_mute;
+            auto mute = c.kind == Output        ? pa_context_set_sink_mute_by_index
+                        : c.kind == Input       ? pa_context_set_source_mute_by_index
+                        : c.kind == Stream      ? pa_context_set_sink_input_mute
+                                                : pa_context_set_source_output_mute;
             submit(mute(context, c.id, c.action == Mute && c.value, changed, nullptr));
         }
 
@@ -330,7 +477,7 @@ struct Audio::Backend {
                 Session session(*this, generation, api);
                 session.run(loop.get(), stop);
                 if (session.online) {
-                    publish({0, {}});
+                    publish({0, {}, {}});
                     delay = 250;
                 }
             }
@@ -369,11 +516,12 @@ void Audio::drain() {
         std::lock_guard lock(backend->mailbox);
         next.swap(backend->latest);
     }
-    if (!next || (backend->displayed == next->generation && devices == next->devices))
+    if (!next || (backend->displayed == next->generation && devices == next->devices && cards == next->cards))
         return;
     backend->displayed = next->generation;
     connected = next->generation != 0;
     devices = std::move(next->devices);
+    cards = std::move(next->cards);
     ++revision;
 }
 
@@ -381,3 +529,12 @@ void Audio::setVolume(Kind kind, uint32_t id, int percent) { backend->send(Backe
 void Audio::setMuted(Kind kind, uint32_t id, bool mute) { backend->send(Backend::Mute, kind, id, mute); }
 void Audio::setDefault(Kind kind, uint32_t id) { backend->send(Backend::Default, kind, id, 0); }
 void Audio::moveStream(uint32_t streamId, uint32_t sinkId) { backend->send(Backend::MoveStream, Stream, streamId, int(sinkId)); }
+void Audio::moveCaptureStream(uint32_t streamId, uint32_t sourceId) {
+    backend->send(Backend::MoveCapture, CaptureStream, streamId, int(sourceId));
+}
+void Audio::setPort(Kind kind, uint32_t id, std::string port) {
+    backend->send(Backend::SetPort, kind, id, 0, std::move(port));
+}
+void Audio::setCardProfile(uint32_t cardId, std::string profile) {
+    backend->send(Backend::SetCardProfile, Output, cardId, 0, std::move(profile));
+}

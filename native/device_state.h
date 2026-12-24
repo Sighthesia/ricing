@@ -1,13 +1,13 @@
 #pragma once
 
 #include <algorithm>
+#include <cstdint>
 #include <nlohmann/json.hpp>
 #include <string>
 #include <string_view>
 #include <vector>
 
-// Host-published read-only device snapshots for managed bar popups.
-// Never carries Wi-Fi passwords or credentials; Quick services remain the sole writers.
+// Host-published or standalone device snapshots for bar popups and right sidebar.
 struct DeviceState {
     struct Brightness {
         bool known = false;
@@ -18,6 +18,13 @@ struct DeviceState {
         std::string reason;
         bool operator==(const Brightness &) const = default;
     } brightness;
+
+    struct BatteryHistoryPoint {
+        int64_t ts = 0;
+        double value = 0.0;
+        int state = 0; // UPower state: 1=charging, 2=discharging, 4=fully-charged
+        bool operator==(const BatteryHistoryPoint &) const = default;
+    };
 
     struct Battery {
         bool known = false;
@@ -35,6 +42,22 @@ struct DeviceState {
         bool lidEnabled = false;
         std::string reason;
         std::string lidReason;
+        // Extended UPower health & charge-limit telemetry
+        std::string upowerPath;
+        std::string vendor, model, technology;
+        double healthPct = 0.0;
+        double energy = 0.0, energyFull = 0.0, energyFullDesign = 0.0;
+        double voltage = 0.0, voltageMinDesign = 0.0;
+        int cycles = -1;
+        bool chargeThresholdSupported = false;
+        int chargeThresholdSettingsSupported = 0;
+        bool chargeThresholdEnabled = false;
+        int chargeStartThreshold = 0;
+        int chargeEndThreshold = 0;
+        int chargeLimitPercent = 0; // 0 = off, else 60..100
+        int historySpanSec = 86400;
+        bool historyLoading = false;
+        std::vector<BatteryHistoryPoint> history;
         bool operator==(const Battery &) const = default;
     } battery;
 
@@ -44,7 +67,39 @@ struct DeviceState {
         bool connected = false;
         bool secured = false;
         bool saved = false;
+        std::string rate;
+        std::string security;
         bool operator==(const WifiEntry &) const = default;
+    };
+
+    struct WiredProfile {
+        std::string uuid, name, device;
+        std::string ip4Method; // "auto" or "manual"
+        std::string addresses, gateway, dns;
+        bool active = false;
+        bool autoconnect = true;
+        bool operator==(const WiredProfile &) const = default;
+    };
+
+    struct WiredPort {
+        std::string device, state;
+        bool carrier = false;
+        bool managed = true;
+        bool connected = false;
+        std::string activeConnection, ip, gateway;
+        std::vector<std::string> dns;
+        std::vector<WiredProfile> profiles;
+        bool operator==(const WiredPort &) const = default;
+    };
+
+    struct SavedProfile {
+        std::string uuid, name, kind, device; // kind: "wifi", "ethernet", "vpn", "wireguard", etc.
+        std::string ip4Method;                // "auto" or "manual"
+        std::string addresses, gateway, dns;
+        bool active = false;
+        bool autoconnect = true;
+        bool isVpn = false;
+        bool operator==(const SavedProfile &) const = default;
     };
 
     struct Network {
@@ -60,19 +115,30 @@ struct DeviceState {
         std::string ethernetName;
         std::string activeSsid;
         std::string connectingTo;
+        std::string activeDevice;
         std::string ip;
+        std::string gateway;
+        std::vector<std::string> dns;
         std::string reason;
+        std::string wifiError;
+        std::string wifiErrorSsid;
         std::vector<WifiEntry> networks;
+        std::vector<WiredPort> wiredPorts;
+        std::vector<SavedProfile> savedProfiles;
         bool operator==(const Network &) const = default;
     } network;
 
     struct BtDevice {
         std::string address;
         std::string name;
+        std::string alias;
         bool connected = false;
         bool paired = false;
+        bool trusted = false;
+        bool blocked = false;
         bool busy = false;
         int battery = -1;
+        int rssi = -1000; // dBm, -1000 = unknown
         bool operator==(const BtDevice &) const = default;
     };
 
@@ -80,7 +146,10 @@ struct DeviceState {
         bool known = false;
         bool available = false;
         bool enabled = false;
+        bool blocked = false;
+        bool discoverable = false;
         bool scanning = false;
+        std::string adapterPath;
         std::vector<BtDevice> devices;
         std::string reason;
         bool operator==(const Bluetooth &) const = default;
@@ -180,9 +249,9 @@ struct DeviceState {
                     auto addr = strOf(entry, "address");
                     if (addr.empty())
                         continue;
-                    bt.devices.push_back({std::move(addr), strOf(entry, "name"), boolOf(entry, "connected"),
-                                          boolOf(entry, "paired"), boolOf(entry, "busy"),
-                                          std::clamp(intOf(entry, "battery", -1), -1, 100)});
+                    bt.devices.push_back({std::move(addr), strOf(entry, "name"), {}, boolOf(entry, "connected"),
+                                          boolOf(entry, "paired"), false, false, boolOf(entry, "busy"),
+                                          std::clamp(intOf(entry, "battery", -1), -1, 100), -1000});
                 }
             }
         }
@@ -259,6 +328,7 @@ struct CalendarState {
     struct Event {
         std::string id, date, title, time;
         bool done = false;
+        bool readOnly = false;
     };
     struct Weather {
         bool available = false, stale = false;

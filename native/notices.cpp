@@ -137,7 +137,7 @@ struct Snapshot {
     std::uint64_t revision = 0;
 };
 
-enum class Operation { Dnd, Suppress, Dismiss, Remove, Invoke, ToggleSticky, MarkRead, Clear, Hover, Config };
+enum class Operation { Dnd, Suppress, Dismiss, Remove, Invoke, ToggleSticky, MarkRead, MarkReadOne, Clear, Hover, Config };
 enum class CloseReason : guint32 { Expired = 1, Dismissed = 2, Client = 3, Undisplayed = 4 };
 struct Command {
     Operation operation;
@@ -449,6 +449,10 @@ struct Notices::Worker {
             record->entry.sticky = !record->entry.sticky;
             dirty = true;
             break;
+        case Operation::MarkReadOne:
+            if (std::exchange(record->entry.unread, false))
+                dirty = true;
+            break;
         default:
             break;
         }
@@ -749,6 +753,15 @@ void Notices::markRead() {
         return;
     }
     worker->send({Operation::MarkRead});
+}
+void Notices::markRead(std::uint32_t id) {
+    if (remoteMode) {
+        auto it = std::ranges::find(history, id, &Entry::id);
+        if (it != history.end() && !it->key.empty() && onHostIntent)
+            onHostIntent("notice-read:" + encodeNoticeToken(it->key));
+        return;
+    }
+    worker->send({Operation::MarkReadOne, id});
 }
 void Notices::clear() {
     if (remoteMode) {
