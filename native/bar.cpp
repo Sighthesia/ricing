@@ -487,7 +487,7 @@ class BarScene {
         constexpr float scanSweepMs = 480.f;
         constexpr float fallTailMs = 480.f;
         constexpr int maxChars = 48;
-        const char *fam = m.uiFont ? uiFamilyArg() : nullptr;
+        const char *fam = m.uiFont ? uiFamilyArg() : monoFamily().c_str();
         auto measurePrefix = [&](const vector<string> &chars, size_t n) -> float {
             string pref;
             for (size_t i = 0; i < n && i < chars.size(); ++i)
@@ -532,7 +532,7 @@ class BarScene {
         m.pendingSweep = false;
         m.sweeping = !m.ghosts.empty() || !m.enters.empty();
     }
-    void mountMarqueeSweepNodes(MarqueeState &m) {
+    void mountMarqueeSweepNodes(MarqueeState &m, Renderer &cr) {
         if (!m.clip || !m.sweeping)
             return;
         auto makeGlyph = [&](MarqueeGlyph &g) {
@@ -540,8 +540,13 @@ class BarScene {
             gl->setBaselineMode(LabelBaselineMode::TextFixedHeight);
             if (m.uiFont)
                 applyUiFont(gl);
+            else
+                gl->setFontFamily(monoFamily());
             if (m.subtitle)
                 applySubtitleStyle(gl);
+            // Measure immediately so Noctalia initializes m_baselineOffset; otherwise
+            // the glyph paints with its baseline at m.baseY (~13px too high).
+            gl->measure(cr);
             gl->setPosition(round(g.x), m.baseY);
             g.node = gl;
         };
@@ -582,6 +587,7 @@ class BarScene {
             if (!e.node)
                 continue;
             const float started = e.delayMs + scanGapMs;
+            e.node->setPosition(round(e.x), m.baseY);
             if (ageMs < started) {
                 e.node->setOpacity(0.f);
                 alive = true;
@@ -630,9 +636,9 @@ class BarScene {
             m.start = micros();
         if (m.pendingSweep) {
             buildMarqueeSweep(m, slotW, cr);
-            mountMarqueeSweepNodes(m);
+            mountMarqueeSweepNodes(m, cr);
         } else if (m.sweeping && ((!m.ghosts.empty() && !m.ghosts[0].node) || (!m.enters.empty() && !m.enters[0].node))) {
-            mountMarqueeSweepNodes(m);
+            mountMarqueeSweepNodes(m, cr);
         }
         if (m.sweeping) {
             l->setOpacity(0.f);
