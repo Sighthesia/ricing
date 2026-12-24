@@ -486,18 +486,33 @@ class BarScene {
     void buildMarqueeSweep(MarqueeState &m, float slotW, Renderer &cr) {
         constexpr float scanSweepMs = 480.f;
         constexpr float fallTailMs = 480.f;
-        constexpr int maxChars = 48;
-        const char *fam = m.uiFont ? uiFamilyArg() : monoFamily().c_str();
-        auto measurePrefix = [&](const vector<string> &chars, size_t n) -> float {
-            string pref;
-            for (size_t i = 0; i < n && i < chars.size(); ++i)
-                pref += chars[i];
-            return measureText(cr, pref, m.size, m.weight, fam);
+        constexpr int maxChars = 96;
+        TextFont font;
+        font.weight = m.weight;
+        font.family = m.uiFont ? (config.uiFontFamily.empty() ? string{} : config.uiFontFamily) : monoFamily();
+        auto buildOffsets = [](const vector<string> &chars, vector<size_t> &offsets) {
+            offsets.clear();
+            offsets.reserve(chars.size() + 1);
+            size_t pos = 0;
+            offsets.push_back(0);
+            for (const auto &ch : chars) {
+                pos += ch.size();
+                offsets.push_back(pos);
+            }
         };
+        // Shape each full string ONCE via Pango cursor stops so every glyph sits
+        // at its exact fractional subpixel coordinate (matching m.label with zero
+        // ceil()-quantization spacing drift and zero handback jitter).
         auto oldChars = splitUtf8Chars(m.prevText);
         auto newChars = splitUtf8Chars(m.text);
-        const float oldW = measurePrefix(oldChars, oldChars.size());
-        const float newW = measurePrefix(newChars, newChars.size());
+        vector<size_t> oldByteOffsets, newByteOffsets;
+        vector<float> oldStops, newStops;
+        buildOffsets(oldChars, oldByteOffsets);
+        buildOffsets(newChars, newByteOffsets);
+        cr.measureTextCursorStops(m.prevText, m.size, oldByteOffsets, oldStops, font);
+        cr.measureTextCursorStops(m.text, m.size, newByteOffsets, newStops, font);
+        const float oldW = oldStops.empty() ? 0.f : oldStops.back();
+        const float newW = newStops.empty() ? 0.f : newStops.back();
         const float span = max(1.f, min(newW, slotW));
         const float viewRight = min(oldW, slotW);
         const float fallSpan = max(1.f, max(span, viewRight));
@@ -507,12 +522,9 @@ class BarScene {
         m.ghosts.clear();
         m.enters.clear();
         int created = 0;
-        float prevX = 0.f;
-        for (size_t i = 0; i < oldChars.size() && created < maxChars; ++i) {
-            const float x0 = prevX - scrollX;
-            const float nextX = measurePrefix(oldChars, i + 1);
-            const float x1 = nextX - scrollX;
-            prevX = nextX;
+        for (size_t i = 0; i < oldChars.size() && i + 1 < oldStops.size() && created < maxChars; ++i) {
+            const float x0 = oldStops[i] - scrollX;
+            const float x1 = oldStops[i + 1] - scrollX;
             if (viewRight > 0.f && (x1 <= 0.f || x0 >= viewRight))
                 continue;
             const float delay = x0 <= fallSpan
@@ -521,12 +533,14 @@ class BarScene {
             m.ghosts.push_back({oldChars[i], x0, delay, m.sweepFallDist, nullptr});
             ++created;
         }
-        prevX = 0.f;
-        const size_t nCount = min<size_t>(newChars.size(), maxChars);
-        for (size_t i = 0; i < nCount; ++i) {
-            const float delay = round(scanSweepMs * clamp(prevX / span, 0.f, 1.f));
-            m.enters.push_back({newChars[i], prevX, delay, 0.f, nullptr});
-            prevX = measurePrefix(newChars, i + 1);
+        created = 0;
+        for (size_t i = 0; i < newChars.size() && i + 1 < newStops.size() && created < maxChars; ++i) {
+            const float x0 = newStops[i];
+            if (x0 >= slotW)
+                break;
+            const float delay = round(scanSweepMs * clamp(x0 / span, 0.f, 1.f));
+            m.enters.push_back({newChars[i], x0, delay, 0.f, nullptr});
+            ++created;
         }
         m.sweepStart = micros();
         m.pendingSweep = false;
@@ -547,7 +561,7 @@ class BarScene {
             // Measure immediately so Noctalia initializes m_baselineOffset; otherwise
             // the glyph paints with its baseline at m.baseY (~13px too high).
             gl->measure(cr);
-            gl->setPosition(round(g.x), m.baseY);
+            gl->setPosition(g.x, m.baseY);
             g.node = gl;
         };
         for (auto &g : m.ghosts)
@@ -572,12 +586,12 @@ class BarScene {
             if (!g.node)
                 continue;
             if (ageMs < g.delayMs) {
-                g.node->setPosition(round(g.x), m.baseY);
+                g.node->setPosition(g.x, m.baseY);
                 g.node->setOpacity(1.f);
                 alive = true;
             } else {
                 const float t = unit((ageMs - g.delayMs) / ghostFallMs);
-                g.node->setPosition(round(g.x), round(m.baseY + g.fallDist * t));
+                g.node->setPosition(g.x, round(m.baseY + g.fallDist * t));
                 g.node->setOpacity(1.f - t);
                 if (t < 1.f)
                     alive = true;
@@ -587,7 +601,7 @@ class BarScene {
             if (!e.node)
                 continue;
             const float started = e.delayMs + scanGapMs;
-            e.node->setPosition(round(e.x), m.baseY);
+            e.node->setPosition(e.x, m.baseY);
             if (ageMs < started) {
                 e.node->setOpacity(0.f);
                 alive = true;
