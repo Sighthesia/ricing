@@ -78,7 +78,7 @@ bool changedTrackField(const std::string &before, const std::string &after) {
 
 struct Snapshot {
     std::vector<Media::Player> players;
-    std::string selected;
+    std::string selected, pinned;
     bool operator==(const Snapshot &) const = default;
 };
 
@@ -511,6 +511,7 @@ struct Media::Worker {
         Snapshot snapshot;
         choosePlayer();
         snapshot.selected = selected;
+        snapshot.pinned = manual;
         for (const auto &[key, peer] : peers)
             if (peer.status != Playback::Unknown)
                 snapshot.players.push_back(peer.player);
@@ -648,9 +649,10 @@ void Media::drain() {
         std::lock_guard lock(worker->mutex);
         snapshot = worker->latest;
     }
-    if (snapshot && (players != snapshot->players || selected != snapshot->selected)) {
+    if (snapshot && (players != snapshot->players || selected != snapshot->selected || pinned != snapshot->pinned)) {
         players = snapshot->players;
         selected = snapshot->selected;
+        pinned = snapshot->pinned;
         ++revision;
     }
 }

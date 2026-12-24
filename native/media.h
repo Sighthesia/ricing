@@ -22,7 +22,7 @@ class Media {
     Media &operator=(const Media &) = delete;
 
     std::vector<Player> players;
-    std::string selected;
+    std::string selected, pinned;
     int fd;
     uint64_t revision = 0;
 
