@@ -152,12 +152,13 @@ class Flyout final : public Surface {
     wl_output *output = nullptr;
     Node root;
     Node *face = nullptr, *sub = nullptr;
-    Node *headerLayer = nullptr, *bodyLayer = nullptr, *bodyContents = nullptr;
-    Node *outHeader = nullptr, *outBody = nullptr;
-    float headerBaseY = 0.f, bodyBaseY = 0.f;
+    Node *headerLayer = nullptr, *bodyLayer = nullptr, *bodyClip = nullptr, *bodyContents = nullptr;
+    Node *outHeader = nullptr, *outBody = nullptr, *outTabContents = nullptr;
+    float headerBaseY = 0.f, bodyBaseY = 0.f, bodyClipTop = 0.f;
     float fromBodyY = 0.f, fromBodyH = 0.f, fromFaceW = 0.f;
+    float tabFromH = 0.f, outTabBaseY = 0.f;
     bool hasHeaderLayer = true, fromHasHeader = true;
-    bool captureOutgoing = false;
+    bool captureOutgoing = false, captureOutgoingTab = false, tabSwapping = false;
     int audioTab = 0; // 0=output, 1=input, 2=apps
     int btTab = 0;    // 0=paired, 1=nearby
     int netTab = 0;   // 0=wifi, 1=wired
@@ -424,8 +425,11 @@ class Flyout final : public Surface {
         place(*clip, 0, top, w, h - top);
         clip->setClipChildren(true);
         auto contents = child<Node>(*clip);
-        if (which == 0)
+        if (which == 0) {
+            bodyClip = clip;
+            bodyClipTop = top;
             bodyContents = contents;
+        }
         maxScroll[which] = max(0.f, length - (h - top));
         auto &s = scroll[which];
         if (s.to > maxScroll[which] || s.current > maxScroll[which])
@@ -1479,6 +1483,22 @@ class Flyout final : public Surface {
             root.removeChild(sub);
             sub = nullptr;
         }
+        // Detach outgoing tab page before tearing down the body so both pages
+        // slide across the full panel width with synchronized height morphing
+        // (Quick BarPopupActions.qml volumeContent / btPageHost / networkPageHost).
+        unique_ptr<Node> preservedTab;
+        if (!captureOutgoing && bodyClip) {
+            if (captureOutgoingTab && bodyContents) {
+                tabFromH = (tabSwapping && face) ? face->height() : mainRect.h;
+                outTabBaseY = bodyContents->y();
+                preservedTab = bodyClip->removeChild(bodyContents);
+                tabSwapping = true;
+            } else if (tabSwapping && outTabContents) {
+                preservedTab = bodyClip->removeChild(outTabContents);
+            }
+        }
+        captureOutgoingTab = false;
+        outTabContents = nullptr;
         if (captureOutgoing && face && (headerLayer || bodyLayer)) {
             // Preserve the departing panel's header and body inside `face` so
             // both faces can slide across the shared seam (BarPopupMotion.js).
@@ -1497,7 +1517,8 @@ class Flyout final : public Surface {
                 outBody->setHitTestVisible(false);
                 outBody->setZIndex(0);
             }
-            headerLayer = bodyLayer = bodyContents = nullptr;
+            headerLayer = bodyLayer = bodyClip = bodyContents = nullptr;
+            tabSwapping = false;
         } else if (handoff && face && (outHeader || outBody)) {
             // Live refresh of the arriving panel while an exchange is in flight:
             // keep `face` and the departing layers intact, only rebuild incoming.
@@ -1505,11 +1526,11 @@ class Flyout final : public Surface {
                 face->removeChild(headerLayer);
             if (bodyLayer)
                 face->removeChild(bodyLayer);
-            headerLayer = bodyLayer = bodyContents = nullptr;
+            headerLayer = bodyLayer = bodyClip = bodyContents = nullptr;
         } else {
             if (face)
                 root.removeChild(face);
-            face = headerLayer = bodyLayer = bodyContents = outHeader = outBody = nullptr;
+            face = headerLayer = bodyLayer = bodyClip = bodyContents = outHeader = outBody = nullptr;
         }
         captureOutgoing = false;
         tabMark = nullptr;
@@ -1595,6 +1616,13 @@ class Flyout final : public Surface {
             finished = true;
             return;
         }
+        if (preservedTab && bodyClip && tabSwapping) {
+            preservedTab->setHitTestVisible(false);
+            outTabContents = bodyClip->addChild(std::move(preservedTab));
+            outTabContents->setPosition(0.f, outTabBaseY);
+        } else if (tabSwapping) {
+            tabSwapping = false;
+        }
         for (auto &old : previous) {
             if (!old.level.current && !old.level.to && !old.slider.track)
                 continue;
@@ -1658,12 +1686,29 @@ class Flyout final : public Surface {
             return;
         if (tabMark)
             moving |= tabTrail.paint(*tabMark, tabBarY, tabMarkW, 3.f, false, look.light);
-        if (tabSlide.current != tabSlide.to) {
+        if (tabSwapping) {
             moving |= tabSlide.advance(slowMs, reduce, Ease::OutCubic);
+            const float p = tabSlide.current;
+            const float slideDist = max(mainRect.w, 260.f);
             if (bodyContents) {
-                const float dx = reduce ? 0.f : tabSlideSign * 36.f * (1.f - tabSlide.current);
-                bodyContents->setPosition(round(dx), -scroll[0].current);
-                bodyContents->setOpacity(tabSlide.current);
+                const float inX = reduce ? 0.f : tabSlideSign * slideDist * (1.f - p);
+                bodyContents->setPosition(round(inX), -scroll[0].current);
+                bodyContents->setOpacity(p);
+            }
+            if (outTabContents) {
+                const float outX = reduce ? 0.f : -tabSlideSign * slideDist * p;
+                outTabContents->setPosition(round(outX), outTabBaseY);
+                outTabContents->setOpacity(1.f - p);
+            }
+            if (p >= 1.f) {
+                if (bodyClip && outTabContents)
+                    bodyClip->removeChild(outTabContents);
+                outTabContents = nullptr;
+                tabSwapping = false;
+                if (bodyContents) {
+                    bodyContents->setPosition(0.f, -scroll[0].current);
+                    bodyContents->setOpacity(1.f);
+                }
             }
         }
         if (spinNode && !reduce) {
@@ -1779,8 +1824,22 @@ class Flyout final : public Surface {
                     bodyLayer->setSize(mainRect.w, bodyHeight());
                 inX = 0.f;
             }
+        } else if (tabSwapping && tabFromH > 0.f) {
+            const float ch = lerp(tabFromH, mainRect.h, tabSlide.current);
+            frameH = ch;
+            const float cy = bottom() ? height() - ch : mainRect.y;
+            place(*face, mainRect.x, round(cy), mainRect.w, round(ch));
+            const float bh = max(1.f, ch - (hasHeaderLayer ? 47.f : 0.f));
+            if (bodyLayer)
+                bodyLayer->setSize(mainRect.w, bh);
+            if (bodyClip)
+                bodyClip->setSize(mainRect.w, max(1.f, bh - bodyClipTop));
         } else {
             place(*face, mainRect.x, mainRect.y, mainRect.w, mainRect.h);
+            if (bodyLayer)
+                bodyLayer->setSize(mainRect.w, bodyHeight());
+            if (bodyClip)
+                bodyClip->setSize(mainRect.w, max(1.f, bodyHeight() - bodyClipTop));
         }
         const float headerDy = reduce ? 0.f : sign * 49.f * (1.f - revP);
         const float bodyDy = reduce ? 0.f : sign * (frameH + 1.f) * (1.f - revP);
@@ -2004,6 +2063,7 @@ class Flyout final : public Surface {
                 const int next = clamp(a.id, 0, 2);
                 tabSlideSign = next >= audioTab ? 1.f : -1.f;
                 audioTab = next;
+                captureOutgoingTab = !reduce;
                 tabSlide.jump(reduce ? 1.f : 0.f);
                 tabSlide.target(1.f);
                 scroll[0].jump(0);
@@ -2015,6 +2075,7 @@ class Flyout final : public Surface {
                 const int next = clamp(a.id, 0, 1);
                 tabSlideSign = next >= btTab ? 1.f : -1.f;
                 btTab = next;
+                captureOutgoingTab = !reduce;
                 tabSlide.jump(reduce ? 1.f : 0.f);
                 tabSlide.target(1.f);
                 scroll[0].jump(0);
@@ -2028,6 +2089,7 @@ class Flyout final : public Surface {
                 const int next = clamp(a.id, 0, 1);
                 tabSlideSign = next >= netTab ? 1.f : -1.f;
                 netTab = next;
+                captureOutgoingTab = !reduce;
                 tabSlide.jump(reduce ? 1.f : 0.f);
                 tabSlide.target(1.f);
                 scroll[0].jump(0);
@@ -2179,6 +2241,9 @@ class Flyout final : public Surface {
             netTab = 0;
             tabTrail = {};
             tabSlide.jump(1.f);
+            captureOutgoingTab = false;
+            tabSwapping = false;
+            outTabContents = nullptr;
             wifiPromptSsid.clear();
             wifiPassword.clear();
             leafDismissPending = false;
