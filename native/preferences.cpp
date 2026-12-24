@@ -739,7 +739,8 @@ struct PreferencesPage::Impl {
                     next = old;
                 }
             }
-        } else if (key == "autoSunrise" || key == "autoSunset") {
+        } else if (key == "autoSunrise" || key == "autoSunset" ||
+                   key == "chargeScheduleStart" || key == "chargeScheduleEnd") {
             int minutes = 0;
             if (parseClockMinutes(draft, minutes)) {
                 char buffer[8];

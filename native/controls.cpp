@@ -44,8 +44,11 @@ struct Action {
         Track,
         Transport,
         Seek,
+        MediaPin,
         BrightnessSet,
         LidToggle,
+        ReducedMotionSet,
+        PowerProfileSet,
         WifiToggle,
         WifiScan,
         WifiConnect,
@@ -112,6 +115,20 @@ string formatDuration(int seconds) {
     if (h > 0)
         return to_string(h) + "h " + to_string(m) + "m";
     return to_string(max(1, m)) + "m";
+}
+string formatMediaUs(int64_t us) {
+    if (us <= 0)
+        return "0:00";
+    const int64_t totalSec = us / 1000000;
+    const int64_t h = totalSec / 3600;
+    const int64_t m = (totalSec % 3600) / 60;
+    const int64_t s = totalSec % 60;
+    char buf[32];
+    if (h > 0)
+        snprintf(buf, sizeof(buf), "%lld:%02lld:%02lld", (long long)h, (long long)m, (long long)s);
+    else
+        snprintf(buf, sizeof(buf), "%lld:%02lld", (long long)m, (long long)s);
+    return buf;
 }
 string formatWatts(double w) {
     char buf[32];
@@ -771,10 +788,14 @@ class Flyout final : public Surface {
         const bool showRate = avail && ready && !(full && b.rateW <= 0.05) && b.rateW > 0.05;
         const bool showTime = avail && ready && !full && b.timeSec > 0;
         const float cardH = 68.f + (showRate ? 18.f : 0.f) + (showTime ? 18.f : 0.f) + ((showRate || showTime) ? 12.f : 0.f);
+        const float modeCardH = 56.f;
+        const float profileCardH = b.powerProfileAvailable ? 56.f : 0.f;
         const float lidH = 44.f;
         const float w = 260.f;
         const float innerW = w - 16.f;
-        rootPanel(w, 48.f + 8.f + cardH + 8.f + lidH + 8.f);
+        const float totalBodyH = 8.f + cardH + 8.f + modeCardH + 8.f +
+                                 (b.powerProfileAvailable ? profileCardH + 8.f : 0.f) + lidH + 8.f;
+        rootPanel(w, 48.f + totalBodyH);
         header(r, "电池", charging ? "battery-charging" : "battery-3", w, false, "battery");
         float y = 8.f;
         place(*box(*bodyLayer, look.face, 6.f), 8.f, y, innerW, cardH);
@@ -817,6 +838,66 @@ class Flyout final : public Surface {
             }
         }
         y += cardH + 8.f;
+
+        // Visual power-saving (reduced motion) mode selector.
+        {
+            place(*box(*bodyLayer, look.face, 6.f), 8.f, y, innerW, modeCardH);
+            const string &rm = host.config.reducedMotionMode;
+            const bool activeNow = reduce;
+            const string rmStatus = (rm == "on")     ? "已开启"
+                                    : (rm == "auto") ? (activeNow ? "省电中" : "插电待命")
+                                                     : "已关闭";
+            line(*bodyLayer, r, "省电模式", 20.f, y + 14.f, 130.f, 12.f, FontWeight::Normal);
+            auto *st = label(*bodyLayer, rmStatus, 10.f, activeNow ? accent : secondary, FontWeight::SemiBold);
+            st->measure(r);
+            st->setPosition(round(w - 20.f - st->width()), round(y + 14.f - st->height() / 2.f));
+            static constexpr pair<const char *, const char *> opts[3] = {
+                {"off", "关闭"}, {"auto", "自动"}, {"on", "开启"}};
+            const float gap = 6.f;
+            const float pillW = (innerW - 24.f - 2.f * gap) / 3.f;
+            for (int i = 0; i < 3; ++i) {
+                const bool sel = (rm == opts[i].first);
+                const float px0 = 20.f + float(i) * (pillW + gap);
+                const float py0 = y + 26.f;
+                place(*box(*bodyLayer, sel ? selectedFill : look.track, 4.f), px0, py0, pillW, 22.f);
+                action(*bodyLayer, {px0, py0, pillW, 22.f}, {Action::ReducedMotionSet, i, Audio::Output, 0, opts[i].first},
+                       4.f);
+                auto *pl = label(*bodyLayer, opts[i].second, 10.f, sel ? inkColor : secondary,
+                                 sel ? FontWeight::Bold : FontWeight::Normal);
+                alignText(r, *pl, px0 + pillW / 2.f, py0 + 11.f, true);
+            }
+            y += modeCardH + 8.f;
+        }
+
+        // System power-profiles-daemon switch (works on AC too).
+        if (b.powerProfileAvailable) {
+            place(*box(*bodyLayer, look.face, 6.f), 8.f, y, innerW, profileCardH);
+            const string profLabel = b.powerProfile == "power-saver"   ? "节能"
+                                     : b.powerProfile == "performance" ? "性能"
+                                                                       : "平衡";
+            line(*bodyLayer, r, "系统电源模式", 20.f, y + 14.f, 130.f, 12.f, FontWeight::Normal);
+            auto *st = label(*bodyLayer, profLabel, 10.f,
+                             b.powerProfile == "power-saver" ? accent : secondary, FontWeight::SemiBold);
+            st->measure(r);
+            st->setPosition(round(w - 20.f - st->width()), round(y + 14.f - st->height() / 2.f));
+            static constexpr pair<const char *, const char *> profs[3] = {
+                {"power-saver", "节能"}, {"balanced", "平衡"}, {"performance", "性能"}};
+            const float gap = 6.f;
+            const float pillW = (innerW - 24.f - 2.f * gap) / 3.f;
+            for (int i = 0; i < 3; ++i) {
+                const bool sel = (b.powerProfile == profs[i].first);
+                const float px0 = 20.f + float(i) * (pillW + gap);
+                const float py0 = y + 26.f;
+                place(*box(*bodyLayer, sel ? selectedFill : look.track, 4.f), px0, py0, pillW, 22.f);
+                action(*bodyLayer, {px0, py0, pillW, 22.f},
+                       {Action::PowerProfileSet, i, Audio::Output, 0, profs[i].first}, 4.f);
+                auto *pl = label(*bodyLayer, profs[i].second, 10.f, sel ? inkColor : secondary,
+                                 sel ? FontWeight::Bold : FontWeight::Normal);
+                alignText(r, *pl, px0 + pillW / 2.f, py0 + 11.f, true);
+            }
+            y += profileCardH + 8.f;
+        }
+
         toggleRow(*bodyLayer, r, 8.f, y, innerW,
                   b.lidAvailable ? (b.lidReason.empty() ? "合盖关屏不休眠" : b.lidReason) : "合盖策略不可用",
                   b.lidAvailable && b.lidEnabled, {Action::LidToggle}, b.lidAvailable);
@@ -1184,7 +1265,6 @@ class Flyout final : public Surface {
         const bool playing = view.playing;
         const string &title = view.title;
         const string &artist = view.artist;
-        const string &album = view.album;
         const string &art = view.art;
         const string &identity = view.identity;
         const bool hasLyric = view.hasLyric;
@@ -1194,11 +1274,11 @@ class Flyout final : public Surface {
                                  : 0.f;
         const size_t rows = p && host.media->players.size() > 1 ? host.media->players.size() : 0;
         const bool spectrumBand = has && host.spectrum && host.config.showAudioSpectrum && !reduce;
-        const float bandOffset = spectrumBand ? 44.f : 0.f;
-        const float sourcesH = rows ? float(rows) * 28.f + 8.f : 0.f;
-        const float cardInnerH = has ? (156.f + bandOffset + sourcesH + lyricH) : 72.f;
+        const float sourcesH = rows ? float(rows) * 28.f + 4.f : 0.f;
+        const float cardInnerH = has ? (180.f + sourcesH + lyricH) : 72.f;
         const float length = 16.f + cardInnerH;
         const float w = 420.f;
+        const float inW = w - 32.f;
         rootPanel(w, min(558.f, 48.f + length));
         header(r, "媒体", "music", w);
         auto &area = pane(*bodyLayer, w, bodyHeight(), 0.f, length, 0);
@@ -1213,52 +1293,98 @@ class Flyout final : public Surface {
         if (!art.empty()) {
             auto image = child<Image>(area);
             place(*image, 16.f, 16.f, 100.f, 100.f);
+            image->setFit(ImageFit::Cover);
+            image->setRadius(4.f);
             image->setSourceFile(r, art);
         }
-        line(area, r, title.empty() ? identity : title, 128.f, 30.f, w - 148.f, 14.f, FontWeight::Bold);
-        line(area, r, artist, 128.f, 52.f, w - 148.f, 12.f, FontWeight::Normal, true);
-        if (!album.empty())
-            line(area, r, album, 128.f, 70.f, w - 148.f, 11.f, FontWeight::Normal, true);
+        const float rightX = 128.f;
+        const float rightW = w - 16.f - rightX;
+        line(area, r, title.empty() ? identity : title, rightX, 26.f, rightW, 13.f, FontWeight::Bold);
+        if (!artist.empty())
+            line(area, r, artist, rightX, 44.f, rightW, 11.f, FontWeight::Normal, true);
+        if (spectrumBand) {
+            mediaSpectrum.mount(area);
+            if (auto *band = mediaSpectrum.rootNode())
+                place(*band, rightX, 76.f, max(1.f, rightW), 40.f);
+        }
+        float curY = 124.f;
+        const float progress = p && p->length > 0 ? unit(float(p->position) / float(p->length)) : 0.f;
+        place(*box(area, look.track, 2.f), 16.f, curY + 8.f, inW, 4.f);
+        place(*box(area, accent, 2.f), 16.f, curY + 8.f, inW * progress, 4.f);
+        const float thumbX = clamp(16.f + inW * progress - 2.f, 16.f, 16.f + inW - 4.f);
+        place(*box(area, look.sliderThumb, 2.f), thumbX, curY + 4.f, 4.f, 12.f);
+        if (p && p->canSeek && p->length > 0)
+            action(area, {16.f, curY - 2.f, inW, 24.f}, {Action::Seek, 0, Audio::Output, 0, p->key}, 4.f);
+        curY += 24.f;
+        // Transport controls flanked by elapsed / total track timestamps.
+        line(area, r, formatMediaUs(p ? p->position : 0), 16.f, curY + 16.f, 80.f, 10.f, FontWeight::Normal, true);
+        auto *durLbl = label(area, p && p->length > 0 ? formatMediaUs(p->length) : "0:00", 10.f, secondary,
+                             FontWeight::Normal);
+        durLbl->measure(r);
+        durLbl->setPosition(round(w - 16.f - durLbl->width()), round(curY + 16.f - durLbl->height() / 2.f));
         for (int k = -1; k <= 1; ++k) {
-            float x = 160.f + float(k + 1) * 52.f;
-            bool enabled = p && (k < 0 ? p->canPrev : k > 0 ? p->canNext : playing ? p->canPause : p->canPlay);
-            if (!k)
-                place(*box(area, accent, 18.f), x - 18.f, 80.f, 36.f, 36.f);
-            if (enabled)
-                action(area, {x - 18.f, 80.f, 36.f, 36.f}, {Action::Transport, k}, k ? 6.f : 18.f);
-            svg(area, r,
+            const float bx = (w - 114.f) * 0.5f + float(k + 1) * 40.f;
+            const float btnY = curY + 2.f;
+            const bool enabled = p && (k < 0 ? p->canPrev : k > 0 ? p->canNext : playing ? p->canPause : p->canPlay);
+            auto *btn = child<Node>(area);
+            place(*btn, bx, btnY, 34.f, 28.f);
+            btn->setTransformOrigin(17.f, 14.f);
+            if (k == 0)
+                place(*box(*btn, playing ? selectedFill : look.track, 14.f), 0.f, 0.f, 34.f, 28.f);
+            if (enabled) {
+                const float savedX = originX, savedY = originY;
+                originX += bx;
+                originY += btnY;
+                action(*btn, {0.f, 0.f, 34.f, 28.f}, {Action::Transport, k}, 14.f);
+                originX = savedX;
+                originY = savedY;
+                regions.back().pressNode = btn;
+            }
+            const Color iconInk = !enabled ? secondary : (k == 0 && playing ? accent : inkColor);
+            svg(*btn, r,
                 k < 0     ? "previous.svg"
                 : k > 0   ? "next.svg"
                 : playing ? "pause.svg"
                           : "play.svg",
-                18.f, !enabled ? secondary : inkColor)
-                ->setPosition(x - 9.f, 89.f);
+                16.f, iconInk)
+                ->setPosition(9.f, 6.f);
         }
-        float curY = 124.f;
-        if (spectrumBand) {
-            mediaSpectrum.mount(area);
-            if (auto *band = mediaSpectrum.rootNode())
-                place(*band, 16.f, curY, max(1.f, w - 32.f), 36.f);
-            curY += bandOffset;
-        }
-        float progress = p && p->length > 0 ? unit(float(p->position) / p->length) : 0;
-        place(*box(area, look.track, 2.f), 16.f, curY + 8.f, w - 32.f, 4.f);
-        place(*box(area, accent, 2.f), 16.f, curY + 8.f, (w - 32.f) * progress, 4.f);
-        if (p && p->canSeek && p->length > 0)
-            action(area, {16.f, curY - 2.f, w - 32.f, 24.f}, {Action::Seek, 0, Audio::Output, 0, p->key}, 4.f);
-        curY += 24.f;
+        curY += 38.f;
         if (rows > 0 && p) {
-            for (auto &item : host.media->players) {
+            const string &pinnedKey = host.media->pinned;
+            for (const auto &item : host.media->players) {
                 const bool active = item.key == p->key;
+                const bool isPinned = !pinnedKey.empty() && pinnedKey == item.key;
                 if (active)
-                    place(*box(area, selectedFill, 6.f), 16.f, curY, w - 32.f, 26.f);
-                action(area, {16.f, curY, w - 32.f, 26.f}, {Action::Track, 0, Audio::Output, 0, item.key}, 6.f);
-                line(area, r, item.identity, 26.f, curY + 13.f, w - 80.f, 11.f, FontWeight::Bold);
-                if (active)
-                    svg(area, r, "check.svg", 14.f, accent)->setPosition(w - 38.f, curY + 6.f);
+                    place(*box(area, selectedFill, 6.f), 16.f, curY, inW, 26.f);
+                action(area, {16.f, curY, inW - 28.f, 26.f}, {Action::Track, 0, Audio::Output, 0, item.key}, 6.f);
+                auto *idLbl = label(area, item.identity, 11.f, inkColor, FontWeight::Bold);
+                idLbl->setMaxWidth(126.f);
+                alignText(r, *idLbl, 26.f, curY + 13.f);
+                const string summary = !item.title.empty() ? item.title : item.artist;
+                const float sumX = round(26.f + idLbl->width() + 10.f);
+                const float sumW = w - 48.f - sumX;
+                if (!summary.empty() && sumW > 12.f)
+                    line(area, r, summary, sumX, curY + 13.f, sumW, 10.f, FontWeight::Normal, true);
+                auto *pinBtn = child<Node>(area);
+                place(*pinBtn, w - 42.f, curY + 1.f, 24.f, 24.f);
+                pinBtn->setTransformOrigin(12.f, 12.f);
+                if (isPinned)
+                    place(*box(*pinBtn, selectedFill, 4.f), 0.f, 0.f, 24.f, 24.f);
+                {
+                    const float savedX = originX, savedY = originY;
+                    originX += w - 42.f;
+                    originY += curY + 1.f;
+                    action(*pinBtn, {0.f, 0.f, 24.f, 24.f},
+                           {Action::MediaPin, isPinned ? 1 : 0, Audio::Output, 0, item.key}, 4.f);
+                    originX = savedX;
+                    originY = savedY;
+                    regions.back().pressNode = pinBtn;
+                }
+                svg(*pinBtn, r, "pin.svg", 14.f, isPinned ? accent : secondary)->setPosition(5.f, 5.f);
                 curY += 28.f;
             }
-            curY += 4.f;
+            curY += 2.f;
         }
         if (hasLyric) {
             place(*box(area, accent, 2.f), 16.f, curY + 4.f, 3.f, max(12.f, lyricH - 12.f));
@@ -1554,7 +1680,7 @@ class Flyout final : public Surface {
                 look.sliderThumb = hex("#654CD9");
                 look.hoverWash = rgba(railInk.r, railInk.g, railInk.b, 0x14 / 255.f);
             }
-            if (!host.config.flashGlow)
+            if (!host.config.flashGlow || host.suppressEffects)
                 look.halo = look.tickHalo = transparent;
             accent = lazer::accent;
             selectedFill = lazer::selectedFill;
@@ -1928,6 +2054,11 @@ class Flyout final : public Surface {
             break;
         case Action::Seek:
             break;
+        case Action::MediaPin: {
+            const bool unpin = a.id != 0 || (!host.media->pinned.empty() && host.media->pinned == a.key);
+            host.media->select(unpin ? "" : a.key);
+            break;
+        }
         case Action::Dismiss:
             host.dismiss();
             break;
@@ -1989,6 +2120,17 @@ class Flyout final : public Surface {
                 sendHost("lid-toggle");
             else if (host.standalone)
                 host.standalone->toggleLid();
+            break;
+        case Action::ReducedMotionSet:
+            if (!host.config.managed && !a.key.empty()) {
+                auto written = ConfigStore::set("settings", "appearance.reducedMotionMode", nlohmann::json(a.key).dump());
+                if (written.ok && host.onStandaloneConfigChanged)
+                    host.onStandaloneConfigChanged();
+            }
+            break;
+        case Action::PowerProfileSet:
+            if (!host.config.managed && host.standalone && !a.key.empty())
+                host.standalone->setPowerProfile(a.key);
             break;
         case Action::WifiToggle:
             if (host.config.managed)
@@ -2605,7 +2747,7 @@ class MusicOverlay final : public Surface {
                 look.halo = rgba(std::lerp(accent.r, 1.f, .95f), std::lerp(accent.g, 1.f, .95f),
                                  std::lerp(accent.b, 1.f, .95f), 1.f);
             }
-            if (!host.config.flashGlow)
+            if (!host.config.flashGlow || host.suppressEffects)
                 look.halo = look.tickHalo = transparent;
         }
         reduce = look.reduce;
@@ -3500,7 +3642,7 @@ void Controls::keyboard(const KeyboardEvent &e) {
 }
 void Controls::syncSpectrum() {
     const bool reduceNow = hostLook ? hostLook->reduce : reducedMotion();
-    const bool want = config.contains("media") && config.showAudioSpectrum && !reduceNow;
+    const bool want = config.contains("media") && config.showAudioSpectrum && !reduceNow && !suppressEffects;
     if (want && !spectrum)
         spectrum = make_unique<Spectrum>();
     if (spectrum)

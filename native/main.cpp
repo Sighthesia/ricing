@@ -430,6 +430,9 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     std::function<void()> togglePreferences;
     std::function<void()> reloadStandalone;
     std::function<void()> refreshPrefs;
+    std::function<void()> syncPowerSavingState;
+    bool lastEffectiveReducedMotion = lazer::reducedMotion();
+    bool lastEffectiveEffectsSuppressed = false;
     if (shell) {
         barHost = make_unique<BarHost>(wayland, renderer, index, managed);
         barHost->controls.onFocusWindow = [&](uint64_t id) { niri.focusWindow(id); };
@@ -485,13 +488,19 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     wayland.setOutputChangeCallback([&] {
         outputsDirty = true;
         fullscreenDirty = true;
+        if (barHost && barHost->controls.standalone)
+            barHost->controls.standalone->notifyOutputsChanged();
     });
     wayland.setOutputLifecycleCallbacks(
         [&](wl_output *) {
             outputsDirty = true;
             fullscreenDirty = true;
+            if (barHost && barHost->controls.standalone)
+                barHost->controls.standalone->notifyOutputsChanged();
         },
         [&](wl_output *out) {
+            if (barHost && barHost->controls.standalone)
+                barHost->controls.standalone->notifyOutputsChanged();
             if (!out)
                 return;
             fullscreenDirty = true;
@@ -576,7 +585,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         LockScreen::Backdrop backdrop;
         backdrop.light = wallpaperConfig.light;
         backdrop.adapt = barHost ? (barHost->settings.themeAdaptation || !barHost->settings.presetScheme.empty()) : true;
-        backdrop.flashGlow = barHost ? barHost->settings.flashGlow : true;
+        backdrop.flashGlow = barHost ? (barHost->settings.flashGlow && !barHost->controls.suppressEffects) : true;
         backdrop.lockClockAutoPlacement = barHost ? barHost->settings.lockClockAutoPlacement : true;
         if (palettes && palettes->valid())
             backdrop.palette = palettes->current();
@@ -723,7 +732,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             return;
         if (!managed) {
             auto derived = p.look(lazer::reducedMotion());
-            if (barHost && !barHost->settings.flashGlow)
+            if (barHost && (!barHost->settings.flashGlow || barHost->controls.suppressEffects))
                 derived.halo = derived.tickHalo = lazer::transparent;
             look = derived;
             if (barHost) {
@@ -767,6 +776,44 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         if (syncAppThemes)
             syncAppThemes();
     };
+    syncPowerSavingState = [&] {
+        if (managed || !barHost)
+            return;
+        const auto &b = barHost->controls.devices.battery;
+        const bool onBattery = b.known && b.available && !b.onAcPower;
+        const auto &rm = barHost->settings.reducedMotionMode;
+        const bool nextReduce = (g_strcmp0(g_getenv("AFLOAT_REDUCED_MOTION"), "1") == 0) ||
+                                rm == "on" || (rm == "auto" && onBattery);
+        const bool nextSuppress = barHost->settings.reduceEffectsOnBattery && onBattery;
+        if (nextReduce == lastEffectiveReducedMotion && nextSuppress == lastEffectiveEffectsSuppressed)
+            return;
+        lastEffectiveReducedMotion = nextReduce;
+        lastEffectiveEffectsSuppressed = nextSuppress;
+        lazer::setReducedMotion(nextReduce);
+        barHost->controls.suppressEffects = nextSuppress;
+        if (wallpaperConfig.reducedMotion != nextReduce) {
+            wallpaperConfig.reducedMotion = nextReduce;
+            for (auto &w : wallpapers)
+                w->setConfig(wallpaperConfig);
+        }
+        if (palettes && palettes->valid()) {
+            applyPalette();
+        } else {
+            look.reduce = nextReduce;
+            if (!barHost->settings.flashGlow || nextSuppress)
+                look.halo = look.tickHalo = lazer::transparent;
+            barHost->controls.hostLook = look;
+            barHost->controls.refresh();
+            if (panel)
+                panel->setLook(look);
+        }
+        for (auto &bar : bars)
+            bar->invalidate();
+        syncLockBackdrop();
+        trace("power_saving", "reduced_motion=%d suppress_effects=%d on_battery=%d mode=%s",
+              nextReduce ? 1 : 0, nextSuppress ? 1 : 0, onBattery ? 1 : 0, rm.c_str());
+    };
+    syncPowerSavingState();
     if (palettes && palettes->valid())
         applyPalette();
     if (syncAppThemes)
@@ -916,6 +963,10 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         } else if (palettes && oldLight != newLight) {
             palettes->selectLight(newLight);
         }
+        if (barHost->controls.standalone)
+            barHost->controls.standalone->syncPowerSettings();
+        if (syncPowerSavingState)
+            syncPowerSavingState();
         if (palettes && palettes->valid())
             applyPalette();
         for (auto &b : bars) {
@@ -1093,6 +1144,24 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 return "error unavailable";
             if (togglePreferences)
                 togglePreferences();
+            return "ok";
+        }
+        if (request.target == "settings" && request.method == "reducedMotion") {
+            if (managed || !barHost)
+                return "error unavailable";
+            return "ok " + barHost->settings.reducedMotionMode + ":" + (lazer::reducedMotion() ? "1" : "0");
+        }
+        if (request.target == "settings" && request.method == "setReducedMotion") {
+            if (managed || !barHost)
+                return "error unavailable";
+            string mode(request.argument);
+            if (mode != "off" && mode != "auto" && mode != "on")
+                return "error invalid-argument";
+            auto res = ConfigStore::set("settings", "appearance.reducedMotionMode", nlohmann::json(mode).dump());
+            if (!res.ok)
+                return "error unavailable";
+            if (reloadStandalone)
+                reloadStandalone();
             return "ok";
         }
         return "error unsupported";
@@ -1575,6 +1644,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         if (barHost) {
             niri.dispatch(fds);
             barHost->controls.dispatch(fds);
+            if (syncPowerSavingState)
+                syncPowerSavingState();
             if (!managed && (fullscreenDirty || niri.revision != lastNiriRevision)) {
                 fullscreenDirty = false;
                 lastNiriRevision = niri.revision;

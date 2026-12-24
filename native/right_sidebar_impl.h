@@ -191,6 +191,8 @@ enum class TextField {
     EditMinute,
     EditSecond,
     TickTickUrl,
+    ChargeStart,
+    ChargeEnd,
 };
 
 enum class SubDrawerKind { None, AudioRoute, NetworkProfile, BluetoothDetail };
@@ -251,9 +253,15 @@ struct SAction {
         BatterySpan,
         BatteryRefresh,
         LidToggle,
+        ReducedMotionSet,
+        ReduceEffectsToggle,
+        PowerProfileSet,
         ChargeThresholdToggle,
         ChargeLimitSlider,
         ChargeLimitOff,
+        ChargeScheduleToggle,
+        ChargeScheduleStep,
+        ChargeScheduleSave,
         // Calendar
         CalPrev,
         CalToday,
@@ -472,6 +480,10 @@ struct RightSidebar::Impl {
     string wifiPromptSsid, wifiPassword;
     bool hiddenWifiOpen = false;
     string hiddenSsid, hiddenPassword;
+
+    // Battery schedule text draft
+    string chargeStartInput = "22:00", chargeEndInput = "07:00";
+    bool chargeScheduleDraftInit = false;
 
     // Calendar UI state
     int viewYear = 0, viewMonth = 0;

@@ -11,7 +11,14 @@
 namespace lazer {
 constexpr float titleSize = 14, subtitleSize = 11, travel = 160;
 constexpr auto barDark = hex("#18171C"), barLight = hex("#F2F0F5");
-inline bool reducedMotion() { return g_strcmp0(g_getenv("AFLOAT_REDUCED_MOTION"), "1") == 0; }
+inline bool &runtimeReducedMotionRef() {
+    static bool flag = false;
+    return flag;
+}
+inline void setReducedMotion(bool enabled) { runtimeReducedMotionRef() = enabled; }
+inline bool reducedMotion() {
+    return runtimeReducedMotionRef() || g_strcmp0(g_getenv("AFLOAT_REDUCED_MOTION"), "1") == 0;
+}
 constexpr float enter = 800, backdropEnter = 600, leave = 500, instant = 70, fast = 100, slowMs = 240,
                 scrollMs = 300, page = 320, settingsSlide = 600, barFillSettle = 220;
 constexpr float notificationEntrySlide = 500, notificationEntryFade = 200, notificationFlingFade = 600,

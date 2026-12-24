@@ -1632,6 +1632,8 @@ string *RightSidebar::Impl::fieldBuffer(TextField f) {
     case TextField::EditMinute: return &editMinText;
     case TextField::EditSecond: return &editSecText;
     case TextField::TickTickUrl: return &ticktickNewUrl;
+    case TextField::ChargeStart: return &chargeStartInput;
+    case TextField::ChargeEnd: return &chargeEndInput;
     default: return nullptr;
     }
 }
@@ -1671,6 +1673,10 @@ void RightSidebar::Impl::submitActiveField() {
         break;
     case TextField::TickTickUrl:
         invoke({SAction::TickTickAddUrl});
+        break;
+    case TextField::ChargeStart:
+    case TextField::ChargeEnd:
+        invoke({SAction::ChargeScheduleSave});
         break;
     default:
         break;
@@ -2043,6 +2049,27 @@ void RightSidebar::Impl::invoke(const SAction &a) {
         if (host.standalone)
             host.standalone->toggleLid();
         break;
+    case SAction::ReducedMotionSet:
+        if (!host.config.managed && !a.key.empty()) {
+            auto written = ConfigStore::set("settings", "appearance.reducedMotionMode", nlohmann::json(a.key).dump());
+            if (written.ok && host.onStandaloneConfigChanged)
+                host.onStandaloneConfigChanged();
+            dirty = true;
+        }
+        break;
+    case SAction::ReduceEffectsToggle:
+        if (!host.config.managed) {
+            bool next = !host.config.reduceEffectsOnBattery;
+            auto written = ConfigStore::set("settings", "power.reduceEffectsOnBattery", nlohmann::json(next).dump());
+            if (written.ok && host.onStandaloneConfigChanged)
+                host.onStandaloneConfigChanged();
+            dirty = true;
+        }
+        break;
+    case SAction::PowerProfileSet:
+        if (host.standalone && !a.key.empty())
+            host.standalone->setPowerProfile(a.key);
+        break;
     case SAction::ChargeThresholdToggle:
         if (host.standalone)
             host.standalone->setChargeThresholdEnabled(!host.devices.battery.chargeThresholdEnabled);
@@ -2050,6 +2077,57 @@ void RightSidebar::Impl::invoke(const SAction &a) {
     case SAction::ChargeLimitOff:
         if (host.standalone)
             host.standalone->setChargeLimitPercent(0);
+        break;
+    case SAction::ChargeScheduleToggle:
+        if (host.standalone) {
+            const auto &b = host.devices.battery;
+            host.standalone->setChargeSchedule(!b.chargeScheduleEnabled, b.chargeScheduleStart, b.chargeScheduleEnd);
+        }
+        break;
+    case SAction::ChargeScheduleStep:
+        if (host.standalone) {
+            const auto &b = host.devices.battery;
+            auto stepClock = [](const string &hhmm, int deltaMin) -> string {
+                int h = 0, m = 0;
+                if (sscanf(hhmm.c_str(), "%2d:%2d", &h, &m) != 2)
+                    return hhmm;
+                int total = ((h * 60 + m + deltaMin) % 1440 + 1440) % 1440;
+                char buf[8];
+                snprintf(buf, sizeof(buf), "%02d:%02d", total / 60, total % 60);
+                return buf;
+            };
+            string nextStart = b.chargeScheduleStart;
+            string nextEnd = b.chargeScheduleEnd;
+            if (a.key == "start")
+                nextStart = stepClock(nextStart, a.id * 30);
+            else if (a.key == "end")
+                nextEnd = stepClock(nextEnd, a.id * 30);
+            chargeStartInput = nextStart;
+            chargeEndInput = nextEnd;
+            host.standalone->setChargeSchedule(b.chargeScheduleEnabled, nextStart, nextEnd);
+        }
+        break;
+    case SAction::ChargeScheduleSave:
+        if (host.standalone) {
+            const auto &b = host.devices.battery;
+            auto normClock = [](const string &raw, const string &fallback) -> string {
+                int h = 0, m = 0;
+                if (sscanf(raw.c_str(), "%2d:%2d", &h, &m) == 2 && h >= 0 && h < 24 && m >= 0 && m < 60) {
+                    char buf[8];
+                    snprintf(buf, sizeof(buf), "%02d:%02d", h, m);
+                    return buf;
+                }
+                return fallback;
+            };
+            string nextStart = normClock(chargeStartInput, b.chargeScheduleStart);
+            string nextEnd = normClock(chargeEndInput, b.chargeScheduleEnd);
+            chargeStartInput = nextStart;
+            chargeEndInput = nextEnd;
+            activeField = TextField::None;
+            syncKeyboardMode();
+            host.standalone->setChargeSchedule(b.chargeScheduleEnabled, nextStart, nextEnd);
+            dirty = true;
+        }
         break;
     case SAction::CalPrev:
     case SAction::CalNext: {
@@ -2257,6 +2335,9 @@ void RightSidebar::Impl::invoke(const SAction &a) {
         dirty = true;
         break;
     case SAction::FocusField:
+        if ((activeField == TextField::ChargeStart || activeField == TextField::ChargeEnd) &&
+            TextField(a.id) != activeField)
+            invoke({SAction::ChargeScheduleSave});
         activeField = TextField(a.id);
         caretStartUs = micros();
         syncKeyboardMode();
@@ -2273,6 +2354,10 @@ void RightSidebar::Impl::handleKey(const KeyboardEvent &e) {
         return;
     if (activeField != TextField::None) {
         if (e.sym == XKB_KEY_Escape) {
+            if (activeField == TextField::ChargeStart || activeField == TextField::ChargeEnd) {
+                chargeStartInput = host.devices.battery.chargeScheduleStart;
+                chargeEndInput = host.devices.battery.chargeScheduleEnd;
+            }
             activeField = TextField::None;
             syncKeyboardMode();
             dirty = true;
@@ -2297,6 +2382,10 @@ void RightSidebar::Impl::handleKey(const KeyboardEvent &e) {
                 activeField = TextField::EditMinute;
             else if (activeField == TextField::EditMinute)
                 activeField = TextField::EditSecond;
+            else if (activeField == TextField::ChargeStart)
+                activeField = TextField::ChargeEnd;
+            else if (activeField == TextField::ChargeEnd)
+                activeField = TextField::ChargeStart;
             caretStartUs = micros();
             dirty = true;
             self.requestUpdate();

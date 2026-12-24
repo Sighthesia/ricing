@@ -730,25 +730,91 @@ float RightSidebar::Impl::buildBattery(Node &body, Renderer &r, float viewH) {
                                             : "未检测到合盖开关",
                              b.lidAvailable && b.lidEnabled, {SAction::LidToggle}, b.lidAvailable);
             cy += 54.f;
-            // ChargeLimitRow + Custom Charge Limit Slider (shown when UPower supports charge threshold)
+
+            // Visual power-saving (reduced motion) mode selector + battery effect suppression
+            {
+                const float modeH = 66.f;
+                place(*box(*sb.body, cardBg, 6.f), 0.f, cy, innerW, modeH);
+                const string &rm = host.config.reducedMotionMode;
+                const string rmStatus = (rm == "on")     ? "已开启"
+                                        : (rm == "auto") ? (reduce ? "电池省电中" : "插电待命")
+                                                         : "已关闭";
+                line(*sb.body, r, "省电模式 · 减弱动效", 12.f, cy + 16.f, innerW - 96.f, 12.f, FontWeight::Normal);
+                auto *st = label(*sb.body, rmStatus, 10.f, reduce ? accent : secondary, FontWeight::SemiBold);
+                st->measure(r);
+                st->setPosition(round(innerW - 12.f - st->width()), round(cy + 16.f - st->height() / 2.f));
+                static constexpr pair<const char *, const char *> rmOpts[3] = {
+                    {"off", "关闭"}, {"auto", "电池自动"}, {"on", "始终开启"}};
+                const float gap = 6.f;
+                const float pillW = (innerW - 24.f - 2.f * gap) / 3.f;
+                for (int i = 0; i < 3; ++i) {
+                    const bool sel = (rm == rmOpts[i].first);
+                    const float px0 = 12.f + float(i) * (pillW + gap);
+                    const float py0 = cy + 30.f;
+                    place(*box(*sb.body, sel ? selectedFill : look.track, 4.f), px0, py0, pillW, 26.f);
+                    addAction(*sb.body, {px0, py0, pillW, 26.f},
+                              {SAction::ReducedMotionSet, i, Audio::Output, 0, rmOpts[i].first}, 4.f);
+                    auto *pl = label(*sb.body, rmOpts[i].second, 11.f, sel ? inkColor : secondary,
+                                     sel ? FontWeight::Bold : FontWeight::Normal);
+                    alignText(r, *pl, px0 + pillW / 2.f, py0 + 13.f, true);
+                }
+                cy += modeH + 6.f;
+
+                twoLineToggleRow(*sb.body, r, 0.f, cy, innerW, "电池时减弱特效",
+                                 "使用电池时自动关闭光晕与音频频谱", host.config.reduceEffectsOnBattery,
+                                 {SAction::ReduceEffectsToggle}, true);
+                cy += 54.f;
+            }
+
+            // System power profile (independent of AC state)
+            if (b.powerProfileAvailable) {
+                const float profH = 66.f;
+                place(*box(*sb.body, cardBg, 6.f), 0.f, cy, innerW, profH);
+                const string profLabel = b.powerProfile == "power-saver"   ? "节能"
+                                         : b.powerProfile == "performance" ? "性能"
+                                                                           : "平衡";
+                line(*sb.body, r, "系统电源模式", 12.f, cy + 16.f, innerW - 96.f, 12.f, FontWeight::Normal);
+                auto *st = label(*sb.body, profLabel, 10.f,
+                                 b.powerProfile == "power-saver" ? accent : secondary, FontWeight::SemiBold);
+                st->measure(r);
+                st->setPosition(round(innerW - 12.f - st->width()), round(cy + 16.f - st->height() / 2.f));
+                static constexpr pair<const char *, const char *> profs[3] = {
+                    {"power-saver", "节能"}, {"balanced", "平衡"}, {"performance", "性能"}};
+                const float gap = 6.f;
+                const float pillW = (innerW - 24.f - 2.f * gap) / 3.f;
+                for (int i = 0; i < 3; ++i) {
+                    const bool sel = (b.powerProfile == profs[i].first);
+                    const float px0 = 12.f + float(i) * (pillW + gap);
+                    const float py0 = cy + 30.f;
+                    place(*box(*sb.body, sel ? selectedFill : look.track, 4.f), px0, py0, pillW, 26.f);
+                    addAction(*sb.body, {px0, py0, pillW, 26.f},
+                              {SAction::PowerProfileSet, i, Audio::Output, 0, profs[i].first}, 4.f);
+                    auto *pl = label(*sb.body, profs[i].second, 11.f, sel ? inkColor : secondary,
+                                     sel ? FontWeight::Bold : FontWeight::Normal);
+                    alignText(r, *pl, px0 + pillW / 2.f, py0 + 13.f, true);
+                }
+                cy += profH + 6.f;
+            }
+
+            // ChargeLimitRow + Custom Charge Limit Slider + Scheduled Smart Charging
             if (b.chargeThresholdSupported) {
                 string sub = (b.chargeThresholdSettingsSupported & 4)
                                  ? "由固件管理保护阈值"
                                  : (b.chargeEndThreshold > 0 ? ("充至 " + to_string(b.chargeEndThreshold) + "% 停止")
                                                              : "限制充满电量以延缓电池老化");
                 twoLineToggleRow(*sb.body, r, 0.f, cy, innerW, "智能充电保护", sub, b.chargeThresholdEnabled,
-                                 {SAction::ChargeThresholdToggle}, true);
+                                 {SAction::ChargeThresholdToggle}, !b.chargeScheduleEnabled);
                 cy += 54.f;
 
                 const int lim = b.chargeLimitPercent > 0 ? b.chargeLimitPercent : 100;
-                const bool customEnabled = !b.chargeThresholdEnabled;
+                const bool customEnabled = !(b.chargeThresholdEnabled && b.chargeLimitPercent <= 0 && !b.chargeScheduleEnabled);
                 const string limLabel =
                     b.chargeLimitPercent > 0 ? ("自定义上限 (" + to_string(b.chargeLimitPercent) + "%)") : "自定义充电上限";
                 splitSliderRow(*sb.body, r, 0.f, cy, innerW, limLabel, to_string(lim) + "%",
                                clamp(float(lim - 60) / 40.f, 0.f, 1.f), {SAction::ChargeLimitSlider}, lim, false,
                                customEnabled);
                 cy += 56.f;
-                if (b.chargeThresholdEnabled) {
+                if (!customEnabled) {
                     line(*sb.body, r, "开启智能充电保护时，自定义充电上限暂不生效", 4.f, cy + 6.f, innerW - 8.f, 10.f,
                          FontWeight::Normal, true);
                     cy += 18.f;
@@ -757,6 +823,62 @@ float RightSidebar::Impl::buildBattery(Node &body, Renderer &r, float viewH) {
                     actionButton(*sb.body, r, 0.f, cy, innerW, "关闭自定义充电上限", "undo.svg",
                                  {SAction::ChargeLimitOff});
                     cy += 44.f;
+                }
+
+                // Scheduled smart charging window
+                if (!chargeScheduleDraftInit || (activeField != TextField::ChargeStart && activeField != TextField::ChargeEnd)) {
+                    chargeStartInput = b.chargeScheduleStart;
+                    chargeEndInput = b.chargeScheduleEnd;
+                    chargeScheduleDraftInit = true;
+                }
+                const bool sameEdge = b.chargeScheduleStart == b.chargeScheduleEnd;
+                const string schedSub = !b.chargeScheduleEnabled
+                                            ? "在设定时段内自动限充，时段外放开充满"
+                                            : sameEdge
+                                                  ? "开始与结束时间相同，时段未生效"
+                                                  : (b.chargeScheduleInWindow
+                                                         ? ("时段内 · 限充保护中（" + b.chargeScheduleStart + "–" +
+                                                            b.chargeScheduleEnd + "）")
+                                                         : ("时段外 · 允许充满（" + b.chargeScheduleStart + "–" +
+                                                            b.chargeScheduleEnd + "）"));
+                twoLineToggleRow(*sb.body, r, 0.f, cy, innerW, "定时智能限充", schedSub, b.chargeScheduleEnabled,
+                                 {SAction::ChargeScheduleToggle}, true);
+                cy += 54.f;
+
+                if (b.chargeScheduleEnabled) {
+                    const float schedCardH = 92.f;
+                    place(*box(*sb.body, cardBg, 6.f), 0.f, cy, innerW, schedCardH);
+                    const float colGap = 10.f;
+                    const float colW = (innerW - 24.f - colGap) / 2.f;
+                    struct SchedCol {
+                        const char *title;
+                        const char *key;
+                        TextField field;
+                        const string *buf;
+                    } cols[2] = {
+                        {"开始时间", "start", TextField::ChargeStart, &chargeStartInput},
+                        {"结束时间", "end", TextField::ChargeEnd, &chargeEndInput},
+                    };
+                    for (int ci = 0; ci < 2; ++ci) {
+                        const float cx0 = 12.f + float(ci) * (colW + colGap);
+                        line(*sb.body, r, cols[ci].title, cx0, cy + 14.f, colW, 10.f, FontWeight::Normal, true);
+                        textFieldRow(*sb.body, r, cx0, cy + 24.f, colW, cols[ci].field, *cols[ci].buf, "22:00");
+                        const float btnGap = 4.f;
+                        const float stepW = (colW - btnGap) / 2.f;
+                        const float btnY = cy + 62.f;
+                        for (int si = 0; si < 2; ++si) {
+                            const int dir = si == 0 ? -1 : 1;
+                            const float bx = cx0 + float(si) * (stepW + btnGap);
+                            place(*box(*sb.body, look.track, 4.f), bx, btnY, stepW, 22.f);
+                            addAction(*sb.body, {bx, btnY, stepW, 22.f},
+                                      {SAction::ChargeScheduleStep, dir, Audio::Output, 0, cols[ci].key}, 4.f);
+                            auto *sl = label(*sb.body, dir < 0 ? "-30m" : "+30m", 10.f, secondary, FontWeight::SemiBold);
+                            sl->setFontFamily(host.config.monoFontFamily.empty() ? "monospace"
+                                                                                 : host.config.monoFontFamily);
+                            alignText(r, *sl, bx + stepW / 2.f, btnY + 11.f, true);
+                        }
+                    }
+                    cy += schedCardH + 6.f;
                 }
             }
             y = finishSection(sb, cy > 6.f ? cy - 6.f : cy, viewH);

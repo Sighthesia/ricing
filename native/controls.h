@@ -96,6 +96,7 @@ class Controls {
     bool themeAdapt = false;
     uint32_t themeRevision = 0;
     bool light = false;
+    bool suppressEffects = false;
     int bluetoothState = 0, bluetoothSignal = 0, bluetoothCharge = -1;
     bool remoteDnd = false, remoteUnread = false, remoteNotices = false;
     bool musicShuffle = false;

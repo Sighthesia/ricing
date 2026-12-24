@@ -457,6 +457,8 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look,
     toggle(0, "syncAppThemes", "同步应用主题", "appearance.syncAppThemes", false);
     toggle(0, "terminalClearText", "透明终端清晰字", "appearance.terminalClearText", true);
     toggle(0, "flashGlowEnabled", "闪烁光晕", "appearance.flashGlowEnabled", true);
+    choice(0, "reducedMotionMode", "减弱动效", "appearance.reducedMotionMode", {"off", "auto", "on"},
+           {"关闭", "电池自动", "始终开启"}, "off", true, "", "省电 动效 reduced motion power save");
 
     // 1 · 顶部栏
     slider(1, "height", "顶部栏高度", "bar.height", 40, 64, 1, 1.0, " px", 48, true, "范围 40 到 64 像素");
@@ -484,6 +486,8 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look,
 
     // 4 · 电源
     toggle(4, "lidScreenOff", "合盖熄屏", "power.lidScreenOff", true);
+    toggle(4, "reduceEffectsOnBattery", "电池时减弱特效", "power.reduceEffectsOnBattery", true, true, "",
+           "省电 特效 光晕 频谱 power save effects");
     vector<Json> chargeValues{0};
     vector<string> chargeLabels{"关闭"};
     for (int n = 60; n <= 100; n += 5) {
@@ -492,6 +496,15 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look,
     }
     addRow(4, "chargeLimitPercent", "充电上限", "slider", chargeValues, chargeLabels, 0,
            value("power.chargeLimitPercent", 0), "power.chargeLimitPercent");
+    const bool schedOn = boolean("power.chargeScheduleEnabled", false);
+    toggle(4, "chargeScheduleEnabled", "定时智能限充", "power.chargeScheduleEnabled", false, true, "",
+           "定时 充电 时段 智能 schedule");
+    textRow(4, "chargeScheduleStart", "限充开始时间", "power.chargeScheduleStart", "22:00", "22:00",
+            stringValue("power.chargeScheduleStart", "22:00"), schedOn,
+            schedOn ? "" : "开启「定时智能限充」后可用", "定时 充电 开始 start");
+    textRow(4, "chargeScheduleEnd", "限充结束时间", "power.chargeScheduleEnd", "07:00", "07:00",
+            stringValue("power.chargeScheduleEnd", "07:00"), schedOn,
+            schedOn ? "" : "开启「定时智能限充」后可用", "定时 充电 结束 end");
 
     // 5 · 组件
     toggle(5, "clock.showDate", "时钟显示日期", "widgetSettings.clock.showDate", true);

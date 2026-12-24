@@ -266,6 +266,12 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
     out.syncAppThemes = value(appearance, "syncAppThemes", false);
     out.syncSystemTheme = value(appearance, "syncSystemTheme", true);
     out.terminalClearText = value(appearance, "terminalClearText", true);
+    auto rmMode = textField("reducedMotionMode");
+    for (auto &c : rmMode)
+        c = char(g_ascii_tolower(c));
+    out.reducedMotionMode = (rmMode == "auto" || rmMode == "on") ? rmMode : "off";
+    const auto power = value(settings, "power", Json::object());
+    out.reduceEffectsOnBattery = value(power, "reduceEffectsOnBattery", true);
     auto minutes = [&](const char *field, int fallback) {
         auto time = value(appearance, field, ""s);
         int h, m;

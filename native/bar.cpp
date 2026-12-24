@@ -32,6 +32,7 @@ struct Hit {
     Node *scaleNode = nullptr;
     Tween scaleT{};
     bool iconHoverScale = false;
+    float pulseX = 0.f, pulseW = 0.f;
 };
 struct Slot {
     string key;
@@ -275,16 +276,26 @@ class BarScene {
     RectNode *progressGlow = nullptr;
     bool progressColorsSet = false, progressGlowSet = false;
     Color progressAccent{}, progressTrackColor{}, progressBeatColor{}, progressTickColor{}, progressGlowFill{};
-    // Rolling clock (Quick Clock.qml / RollingClockTime.qml / RollingDigit.qml).
     struct ClockDigit {
         Node *clip = nullptr;
         array<Label *, 10> strips{};
         array<float, 10> stripW{};
         float cellW = 0, cellH = 0, labelH = 0;
+        int colorTarget = -1;
+        float applied = -1.f;
+    };
+    struct ClockDigitAnim {
         int target = 0;
-        float from = 0, display = 0, applied = 0;
+        float from = 0, display = 0;
         long long start = 0, dur = 0;
         bool animating = false;
+    };
+    struct WsCellState {
+        uint64_t id = 0;
+        Box *hover = nullptr;
+        Label *badge = nullptr;
+        Color restBadgeColor{};
+        Tween level{};
     };
     struct MarqueeGlyph {
         string ch;
@@ -366,7 +377,10 @@ class BarScene {
     Node *currentSlotNode = nullptr;
     bool currentSlotIconHover = false;
     uint64_t lastNoticeRev = 0;
+    vector<WsCellState> wsCells;
+    unordered_map<uint64_t, uint64_t> winToWs;
     vector<ClockDigit> clockDigits;
+    array<ClockDigitAnim, 6> clockAnim{};
     Box *clockDialHand = nullptr;
     float clockDialFrom = 0, clockDialCurrent = 0, clockDialTarget = 0;
     long long clockDialStart = 0;
@@ -382,34 +396,41 @@ class BarScene {
                 return h.target;
         return {};
     }
-    void button(Target t, float x, float width) {
+    void buttonRect(Target t, float x, float width, bool drawHover = true, float pulseX = -1.f, float pulseW = -1.f) {
         // Two clocks have the same action but distinct anchors. Assign
         // occurrences before fitting so telemetry appearing cannot renumber them.
         t.instance = instance;
         if (t.kind == Target::Popup)
             t.control.instance = instance;
-        auto hover = box(*content, text);
-        // BarPill: surface spans widget height - 4, centred (bar y = 3 + 2 = 5).
+        Box *hover = nullptr;
         const float bh = max(16.f, float(config.height) - 10);
-        place(*hover, x, 5, width, bh);
+        if (drawHover) {
+            hover = box(*content, text);
+            // BarPill: surface spans widget height - 4, centred (bar y = 3 + 2 = 5).
+            place(*hover, x, 5, width, bh);
+        }
         lazer::Pulse pulse;
         const auto look = host.controls.hostLook.value_or(lazer::Look{});
         pulse.mount(*content, look, 0.f);
         Tween sc;
         sc.jump(1.f);
-        hits.push_back({t, x, width, hover, pulse, {}, currentSlotNode, sc, currentSlotIconHover});
+        hits.push_back({t, x, width, hover, pulse, {}, currentSlotNode, sc, currentSlotIconHover,
+                        pulseX >= 0.f ? pulseX : x, pulseW >= 0.f ? pulseW : width});
     }
+    void button(Target t, float x, float width) { buttonRect(std::move(t), x, width, true); }
 
     // Quick bar tokens derived from the palette; Look carries no error token,
     // so keep Material's dark/light error tones as the fallback scheme.
+    static constexpr FontWeight kSubtitleWeight = FontWeight::Medium;
+    static constexpr FontWeight kMonoSubtitleWeight = FontWeight::SemiBold;
     Color errorTone() const { return light ? hex("#BA1A1A") : hex("#FFB4AB"); }
     Color powerTone() const { return light ? hex("#966D12") : hex("#F0C078"); }
     Color secondaryTone() const { return light ? withAlpha(text, .55f) : blendColor(accentColor, hex("#FFFFFF"), .46f); }
-    // Quick LazerTheme.barSubtitleOutline: edge separation against animated bar surfaces.
-    Color subtitleOutline() const { return light ? rgba(1.f, 1.f, 1.f, .16f) : rgba(0.f, 0.f, 0.f, .24f); }
+    Color subtitleTone() const { return withAlpha(text, light ? .82f : .96f); }
     void applySubtitleStyle(Label *item) const {
-        if (item)
-            item->setShadow(subtitleOutline(), 0.f, 1.f);
+        // Cairo 11px strokes already render with Medium weight at gamma-matched opacity;
+        // omit the downward (0, 1) drop shadow that darkens descenders on dark bars.
+        (void)item;
     }
     // Shared second-line vertical band matching ActiveWindow/Media/Clock/Network QML.
     float secondLineBandTop(float subLineH) const {
@@ -701,6 +722,19 @@ class BarScene {
     float clockDialSize() const { return max(8.f, round(11.f * config.monoFontScale)); }
     Color clockMuted() const { return host.controls.hostLook ? host.controls.hostLook->muted : lazer::muted; }
 
+    void initClockState() {
+        const int vals[6] = {clockHour / 10,   clockHour % 10,   clockMinute / 10,
+                             clockMinute % 10, clockSecond / 10, clockSecond % 10};
+        for (int i = 0; i < 6; ++i) {
+            clockAnim[i].target = vals[i];
+            clockAnim[i].from = clockAnim[i].display = float(vals[i]);
+            clockAnim[i].animating = false;
+        }
+        clockDialCurrent = clockDialTarget = clockDialFrom = float(clockSecond) * 6.f;
+        clockHandSecond = clockSecond;
+        clockDialAnimating = false;
+    }
+
     // Quick Clock.qml second-hand dial: subtitle-toned ring, accent hand and centre dot.
     void buildClockDial(float dialX, float dialY, float dialSize) {
         auto ring = box(*content, transparent);
@@ -712,10 +746,6 @@ class BarScene {
         place(*hand, round(dialX + (dialSize - 1.f) / 2.f), round(dialY + dialSize / 2.f - handH), 1.f, handH);
         hand->setTransformOrigin(.5f, handH);
         clockDialHand = hand;
-        clockDialCurrent = clockDialTarget = float(clockSecond) * 6.f;
-        clockDialFrom = clockDialCurrent;
-        clockHandSecond = clockSecond;
-        clockDialAnimating = false;
         hand->setRotation(clockDialCurrent * kPi / 180.f);
         auto dot = box(*content, accentColor);
         dot->setRadius(1.25f);
@@ -724,28 +754,29 @@ class BarScene {
 
     void syncClockTargets() {
         const Color mutedColor = clockMuted();
-        if (!clockDigits.empty()) {
-            const int vals[6] = {clockHour / 10,     clockHour % 10,     clockMinute / 10,
-                                 clockMinute % 10,   clockSecond / 10,   clockSecond % 10};
-            clockLastText = text;
-            clockLastMuted = mutedColor;
-            for (size_t i = 0; i < clockDigits.size() && i < 6; ++i) {
-                auto &d = clockDigits[i];
-                const int target = vals[i];
-                if (d.target == target)
-                    continue;
-                d.from = d.display;
-                d.target = target;
-                d.start = micros();
-                d.dur = i < 2 ? 2400 : (i < 4 ? 1200 : 300);
-                d.animating = !reduce;
-                if (reduce)
-                    d.display = float(target);
-                for (int k = 0; k < 10; ++k)
-                    d.strips[k]->setColor(k == target ? text : mutedColor);
-            }
+        const int vals[6] = {clockHour / 10,   clockHour % 10,   clockMinute / 10,
+                             clockMinute % 10, clockSecond / 10, clockSecond % 10};
+        clockLastText = text;
+        clockLastMuted = mutedColor;
+        for (size_t i = 0; i < clockAnim.size(); ++i) {
+            auto &a = clockAnim[i];
+            const int target = vals[i];
+            if (a.target == target)
+                continue;
+            a.from = a.display;
+            a.target = target;
+            a.start = micros();
+            a.dur = i < 2 ? 2400 : (i < 4 ? 1200 : 300);
+            a.animating = !reduce;
+            if (reduce)
+                a.display = float(target);
         }
-        if (clockDialHand && clockSecond != clockHandSecond) {
+        for (size_t i = 0; i < clockDigits.size() && i < clockAnim.size(); ++i) {
+            clockDigits[i].colorTarget = clockAnim[i].target;
+            for (int k = 0; k < 10; ++k)
+                clockDigits[i].strips[k]->setColor(k == clockAnim[i].target ? text : mutedColor);
+        }
+        if (clockSecond != clockHandSecond) {
             const int delta = (clockSecond - clockHandSecond + 60) % 60;
             clockHandSecond = clockSecond;
             if (delta != 0) {
@@ -755,7 +786,8 @@ class BarScene {
                 clockDialAnimating = !reduce;
                 if (reduce)
                     clockDialCurrent = clockDialTarget;
-                clockDialHand->setRotation(clockDialCurrent * kPi / 180.f);
+                if (clockDialHand)
+                    clockDialHand->setRotation(clockDialCurrent * kPi / 180.f);
             }
         }
     }
@@ -764,35 +796,40 @@ class BarScene {
     bool advanceClock() {
         bool moving = false;
         const Color mutedColor = clockMuted();
-        if (!clockDigits.empty()) {
-            if (clockLastText != text || clockLastMuted != mutedColor) {
-                clockLastText = text;
-                clockLastMuted = mutedColor;
-                for (auto &d : clockDigits)
-                    for (int k = 0; k < 10; ++k)
-                        d.strips[k]->setColor(k == d.target ? text : mutedColor);
-            }
-            for (auto &d : clockDigits) {
-                if (d.animating) {
-                    const float t = reduce ? 1.f : unit(elapsed(d.start) / float(d.dur));
-                    const float u = 1.f - t;
-                    d.display = d.from + (float(d.target) - d.from) * (1.f - u * u * u);
-                    if (t >= 1.f) {
-                        d.display = float(d.target);
-                        d.animating = false;
-                    } else {
-                        moving = true;
-                    }
+        const bool paletteChanged = clockLastText != text || clockLastMuted != mutedColor;
+        if (paletteChanged) {
+            clockLastText = text;
+            clockLastMuted = mutedColor;
+        }
+        for (size_t i = 0; i < clockAnim.size(); ++i) {
+            auto &a = clockAnim[i];
+            if (a.animating) {
+                const float t = reduce ? 1.f : unit(elapsed(a.start) / float(a.dur));
+                const float u = 1.f - t;
+                a.display = a.from + (float(a.target) - a.from) * (1.f - u * u * u);
+                if (t >= 1.f) {
+                    a.display = float(a.target);
+                    a.animating = false;
+                } else {
+                    moving = true;
                 }
-                if (d.applied != d.display) {
+            }
+            if (i < clockDigits.size()) {
+                auto &d = clockDigits[i];
+                if (paletteChanged || d.colorTarget != a.target) {
+                    for (int k = 0; k < 10; ++k)
+                        d.strips[k]->setColor(k == a.target ? text : mutedColor);
+                    d.colorTarget = a.target;
+                }
+                if (d.applied != a.display) {
                     for (int k = 0; k < 10; ++k)
                         d.strips[k]->setPosition(round((d.cellW - d.stripW[k]) / 2.f),
-                                                 (d.cellH - d.labelH) / 2.f + k * d.cellH - d.display * d.cellH);
-                    d.applied = d.display;
+                                                 (d.cellH - d.labelH) / 2.f + k * d.cellH - a.display * d.cellH);
+                    d.applied = a.display;
                 }
             }
         }
-        if (clockDialHand && clockDialAnimating) {
+        if (clockDialAnimating) {
             const float t = reduce ? 1.f : unit(elapsed(clockDialStart) / 300.f);
             const float u = 1.f - t;
             clockDialCurrent = clockDialFrom + (clockDialTarget - clockDialFrom) * (1.f - u * u * u);
@@ -802,7 +839,8 @@ class BarScene {
             } else {
                 moving = true;
             }
-            clockDialHand->setRotation(clockDialCurrent * kPi / 180.f);
+            if (clockDialHand)
+                clockDialHand->setRotation(clockDialCurrent * kPi / 180.f);
         }
         return moving;
     }
@@ -872,19 +910,31 @@ class BarScene {
         ranges::sort(result, [](auto a, auto b) { return tie(a->position, a->id) < tie(b->position, b->id); });
         return result;
     }
-    float workspaceWidth() const {
+    struct WsCellMetrics {
+        float slot = 22.f, contentW = 22.f, width = 42.f, contentX = 0.f;
+    };
+    WsCellMetrics wsCellMetrics(Renderer &r, const Niri::Workspace &ws, int icons, float cellX = 0.f) {
+        const float widgetH = max(16.f, float(bar.height() > 0 ? bar.height() : config.height) - 6.f);
+        const float textW = measureText(r, to_string(ws.index), uiSize(12), FontWeight::Bold, uiFamilyArg());
+        const float slot = max(22.f, ceil(textW) + 12.f);
+        const float contentW = icons > 0 ? slot + float(icons) * 25.f : slot;
+        const float w = max(widgetH, contentW + 18.f);
+        const float contentX = cellX + (w - contentW) / 2.f;
+        return {slot, contentW, w, contentX};
+    }
+    float workspaceWidth(Renderer &r) {
         float w = 0;
         for (auto ws : spaces) {
             const int icons = int(windows(ws->id).size());
-            const float slot = ws->index >= 100 ? 33.f : ws->index >= 10 ? 26.f : 22.f;
-            // Quick Workspaces: cell = max(barWidgetHeight, numberSlot + icons*25 + 18).
-            w += icons > 0 ? max(42.f, slot + icons * 25.f + 18.f) : 42.f;
+            w += wsCellMetrics(r, *ws, icons).width;
         }
-        return w + 8 * max(0, int(spaces.size()) - 1);
+        return w + 6.f * max(0, int(spaces.size()) - 1);
     }
     void drawSpaces(Renderer &r, float x, float width) {
         // Preserve the active workspace and its focused icon when a section is crowded.
-        int count = min(int(spaces.size()), int((width + 8) / 48));
+        const float widgetH = max(16.f, float(bar.height() > 0 ? bar.height() : config.height) - 6.f);
+        const float minCell = max(widgetH, 42.f) + 6.f;
+        int count = min(int(spaces.size()), int((width + 6.f) / minCell));
         if (!count)
             return;
         int current = 0;
@@ -892,7 +942,7 @@ class BarScene {
             if (spaces[i]->active)
                 current = i;
         int first = clamp(current - count / 2, 0, int(spaces.size()) - count);
-        int available = int((width + 8 - count * 48) / 25);
+        int available = max(0, int((width + 6.f - float(count) * minCell) / 25.f));
         int reserved = min(available, int(windows(spaces[current]->id).size()));
         available -= reserved;
         for (int i = first; i < first + count; ++i) {
@@ -901,8 +951,10 @@ class BarScene {
             int icons = i == current ? reserved : min(available, int(wins.size()));
             if (i != current)
                 available -= icons;
-            const float slot = ws.index >= 100 ? 33.f : ws.index >= 10 ? 26.f : 22.f;
-            float w = icons > 0 ? max(42.f, slot + icons * 25.f + 18.f) : 42.f;
+            const auto cm = wsCellMetrics(r, ws, icons, x);
+            const float slot = cm.slot;
+            const float w = cm.width;
+            const float contentX = cm.contentX;
             if (ws.active) {
                 activeFill = box(*content, withAlpha(accentColor, light ? .14f : .11f));
                 if (hadActive) {
@@ -913,41 +965,56 @@ class BarScene {
                     activeWidth.jump(w);
                 }
             }
-            button({Target::Workspace, ws.id}, x, icons ? 9.f + slot : w);
+            Box *cellHover = nullptr;
+            if (!ws.active) {
+                const float bh = max(16.f, float(config.height) - 10);
+                cellHover = box(*content, text);
+                place(*cellHover, x, 5, w, bh);
+                cellHover->setOpacity(0.f);
+            }
+            const float numHitW = icons > 0 ? (contentX - x) + slot + 2.5f : w;
+            buttonRect({Target::Workspace, ws.id}, x, numHitW, false, x, w);
             if (ws.active)
-                place(*box(*content, accentColor), x + 9, mid - 12, slot, 24);
+                place(*box(*content, accentColor), round(contentX), mid - 12, slot, 24);
             Color digit = ws.active ? (light ? ink : hex("#1A1210")) : withAlpha(text, .64f);
             auto badge = label(*content, to_string(ws.index), uiSize(12), digit, FontWeight::Bold);
             applyUiFont(badge);
-            alignText(r, *badge, x + 9 + slot / 2, mid, true);
+            alignText(r, *badge, contentX + slot / 2.f, mid, true);
+            wsCells.push_back({ws.id, cellHover, badge, digit, {}});
             auto focused = ranges::find_if(wins, [this](auto win) { return win->id == activeWindow; });
             int start = focused == wins.end() ? 0 : max(0, int(focused - wins.begin()) + 1 - icons);
             bool focusedIconShown = false;
             for (int k = 0; k < icons; ++k) {
                 auto win = wins[start + k];
-                float ix = x + 9 + slot + 5 + 25 * k;
-                button({Target::Window, win->id}, ix - 2, k + 1 == icons ? 31 : 25);
+                const float ix = contentX + slot + 5.f + 25.f * k;
+                const float winHitStart = k == 0 ? contentX + slot + 2.5f : ix - 2.5f;
+                const float winHitEnd = k + 1 == icons ? x + w : ix + 22.5f;
+                buttonRect({Target::Window, win->id}, winHitStart, max(1.f, winHitEnd - winHitStart), false, x, w);
+                winToWs[win->id] = ws.id;
                 auto [it, inserted] = wsIcons.try_emplace(win->id);
                 auto &st = it->second;
                 st.seen = true;
                 st.appId = win->appId;
                 if (auto a = app(*win); a && !a->icon.empty())
                     st.iconPath = a->icon;
+                const bool isIconFocused = win->id == activeWindow;
+                const bool isIconHovered = hoveredForLayout.kind == Target::Window && hoveredForLayout.id == win->id;
+                const float targetOp = isIconFocused ? 1.f : (isIconHovered ? .92f : .72f);
                 if (inserted || reduce) {
                     st.x.jump(ix);
                     if (inserted && !reduce && hadFocus) {
                         st.scale.jump(.65f);
                         st.scale.target(1.f);
                         st.opacity.jump(0.f);
-                        st.opacity.target(1.f);
+                        st.opacity.target(targetOp);
                     } else {
                         st.scale.jump(1.f);
-                        st.opacity.jump(1.f);
+                        st.opacity.jump(targetOp);
                     }
                 } else {
                     st.x.target(ix);
                     st.scale.target(1.f);
-                    st.opacity.target(1.f);
+                    st.opacity.target(targetOp);
                 }
                 auto *holder = child<Node>(*content);
                 place(*holder, round(st.x.current), mid - 10, 20, 20);
@@ -975,10 +1042,10 @@ class BarScene {
                 // the indicator bar centred under its numeral badge.
                 underline = box(*content, accentColor);
                 marker.pulse.mount(*content, host.controls.hostLook ? *host.controls.hostLook : lazer::Look{}, 0.f, true);
-                const float target = x + 9 + slot / 2 - 10;
+                const float target = contentX + slot / 2.f - 10.f;
                 marker.target(-int(ws.index) - 1, target - 3, reduce || !marker.placed);
             }
-            x += w + 8;
+            x += w + 6.f;
         }
         // Move unseen icons to retiring ghosts so closed windows shrink/fade cleanly.
         for (auto it = wsIcons.begin(); it != wsIcons.end();) {
@@ -1198,16 +1265,16 @@ class BarScene {
         return {};
     }
     float rateColumnWidth(Renderer &r) {
-        return ceil(6.f + 8.f + measureText(r, "0.00M", mono11(), FontWeight::Normal, monoFamily().c_str()));
+        return ceil(6.f + 8.f + measureText(r, "0.00M", mono11(), kMonoSubtitleWeight, monoFamily().c_str()));
     }
     float batteryTextWidth(Renderer &r) {
         return max(measureText(r, batteryPrimaryText(), mono11(), FontWeight::Bold, monoFamily().c_str()),
-                   measureText(r, batterySecondaryText(), mono11(), FontWeight::Normal, monoFamily().c_str()));
+                   measureText(r, batterySecondaryText(), mono11(), kMonoSubtitleWeight, monoFamily().c_str()));
     }
     float brightnessReadoutWidth(Renderer &r) {
         const float percentW = measureText(r, percent(brightnessPercent()), mono11(), FontWeight::Bold, monoFamily().c_str());
         const auto device = brightnessDeviceLabel();
-        const float deviceW = measureText(r, device, mono11(), FontWeight::Normal, monoFamily().c_str());
+        const float deviceW = measureText(r, device, mono11(), kMonoSubtitleWeight, monoFamily().c_str());
         return max(percentW, min(deviceW, max(46.f, percentW)));
     }
     float mediaTextWidth(Renderer &r) {
@@ -1229,9 +1296,9 @@ class BarScene {
         float w = probePrimary->width();
         auto owned = content->removeChild(probePrimary);
         if (!secondary.empty()) {
-            w = max(w, measureText(r, secondary, uiSize(11), FontWeight::Normal, uiFamilyArg()));
+            w = max(w, measureText(r, secondary, uiSize(11), kSubtitleWeight, uiFamilyArg()));
         }
-        return w;
+        return min(300.f, w);
     }
     bool hasMedia() const {
         return host.controls.mediaView().has;
@@ -1263,19 +1330,19 @@ class BarScene {
             const string countStr = to_string(ns.unread);
             float primaryW = measureText(r, countStr, mono11(), FontWeight::Bold, monoFamily().c_str());
             if (!ns.app.empty()) {
-                primaryW += measureText(r, " · ", mono11(), FontWeight::Normal, monoFamily().c_str());
-                primaryW += min(56.f, measureText(r, ns.app, mono11(), FontWeight::Normal, monoFamily().c_str()));
+                primaryW += measureText(r, " · ", mono11(), kMonoSubtitleWeight, monoFamily().c_str());
+                primaryW += min(56.f, measureText(r, ns.app, mono11(), kMonoSubtitleWeight, monoFamily().c_str()));
             }
             const float maxLineW = max(56.f, primaryW);
             const float secondaryW =
                 ns.text.empty() ? 0.f
-                                : min(maxLineW, measureText(r, ns.text, mono11(), FontWeight::Normal, monoFamily().c_str()));
+                                : min(maxLineW, measureText(r, ns.text, mono11(), kMonoSubtitleWeight, monoFamily().c_str()));
             return max(42.f, 5.f + 24.f + 5.f + max(primaryW, secondaryW) + 10.f);
         }
         if (id == "media" && hasMedia()) {
             const float coverSize = max(26.f, h - 6 - 8);
             const float textW = mediaTextWidth(r);
-            return max(float(config.mediaMinWidth), 8 + coverSize + 8 + 3 + 8 + textW + 20);
+            return max(float(config.mediaMinWidth), coverSize + 8 + 3 + 8 + textW + 20);
         }
         if (id == "volume")
             return 42;
@@ -1289,11 +1356,11 @@ class BarScene {
             return w;
         }
         if (id == "workspaces")
-            return workspaceWidth();
+            return workspaceWidth(r);
         if (id == "active-window") {
             auto at = activeText();
             const float titleW = measureText(r, at.title, uiSize(12), FontWeight::Bold, uiFamilyArg());
-            const float captionW = measureText(r, at.caption, uiSize(11), FontWeight::Normal, uiFamilyArg());
+            const float captionW = measureText(r, at.caption, uiSize(11), kSubtitleWeight, uiFamilyArg());
             const float textW = max(titleW, captionW);
             const float content = (config.showActiveIcon ? 24.f + 8.f : 0.f) + textW;
             return min(content + 10.f, float(clamp(config.activeMaxWidth, 120, 480)));
@@ -1317,7 +1384,7 @@ class BarScene {
             }
             float dateW = 0;
             if (config.showDate) {
-                dateW = measureText(r, date, dateSize, FontWeight::Normal, monoFamily().c_str());
+                dateW = measureText(r, date, dateSize, kMonoSubtitleWeight, monoFamily().c_str());
                 if (clockShowSeconds)
                     dateW += clockDialSize() + 4.f;
             }
@@ -1380,7 +1447,7 @@ class BarScene {
                 charge >= 0 ? measureText(r, percent(charge), mono11(), FontWeight::Bold, monoFamily().c_str()) : 0.f;
             const float secondW =
                 charge >= 0 && !deviceName.empty()
-                    ? measureText(r, deviceName, mono11(), FontWeight::Normal, monoFamily().c_str())
+                    ? measureText(r, deviceName, mono11(), kMonoSubtitleWeight, monoFamily().c_str())
                     : 0.f;
             const float textW = charge >= 0 ? max(46.f, max(primaryW, min(secondW, max(46.f, primaryW)))) : 0.f;
             const float contentW = charge >= 0 ? 24 + 5 + 2.5f + 5 + 2.5f + 5 + textW : 24 + 5 + 2.5f;
@@ -1405,7 +1472,7 @@ class BarScene {
                 auto primary = label(*content, percent(charge), mono11(), charge <= 20 ? errorTone() : powerTone(),
                                      FontWeight::Bold);
                 primary->setFontFamily(monoFamily());
-                auto secondary = label(*content, deviceName, mono11(), sub);
+                auto secondary = label(*content, deviceName, mono11(), sub, kMonoSubtitleWeight);
                 secondary->setFontFamily(monoFamily());
                 applySubtitleStyle(secondary);
                 secondary->setMaxWidth(max(46.f, primaryW));
@@ -1447,10 +1514,10 @@ class BarScene {
                 Label *sepLbl = nullptr;
                 Label *appLbl = nullptr;
                 if (!ns.app.empty()) {
-                    sepLbl = label(*content, " · ", mono11(), appColor, FontWeight::Normal);
+                    sepLbl = label(*content, " · ", mono11(), appColor, kMonoSubtitleWeight);
                     sepLbl->setFontFamily(monoFamily());
                     sepLbl->setBaselineMode(LabelBaselineMode::TextFixedHeight);
-                    appLbl = label(*content, ns.app, mono11(), appColor, FontWeight::Normal);
+                    appLbl = label(*content, ns.app, mono11(), appColor, kMonoSubtitleWeight);
                     appLbl->setFontFamily(monoFamily());
                     appLbl->setBaselineMode(LabelBaselineMode::TextFixedHeight);
                     appLbl->setMaxWidth(56.f);
@@ -1459,7 +1526,7 @@ class BarScene {
                 Label *bodyLbl = nullptr;
                 if (!ns.text.empty()) {
                     bodyLbl = mountMarquee("notice-latest", ns.text, textX, maxLineW, mono11(), sub,
-                                           FontWeight::Normal, false, true);
+                                           kMonoSubtitleWeight, false, true);
                     bodyLbl->setFontFamily(monoFamily());
                 }
                 updates.emplace_back([=, this](Renderer &cr) {
@@ -1499,7 +1566,7 @@ class BarScene {
             const float progressX = coverX + coverSize + 8;
             const float textX = progressX + 3 + 8;
             const float textW = max(1.f, x + w - 12 - textX);
-            if (host.controls.spectrum && config.showAudioSpectrum && !reduce) {
+            if (host.controls.spectrum && config.showAudioSpectrum && !reduce && !host.controls.suppressEffects) {
                 spectrumView.mount(*content);
                 if (auto *band = spectrumView.rootNode())
                     place(*band, textX, 3, max(1.f, x + w - 12 - textX), max(0.f, float(config.height) - 6));
@@ -1520,6 +1587,8 @@ class BarScene {
             if (mediaCoverFade.active && !mediaCoverFade.outgoing.empty()) {
                 auto prevCover = child<Image>(*content);
                 place(*prevCover, coverX, coverY, coverSize, coverSize);
+                prevCover->setFit(ImageFit::Cover);
+                prevCover->setRadius(4.f);
                 prevCover->setSourceFile(r, mediaCoverFade.outgoing);
                 prevCover->setOpacity(1.f - mediaCoverFade.t.current);
                 mediaCoverFade.outImg = prevCover;
@@ -1527,6 +1596,8 @@ class BarScene {
             if (!art.empty()) {
                 auto cover = child<Image>(*content);
                 place(*cover, coverX, coverY, coverSize, coverSize);
+                cover->setFit(ImageFit::Cover);
+                cover->setRadius(4.f);
                 cover->setSourceFile(r, art);
                 if (mediaCoverFade.active) {
                     cover->setOpacity(mediaCoverFade.t.current);
@@ -1567,7 +1638,7 @@ class BarScene {
             Label *secondary = nullptr;
             if (!secondaryText.empty()) {
                 secondary = mountMarquee("media-secondary", secondaryText, textX, textW, uiSize(11), sub,
-                                         FontWeight::Normal, true, true);
+                                         kSubtitleWeight, true, true);
             }
             updates.emplace_back([=, this](Renderer &cr) {
                 primary->measure(cr);
@@ -1643,7 +1714,7 @@ class BarScene {
             auto titleLabel = mountMarquee("active-title", titleValue, textX, textW, uiSize(12), text,
                                            FontWeight::Bold, true, false);
             auto captionLabel = mountMarquee("active-caption", at.caption, textX, textW, uiSize(11), sub,
-                                             FontWeight::Normal, true, true);
+                                             kSubtitleWeight, true, true);
             updates.emplace_back([=, this](Renderer &cr) {
                 titleLabel->measure(cr);
                 captionLabel->measure(cr);
@@ -1667,7 +1738,7 @@ class BarScene {
                 Label *dateLabel = nullptr;
                 float dateW = 0, dateH = 0, dateRowH = 0;
                 if (config.showDate) {
-                    dateLabel = label(*content, date, dateSize, sub);
+                    dateLabel = label(*content, date, dateSize, sub, kMonoSubtitleWeight);
                     dateLabel->setFontFamily(family);
                     applySubtitleStyle(dateLabel);
                     dateLabel->setMaxWidth(max(1.f, right - (x + 5.f)));
@@ -1690,8 +1761,6 @@ class BarScene {
                 cellX[3] = cellX[2] + cellW;
                 cellX[4] = cellX[3] + cellW + sepW;
                 cellX[5] = cellX[4] + cellW;
-                const int vals[6] = {clockHour / 10,     clockHour % 10,     clockMinute / 10,
-                                     clockMinute % 10,   clockSecond / 10,   clockSecond % 10};
                 const int count = showSec ? 6 : 4;
                 const Color mutedColor = clockMuted();
                 clockLastText = text;
@@ -1699,9 +1768,10 @@ class BarScene {
                 clockDigits.clear();
                 clockDigits.reserve(count);
                 for (int i = 0; i < count; ++i) {
+                    const auto &a = clockAnim[i];
                     ClockDigit d;
-                    d.target = vals[i];
-                    d.from = d.display = d.applied = float(d.target);
+                    d.colorTarget = a.target;
+                    d.applied = a.display;
                     d.cellW = cellW;
                     d.cellH = cellH;
                     d.clip = child<Node>(*content);
@@ -1710,7 +1780,7 @@ class BarScene {
                     d.clip->setHitTestVisible(false);
                     for (int k = 0; k < 10; ++k) {
                         auto *strip =
-                            label(*d.clip, to_string(k), timeSize, k == d.target ? text : mutedColor, FontWeight::Bold);
+                            label(*d.clip, to_string(k), timeSize, k == a.target ? text : mutedColor, FontWeight::Bold);
                         strip->setFontFamily(family);
                         strip->measure(r);
                         d.strips[k] = strip;
@@ -1719,7 +1789,7 @@ class BarScene {
                     d.labelH = d.strips[0]->height();
                     for (int k = 0; k < 10; ++k)
                         d.strips[k]->setPosition(round((cellW - d.stripW[k]) / 2.f),
-                                                 (cellH - d.labelH) / 2.f + k * cellH - d.display * cellH);
+                                                 (cellH - d.labelH) / 2.f + k * cellH - a.display * cellH);
                     clockDigits.push_back(std::move(d));
                 }
                 auto addColon = [&](float colonX) {
@@ -1749,11 +1819,11 @@ class BarScene {
                 Label *bottom = nullptr;
                 float dateRowH = 0, dateRowTop = 0;
                 if (config.showDate) {
-                    bottom = label(*content, "", dateSize, sub);
+                    bottom = label(*content, "", dateSize, sub, kMonoSubtitleWeight);
                     bottom->setFontFamily(family);
                     applySubtitleStyle(bottom);
                     bottom->setMaxWidth(w);
-                    auto probe = label(*content, date, dateSize, sub);
+                    auto probe = label(*content, date, dateSize, sub, kMonoSubtitleWeight);
                     probe->setFontFamily(family);
                     probe->measure(r);
                     const float probeH = probe->height();
@@ -1761,7 +1831,7 @@ class BarScene {
                     dateRowH = max(ceil(probeH), probeH);
                     dateRowTop = 3.f + (widgetH - (2.f * dateRowH + 1.f)) / 2.f + dateRowH + 1.f;
                     if (clockShowSeconds) {
-                        const float dateW = measureText(r, date, dateSize, FontWeight::Normal, family.c_str());
+                        const float dateW = measureText(r, date, dateSize, kMonoSubtitleWeight, family.c_str());
                         buildClockDial(round(right - dateW - (dialSize + 4.f)),
                                        dateRowTop + (dateRowH - dialSize) / 2.f, dialSize);
                     }
@@ -1847,7 +1917,7 @@ class BarScene {
                     auto arrow = child<Image>(*content);
                     place(*arrow, round(colX), round(rowCenter - px / 2.f), px, px);
                     arrow->setSourceRaw(r, rgba.data(), rgba.size(), px, px, px * 4, PixmapFormat::RGBA);
-                    auto value = label(*content, textValue, mono11(), ink);
+                    auto value = label(*content, textValue, mono11(), ink, kMonoSubtitleWeight);
                     value->setFontFamily(monoFamily());
                     applySubtitleStyle(value);
                     value->measure(r);
@@ -1855,7 +1925,7 @@ class BarScene {
                 };
                 // Both rate rows sit on the shared two-line band, centred in the widget height.
                 float rowH = 0;
-                if (auto *probe = label(*content, "Ag", mono11(), sub, FontWeight::Normal)) {
+                if (auto *probe = label(*content, "Ag", mono11(), sub, kMonoSubtitleWeight)) {
                     probe->setFontFamily(monoFamily());
                     probe->measure(r);
                     rowH = probe->height();
@@ -1896,7 +1966,7 @@ class BarScene {
                 auto primary = label(*content, percent(brightnessPercent()), mono11(), text, FontWeight::Bold);
                 primary->setFontFamily(monoFamily());
                 const auto device = brightnessDeviceLabel();
-                auto secondary = label(*content, device, mono11(), sub);
+                auto secondary = label(*content, device, mono11(), sub, kMonoSubtitleWeight);
                 secondary->setFontFamily(monoFamily());
                 applySubtitleStyle(secondary);
                 secondary->setMaxWidth(max(46.f, measureText(r, percent(brightnessPercent()), mono11(), FontWeight::Bold,
@@ -1928,7 +1998,7 @@ class BarScene {
             const string primaryText = batteryPrimaryText();
             const string secondaryText = batterySecondaryText();
             const float primaryW = measureText(r, primaryText, mono11(), FontWeight::Bold, monoFamily().c_str());
-            const float secondW = measureText(r, secondaryText, mono11(), FontWeight::Normal, monoFamily().c_str());
+            const float secondW = measureText(r, secondaryText, mono11(), kMonoSubtitleWeight, monoFamily().c_str());
             const float textW = max(primaryW, secondW);
             const float contentW = 24 + 7 + 3 + 7 + textW;
             const float left = x + (w - contentW) / 2;
@@ -1945,7 +2015,7 @@ class BarScene {
             const Color primaryColor = (charging || plugged) ? powerTone() : ((low || critical) ? errorTone() : text);
             auto primary = label(*content, primaryText, mono11(), primaryColor, FontWeight::Bold);
             primary->setFontFamily(monoFamily());
-            auto secondary = label(*content, secondaryText, mono11(), sub, FontWeight::Normal);
+            auto secondary = label(*content, secondaryText, mono11(), sub, kMonoSubtitleWeight);
             secondary->setFontFamily(monoFamily());
             applySubtitleStyle(secondary);
             const bool showBolt = charging || plugged;
@@ -1992,12 +2062,14 @@ class BarScene {
         progressGlow = nullptr;
         progressColorsSet = progressGlowSet = false;
         auto previous = std::move(hits);
+        auto previousWs = std::move(wsCells);
         hits.clear();
+        wsCells.clear();
+        winToWs.clear();
         slotBounds.clear();
         updates.clear();
         clockDigits.clear();
         clockDialHand = nullptr;
-        clockDialAnimating = false;
         spaces.clear();
         activeFill = underline = nullptr;
         if (content)
@@ -2015,7 +2087,7 @@ class BarScene {
         content->setSize(w, h);
         if (host.controls.themeAdapt && host.controls.hostLook) {
             text = host.controls.hostLook->ink;
-            sub = withAlpha(text, .82f);
+            sub = subtitleTone();
             accentColor = host.controls.hostLook->accent;
             inactiveColor = host.controls.hostLook->inactive;
         }
@@ -2189,6 +2261,11 @@ class BarScene {
             if (old.pulse.start)
                 it->pulse.start = old.pulse.start;
         }
+        for (auto &old : previousWs) {
+            auto it = ranges::find(wsCells, old.id, &WsCellState::id);
+            if (it != wsCells.end() && (old.level.current || old.level.to))
+                it->level = old.level;
+        }
         hadActive = activeFill;
         hadFocus = underline;
     }
@@ -2200,13 +2277,15 @@ class BarScene {
     BarScene(Bar &owner, BarHost &shared, Niri &n, AppIndex &idx)
         : bar(owner), host(shared), config(shared.settings), index(idx),
           text(shared.settings.light ? railInk : ink), niri(n) {
-        sub = withAlpha(text, .82f);
+        light = shared.settings.light;
+        sub = subtitleTone();
         // Seed the clock so even the first layout (before the first sample tick)
         // has valid time/date geometry.
         g_autoptr(GDateTime) dt = g_date_time_new_now_local();
         clockHour = g_date_time_get_hour(dt);
         clockMinute = g_date_time_get_minute(dt);
         clockSecond = g_date_time_get_second(dt);
+        initClockState();
         g_autofree auto time = g_date_time_format(dt, config.clockTimeFormat.c_str());
         g_autofree auto day = g_date_time_format(dt, config.clockDateFormat.c_str());
         clockTime = time;
@@ -2218,6 +2297,8 @@ class BarScene {
 
     void forgetTargets() {
         hits.clear();
+        wsCells.clear();
+        winToWs.clear();
         pressed = flash = {};
         hadActive = hadFocus = false;
     }
@@ -2285,12 +2366,12 @@ class BarScene {
         light = nextLight;
         if (host.controls.themeAdapt && host.controls.hostLook) {
             text = host.controls.hostLook->ink;
-            sub = withAlpha(text, .82f);
+            sub = subtitleTone();
             accentColor = host.controls.hostLook->accent;
             inactiveColor = host.controls.hostLook->inactive;
         } else {
             text = light ? hex("#1D1B20") : ink;
-            sub = withAlpha(text, .82f);
+            sub = subtitleTone();
             accentColor = accent;
             inactiveColor = inactive;
         }
@@ -2302,9 +2383,9 @@ class BarScene {
         clockHour = hour;
         clockMinute = minute;
         clockSecond = second;
-        // Digit roll and second-hand turns run in place over the existing scene;
-        // only a layout change (seconds appear, date/theme) rebuilds the row.
-        if (!dirty && digitsChanged)
+        // Rolling animation state lives in clockAnim/clockDial* across layout rebuilds,
+        // so telemetry/status dirty rebuilds never swallow a second tick.
+        if (digitsChanged)
             syncClockTargets();
         dirty |= (status.battery < 0) != (next.battery < 0) || (status.brightness < 0) != (next.brightness < 0) ||
                  status.network != next.network || (status.charging != next.charging);
@@ -2358,7 +2439,8 @@ class BarScene {
             const bool isPressed = pressed.kind != Target::None && h.target == pressed;
             h.level.target(isHovered ? 1 : 0);
             moving |= h.level.advance(fast, reduce);
-            h.hover->setOpacity(.0941f * h.level.current);
+            if (h.hover)
+                h.hover->setOpacity(.0941f * h.level.current);
             if (h.scaleNode) {
                 const float targetScale = reduce ? 1.f
                                         : isPressed ? (h.iconHoverScale ? .95f : .985f)
@@ -2368,7 +2450,23 @@ class BarScene {
                 moving |= h.scaleT.advance(fast, reduce);
                 h.scaleNode->setScale(h.scaleT.current);
             }
-            moving |= h.pulse.draw(h.x, 5, h.width, max(16.f, float(config.height) - 10));
+            moving |= h.pulse.draw(h.pulseX, 5, h.pulseW, max(16.f, float(config.height) - 10));
+        }
+        uint64_t hoveredWsId = 0;
+        if (selected.kind == Target::Workspace) {
+            hoveredWsId = selected.id;
+        } else if (selected.kind == Target::Window) {
+            if (auto wit = winToWs.find(selected.id); wit != winToWs.end())
+                hoveredWsId = wit->second;
+        }
+        for (auto &cell : wsCells) {
+            const bool hoveredCell = hoveredWsId != 0 && cell.id == hoveredWsId;
+            cell.level.target(hoveredCell ? 1.f : 0.f);
+            moving |= cell.level.advance(fast, reduce);
+            if (cell.hover)
+                cell.hover->setOpacity(.0941f * cell.level.current);
+            if (cell.hover && cell.badge)
+                cell.badge->setColor(hoveredCell ? text : cell.restBadgeColor);
         }
         for (auto *fade : {&activeIconFade, &mediaCoverFade}) {
             if (!fade->active)
@@ -2405,6 +2503,9 @@ class BarScene {
         for (auto &[id, st] : wsIcons) {
             if (!st.node)
                 continue;
+            const float targetOp =
+                id == activeWindow ? 1.f : (selected.kind == Target::Window && selected.id == id ? .92f : .72f);
+            st.opacity.target(targetOp);
             const bool mx = st.x.advance(medium, reduce, Ease::OutQuad);
             const bool ms = st.scale.advance(medium, reduce, Ease::OutQuad);
             const bool mo = st.opacity.advance(medium, reduce, Ease::OutQuad);
@@ -2462,7 +2563,7 @@ class BarScene {
                 light ? spectrumMixStraight(accentColor, hex("#FFFFFF"), .72f) : flashGlow;
             const Color tickWash = light ? hex("#FFFFFF") : flashWash;
             const bool hasMedia = controls.mediaView().has;
-            const bool spectrumEnabled = config.showAudioSpectrum && !reduce && hasMedia;
+            const bool spectrumEnabled = config.showAudioSpectrum && !reduce && !controls.suppressEffects && hasMedia;
             if (spectrumView.mounted()) {
                 if (sp.beatSerial() != spectrumBeat) {
                     spectrumBeat = sp.beatSerial();

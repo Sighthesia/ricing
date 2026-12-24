@@ -188,6 +188,7 @@ struct ToastStack::Impl {
     }
     void prepare() {
         UiPhaseScope scope(UiPhase::Layout);
+        reduce = reducedMotion();
         if (dirty)
             sync(surface.renderTarget().renderer());
         vector<InputRect> regions;
