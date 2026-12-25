@@ -20,4 +20,4 @@
 - [x] `AC-06` Killing `afloat-native --shell` while `afloat-native-lock` holds the lock (in isolated Niri) keeps the lock surface alive and interactive; restarting `afloat-native --shell` reconnects cleanly and receives live lock state (`standby 1 0` / `owned=1`).
 - [x] `AC-07` `main.cpp` clears `wayland` output callbacks in an RAII guard before `barHost` destruction so exception unwind cannot segfault in `Devices::notifyOutputsChanged`.
 - [x] `AC-08` `afloat-native-ipc lock isLocked` returns accurate state both when unlocked (`unlocked`) and locked (`locked`), `lock.unlock` IPC clears input without bypassing PAM, and `AFLOAT_LOCK_SELFTEST=1` unlocks cleanly + unfolds bar + exits cleanly on `--quit-if-unlocked` in isolated Niri (never run on live session).
-- [ ] `AC-09` Clean live deployment (`release.py` + `deploy.py install`) and live shell restart with `afloat-native-lock` running and `isLocked=unlocked` confirmed.
+- [x] `AC-09` Clean live deployment (`release.py` + `deploy.py install`) and live shell restart with `afloat-native-lock` running and `isLocked=unlocked` confirmed.
