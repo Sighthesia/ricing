@@ -310,19 +310,46 @@ class BarScene {
         lazer::Pulse pulse;
         bool active = false, seen = false;
     };
+    enum class SweepMode : uint8_t {
+        Scan,
+        FastEnterThenExit,
+        FastExit,
+    };
+    enum class GlyphRole : uint8_t {
+        ScanGhost,
+        FastEnterExit,
+        FastExitOnly,
+    };
+    static constexpr float kGhostFallMs = 200.f;
+    static constexpr float kScanSweepMs = 480.f;
+    static constexpr float kFallTailMs = 480.f;
+    static constexpr float kScanGapMs = kGhostFallMs + 60.f;
+    static constexpr float kScanRevealMs = 140.f;
+    static constexpr float kFastEnterMs = 100.f;
+    static constexpr float kFastExitMs = 140.f;
+    static constexpr float kFastExitNowMs = 100.f;
     struct MarqueeGlyph {
         string ch;
-        float x = 0, delayMs = 0, fallDist = 0;
+        float x = 0, w = 0, delayMs = 0, fallDist = 0;
+        GlyphRole role = GlyphRole::ScanGhost;
+        float startOp = 1.f, startY = 0.f;
+        float curOp = 1.f, curY = 0.f;
         Label *node = nullptr;
     };
     struct MarqueeState {
         string text, prevText;
         float overflow = 0, lastOffset = 0, sweepFallDist = 16.f;
-        float lastSlotW = 0;
+        float lastSlotW = 0, prevSlotW = 0, ghostSpan = 0;
+        float baseX = 0;
         long long start = 0, sweepStart = 0;
         bool active = false, sweeping = false;
+        SweepMode sweepMode = SweepMode::Scan;
+        SweepMode pendingMode = SweepMode::Scan;
+        float enterDelayMs = 0.f;
+        bool keepSweepClock = false;
         Label *label = nullptr;
         Node *clip = nullptr;
+        Node *ghostHost = nullptr;
         float baseY = 0;
         float size = 12.f;
         Color color{};
@@ -334,6 +361,7 @@ class BarScene {
         void reset() {
             label = nullptr;
             clip = nullptr;
+            ghostHost = nullptr;
             for (auto &g : ghosts)
                 g.node = nullptr;
             for (auto &e : enters)
@@ -342,6 +370,11 @@ class BarScene {
         void clearSweep() {
             sweeping = false;
             pendingSweep = false;
+            keepSweepClock = false;
+            sweepMode = SweepMode::Scan;
+            pendingMode = SweepMode::Scan;
+            enterDelayMs = 0.f;
+            ghostSpan = 0.f;
             ghosts.clear();
             enters.clear();
             if (label)
@@ -364,6 +397,8 @@ class BarScene {
         Tween x, w;
         float targetX = 0, targetW = 0;
         bool seen = false;
+        bool clipElastic = false;
+        string key;
         Node *clip = nullptr;
         Node *inner = nullptr;
     };
@@ -470,8 +505,225 @@ class BarScene {
         age -= hold;
         return m.overflow * (1.f - age / leg);
     }
+    bool marqueeKeyActive(const char *key) const {
+        auto it = marquees.find(key);
+        return it != marquees.end() && (it->second.sweeping || it->second.pendingSweep);
+    }
+    bool slotHasSweep(const string &slotKey) const {
+        if (slotKey == "active-window")
+            return marqueeKeyActive("active-title") || marqueeKeyActive("active-caption");
+        if (slotKey == "media")
+            return marqueeKeyActive("media-primary") || marqueeKeyActive("media-secondary");
+        if (slotKey == "bluetooth")
+            return marqueeKeyActive("bt-device");
+        if (slotKey == "notifications")
+            return marqueeKeyActive("notice-latest");
+        if (slotKey == "volume")
+            return marqueeKeyActive("volume-sink");
+        return false;
+    }
+    bool sampleMarqueeGlyphs(MarqueeState &m, long long nowMicros, bool &anyEnterVisible, bool &allEntersComplete) const {
+        anyEnterVisible = false;
+        allEntersComplete = !m.enters.empty();
+        const float ageMs = max(0.f, float(nowMicros - m.sweepStart) * 0.001f);
+        bool alive = false;
+        for (auto &g : m.ghosts) {
+            if (g.role == GlyphRole::ScanGhost) {
+                if (ageMs < g.delayMs) {
+                    g.curY = g.startY;
+                    g.curOp = g.startOp;
+                    alive = true;
+                } else {
+                    const float t = unit((ageMs - g.delayMs) / kGhostFallMs);
+                    g.curY = g.startY + g.fallDist * easeInQuad(t);
+                    g.curOp = g.startOp * (1.f - t);
+                    if (t < 1.f)
+                        alive = true;
+                }
+            } else if (g.role == GlyphRole::FastEnterExit) {
+                if (ageMs < kFastEnterMs) {
+                    const float t = unit(ageMs / kFastEnterMs);
+                    g.curY = g.startY;
+                    g.curOp = g.startOp + (1.f - g.startOp) * easeOutQuad(t);
+                    alive = true;
+                } else {
+                    const float t = unit((ageMs - kFastEnterMs) / kFastExitMs);
+                    g.curY = g.startY + g.fallDist * easeInQuad(t);
+                    g.curOp = 1.f - t;
+                    if (t < 1.f)
+                        alive = true;
+                }
+            } else {
+                const float t = unit(ageMs / kFastExitNowMs);
+                g.curY = g.startY + g.fallDist * easeInQuad(t);
+                g.curOp = g.startOp * (1.f - t);
+                if (t < 1.f)
+                    alive = true;
+            }
+        }
+        const float baseDelay = m.enterDelayMs > 0.f ? m.enterDelayMs : kScanGapMs;
+        for (auto &e : m.enters) {
+            const float started = baseDelay + e.delayMs;
+            e.curY = 0.f;
+            if (ageMs < started) {
+                e.curOp = 0.f;
+                allEntersComplete = false;
+                alive = true;
+            } else {
+                const float t = unit((ageMs - started) / kScanRevealMs);
+                e.curOp = t;
+                if (e.curOp > 0.01f)
+                    anyEnterVisible = true;
+                if (t < 1.f) {
+                    allEntersComplete = false;
+                    alive = true;
+                }
+            }
+        }
+        return alive;
+    }
+    void interruptMarqueeSweep(MarqueeState &m, const string &nextText, float prevSlotW, long long nowMicros) {
+        bool anyEnterVisible = false;
+        bool allEntersComplete = false;
+        sampleMarqueeGlyphs(m, nowMicros, anyEnterVisible, allEntersComplete);
+        // Incoming title already finished revealing: exit normally from it.
+        if (allEntersComplete) {
+            m.prevText = m.text;
+            m.prevScrollX = 0.f;
+            m.prevSlotW = prevSlotW;
+            m.pendingMode = SweepMode::Scan;
+            m.enterDelayMs = 0.f;
+            m.keepSweepClock = false;
+            m.ghosts.clear();
+            m.enters.clear();
+            m.ghostSpan = 0.f;
+            m.text = nextText;
+            m.pendingSweep = true;
+            m.sweeping = false;
+            return;
+        }
+        // Still inside the retiring phase before the queued replacement started entering:
+        // escalate FastEnterThenExit -> FastExit, or keep an already-running FastExit untouched.
+        if (m.sweepMode != SweepMode::Scan && !anyEnterVisible) {
+            if (m.sweepMode == SweepMode::FastEnterThenExit) {
+                float span = 0.f;
+                vector<MarqueeGlyph> kept;
+                kept.reserve(m.ghosts.size());
+                for (auto &g : m.ghosts) {
+                    if (g.curOp <= 0.01f)
+                        continue;
+                    g.role = GlyphRole::FastExitOnly;
+                    g.startOp = g.curOp;
+                    g.startY = g.curY;
+                    g.fallDist = max(0.f, m.sweepFallDist - g.curY);
+                    g.delayMs = 0.f;
+                    g.node = nullptr;
+                    span = max(span, g.x + g.w);
+                    kept.push_back(std::move(g));
+                }
+                m.ghosts = std::move(kept);
+                m.ghostSpan = span;
+                m.keepSweepClock = false;
+            } else {
+                m.keepSweepClock = true;
+            }
+            m.enters.clear();
+            m.prevText = m.text;
+            m.prevScrollX = 0.f;
+            m.prevSlotW = prevSlotW;
+            m.pendingMode = SweepMode::FastExit;
+            m.enterDelayMs = kFastExitNowMs;
+            m.text = nextText;
+            m.pendingSweep = true;
+            m.sweeping = false;
+            return;
+        }
+        // Current incoming title is partially visible: quickly finish entering the whole line,
+        // then drop/fade it out as a whole line before starting the next title. If no enter char
+        // is visible yet (still in the initial blank gap), skip flashing it and just fast-exit
+        // the outgoing ghosts before entering the next title.
+        vector<MarqueeGlyph> nextGhosts;
+        nextGhosts.reserve(m.ghosts.size() + (anyEnterVisible ? m.enters.size() : 0));
+        float span = 0.f;
+        for (auto &g : m.ghosts) {
+            if (g.curOp <= 0.01f)
+                continue;
+            g.role = GlyphRole::FastExitOnly;
+            g.startOp = g.curOp;
+            g.startY = g.curY;
+            g.fallDist = max(0.f, m.sweepFallDist - g.curY);
+            g.delayMs = 0.f;
+            g.node = nullptr;
+            span = max(span, g.x + g.w);
+            nextGhosts.push_back(std::move(g));
+        }
+        if (anyEnterVisible) {
+            for (auto &e : m.enters) {
+                e.role = GlyphRole::FastEnterExit;
+                e.startOp = e.curOp;
+                e.startY = 0.f;
+                e.curY = 0.f;
+                e.fallDist = m.sweepFallDist;
+                e.delayMs = 0.f;
+                e.node = nullptr;
+                span = max(span, e.x + e.w);
+                nextGhosts.push_back(std::move(e));
+            }
+            m.pendingMode = SweepMode::FastEnterThenExit;
+            m.enterDelayMs = kFastEnterMs + kFastExitMs;
+        } else {
+            m.pendingMode = SweepMode::FastExit;
+            m.enterDelayMs = kFastExitNowMs;
+        }
+        m.ghosts = std::move(nextGhosts);
+        m.ghostSpan = span;
+        m.enters.clear();
+        m.prevText = m.text;
+        m.prevScrollX = 0.f;
+        m.prevSlotW = prevSlotW;
+        m.keepSweepClock = false;
+        m.text = nextText;
+        m.pendingSweep = true;
+        m.sweeping = false;
+    }
     Label *mountMarquee(const string &key, const string &value, float x, float slotW, float size, Color color,
                         FontWeight weight, bool uiFont, bool subtitle) {
+        auto &m = marquees[key];
+        const bool hadText = !m.text.empty();
+        const bool changed = (m.text != value);
+        const float prevSlotW = m.lastSlotW;
+        if (changed && hadText && !reduce) {
+            if (m.pendingSweep) {
+                // Supersede an unrendered target without flashing it or losing the outgoing text.
+                m.text = value;
+            } else if (m.sweeping) {
+                interruptMarqueeSweep(m, value, prevSlotW, micros());
+            } else {
+                m.prevText = m.text;
+                m.prevScrollX = m.lastOffset;
+                m.prevSlotW = prevSlotW;
+                m.pendingMode = SweepMode::Scan;
+                m.enterDelayMs = 0.f;
+                m.keepSweepClock = false;
+                m.ghostSpan = max(slotW, prevSlotW);
+                m.pendingSweep = true;
+                m.sweeping = false;
+                m.ghosts.clear();
+                m.enters.clear();
+                m.text = value;
+            }
+        } else if (changed) {
+            m.clearSweep();
+            m.text = value;
+        }
+        // Keep outgoing ghosts in a sibling host sized to the wider previous slot so shrinking
+        // active-window titles are wiped smoothly by the slot clip alongside Media instead of
+        // disappearing on frame 0 at the new shorter text width.
+        auto *ghostHost = child<Node>(*content);
+        const float ghostW = max(1.f, max(slotW, m.ghostSpan));
+        place(*ghostHost, round(x), 0.f, ghostW, float(bar.height()));
+        ghostHost->setClipChildren(true);
+        ghostHost->setHitTestVisible(false);
         auto *clip = child<Node>(*content);
         const float lineH = max(1.f, ceil(size * 1.45f));
         place(*clip, round(x), 0.f, max(1.f, slotW), float(bar.height()));
@@ -485,23 +737,12 @@ class BarScene {
             applyUiFont(l);
         if (subtitle)
             applySubtitleStyle(l);
-        auto &m = marquees[key];
-        const bool hadText = !m.text.empty();
-        const bool changed = (m.text != value);
-        if (changed && hadText && !reduce) {
-            m.prevText = m.text;
-            m.prevScrollX = m.lastOffset;
-            m.pendingSweep = true;
-            m.sweeping = false;
-            m.ghosts.clear();
-            m.enters.clear();
+        if (changed && !reduce && (m.pendingSweep || m.sweeping))
             l->setOpacity(0.f);
-        } else if (changed) {
-            m.clearSweep();
-        }
-        m.text = value;
         m.label = l;
         m.clip = clip;
+        m.ghostHost = ghostHost;
+        m.baseX = round(x);
         m.lastSlotW = slotW;
         m.size = size;
         m.color = color;
@@ -521,13 +762,11 @@ class BarScene {
             m.start = micros();
             m.lastOffset = 0.f;
         }
-        if (m.sweeping)
+        if (m.sweeping || m.pendingSweep)
             l->setOpacity(0.f);
         return l;
     }
     void buildMarqueeSweep(MarqueeState &m, float slotW, Renderer &cr) {
-        constexpr float scanSweepMs = 480.f;
-        constexpr float fallTailMs = 480.f;
         constexpr int maxChars = 96;
         TextFont font;
         font.weight = m.weight;
@@ -545,54 +784,90 @@ class BarScene {
         // Shape each full string ONCE via Pango cursor stops so every glyph sits
         // at its exact fractional subpixel coordinate (matching m.label with zero
         // ceil()-quantization spacing drift and zero handback jitter).
-        auto oldChars = splitUtf8Chars(m.prevText);
         auto newChars = splitUtf8Chars(m.text);
-        vector<size_t> oldByteOffsets, newByteOffsets;
-        vector<float> oldStops, newStops;
-        buildOffsets(oldChars, oldByteOffsets);
+        vector<size_t> newByteOffsets;
+        vector<float> newStops;
         buildOffsets(newChars, newByteOffsets);
-        cr.measureTextCursorStops(m.prevText, m.size, oldByteOffsets, oldStops, font);
         cr.measureTextCursorStops(m.text, m.size, newByteOffsets, newStops, font);
-        const float oldW = oldStops.empty() ? 0.f : oldStops.back();
         const float newW = newStops.empty() ? 0.f : newStops.back();
         const float span = max(1.f, min(newW, slotW));
-        const float viewRight = min(oldW, slotW);
-        const float fallSpan = max(1.f, max(span, viewRight));
-        const float maxScroll = max(0.f, oldW - viewRight);
-        const float scrollX = clamp(m.prevScrollX, 0.f, maxScroll);
-        m.sweepFallDist = max(12.f, ceil(m.size * 1.35f));
-        m.ghosts.clear();
+        if (m.pendingMode == SweepMode::Scan) {
+            auto oldChars = splitUtf8Chars(m.prevText);
+            vector<size_t> oldByteOffsets;
+            vector<float> oldStops;
+            buildOffsets(oldChars, oldByteOffsets);
+            cr.measureTextCursorStops(m.prevText, m.size, oldByteOffsets, oldStops, font);
+            const float oldW = oldStops.empty() ? 0.f : oldStops.back();
+            const float oldSlotW = m.prevSlotW > 0.f ? m.prevSlotW : slotW;
+            const float viewRight = min(oldW, oldSlotW);
+            const float fallSpan = max(1.f, max(span, viewRight));
+            const float maxScroll = max(0.f, oldW - viewRight);
+            const float scrollX = clamp(m.prevScrollX, 0.f, maxScroll);
+            m.sweepFallDist = max(12.f, ceil(m.size * 1.35f));
+            m.ghosts.clear();
+            m.ghostSpan = 0.f;
+            int created = 0;
+            for (size_t i = 0; i < oldChars.size() && i + 1 < oldStops.size() && created < maxChars; ++i) {
+                const float x0 = oldStops[i] - scrollX;
+                const float x1 = oldStops[i + 1] - scrollX;
+                if (viewRight > 0.f && (x1 <= 0.f || x0 >= viewRight))
+                    continue;
+                const float delay = x0 <= fallSpan
+                                        ? round(kScanSweepMs * clamp(x0 / fallSpan, 0.f, 1.f))
+                                        : round(kScanSweepMs + kFallTailMs * (x0 - fallSpan) /
+                                                                   max(1.f, max(slotW, oldSlotW) - fallSpan));
+                m.ghostSpan = max(m.ghostSpan, x1);
+                m.ghosts.push_back(
+                    {oldChars[i], x0, max(1.f, x1 - x0), delay, m.sweepFallDist, GlyphRole::ScanGhost, 1.f, 0.f, 1.f,
+                     0.f, nullptr});
+                ++created;
+            }
+            m.sweepStart = micros();
+            m.sweepMode = SweepMode::Scan;
+            m.enterDelayMs = 0.f;
+        } else {
+            if (!m.keepSweepClock)
+                m.sweepStart = micros();
+            m.sweepMode = m.pendingMode;
+            m.keepSweepClock = false;
+        }
         m.enters.clear();
         int created = 0;
-        for (size_t i = 0; i < oldChars.size() && i + 1 < oldStops.size() && created < maxChars; ++i) {
-            const float x0 = oldStops[i] - scrollX;
-            const float x1 = oldStops[i + 1] - scrollX;
-            if (viewRight > 0.f && (x1 <= 0.f || x0 >= viewRight))
-                continue;
-            const float delay = x0 <= fallSpan
-                                    ? round(scanSweepMs * clamp(x0 / fallSpan, 0.f, 1.f))
-                                    : round(scanSweepMs + fallTailMs * (x0 - fallSpan) / max(1.f, slotW - fallSpan));
-            m.ghosts.push_back({oldChars[i], x0, delay, m.sweepFallDist, nullptr});
-            ++created;
-        }
-        created = 0;
         for (size_t i = 0; i < newChars.size() && i + 1 < newStops.size() && created < maxChars; ++i) {
             const float x0 = newStops[i];
+            const float x1 = newStops[i + 1];
             if (x0 >= slotW)
                 break;
-            const float delay = round(scanSweepMs * clamp(x0 / span, 0.f, 1.f));
-            m.enters.push_back({newChars[i], x0, delay, 0.f, nullptr});
+            const float delay = round(kScanSweepMs * clamp(x0 / span, 0.f, 1.f));
+            m.enters.push_back(
+                {newChars[i], x0, max(1.f, x1 - x0), delay, 0.f, GlyphRole::ScanGhost, 0.f, 0.f, 0.f, 0.f, nullptr});
             ++created;
         }
-        m.sweepStart = micros();
+        if (m.ghostHost)
+            place(*m.ghostHost, m.baseX, 0.f, max(1.f, max(slotW, m.ghostSpan)), float(bar.height()));
         m.pendingSweep = false;
         m.sweeping = !m.ghosts.empty() || !m.enters.empty();
+    }
+    void applyMarqueeGlyphNodes(MarqueeState &m) {
+        for (auto &g : m.ghosts) {
+            if (!g.node)
+                continue;
+            g.node->setPosition(g.x, round(m.baseY + g.curY));
+            g.node->setOpacity(g.curOp);
+        }
+        for (auto &e : m.enters) {
+            if (!e.node)
+                continue;
+            e.node->setPosition(e.x, m.baseY);
+            e.node->setOpacity(e.curOp);
+        }
     }
     void mountMarqueeSweepNodes(MarqueeState &m, Renderer &cr) {
         if (!m.clip || !m.sweeping)
             return;
-        auto makeGlyph = [&](MarqueeGlyph &g) {
-            auto *gl = label(*m.clip, g.ch, m.size, m.color, m.weight);
+        Node *ghostParent = m.ghostHost ? m.ghostHost : m.clip;
+        auto makeGlyph = [&](Node &parent, MarqueeGlyph &g) {
+            auto *gl = label(parent, g.ch, m.size, m.color, m.weight);
             gl->setBaselineMode(LabelBaselineMode::TextFixedHeight);
             if (m.uiFont)
                 applyUiFont(gl);
@@ -603,62 +878,36 @@ class BarScene {
             // Measure immediately so Noctalia initializes m_baselineOffset; otherwise
             // the glyph paints with its baseline at m.baseY (~13px too high).
             gl->measure(cr);
-            gl->setPosition(g.x, m.baseY);
+            gl->setPosition(g.x, round(m.baseY + g.curY));
+            gl->setOpacity(g.curOp);
             g.node = gl;
         };
+        bool anyVis = false, allDone = false;
+        sampleMarqueeGlyphs(m, micros(), anyVis, allDone);
         for (auto &g : m.ghosts)
-            makeGlyph(g);
-        for (auto &e : m.enters) {
-            makeGlyph(e);
-            if (e.node)
-                e.node->setOpacity(0.f);
-        }
+            makeGlyph(*ghostParent, g);
+        for (auto &e : m.enters)
+            makeGlyph(*m.clip, e);
         if (m.label)
             m.label->setOpacity(0.f);
     }
     bool advanceMarqueeSweep(MarqueeState &m, long long nowMicros) {
         if (!m.sweeping)
             return false;
-        constexpr float ghostFallMs = 200.f;
-        constexpr float scanGapMs = ghostFallMs + 60.f;
-        constexpr float scanRevealMs = 140.f;
-        const float ageMs = max(0.f, float(nowMicros - m.sweepStart) * 0.001f);
-        bool alive = false;
-        for (auto &g : m.ghosts) {
-            if (!g.node)
-                continue;
-            if (ageMs < g.delayMs) {
-                g.node->setPosition(g.x, m.baseY);
-                g.node->setOpacity(1.f);
-                alive = true;
-            } else {
-                const float t = unit((ageMs - g.delayMs) / ghostFallMs);
-                g.node->setPosition(g.x, round(m.baseY + g.fallDist * t));
-                g.node->setOpacity(1.f - t);
-                if (t < 1.f)
-                    alive = true;
-            }
-        }
-        for (auto &e : m.enters) {
-            if (!e.node)
-                continue;
-            const float started = e.delayMs + scanGapMs;
-            e.node->setPosition(e.x, m.baseY);
-            if (ageMs < started) {
-                e.node->setOpacity(0.f);
-                alive = true;
-            } else {
-                const float t = unit((ageMs - started) / scanRevealMs);
-                e.node->setOpacity(t);
-                if (t < 1.f)
-                    alive = true;
-            }
-        }
+        bool anyVis = false, allDone = false;
+        const bool alive = sampleMarqueeGlyphs(m, nowMicros, anyVis, allDone);
+        applyMarqueeGlyphNodes(m);
         if (!alive) {
-            if (m.clip) {
+            if (m.ghostHost) {
+                for (auto &g : m.ghosts)
+                    if (g.node)
+                        m.ghostHost->removeChild(g.node);
+            } else if (m.clip) {
                 for (auto &g : m.ghosts)
                     if (g.node)
                         m.clip->removeChild(g.node);
+            }
+            if (m.clip) {
                 for (auto &e : m.enters)
                     if (e.node)
                         m.clip->removeChild(e.node);
@@ -2403,9 +2652,11 @@ class BarScene {
                                               slot.key == "brightness" || slot.key == "volume" ||
                                               slot.key == "notifications" || slot.key == "bluetooth");
                     const bool morphing = fabsf(sm.w.current - sm.targetW) > .5f || fabsf(sm.x.current - sm.targetX) > .5f;
+                    sm.key = slot.key;
+                    sm.clipElastic = clipElastic;
                     place(*slotClip, round(sm.x.current), 0.f, max(1.f, round(sm.w.current)), h);
                     slotClip->setTransformOrigin(max(1.f, round(sm.w.current)) / 2.f, h / 2.f);
-                    slotClip->setClipChildren(clipElastic && morphing);
+                    slotClip->setClipChildren(clipElastic && (morphing || slotHasSweep(slot.key)));
                     auto *slotInner = child<Node>(*slotClip);
                     slotInner->setPosition(-round(x), 0.f);
                     sm.clip = slotClip;
@@ -2416,6 +2667,7 @@ class BarScene {
                     currentSlotNode = slotClip;
                     currentSlotIconHover = (slot.key == "launcher" || slot.key == "settings");
                     draw(r, slot, x);
+                    slotClip->setClipChildren(clipElastic && (morphing || slotHasSweep(slot.key)));
                     currentSlotNode = nullptr;
                     currentSlotIconHover = false;
                     content = savedContent;
@@ -2765,7 +3017,7 @@ class BarScene {
             const bool mw = sm->w.advance(medium, reduce, Ease::OutQuad);
             moving |= mx || mw;
             place(*sm->clip, round(sm->x.current), 0.f, max(1.f, round(sm->w.current)), float(bar.height()));
-            sm->clip->setClipChildren(mx || mw);
+            sm->clip->setClipChildren(sm->clipElastic && (mx || mw || slotHasSweep(sm->key)));
             sm->inner->setPosition(-round(sm->targetX), 0.f);
         }
         for (auto &[id, st] : wsIcons) {
