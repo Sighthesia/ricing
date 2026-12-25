@@ -32,6 +32,7 @@ struct Control {
         Hint
     } type = None;
     std::string key;
+    std::string instanceKey;
     unsigned instance = 0;
     int section = -1;
     int index = -1;
@@ -90,6 +91,10 @@ class Controls {
     std::function<void(uint64_t)> onFocusWindow;
     std::function<void()> onOpenPreferences;
     std::function<void()> onStandaloneConfigChanged;
+    std::function<bool()> isLayoutMode;
+    std::function<void(bool)> onSetLayoutMode;
+    bool keepContextOpen() const;
+    void syncContextAfterLayout();
     std::optional<lazer::Look> hostLook;
     // Wallpaper-derived surface/adapt tokens; empty until a palette arrives.
     std::optional<Color> themeSurface;

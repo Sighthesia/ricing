@@ -117,6 +117,19 @@ static double dividerOpacity(const Json &instWidgets, const string &key) {
     return 0.14;
 }
 
+static string dividerColorName(const Json &instWidgets, const string &key) {
+    auto it = instWidgets.find(key);
+    if (it != instWidgets.end() && it->is_object()) {
+        auto col = it->find("color");
+        if (col != it->end() && col->is_string()) {
+            const string v = col->get<string>();
+            if (v == "default" || v == "white" || v == "muted" || v == "pink" || v == "green")
+                return v;
+        }
+    }
+    return "default";
+}
+
 // Sum non-loopback interface counters from /proc/net/dev: returns {rx, tx} bytes.
 static bool readNetDev(uint64_t &rx, uint64_t &tx) {
     ifstream file("/proc/net/dev");
@@ -174,7 +187,10 @@ bool BarSettings::applyLayout(string_view body) {
         data["height"] < 40 || data["height"] > 64 || data["margin"] < 0 || data["margin"] > 24)
         return false;
     decltype(sections) next;
+    decltype(instanceKeys) nextKeys;
     decltype(dividerAlphas) nextAlphas;
+    decltype(dividerColors) nextColors;
+    unordered_map<string, unsigned> seenIds;
     for (size_t i = 0; i < next.size(); ++i) {
         const auto &zone = data["sections"][i];
         if (!zone.is_array() || zone.size() > 256)
@@ -185,12 +201,17 @@ bool BarSettings::applyLayout(string_view body) {
             const auto id = item.get<string>();
             if (ignoredWidget(id))
                 continue;
+            const unsigned n = seenIds[id]++;
             next[i].push_back(id);
+            nextKeys[i].push_back(id + ":" + to_string(n));
             nextAlphas[i].push_back(0.14f);
+            nextColors[i].push_back("default");
         }
     }
     sections = std::move(next);
+    instanceKeys = std::move(nextKeys);
     dividerAlphas = std::move(nextAlphas);
+    dividerColors = std::move(nextColors);
     height = data["height"].get<int>();
     bottom = data["bottom"].get<bool>();
     margin = data["margin"].get<int>();
@@ -409,6 +430,7 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
         string id, key;
         double order;
         float dividerAlpha = 0.14f;
+        string dividerColor = "default";
     };
     array<vector<Placement>, 3> sections;
     static const array<string, 3> names{"left", "center", "right"};
@@ -442,9 +464,12 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
             if (key.empty())
                 key = id + ":" + to_string(i);
             float alpha = 0.14f;
-            if (id == "divider" && instWidgets.is_object())
+            string colName = "default";
+            if (id == "divider" && instWidgets.is_object()) {
                 alpha = float(dividerOpacity(instWidgets, key));
-            sections[slot].push_back({id, key, value(item, "order", double(i)), alpha});
+                colName = dividerColorName(instWidgets, key);
+            }
+            sections[slot].push_back({id, key, value(item, "order", double(i)), alpha, std::move(colName)});
         }
     };
     if (model.contains("widgets")) {
@@ -461,15 +486,83 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
         if (!any) {
             out.sections = {{{"launcher", "active-window", "media"}, {"workspaces"},
                              {"tray", "volume", "brightness", "notifications", "settings", "clock"}}};
-            return out;
+            out.instanceKeys = {{{"launcher:0", "active-window:0", "media:0"}, {"workspaces:0"},
+                                 {"tray:0", "volume:0", "brightness:0", "notifications:0", "settings:0", "clock:0"}}};
+            out.dividerAlphas = {{{0.14f, 0.14f, 0.14f}, {0.14f},
+                                  {0.14f, 0.14f, 0.14f, 0.14f, 0.14f, 0.14f}}};
+            out.dividerColors = {{{"default", "default", "default"}, {"default"},
+                                  {"default", "default", "default", "default", "default", "default"}}};
         }
     }
-    for (size_t i = 0; i < sections.size(); ++i) {
-        ranges::stable_sort(sections[i], {}, [](const Placement &p) { return tie(p.order, p.key); });
-        for (const auto &entry : sections[i]) {
-            out.sections[i].push_back(entry.id);
-            out.dividerAlphas[i].push_back(entry.dividerAlpha);
+    if (out.instanceKeys[0].empty() && out.instanceKeys[1].empty() && out.instanceKeys[2].empty()) {
+        for (size_t i = 0; i < sections.size(); ++i) {
+            ranges::stable_sort(sections[i], {}, [](const Placement &p) { return tie(p.order, p.key); });
+            for (const auto &entry : sections[i]) {
+                out.sections[i].push_back(entry.id);
+                out.instanceKeys[i].push_back(entry.key);
+                out.dividerAlphas[i].push_back(entry.dividerAlpha);
+                out.dividerColors[i].push_back(entry.dividerColor);
+            }
         }
+    }
+    // Resolve per-instance styles using the live instanceKeys (so remove + re-add
+    // producing e.g. volume:1 or multiple dividers/network pills all apply cleanly).
+    auto firstLiveKey = [&](string_view id) -> string {
+        for (size_t s = 0; s < 3; ++s)
+            for (size_t i = 0; i < out.sections[s].size(); ++i)
+                if (out.sections[s][i] == id && i < out.instanceKeys[s].size())
+                    return out.instanceKeys[s][i];
+        return {};
+    };
+    auto resolveObj = [&](string_view id, const string &key) -> Json {
+        if (instWidgets.is_object() && !key.empty()) {
+            if (auto it = instWidgets.find(key); it != instWidgets.end() && it->is_object())
+                return *it;
+        }
+        const string zero = string(id) + ":0";
+        if (instWidgets.is_object()) {
+            if (auto it = instWidgets.find(zero); it != instWidgets.end() && it->is_object())
+                return *it;
+        }
+        if (widgets.is_object()) {
+            if (auto it = widgets.find(string(id)); it != widgets.end() && it->is_object())
+                return *it;
+        }
+        return Json::object();
+    };
+    auto validReadout = [](string mode) -> string {
+        return (mode == "always" || mode == "transient" || mode == "off") ? mode : "transient"s;
+    };
+    for (size_t s = 0; s < 3; ++s) {
+        for (size_t i = 0; i < out.sections[s].size(); ++i) {
+            const string &id = out.sections[s][i];
+            const string &key = out.instanceKeys[s][i];
+            const Json cfg = resolveObj(id, key);
+            BarSettings::InstanceStyle st;
+            st.showTraffic = value(cfg, "showTraffic", false);
+            st.showBatteryState = value(cfg, "showStateLabel", true);
+            st.showAudioSpectrum = value(cfg, "showAudioSpectrum", true);
+            st.preferTranslatedLyrics = value(cfg, "lyricsDisplayMode", "Translated"s) != "Original";
+            st.mediaMinWidth = clamp(value(cfg, "minWidth", 180), 0, 600);
+            st.brightnessReadout = validReadout(value(cfg, "levelReadout", "transient"s));
+            st.volumeReadout = validReadout(value(cfg, "deviceReadout", "transient"s));
+            st.dividerAlpha = out.dividerAlphas[s][i];
+            st.dividerColor = out.dividerColors[s][i];
+            out.instanceStyles[key] = std::move(st);
+        }
+    }
+    if (const string k = firstLiveKey("battery"); !k.empty())
+        out.showBatteryState = out.instanceStyles[k].showBatteryState;
+    if (const string k = firstLiveKey("network"); !k.empty())
+        out.networkShowTraffic = out.instanceStyles[k].showTraffic;
+    if (const string k = firstLiveKey("brightness"); !k.empty())
+        out.brightnessReadout = out.instanceStyles[k].brightnessReadout;
+    if (const string k = firstLiveKey("volume"); !k.empty())
+        out.volumeReadout = out.instanceStyles[k].volumeReadout;
+    if (const string k = firstLiveKey("media"); !k.empty()) {
+        out.showAudioSpectrum = out.instanceStyles[k].showAudioSpectrum;
+        out.preferTranslatedLyrics = out.instanceStyles[k].preferTranslatedLyrics;
+        out.mediaMinWidth = out.instanceStyles[k].mediaMinWidth;
     }
     if (out.unsupported)
         fprintf(stderr, "bar: %u unsupported enabled widget(s)\n", out.unsupported);

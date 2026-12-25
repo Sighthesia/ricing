@@ -1,6 +1,7 @@
 #include "layout_edit.h"
 #include "config_snapshot.h"
 #include "config_store.h"
+#include "widget_settings.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -54,10 +55,61 @@ std::string normalizeKey(const Json &item, const std::string &id, size_t orderIn
     return id + ":" + std::to_string(parsed);
 }
 
-// Mirrors BarLayoutModel.normalizeLayoutModel for a widgets model. Returns false
-// for legacy section arrays, a wrong version, or malformed entries so the
-// caller falls back to Quick's intent path.
-bool collectEntries(const Json &document, std::array<std::vector<Entry>, 3> &out) {
+int parseSectionName(std::string_view name) {
+    for (size_t i = 0; i < sections.size(); ++i)
+        if (name == sections[i])
+            return int(i);
+    return -1;
+}
+
+Json defaultWidgetsArray() {
+    static const struct {
+        const char *id;
+        const char *section;
+        int order;
+    } defaults[] = {
+        {"launcher", "left", 0},       {"active-window", "left", 1}, {"media", "left", 2},
+        {"workspaces", "center", 0},   {"tray", "right", 0},         {"volume", "right", 1},
+        {"brightness", "right", 2},    {"notifications", "right", 3}, {"settings", "right", 4},
+        {"clock", "right", 5},
+    };
+    Json arr = Json::array();
+    for (const auto &d : defaults) {
+        Json item = Json::object();
+        item["id"] = d.id;
+        item["instanceKey"] = std::string(d.id) + ":0";
+        item["section"] = d.section;
+        item["order"] = d.order;
+        item["enabled"] = true;
+        item["source"] = std::string(defaultWidgetSource(d.id));
+        arr.push_back(std::move(item));
+    }
+    return arr;
+}
+
+int nextInstanceIndex(const Json &widgets, std::string_view widgetId) {
+    int maxUsed = -1;
+    const std::string prefix = std::string(widgetId) + ":";
+    for (const auto &item : widgets) {
+        if (!item.is_object())
+            continue;
+        std::string key = fieldString(item, "instanceKey");
+        if (key.rfind(prefix, 0) != 0)
+            continue;
+        std::string suffix = key.substr(prefix.size());
+        if (suffix.empty())
+            continue;
+        char *end = nullptr;
+        const long val = std::strtol(suffix.c_str(), &end, 10);
+        if (end && *end == '\0' && val >= 0 && val > maxUsed)
+            maxUsed = int(val);
+    }
+    return maxUsed + 1;
+}
+
+// Collects all entries and visible entries grouped by section (sorted by order, key).
+bool collectEntries(const Json &document, std::array<std::vector<Entry>, 3> &visibleOut,
+                    std::vector<Entry> *allOut = nullptr) {
     if (!document.is_object())
         return false;
     auto modelIt = document.find("layoutModel");
@@ -84,7 +136,7 @@ bool collectEntries(const Json &document, std::array<std::vector<Entry>, 3> &out
         entry.key = normalizeKey(item, entry.id, i);
         if (auto s = item.find("section"); s != item.end() && s->is_string()) {
             entry.section = s->get<std::string>();
-            if (std::find(sections.begin(), sections.end(), entry.section) == sections.end())
+            if (parseSectionName(entry.section) < 0)
                 entry.section = "center";
         } else {
             entry.section = "center";
@@ -107,85 +159,310 @@ bool collectEntries(const Json &document, std::array<std::vector<Entry>, 3> &out
     for (const auto &entry : entries) {
         if (!entry.visible)
             continue;
-        for (size_t s = 0; s < sections.size(); ++s)
-            if (entry.section == sections[s])
-                out[s].push_back(entry);
+        const int s = parseSectionName(entry.section);
+        if (s >= 0 && s < 3)
+            visibleOut[size_t(s)].push_back(entry);
     }
+    if (allOut)
+        *allOut = std::move(entries);
     return true;
 }
 
-int sectionIndex(int section) {
-    if (section < 0 || section >= int(sections.size()))
-        throw ConfigStore::MutationRejected{"layout target"};
-    return section;
+void assignOrder(Json &document, const Entry &entry, int order) {
+    document["layoutModel"]["widgets"][entry.raw]["order"] = order;
 }
 
-bool action(const std::string_view action, int section, int index, std::array<std::vector<Entry>, 3> &visible) {
-    const int s = sectionIndex(section);
-    const auto &list = visible[s];
-    if (index < 0 || size_t(index) >= list.size())
+bool locateTarget(const std::array<std::vector<Entry>, 3> &visible, int section, int index,
+                  std::string_view instanceKey, int &outSection, int &outIndex) {
+    if (!instanceKey.empty()) {
+        for (size_t s = 0; s < visible.size(); ++s) {
+            for (size_t i = 0; i < visible[s].size(); ++i) {
+                if (visible[s][i].key == instanceKey) {
+                    outSection = int(s);
+                    outIndex = int(i);
+                    return true;
+                }
+            }
+        }
         return false;
-    if (action == "move-left")
-        return index > 0;
-    if (action == "move-right")
-        return size_t(index + 1) < list.size();
-    if (action == "move-section")
+    }
+    if (section < 0 || section >= int(sections.size()))
+        return false;
+    if (index < 0 || size_t(index) >= visible[size_t(section)].size())
+        return false;
+    outSection = section;
+    outIndex = index;
+    return true;
+}
+
+bool actionAllowed(std::string_view requested, int s, int i, const std::array<std::vector<Entry>, 3> &visible) {
+    const auto &list = visible[size_t(s)];
+    if (i < 0 || size_t(i) >= list.size())
+        return false;
+    if (requested == "move-left")
+        return i > 0;
+    if (requested == "move-right")
+        return size_t(i + 1) < list.size();
+    if (requested == "move-section" || requested == "remove")
         return true;
     return false;
 }
 
-void assignOrder(Json &document, const Entry &entry, int order) {
-    auto &item = document["layoutModel"]["widgets"][entry.raw];
-    item["order"] = order;
+void renumberSection(Json &document, std::vector<Entry> &list) {
+    for (size_t i = 0; i < list.size(); ++i)
+        assignOrder(document, list[i], int(i));
 }
+
 } // namespace
 
-bool layoutActionPossible(int section, int index, std::string_view requested) {
-    if (requested != "move-left" && requested != "move-right" && requested != "move-section")
+bool ensureWidgetsModel(Json &document) {
+    if (!document.is_object())
         return false;
-    const auto snapshot = ConfigSnapshot::read();
-    if (snapshot.layout.state != ConfigSnapshot::Document::Loaded)
+    auto modelIt = document.find("layoutModel");
+    if (modelIt == document.end()) {
+        Json model = Json::object();
+        model["version"] = 1;
+        model["widgets"] = defaultWidgetsArray();
+        document["layoutModel"] = std::move(model);
+        return true;
+    }
+    if (!modelIt->is_object())
         return false;
-    std::array<std::vector<Entry>, 3> visible;
-    if (!collectEntries(snapshot.layout.data, visible))
-        return false;
-    if (section < 0 || section >= int(sections.size()))
-        return false;
-    if (size_t(index) >= visible[size_t(section)].size())
-        return false;
-    return action(requested, section, index, visible);
+    Json &model = *modelIt;
+    if (auto v = model.find("version"); v != model.end()) {
+        if (!v->is_number_integer() || v->get<long long>() != 1)
+            return false;
+    }
+    if (auto w = model.find("widgets"); w != model.end())
+        return w->is_array();
+    // Migrate legacy { left: [], center: [], right: [] } arrays.
+    Json migrated = Json::array();
+    bool any = false;
+    for (size_t s = 0; s < sections.size(); ++s) {
+        auto zoneIt = model.find(sections[s]);
+        if (zoneIt == model.end())
+            continue;
+        if (!zoneIt->is_array())
+            return false;
+        int order = 0;
+        for (const auto &rawItem : *zoneIt) {
+            if (!rawItem.is_object())
+                return false;
+            any = true;
+            Json item = rawItem;
+            const std::string id = normalizeId(item);
+            item["id"] = id;
+            if (!item.contains("instanceKey") || !item["instanceKey"].is_string() ||
+                item["instanceKey"].get<std::string>().empty()) {
+                item["instanceKey"] = id + ":" + std::to_string(nextInstanceIndex(migrated, id));
+            }
+            item["section"] = sections[s];
+            item["order"] = order++;
+            if (!item.contains("enabled"))
+                item["enabled"] = true;
+            if (!item.contains("source") || !item["source"].is_string())
+                item["source"] = std::string(defaultWidgetSource(id));
+            migrated.push_back(std::move(item));
+        }
+    }
+    if (!any)
+        migrated = defaultWidgetsArray();
+    model["version"] = 1;
+    model["widgets"] = std::move(migrated);
+    for (const char *name : sections)
+        model.erase(name);
+    return true;
 }
 
-void applyLayoutAction(Json &document, int section, int index, std::string_view requested) {
-    if (requested != "move-left" && requested != "move-right" && requested != "move-section")
+bool layoutActionPossible(int section, int index, std::string_view requested, std::string_view instanceKey) {
+    if (requested != "move-left" && requested != "move-right" && requested != "move-section" && requested != "remove")
+        return false;
+    const auto snapshot = ConfigSnapshot::read();
+    if (snapshot.layout.state == ConfigSnapshot::Document::Invalid)
+        return false;
+    Json doc = snapshot.layout.state == ConfigSnapshot::Document::Loaded ? snapshot.layout.data : Json::object();
+    if (!ensureWidgetsModel(doc))
+        return false;
+    std::array<std::vector<Entry>, 3> visible;
+    if (!collectEntries(doc, visible))
+        return false;
+    int s = -1, i = -1;
+    if (!locateTarget(visible, section, index, instanceKey, s, i))
+        return false;
+    return actionAllowed(requested, s, i, visible);
+}
+
+void applyLayoutAction(Json &document, int section, int index, std::string_view requested,
+                       std::string_view instanceKey) {
+    if (requested != "move-left" && requested != "move-right" && requested != "move-section" && requested != "remove")
         throw ConfigStore::MutationRejected{"layout action"};
+    if (!ensureWidgetsModel(document))
+        throw ConfigStore::MutationRejected{"layout format"};
     std::array<std::vector<Entry>, 3> visible;
     if (!collectEntries(document, visible))
         throw ConfigStore::MutationRejected{"layout format"};
-    if (!action(requested, section, index, visible))
+    int s = -1, i = -1;
+    if (!locateTarget(visible, section, index, instanceKey, s, i))
         throw ConfigStore::MutationRejected{"layout target"};
-    auto &widgets = document["layoutModel"]["widgets"];
-    (void)widgets;
-    auto &list = visible[size_t(section)];
-    if (requested == "move-left" || requested == "move-right") {
-        const int other = requested == "move-left" ? index - 1 : index + 1;
-        std::swap(list[size_t(index)], list[size_t(other)]);
-        for (size_t i = 0; i < list.size(); ++i)
-            assignOrder(document, list[i], int(i));
+    if (!actionAllowed(requested, s, i, visible))
+        throw ConfigStore::MutationRejected{"layout target"};
+    if (requested == "remove") {
+        applyRemoveWidget(document, visible[size_t(s)][size_t(i)].key);
         return;
     }
-    const Entry moving = list[size_t(index)];
-    const size_t next = (size_t(section) + 1) % sections.size();
-    for (size_t i = 0, n = 0; i < list.size(); ++i) {
-        if (i == size_t(index))
+    auto &list = visible[size_t(s)];
+    if (requested == "move-left" || requested == "move-right") {
+        const int other = requested == "move-left" ? i - 1 : i + 1;
+        std::swap(list[size_t(i)], list[size_t(other)]);
+        renumberSection(document, list);
+        return;
+    }
+    const Entry moving = list[size_t(i)];
+    const size_t next = (size_t(s) + 1) % sections.size();
+    for (size_t k = 0, n = 0; k < list.size(); ++k) {
+        if (k == size_t(i))
             continue;
-        assignOrder(document, list[i], int(n++));
+        assignOrder(document, list[k], int(n++));
     }
     auto &target = visible[next];
-    for (size_t i = 0; i < target.size(); ++i)
-        assignOrder(document, target[i], int(i));
+    renumberSection(document, target);
     auto &item = document["layoutModel"]["widgets"][moving.raw];
     item["section"] = sections[next];
     item["order"] = int(target.size());
 }
+
+void applyMoveWidget(Json &document, std::string_view instanceKey, int targetSection, int targetIndex) {
+    if (instanceKey.empty() || targetSection < 0 || targetSection >= int(sections.size()))
+        throw ConfigStore::MutationRejected{"layout move target"};
+    if (!ensureWidgetsModel(document))
+        throw ConfigStore::MutationRejected{"layout format"};
+    std::array<std::vector<Entry>, 3> visible;
+    if (!collectEntries(document, visible))
+        throw ConfigStore::MutationRejected{"layout format"};
+    int srcSec = -1, srcIdx = -1;
+    if (!locateTarget(visible, -1, -1, instanceKey, srcSec, srcIdx))
+        throw ConfigStore::MutationRejected{"layout move missing"};
+    Entry moving = visible[size_t(srcSec)][size_t(srcIdx)];
+    if (srcSec == targetSection) {
+        auto &list = visible[size_t(srcSec)];
+        list.erase(list.begin() + srcIdx);
+        const int clamped = std::clamp(targetIndex, 0, int(list.size()));
+        list.insert(list.begin() + clamped, moving);
+        renumberSection(document, list);
+        return;
+    }
+    auto &srcList = visible[size_t(srcSec)];
+    srcList.erase(srcList.begin() + srcIdx);
+    renumberSection(document, srcList);
+
+    auto &dstList = visible[size_t(targetSection)];
+    const int clamped = std::clamp(targetIndex, 0, int(dstList.size()));
+    dstList.insert(dstList.begin() + clamped, moving);
+    document["layoutModel"]["widgets"][moving.raw]["section"] = sections[size_t(targetSection)];
+    renumberSection(document, dstList);
+}
+
+std::string applyAddWidget(Json &document, std::string_view widgetId, int targetSection) {
+    if (!isShippedWidget(widgetId))
+        throw ConfigStore::MutationRejected{"unsupported widget"};
+    if (!ensureWidgetsModel(document))
+        throw ConfigStore::MutationRejected{"layout format"};
+    if (targetSection < 0 || targetSection >= int(sections.size())) {
+        targetSection = parseSectionName(defaultWidgetSection(widgetId));
+        if (targetSection < 0)
+            targetSection = 2;
+    }
+    std::array<std::vector<Entry>, 3> visible;
+    if (!collectEntries(document, visible))
+        throw ConfigStore::MutationRejected{"layout format"};
+    auto &widgets = document["layoutModel"]["widgets"];
+    const int idx = nextInstanceIndex(widgets, widgetId);
+    const std::string instanceKey = std::string(widgetId) + ":" + std::to_string(idx);
+    auto &dst = visible[size_t(targetSection)];
+    renumberSection(document, dst);
+
+    Json entry = Json::object();
+    entry["id"] = std::string(widgetId);
+    entry["instanceKey"] = instanceKey;
+    entry["section"] = sections[size_t(targetSection)];
+    entry["order"] = int(dst.size());
+    entry["enabled"] = true;
+    entry["source"] = std::string(defaultWidgetSource(widgetId));
+    widgets.push_back(std::move(entry));
+    return instanceKey;
+}
+
+void applyRemoveWidget(Json &document, std::string_view instanceKey) {
+    if (instanceKey.empty())
+        throw ConfigStore::MutationRejected{"layout remove key"};
+    if (!ensureWidgetsModel(document))
+        throw ConfigStore::MutationRejected{"layout format"};
+    std::array<std::vector<Entry>, 3> visible;
+    std::vector<Entry> all;
+    if (!collectEntries(document, visible, &all))
+        throw ConfigStore::MutationRejected{"layout format"};
+    size_t rawToErase = size_t(-1);
+    int srcSec = -1;
+    for (const auto &entry : all) {
+        if (entry.key == instanceKey) {
+            rawToErase = entry.raw;
+            srcSec = parseSectionName(entry.section);
+            break;
+        }
+    }
+    if (rawToErase == size_t(-1))
+        throw ConfigStore::MutationRejected{"layout remove missing"};
+    auto &widgets = document["layoutModel"]["widgets"];
+    widgets.erase(widgets.begin() + static_cast<std::ptrdiff_t>(rawToErase));
+    // Re-collect so raw indices match the erased array before renumbering.
+    if (srcSec >= 0 && srcSec < 3) {
+        std::array<std::vector<Entry>, 3> refreshed;
+        if (collectEntries(document, refreshed))
+            renumberSection(document, refreshed[size_t(srcSec)]);
+    }
+}
+
+void seedWidgetInstanceDefaults(Json &settingsDoc, std::string_view widgetId, std::string_view instanceKey) {
+    if (instanceKey.empty() || !isInstanceScopedWidget(widgetId))
+        return;
+    Json defaults = widgetDefaults(widgetId);
+    if (!defaults.is_object() || defaults.empty())
+        return;
+    if (!settingsDoc.is_object())
+        settingsDoc = Json::object();
+    if (!settingsDoc.contains("widgetInstanceSettings") || !settingsDoc["widgetInstanceSettings"].is_object())
+        settingsDoc["widgetInstanceSettings"] = Json::object();
+    auto &inst = settingsDoc["widgetInstanceSettings"];
+    const std::string key(instanceKey);
+    if (!inst.contains(key) || !inst[key].is_object())
+        inst[key] = Json::object();
+    for (const auto &[k, v] : defaults.items()) {
+        if (!inst[key].contains(k))
+            inst[key][k] = v;
+    }
+}
+
+void applyWidgetInstanceSetting(Json &settingsDoc, std::string_view widgetId, std::string_view instanceKey,
+                                std::string_view settingKey, const Json &value) {
+    if (instanceKey.empty() || settingKey.empty() || !isInstanceScopedWidget(widgetId))
+        throw ConfigStore::MutationRejected{"widget setting target"};
+    seedWidgetInstanceDefaults(settingsDoc, widgetId, instanceKey);
+    if (!settingsDoc.contains("widgetInstanceSettings") || !settingsDoc["widgetInstanceSettings"].is_object())
+        settingsDoc["widgetInstanceSettings"] = Json::object();
+    const std::string key(instanceKey);
+    auto &inst = settingsDoc["widgetInstanceSettings"];
+    if (!inst.contains(key) || !inst[key].is_object())
+        inst[key] = Json::object();
+    inst[key][std::string(settingKey)] = value;
+}
+
+void removeWidgetInstanceSettings(Json &settingsDoc, std::string_view instanceKey) {
+    if (instanceKey.empty() || !settingsDoc.is_object())
+        return;
+    auto it = settingsDoc.find("widgetInstanceSettings");
+    if (it == settingsDoc.end() || !it->is_object())
+        return;
+    it->erase(std::string(instanceKey));
+}
+
 } // namespace lazer

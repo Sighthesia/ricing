@@ -16,8 +16,12 @@ class BarHost {
     Controls controls;
     Status latestStatus;
     std::string systemScheme;
+    bool layoutMode = false;
+    std::function<void()> onLayoutModeChanged;
+    std::function<void(const std::string &instanceKey, int section, int index)> onMoveWidget;
 
     BarHost(WaylandConnection &, RenderContext &, AppIndex &, bool managed);
+    void setLayoutMode(bool enabled);
     bool hasBluetooth() const;
     bool updateBluetooth(std::string_view);
     bool reconfigure(std::string_view body, bool &moved, bool &sectionsChanged, bool &visualChanged);

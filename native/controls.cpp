@@ -2,11 +2,13 @@
 #include "right_sidebar.h"
 #include "cards.h"
 #include "config_lease.h"
+#include "config_snapshot.h"
 #include "config_store.h"
 #include "launcher_motion.h"
 #include "layout_edit.h"
 #include "style.h"
 #include "spectrum_view.h"
+#include "widget_settings.h"
 #include "window_hint_view.h"
 #include "core/ui_phase.h"
 #include "ui/controls/glyph.h"
@@ -65,6 +67,14 @@ struct Action {
         WifiPasswordSubmit,
         WifiPasswordCancel,
         ContextAction,
+        CtxPage,
+        CtxAddWidget,
+        CtxSettingToggle,
+        CtxSettingSlider,
+        CtxSettingSwatch,
+        CtxSettingChoiceHead,
+        CtxSettingChoiceOpt,
+        CtxSettingReset,
         FocusWindow,
         SelectDay,
         ToggleEvent,
@@ -163,6 +173,63 @@ Lyrics::Playback lyricsPlayback(const Media::Player *p) {
     }
     return playback;
 }
+void drawIconSpec(Node &parent, Renderer &r, string_view spec, float cx, float cy, float size, Color color) {
+    Image *img = nullptr;
+    if (spec.starts_with("bar:"))
+        img = barSvg(parent, r, string(spec.substr(4)), size, color);
+    else if (spec.starts_with("lazer:"))
+        img = svg(parent, r, string(spec.substr(6)), size, color);
+    else
+        img = svg(parent, r, string(spec), size, color);
+    if (img)
+        img->setPosition(round(cx - size / 2.f), round(cy - size / 2.f));
+}
+Color ctxResetSurface(const Look &look, bool hovered) {
+    if (!look.light)
+        return hovered ? hex("#403653") : hex("#302A42");
+    const float w = hovered ? 0.64f : 0.72f;
+    return rgba(std::lerp(look.accent.r, 1.f, w), std::lerp(look.accent.g, 1.f, w),
+                std::lerp(look.accent.b, 1.f, w), 1.f);
+}
+Color ctxSwatchFill(string_view src, const Look &look, Color secondary) {
+    if (src == "textPrimary")
+        return look.light ? railInk : hex("#FFFFFF");
+    if (src == "textMuted")
+        return secondary;
+    if (src == "osuPink")
+        return look.logoTint;
+    if (src == "osuGreen")
+        return look.light ? hex("#008F5B") : hex("#00FFA2");
+    return transparent;
+}
+nlohmann::ordered_json readWidgetSettingValue(string_view widgetId, string_view instanceKey, string_view settingKey) {
+    const auto snap = ConfigSnapshot::read();
+    if (snap.settings.state == ConfigSnapshot::Document::Loaded && snap.settings.data.is_object()) {
+        if (auto instIt = snap.settings.data.find("widgetInstanceSettings");
+            instIt != snap.settings.data.end() && instIt->is_object()) {
+            if (auto keyIt = instIt->find(string(instanceKey)); keyIt != instIt->end() && keyIt->is_object()) {
+                if (auto valIt = keyIt->find(string(settingKey)); valIt != keyIt->end() && !valIt->is_null())
+                    return *valIt;
+            }
+        }
+    }
+    const auto defs = widgetDefaults(widgetId);
+    if (auto it = defs.find(string(settingKey)); it != defs.end())
+        return *it;
+    return nullptr;
+}
+int ctxSectionIndexFromKey(const BarSettings &cfg, string_view instanceKey, int &outIndex) {
+    for (int s = 0; s < 3; ++s) {
+        for (size_t i = 0; i < cfg.instanceKeys[size_t(s)].size(); ++i) {
+            if (cfg.instanceKeys[size_t(s)][i] == instanceKey) {
+                outIndex = int(i);
+                return s;
+            }
+        }
+    }
+    outIndex = -1;
+    return -1;
+}
 } // namespace
 
 class Flyout final : public Surface {
@@ -238,6 +305,46 @@ class Flyout final : public Surface {
     Tween hintTitleFade;
     Pulse hintRailPulse{};
     int hintLastBindToken = 0;
+    // Paged bar right-click context menu state (BarContextPopupActions.qml).
+    string ctxPage, ctxOutgoingPage, ctxTargetKey;
+    Tween ctxSlide{};
+    float ctxSlideSign = 1.f, ctxFromH = 0.f, ctxTargetH = 0.f;
+    bool ctxSwapActive = false;
+    Node *ctxHeaderNode = nullptr, *ctxPageClip = nullptr;
+    unordered_map<string, Node *> ctxPageNodes;
+    unordered_map<string, float> ctxPageHeights;
+    unordered_map<string, bool> ctxChoiceOpen;
+    struct CtxSettingLive {
+        WidgetControlSpec spec;
+        float y = 0.f, bodyH = 0.f, rowW = 244.f;
+        bool isDefault = true;
+        Tween revertT{};
+        Node *revertNode = nullptr;
+        Box *revertBg = nullptr;
+        Image *revertIcon = nullptr;
+        Box *cardBg = nullptr;
+        Box *toggleCapsule = nullptr;
+        bool toggleVal = false;
+        Node *sliderTrack = nullptr;
+        Box *sliderFill = nullptr;
+        Box *sliderThumb = nullptr;
+        Label *sliderLbl = nullptr;
+        int sliderVal = 0;
+        float sliderTrackW = 0.f;
+        Pulse sliderPulse{};
+        SliderTick sliderTick{};
+        Label *choiceLbl = nullptr;
+        string choiceVal;
+        Box *swatchIndicator = nullptr;
+        Tween swatchT{};
+        int swatchIdx = -1;
+        string swatchVal;
+        vector<Box *> swatchRings;
+        Pulse swatchPulse{};
+        long long swatchFlashStart = 0;
+        int swatchFlashIdx = -1;
+    };
+    vector<CtxSettingLive> ctxSettingsLive;
     bool bottom() const { return host.config.bottom; }
 
     Label *line(Node &parent, Renderer &r, string_view text, float x, float cy, float maxWidth, float size = titleSize,
@@ -1072,70 +1179,640 @@ class Flyout final : public Surface {
         actionButton(body, r, 8.f, y, innerW, bt.scanning ? "正在扫描…" : "扫描设备", "search.svg", {Action::BtScan},
                      bt.scanning, true, bt.scanning);
     }
-    void contextPanel(Renderer &r) {
-        const bool hasWidget = !owner.key.empty() && owner.section >= 0 && owner.index >= 0;
-        struct ItemRow {
-            string id, text, icon;
-            int block;
-        };
-        vector<ItemRow> rows;
-        if (host.config.managed)
-            rows.push_back({"layout-mode", "布局编辑模式", "layout-grid", 0});
-        if (hasWidget) {
-            rows.push_back({"move-left", "向左移动", "chevron-left", 0});
-            rows.push_back({"move-right", "向右移动", "chevron-right", 0});
-            rows.push_back({"move-section", "移至下一分区", "arrows-exchange", 0});
-            if (host.config.managed)
-                rows.push_back({"remove", "移除组件", "trash", 1});
+    void clearCtxHandles() {
+        ctxHeaderNode = ctxPageClip = nullptr;
+        ctxPageNodes.clear();
+        ctxPageHeights.clear();
+        ctxSettingsLive.clear();
+    }
+    void resetCtxMenuState() {
+        ctxPage.clear();
+        ctxOutgoingPage.clear();
+        ctxSlide.jump(1.f);
+        ctxSlideSign = 1.f;
+        ctxFromH = ctxTargetH = 0.f;
+        ctxSwapActive = false;
+        ctxChoiceOpen.clear();
+        clearCtxHandles();
+    }
+    void beginCtxPageSwap(const string &next, float sign) {
+        if (next == ctxPage && ctxOutgoingPage.empty())
+            return;
+        auto itCur = ctxPageHeights.find(ctxPage);
+        ctxFromH = itCur != ctxPageHeights.end() ? itCur->second : ctxTargetH;
+        ctxSlideSign = sign < 0.f ? -1.f : 1.f;
+        if (reduce) {
+            ctxSwapActive = false;
+            ctxOutgoingPage.clear();
+            ctxPage = next;
+            ctxSlide.jump(1.f);
+            refresh();
+            return;
         }
-        rows.push_back({"shell-settings", "壳层设置", "settings", host.config.managed ? 2 : 1});
-        float h = 16;
-        int prevBlock = -1;
-        for (const auto &row : rows) {
-            if (prevBlock >= 0 && row.block != prevBlock)
-                h += 9;
-            h += 38;
-            prevBlock = row.block;
+        ctxSwapActive = true;
+        ctxSlide.jump(0.f);
+        ctxSlide.target(1.f);
+        ctxOutgoingPage = ctxPage;
+        ctxPage = next;
+        refresh();
+    }
+    float ctxHeaderWeight() const {
+        if (!ctxSwapActive)
+            return ctxPage.empty() ? 0.f : 1.f;
+        if (ctxOutgoingPage.empty())
+            return ctxPage.empty() ? 0.f : ctxSlide.current;
+        if (ctxPage.empty())
+            return 1.f - ctxSlide.current;
+        return 1.f;
+    }
+    void ctxHeaderIcon(Renderer &r, string title, string_view iconSpec, float w) {
+        auto *hl = child<Node>(*face);
+        hl->setZIndex(2);
+        headerBaseY = bottom() ? max(0.f, mainRect.h - 48.f) : 0.f;
+        place(*hl, 0.f, headerBaseY, w, 48.f);
+        headerLayer = hl;
+        hasHeaderLayer = true;
+        place(*box(*hl, look.railInk), 0.f, 0.f, w, 48.f);
+        drawIconSpec(*hl, r, iconSpec, 20.f, 24.f, 16.f, inkColor);
+        line(*hl, r, title, 36.f, 24.f, w - 88.f, 13.f, FontWeight::Bold);
+        const float savedOriginY = originY;
+        originY = mainRect.y + headerBaseY;
+        action(*hl, {w - 40.f, 8.f, 32.f, 32.f}, {Action::Dismiss}, 0.f);
+        glyph(*hl, r, "x", w - 24.f, 24.f, 14.f, secondary);
+        originY = savedOriginY;
+    }
+    static string ctxPageTitle(string_view page) {
+        if (page == "move") return "移动小组件";
+        if (page == "add-widget") return "添加小组件";
+        if (page == "widget-settings") return "小组件设置";
+        return {};
+    }
+    void syncContextSettingsInPlace() {
+        if (owner.type != Control::Context || ctxPage != "widget-settings" || ctxSettingsLive.empty()) {
+            refresh();
+            return;
         }
-        if (!rows.empty())
-            h -= 6;
-        const float w = 260;
-        rootPanel(w, 48 + h);
-        auto widgetTitle = [](string_view id) -> string {
-            if (id == "brightness") return "屏幕亮度";
-            if (id == "volume") return "音量";
-            if (id == "battery") return "电池";
-            if (id == "network") return "网络";
-            if (id == "bluetooth") return "蓝牙";
-            if (id == "clock") return "时钟";
-            if (id == "notifications") return "通知";
-            if (id == "settings") return "设置";
-            if (id == "launcher") return "启动器";
-            if (id == "workspaces") return "工作区";
-            if (id == "active-window") return "当前窗口";
-            if (id == "media") return "媒体";
-            if (id == "tray") return "托盘";
-            if (id == "system-monitor") return "系统监控";
-            if (id == "divider") return "分隔线";
-            return string(id);
-        };
-        header(r, hasWidget ? widgetTitle(owner.key) : "顶栏", "settings", w, true);
-        auto &body = pane(*bodyLayer, w, bodyHeight(), 0, h, 0);
-        float y = 8;
-        prevBlock = -1;
-        for (const auto &row : rows) {
-            if (prevBlock >= 0 && row.block != prevBlock) {
-                place(*box(body, withAlpha(secondary, .23f)), 16, y + 4, w - 32, 1);
-                y += 9;
+        auto &r = renderTarget().renderer();
+        for (auto &live : ctxSettingsLive) {
+            const auto v = readWidgetSettingValue(owner.key, owner.instanceKey, live.spec.settingKey);
+            if (live.spec.kind == WidgetControlSpec::Kind::Toggle) {
+                const bool nextVal = v.is_boolean() ? v.get<bool>() : live.spec.defaultBool;
+                live.toggleVal = nextVal;
+                live.isDefault = (nextVal == live.spec.defaultBool);
+                if (live.toggleCapsule) {
+                    live.toggleCapsule->setFill(nextVal ? accent : look.track);
+                    if (nextVal)
+                        live.toggleCapsule->setBorder(accent, 1.5f);
+                    else
+                        live.toggleCapsule->clearBorder();
+                }
+            } else if (live.spec.kind == WidgetControlSpec::Kind::Slider) {
+                const int nextVal = clamp(v.is_number() ? int(lround(v.get<double>())) : live.spec.defaultInt,
+                                          live.spec.from, live.spec.to);
+                const bool changed = nextVal != live.sliderVal;
+                live.sliderVal = nextVal;
+                live.isDefault = (nextVal == live.spec.defaultInt);
+                constexpr float rangePad = 8.f;
+                const float usable = max(0.f, live.sliderTrackW - 2.f * rangePad);
+                const float frac = live.spec.to > live.spec.from
+                                       ? float(nextVal - live.spec.from) / float(live.spec.to - live.spec.from)
+                                       : 0.f;
+                const float fillW = rangePad + clamp(frac, 0.f, 1.f) * usable;
+                if (live.sliderFill)
+                    live.sliderFill->setSize(fillW, 30.f);
+                if (live.sliderThumb)
+                    live.sliderThumb->setPosition(clamp(fillW - 5.f, 0.f, max(0.f, live.sliderTrackW - 10.f)), 0.f);
+                if (live.sliderLbl) {
+                    live.sliderLbl->setText(to_string(nextVal) + string(live.spec.suffix));
+                    live.sliderLbl->measure(r);
+                }
+                if (changed && !reduce && live.sliderTrack) {
+                    live.sliderTick.value = nextVal;
+                    live.sliderTick.start = micros();
+                }
+            } else if (live.spec.kind == WidgetControlSpec::Kind::Swatch) {
+                const string nextStr = v.is_string() ? v.get<string>() : string(live.spec.defaultStr);
+                int idx = 0;
+                for (size_t i = 0; i < live.spec.options.size(); ++i)
+                    if (live.spec.options[i].value == nextStr)
+                        idx = int(i);
+                const bool changed = idx != live.swatchIdx;
+                live.swatchVal = nextStr;
+                live.swatchIdx = idx;
+                live.isDefault = (nextStr == live.spec.defaultStr);
+                const float targetX = float(idx) * (22.f + 6.f);
+                if (reduce)
+                    live.swatchT.jump(targetX);
+                else
+                    live.swatchT.target(targetX);
+                if (changed && !reduce) {
+                    live.swatchFlashStart = micros();
+                    live.swatchFlashIdx = idx;
+                }
+            } else if (live.spec.kind == WidgetControlSpec::Kind::Choice) {
+                const string nextStr = v.is_string() ? v.get<string>() : string(live.spec.defaultStr);
+                live.choiceVal = nextStr;
+                live.isDefault = (nextStr == live.spec.defaultStr);
+                if (live.choiceLbl) {
+                    string display = nextStr;
+                    for (const auto &opt : live.spec.options)
+                        if (opt.value == nextStr)
+                            display = string(opt.label);
+                    live.choiceLbl->setText(display);
+                    live.choiceLbl->measure(r);
+                }
             }
-            // ContextMenuRow.qml: 6px-rounded card surface, 32px tall, 10px glyph inset.
-            place(*box(body, look.face, 6.f), 8, y, w - 16, 32);
-            action(body, {8, y, w - 16, 32},
-                   {Action::ContextAction, owner.section, Audio::Output, uint32_t(max(0, owner.index)), row.id}, 6.f);
-            glyph(body, r, row.icon, 26, y + 16, 16, row.id == "remove" ? hex("#FF6680") : secondary);
-            line(body, r, row.text, 44, y + 16, w - 60, 13, FontWeight::Normal);
-            y += 38;
-            prevBlock = row.block;
+            live.revertT.target((!live.isDefault) ? 1.f : 0.f);
+            if (live.revertNode)
+                live.revertNode->setVisible(!live.isDefault || live.revertT.current > 0.01f);
+        }
+        requestUpdate();
+    }
+    void contextPanel(Renderer &r) {
+        const string targetKey = owner.instanceKey.empty() ? owner.key : owner.instanceKey;
+        if (targetKey != ctxTargetKey) {
+            ctxTargetKey = targetKey;
+            resetCtxMenuState();
+        }
+        const bool hasWidget = !owner.instanceKey.empty() && !owner.key.empty();
+        const bool hasSettings = hasWidget && hasWidgetSettings(owner.key);
+        const bool inlineSettings = hasWidget && hasInlineWidgetControls(owner.key);
+        const bool layoutMode = host.isLayoutMode ? host.isLayoutMode() : false;
+        const auto *def = hasWidget ? widgetDefinition(owner.key) : nullptr;
+        const auto &catalog = catalogWidgets();
+        constexpr float w = 260.f;
+        constexpr float pad = 8.f;
+        constexpr float contentW = w - 2.f * pad; // 244
+        constexpr float rowH = 32.f;
+        constexpr float blockGap = 6.f;
+        constexpr float cardR = 6.f;
+
+        struct MenuRow {
+            string id, text, icon, trailing;
+            int block = 0;
+            bool enabled = true;
+            bool danger = false;
+            Action act{Action::Dismiss};
+        };
+        vector<MenuRow> rootRows;
+        rootRows.push_back({"layout", "布局模式", "lazer:layout.svg", layoutMode ? "开" : "关", 0, true, false,
+                            {Action::ContextAction, owner.section, Audio::Output, uint32_t(max(0, owner.index)),
+                             "layout-mode"}});
+        if (hasWidget) {
+            rootRows.push_back({"move", "移动小组件", "lazer:widget-move.svg", "chevron", 0, true, false,
+                                {Action::CtxPage, 1, Audio::Output, 0, "move"}});
+            Action settingsAct = inlineSettings
+                                     ? Action{Action::CtxPage, 1, Audio::Output, 0, "widget-settings"}
+                                     : Action{Action::ContextAction, owner.section, Audio::Output,
+                                              uint32_t(max(0, owner.index)), "open-settings"};
+            rootRows.push_back({"settings", "小组件设置", "lazer:settings.svg", "chevron", 1, hasSettings, false,
+                                std::move(settingsAct)});
+        }
+        rootRows.push_back({"add", "添加小组件", "lazer:widget-add.svg", "chevron", 1, true, false,
+                            {Action::CtxPage, 1, Audio::Output, 0, "add-widget"}});
+        if (hasWidget) {
+            rootRows.push_back({"remove", "移除小组件", "lazer:widget-remove.svg", "", 1, true, true,
+                                {Action::ContextAction, owner.section, Audio::Output, uint32_t(max(0, owner.index)),
+                                 "remove"}});
+        }
+        rootRows.push_back({"shell", "桌面设置", "lazer:desktop.svg", "", 2, true, false,
+                            {Action::ContextAction, owner.section, Audio::Output, uint32_t(max(0, owner.index)),
+                             "shell-settings"}});
+
+        int secIdx = owner.section, slotIdx = owner.index;
+        if (hasWidget && !host.config.managed) {
+            int foundIdx = -1;
+            const int foundSec = ctxSectionIndexFromKey(host.config, owner.instanceKey, foundIdx);
+            if (foundSec >= 0) {
+                secIdx = foundSec;
+                slotIdx = foundIdx;
+            }
+        }
+        const bool canLeft = hasWidget && slotIdx > 0;
+        const bool canRight = hasWidget && secIdx >= 0 && secIdx < 3 &&
+                              size_t(slotIdx + 1) < host.config.sections[size_t(secIdx)].size();
+        vector<MenuRow> moveRows = {
+            {"left", "左移", "lazer:chevron-left.svg", "", 0, canLeft, false,
+             {Action::ContextAction, secIdx, Audio::Output, uint32_t(max(0, slotIdx)), "move-left"}},
+            {"right", "右移", "lazer:chevron-right.svg", "", 0, canRight, false,
+             {Action::ContextAction, secIdx, Audio::Output, uint32_t(max(0, slotIdx)), "move-right"}},
+            {"section", "移到分区", "lazer:sidebar-return.svg", "", 0, hasWidget, false,
+             {Action::ContextAction, secIdx, Audio::Output, uint32_t(max(0, slotIdx)), "move-section"}},
+        };
+
+        auto measureBlocksH = [&](const vector<MenuRow> &rows) {
+            float total = 0.f;
+            int prev = -1;
+            for (const auto &row : rows) {
+                if (prev >= 0 && row.block != prev)
+                    total += blockGap;
+                total += rowH;
+                prev = row.block;
+            }
+            return total;
+        };
+        const float rootH = measureBlocksH(rootRows);
+        const float moveH = measureBlocksH(moveRows);
+        const int catRows = int((catalog.size() + 1) / 2);
+        const float addH = 4.f + float(catRows) * 34.f + float(max(0, catRows - 1)) * 2.f;
+
+        float settingsH = 32.f;
+        if (def && !def->controls.empty()) {
+            settingsH = 0.f;
+            for (size_t i = 0; i < def->controls.size(); ++i) {
+                const auto &c = def->controls[i];
+                if (i > 0)
+                    settingsH += 8.f;
+                if (c.kind == WidgetControlSpec::Kind::Toggle)
+                    settingsH += 44.f;
+                else if (c.kind == WidgetControlSpec::Kind::Slider)
+                    settingsH += 52.f;
+                else if (c.kind == WidgetControlSpec::Kind::Swatch)
+                    settingsH += 68.f;
+                else if (c.kind == WidgetControlSpec::Kind::Choice) {
+                    const bool open = ctxChoiceOpen[string(c.settingKey)];
+                    settingsH += 52.f + (open ? 5.f + min(200.f, float(c.options.size()) * 30.f + 18.f) + 9.f : 0.f);
+                }
+            }
+        }
+        clearCtxHandles();
+        ctxPageHeights[""] = rootH;
+        ctxPageHeights["move"] = moveH;
+        ctxPageHeights["add-widget"] = addH;
+        ctxPageHeights["widget-settings"] = settingsH;
+
+        ctxTargetH = ctxPageHeights[ctxPage];
+        const float hw = ctxHeaderWeight();
+        const float headerH = 32.f * hw;
+        const float headerGap = 6.f * hw;
+        const float clipH = ctxSwapActive ? lerp(ctxFromH, ctxTargetH, ctxSlide.current) : ctxTargetH;
+        const float totalBodyH = pad * 2.f + headerH + headerGap + clipH;
+
+        rootPanel(w, 48.f + totalBodyH);
+        const string titleText = hasWidget ? string(widgetDisplayTitle(owner.key)) : "顶部栏";
+        const string_view titleIcon = hasWidget ? widgetIconSpec(owner.key) : "lazer:settings.svg";
+        ctxHeaderIcon(r, titleText, titleIcon, w);
+
+        auto *body = bodyLayer;
+        // Local origin inside bodyLayer (pad=8).
+        const float baseOx = originX, baseOy = originY;
+        const bool regEnabled = !ctxSwapActive;
+
+        // Subpage header (back arrow + title). Slides with the page clock.
+        ctxHeaderNode = child<Node>(*body);
+        place(*ctxHeaderNode, pad, pad, contentW, max(1.f, headerH));
+        ctxHeaderNode->setVisible(headerH > 0.5f);
+        ctxHeaderNode->setClipChildren(true);
+        place(*box(*ctxHeaderNode, look.face, cardR), 0.f, 0.f, contentW, 32.f);
+        if (regEnabled && !ctxPage.empty()) {
+            originX = baseOx + pad;
+            originY = baseOy + pad;
+            action(*ctxHeaderNode, {0.f, 0.f, 32.f, 32.f}, {Action::CtxPage, -1, Audio::Output, 0, ""}, cardR);
+        }
+        drawIconSpec(*ctxHeaderNode, r, "lazer:chevron-left.svg", 16.f, 16.f, 16.f, inkColor);
+        const string subTitle = ctxPageTitle(!ctxPage.empty() ? ctxPage : ctxOutgoingPage);
+        line(*ctxHeaderNode, r, subTitle, 36.f, 16.f, contentW - 46.f, 13.f, FontWeight::Bold);
+
+        // Clip viewport for stacked pages.
+        const float clipTop = pad + headerH + headerGap;
+        ctxPageClip = child<Node>(*body);
+        place(*ctxPageClip, pad, clipTop, contentW, max(1.f, clipH));
+        ctxPageClip->setClipChildren(true);
+
+        auto buildMenuPage = [&](const string &pageName, const vector<MenuRow> &rows, float pageH) {
+            const bool isIn = (ctxPage == pageName);
+            const bool isOut = ctxSwapActive && (ctxOutgoingPage == pageName);
+            if (!isIn && !isOut)
+                return;
+            auto *pg = child<Node>(*ctxPageClip);
+            place(*pg, 0.f, 0.f, contentW, pageH);
+            ctxPageNodes[pageName] = pg;
+            float y = 0.f;
+            size_t start = 0;
+            while (start < rows.size()) {
+                size_t end = start + 1;
+                while (end < rows.size() && rows[end].block == rows[start].block)
+                    ++end;
+                const float bh = float(end - start) * rowH;
+                place(*box(*pg, look.face, cardR), 0.f, y, contentW, bh);
+                for (size_t i = start; i < end; ++i) {
+                    const auto &row = rows[i];
+                    const float ry = y + float(i - start) * rowH;
+                    auto *rn = child<Node>(*pg);
+                    place(*rn, 0.f, ry, contentW, rowH);
+                    rn->setOpacity(row.enabled ? 1.f : 0.42f);
+                    if (isIn && regEnabled && row.enabled) {
+                        originX = baseOx + pad;
+                        originY = baseOy + clipTop + ry;
+                        action(*rn, {0.f, 0.f, contentW, rowH}, row.act, cardR);
+                    }
+                    const Color iconCol = row.danger ? hex("#FF6680") : secondary;
+                    drawIconSpec(*rn, r, row.icon, 18.f, rowH * 0.5f, 16.f, iconCol);
+                    const float trailReserve = row.trailing.empty() ? 10.f : 34.f;
+                    line(*rn, r, row.text, 36.f, rowH * 0.5f, contentW - 36.f - trailReserve, 13.f,
+                         FontWeight::Normal, !row.enabled);
+                    if (row.trailing == "chevron") {
+                        drawIconSpec(*rn, r, "lazer:chevron-right.svg", contentW - 15.f, rowH * 0.5f, 14.f, secondary);
+                    } else if (!row.trailing.empty()) {
+                        auto *tl = label(*rn, row.trailing, 11.f, secondary, FontWeight::Normal);
+                        tl->measure(r);
+                        tl->setPosition(round(contentW - 8.f - tl->width()), round(rowH * 0.5f - tl->height() * 0.5f));
+                    }
+                }
+                y += bh + blockGap;
+                start = end;
+            }
+        };
+
+        buildMenuPage("", rootRows, rootH);
+        buildMenuPage("move", moveRows, moveH);
+
+        // Add-widget 2-column compact catalog grid.
+        if (ctxPage == "add-widget" || (ctxSwapActive && ctxOutgoingPage == "add-widget")) {
+            const bool isIn = (ctxPage == "add-widget");
+            auto *pg = child<Node>(*ctxPageClip);
+            place(*pg, 0.f, 0.f, contentW, addH);
+            ctxPageNodes["add-widget"] = pg;
+            place(*box(*pg, look.face, cardR), 0.f, 0.f, contentW, addH);
+            const float cellW = floor((contentW - 4.f - 2.f) / 2.f);
+            for (size_t i = 0; i < catalog.size(); ++i) {
+                const auto &cw = catalog[i];
+                const int col = int(i % 2), row = int(i / 2);
+                const float cx = 2.f + float(col) * (cellW + 2.f);
+                const float cy = 2.f + float(row) * 36.f;
+                auto *cell = child<Node>(*pg);
+                place(*cell, cx, cy, cellW, 34.f);
+                if (isIn && regEnabled) {
+                    originX = baseOx + pad + cx;
+                    originY = baseOy + clipTop + cy;
+                    action(*cell, {0.f, 0.f, cellW, 34.f},
+                           {Action::CtxAddWidget, max(0, owner.section), Audio::Output, 0, string(cw.id)}, 5.f);
+                }
+                drawIconSpec(*cell, r, cw.icon, 15.f, 17.f, 14.f, secondary);
+                line(*cell, r, cw.label, 30.f, 17.f, cellW - 36.f, 12.f, FontWeight::Normal);
+            }
+        }
+
+        // Inline widget-settings page (LazerSettingsRow geometry + crescent revert button).
+        if (ctxPage == "widget-settings" || (ctxSwapActive && ctxOutgoingPage == "widget-settings")) {
+            const bool isIn = (ctxPage == "widget-settings");
+            auto *pg = child<Node>(*ctxPageClip);
+            place(*pg, 0.f, 0.f, contentW, settingsH);
+            ctxPageNodes["widget-settings"] = pg;
+            if (!def || def->controls.empty()) {
+                alignText(r, *label(*pg, "这个小组件没有可调选项", 11.f, secondary), contentW * 0.5f, 16.f, true);
+            } else {
+                float y = 0.f;
+                constexpr float revertW = 28.f;
+                constexpr float revertVisW = revertW + cardR; // 34
+                constexpr float bodyW = contentW - revertW;   // 216
+                constexpr float innerPad = 12.f;
+                constexpr float innerW = bodyW - innerPad * 2.f; // 192
+                for (size_t i = 0; i < def->controls.size(); ++i) {
+                    if (i > 0)
+                        y += 8.f;
+                    const auto &spec = def->controls[i];
+                    const auto liveVal = readWidgetSettingValue(owner.key, owner.instanceKey, spec.settingKey);
+                    float mainH = 44.f;
+                    float totalH = 44.f;
+                    if (spec.kind == WidgetControlSpec::Kind::Slider) {
+                        mainH = totalH = 52.f;
+                    } else if (spec.kind == WidgetControlSpec::Kind::Swatch) {
+                        mainH = totalH = 68.f;
+                    } else if (spec.kind == WidgetControlSpec::Kind::Choice) {
+                        mainH = 52.f;
+                        const bool open = ctxChoiceOpen[string(spec.settingKey)];
+                        totalH = mainH + (open ? 5.f + min(200.f, float(spec.options.size()) * 30.f + 18.f) + 9.f : 0.f);
+                    }
+                    CtxSettingLive live;
+                    live.spec = spec;
+                    live.y = y;
+                    live.bodyH = mainH;
+                    live.rowW = contentW;
+                    // Crescent revert button (z=0 beneath cardSurface at z=1).
+                    auto *rowRoot = child<Node>(*pg);
+                    place(*rowRoot, 0.f, y, contentW, totalH);
+                    auto *revNode = child<Node>(*rowRoot);
+                    revNode->setZIndex(0);
+                    revNode->setClipChildren(false);
+                    auto *revBg = box(*revNode, ctxResetSurface(look, false), 0.f);
+                    revBg->setRadii({0.f, cardR, cardR, 0.f});
+                    place(*revBg, 0.f, 0.f, revertVisW, mainH);
+                    auto *revIcon = svg(*revNode, r, "undo.svg", 14.f, secondary);
+                    revIcon->setPosition(round(cardR + 7.f), round((mainH - 14.f) * 0.5f));
+                    live.revertNode = revNode;
+                    live.revertBg = revBg;
+                    live.revertIcon = revIcon;
+
+                    // Card surface (z=1).
+                    auto *cardNode = child<Node>(*rowRoot);
+                    cardNode->setZIndex(1);
+                    place(*cardNode, 0.f, 0.f, bodyW, mainH);
+                    auto *cardBg = box(*cardNode, look.face, cardR);
+                    place(*cardBg, 0.f, 0.f, bodyW, mainH);
+                    live.cardBg = cardBg;
+
+                    if (spec.kind == WidgetControlSpec::Kind::Toggle) {
+                        const bool val = liveVal.is_boolean() ? liveVal.get<bool>() : spec.defaultBool;
+                        live.toggleVal = val;
+                        live.isDefault = (val == spec.defaultBool);
+                        auto *capsule = box(*cardNode, val ? accent : look.track, 10.f);
+                        if (val)
+                            capsule->setBorder(accent, 1.5f);
+                        place(*capsule, bodyW - innerPad - 44.f, 12.f, 44.f, 20.f);
+                        line(*cardNode, r, spec.label, innerPad, 22.f, bodyW - innerPad * 2.f - 54.f, 13.f);
+                        live.toggleCapsule = capsule;
+                        if (isIn && regEnabled) {
+                            originX = baseOx + pad;
+                            originY = baseOy + clipTop + y;
+                            action(*cardNode, {0.f, 0.f, bodyW, mainH},
+                                   {Action::CtxSettingToggle, 0, Audio::Output, 0, string(spec.settingKey)}, cardR);
+                            regions.back().toggleCapsule = capsule;
+                            regions.back().toggleChecked = val;
+                        }
+                    } else if (spec.kind == WidgetControlSpec::Kind::Slider) {
+                        const int val = clamp(liveVal.is_number() ? int(lround(liveVal.get<double>())) : spec.defaultInt,
+                                              spec.from, spec.to);
+                        live.sliderVal = val;
+                        live.isDefault = (val == spec.defaultInt);
+                        const float trackW = min(240.f, floor(innerW * 0.55f));
+                        const float labelMaxW = max(1.f, innerW - trackW - 8.f);
+                        auto *lbl = label(*cardNode, spec.label, 11.f, look.inactive, FontWeight::Normal);
+                        lbl->setMaxWidth(labelMaxW);
+                        alignText(r, *lbl, innerPad, 17.f);
+                        auto *valLbl = label(*cardNode, to_string(val) + string(spec.suffix), 14.f, inkColor,
+                                             FontWeight::SemiBold);
+                        valLbl->setMaxWidth(labelMaxW);
+                        alignText(r, *valLbl, innerPad, 35.f);
+                        const float tx = bodyW - innerPad - trackW;
+                        const float ty = 11.f;
+                        auto *track = child<Node>(*cardNode);
+                        place(*track, tx, ty, trackW, 30.f);
+                        track->setTransformOrigin(trackW * 0.5f, 15.f);
+                        place(*box(*track, look.track, 4.f), 0.f, 0.f, trackW, 30.f);
+                        constexpr float rangePad = 8.f;
+                        const float usable = max(0.f, trackW - 2.f * rangePad);
+                        const float frac = spec.to > spec.from
+                                               ? float(val - spec.from) / float(spec.to - spec.from)
+                                               : 0.f;
+                        const float fillW = rangePad + clamp(frac, 0.f, 1.f) * usable;
+                        auto *fill = box(*track, accent, 4.f);
+                        place(*fill, 0.f, 0.f, fillW, 30.f);
+                        auto *thumb = box(*track, look.sliderThumb, 5.f);
+                        place(*thumb, clamp(fillW - 5.f, 0.f, max(0.f, trackW - 10.f)), 0.f, 10.f, 30.f);
+                        live.sliderTrack = track;
+                        live.sliderFill = fill;
+                        live.sliderThumb = thumb;
+                        live.sliderLbl = valLbl;
+                        live.sliderTrackW = trackW;
+                        live.sliderTick = {track, fill, val};
+                        if (isIn && regEnabled) {
+                            originX = baseOx + pad;
+                            originY = baseOy + clipTop + y;
+                            action(*cardNode, {tx, ty, trackW, 30.f},
+                                   {Action::CtxSettingSlider, spec.from, Audio::Output, uint32_t(spec.to),
+                                    string(spec.settingKey)},
+                                   4.f);
+                        }
+                    } else if (spec.kind == WidgetControlSpec::Kind::Swatch) {
+                        const string cur = liveVal.is_string() ? liveVal.get<string>() : string(spec.defaultStr);
+                        int curIdx = 0;
+                        for (size_t oi = 0; oi < spec.options.size(); ++oi)
+                            if (spec.options[oi].value == cur)
+                                curIdx = int(oi);
+                        live.swatchVal = cur;
+                        live.swatchIdx = curIdx;
+                        live.isDefault = (cur == spec.defaultStr);
+                        line(*cardNode, r, spec.label, innerPad, 18.f, innerW, 11.f, FontWeight::Normal, true);
+                        const float stripY = 32.f;
+                        constexpr float chipSz = 22.f, chipGap = 6.f;
+                        for (size_t oi = 0; oi < spec.options.size(); ++oi) {
+                            const float cx = innerPad + float(oi) * (chipSz + chipGap);
+                            const auto src = dividerSwatchSource(spec.options[oi].value);
+                            const bool hollow = (src == "builtin");
+                            auto *chip = box(*cardNode, hollow ? transparent : ctxSwatchFill(src, look, secondary), 4.f);
+                            chip->setBorder(hollow ? secondary : withAlpha(inkColor, 0.22f), hollow ? 1.5f : 1.f);
+                            place(*chip, cx, stripY, chipSz, chipSz);
+                            auto *ring = box(*cardNode, transparent, 5.f);
+                            ring->setBorder(inkColor, 1.5f);
+                            ring->setOpacity(0.f);
+                            place(*ring, cx - 2.f, stripY - 2.f, chipSz + 4.f, chipSz + 4.f);
+                            live.swatchRings.push_back(ring);
+                            if (isIn && regEnabled) {
+                                originX = baseOx + pad;
+                                originY = baseOy + clipTop + y;
+                                action(*cardNode, {cx, stripY, chipSz, chipSz},
+                                       {Action::CtxSettingSwatch, int(oi), Audio::Output, 0, string(spec.settingKey)},
+                                       4.f);
+                            }
+                        }
+                        auto *ind = box(*cardNode, accent, 1.5f);
+                        const float ix = innerPad + float(curIdx) * (chipSz + chipGap);
+                        place(*ind, ix, stripY + chipSz + 2.f, chipSz, 3.f);
+                        live.swatchIndicator = ind;
+                        live.swatchT.jump(float(curIdx) * (chipSz + chipGap));
+                    } else if (spec.kind == WidgetControlSpec::Kind::Choice) {
+                        const string cur = liveVal.is_string() ? liveVal.get<string>() : string(spec.defaultStr);
+                        live.choiceVal = cur;
+                        live.isDefault = (cur == spec.defaultStr);
+                        const bool open = ctxChoiceOpen[string(spec.settingKey)];
+                        string curLabel = cur;
+                        for (const auto &opt : spec.options)
+                            if (opt.value == cur)
+                                curLabel = string(opt.label);
+                        if (open)
+                            cardBg->setBorder(accent, 2.f);
+                        auto *fl = label(*cardNode, spec.label, 11.f, look.inactive, FontWeight::Normal);
+                        fl->setMaxWidth(bodyW - innerPad * 2.f - 22.f);
+                        alignText(r, *fl, innerPad, 16.f);
+                        auto *vl = label(*cardNode, curLabel, 13.f, inkColor, FontWeight::SemiBold);
+                        vl->setMaxWidth(bodyW - innerPad * 2.f - 22.f);
+                        alignText(r, *vl, innerPad, 35.f);
+                        live.choiceLbl = vl;
+                        drawIconSpec(*cardNode, r, open ? "lazer:chevron-up.svg" : "lazer:chevron-down.svg",
+                                     bodyW - innerPad - 8.f, 26.f, 16.f, look.inactive);
+                        if (isIn && regEnabled) {
+                            originX = baseOx + pad;
+                            originY = baseOy + clipTop + y;
+                            action(*cardNode, {0.f, 0.f, bodyW, mainH},
+                                   {Action::CtxSettingChoiceHead, 0, Audio::Output, 0, string(spec.settingKey)}, cardR);
+                        }
+                        if (open) {
+                            const float listH = min(200.f, float(spec.options.size()) * 30.f + 18.f);
+                            auto *drop = box(*rowRoot, look.railInk, cardR);
+                            drop->setBorder(accent, 2.f);
+                            drop->setZIndex(2);
+                            place(*drop, 0.f, mainH + 5.f, bodyW, listH);
+                            for (size_t oi = 0; oi < spec.options.size(); ++oi) {
+                                const auto &opt = spec.options[oi];
+                                const float oy = 9.f + float(oi) * 30.f;
+                                const bool sel = (opt.value == cur);
+                                if (sel)
+                                    place(*box(*drop, accent, 5.f), 9.f, oy, bodyW - 18.f, 30.f);
+                                if (isIn && regEnabled) {
+                                    originX = baseOx + pad;
+                                    originY = baseOy + clipTop + y + mainH + 5.f;
+                                    action(*drop, {9.f, oy, bodyW - 18.f, 30.f},
+                                           {Action::CtxSettingChoiceOpt, int(oi), Audio::Output, 0,
+                                            string(spec.settingKey)},
+                                           5.f);
+                                }
+                                line(*drop, r, opt.label, 24.f, oy + 15.f, bodyW - 48.f, 13.f,
+                                     sel ? FontWeight::SemiBold : FontWeight::Normal);
+                            }
+                        }
+                    }
+
+                    // Initialize revert strip position & register independent reset hit zone.
+                    const float revVisX = contentW - revertVisW;
+                    const float revHidX = revVisX - revertVisW;
+                    live.revertT.jump(live.isDefault ? 0.f : 1.f);
+                    place(*revNode, lerp(revHidX, revVisX, live.revertT.current), 0.f, revertVisW, mainH);
+                    revNode->setVisible(!live.isDefault);
+                    if (isIn && regEnabled) {
+                        originX = baseOx + pad;
+                        originY = baseOy + clipTop + y;
+                        action(*revNode, {bodyW - lerp(revHidX, revVisX, live.revertT.current), 0.f, revertW, mainH},
+                               {Action::CtxSettingReset, 0, Audio::Output, 0, string(spec.settingKey)}, cardR);
+                        // Actually place the hit rect in pg coordinates directly.
+                        regions.back().rect = {baseOx + pad + bodyW, baseOy + clipTop + y, revertW, mainH};
+                    }
+                    ctxSettingsLive.push_back(std::move(live));
+                    y += totalH;
+                }
+            }
+        }
+        originX = baseOx;
+        originY = baseOy;
+        // Position pages & header immediately on frame 0 so there is zero snap.
+        const float dist = max(contentW, 260.f);
+        const float p = ctxSlide.current;
+        if (ctxHeaderNode) {
+            float hx = 0.f, hop = ctxPage.empty() ? 0.f : 1.f;
+            if (ctxSwapActive) {
+                if (ctxPage.empty() && !ctxOutgoingPage.empty()) {
+                    hx = -ctxSlideSign * dist * p;
+                    hop = 1.f - p;
+                } else if (!ctxPage.empty() && ctxOutgoingPage.empty()) {
+                    hx = ctxSlideSign * dist * (1.f - p);
+                    hop = p;
+                } else {
+                    hop = 1.f;
+                }
+            }
+            ctxHeaderNode->setPosition(pad + round(hx), pad);
+            ctxHeaderNode->setOpacity(hop);
+        }
+        for (const auto &[pname, pnode] : ctxPageNodes) {
+            if (!pnode)
+                continue;
+            if (pname == ctxPage) {
+                pnode->setPosition(round(ctxSwapActive ? ctxSlideSign * dist * (1.f - p) : 0.f), 0.f);
+                pnode->setOpacity(ctxSwapActive ? p : 1.f);
+            } else if (pname == ctxOutgoingPage) {
+                pnode->setPosition(round(-ctxSlideSign * dist * p), 0.f);
+                pnode->setOpacity(1.f - p);
+            }
         }
     }
     void syncHintHeaderText(Renderer &r, float w, const string &newTitle, const string &newSummary, bool allowFade) {
@@ -1603,6 +2280,14 @@ class Flyout final : public Surface {
                 if (!bottom() && py < mainRect.y + 48.f)
                     continue;
             }
+            if (r.action.type == Action::CtxSettingReset) {
+                bool activeReset = false;
+                for (const auto &live : ctxSettingsLive)
+                    if (live.spec.settingKey == r.action.key && !live.isDefault)
+                        activeReset = true;
+                if (!activeReset)
+                    continue;
+            }
             if ((r.column ? subRect : mainRect).contains(px, py) && r.rect.contains(px, py))
                 return &r;
         }
@@ -1717,6 +2402,7 @@ class Flyout final : public Surface {
         } else {
             if (hintView)
                 hintView->detach();
+            clearCtxHandles();
             if (face)
                 root.removeChild(face);
             face = headerLayer = bodyLayer = bodyClip = bodyContents = outHeader = outBody = nullptr;
@@ -1928,6 +2614,84 @@ class Flyout final : public Surface {
                 }
             }
         }
+        if (owner.type == Control::Context && ctxHeaderNode && ctxPageClip) {
+            if (ctxSwapActive) {
+                moving |= ctxSlide.advance(slowMs, reduce, Ease::OutCubic);
+                const float p = ctxSlide.current;
+                const float hw = ctxHeaderWeight();
+                const float headerH = 32.f * hw;
+                const float headerGap = 6.f * hw;
+                const float clipH = lerp(ctxFromH, ctxTargetH, p);
+                const float totalBodyH = 16.f + headerH + headerGap + clipH;
+                const float frameH = min(float(height()), 48.f + totalBodyH);
+                mainRect.h = frameH;
+                mainRect.y = bottom() ? height() - frameH : 0.f;
+                const float dist = max(244.f, 260.f);
+                ctxHeaderNode->setVisible(headerH > 0.5f);
+                ctxHeaderNode->setSize(244.f, max(1.f, headerH));
+                float hx = 0.f, hop = 1.f;
+                if (ctxPage.empty() && !ctxOutgoingPage.empty()) {
+                    hx = -ctxSlideSign * dist * p;
+                    hop = 1.f - p;
+                } else if (!ctxPage.empty() && ctxOutgoingPage.empty()) {
+                    hx = ctxSlideSign * dist * (1.f - p);
+                    hop = p;
+                }
+                ctxHeaderNode->setPosition(8.f + round(hx), 8.f);
+                ctxHeaderNode->setOpacity(hop);
+                ctxPageClip->setPosition(8.f, 8.f + headerH + headerGap);
+                ctxPageClip->setSize(244.f, max(1.f, clipH));
+                for (const auto &[pname, pnode] : ctxPageNodes) {
+                    if (!pnode)
+                        continue;
+                    if (pname == ctxPage) {
+                        pnode->setPosition(round(ctxSlideSign * dist * (1.f - p)), 0.f);
+                        pnode->setOpacity(p);
+                    } else if (pname == ctxOutgoingPage) {
+                        pnode->setPosition(round(-ctxSlideSign * dist * p), 0.f);
+                        pnode->setOpacity(1.f - p);
+                    }
+                }
+                if (p >= 1.f) {
+                    ctxOutgoingPage.clear();
+                    ctxSwapActive = false;
+                    refresh();
+                }
+            }
+            for (auto &live : ctxSettingsLive) {
+                moving |= live.revertT.advance(fast, reduce, Ease::OutQuint);
+                if (live.revertNode) {
+                    constexpr float revertVisW = 34.f;
+                    const float visX = live.rowW - revertVisW;
+                    const float hidX = visX - revertVisW;
+                    live.revertNode->setPosition(round(lerp(hidX, visX, live.revertT.current)), 0.f);
+                    live.revertNode->setVisible(!live.isDefault || live.revertT.current > 0.01f);
+                }
+                if (live.revertBg && live.revertIcon) {
+                    const bool rh = highlight && highlight->type == Action::CtxSettingReset &&
+                                    highlight->key == live.spec.settingKey;
+                    live.revertBg->setFill(ctxResetSurface(look, rh));
+                    live.revertIcon->setForegroundTint(fixedColorSpec(rh ? accent : secondary));
+                }
+                if (live.sliderTrack)
+                    moving |= live.sliderTick.draw(live.sliderPulse, look, reduce || closing);
+                if (live.swatchIndicator) {
+                    moving |= live.swatchT.advance(fast, reduce, Ease::OutQuint);
+                    live.swatchIndicator->setPosition(12.f + live.swatchT.current, 32.f + 22.f + 2.f);
+                    for (size_t oi = 0; oi < live.swatchRings.size(); ++oi) {
+                        const bool sh = highlight && highlight->type == Action::CtxSettingSwatch &&
+                                        highlight->key == live.spec.settingKey && highlight->id == int(oi) &&
+                                        live.swatchIdx != int(oi);
+                        live.swatchRings[oi]->setOpacity(sh ? 0.35f : 0.f);
+                    }
+                }
+                if (live.cardBg && live.spec.kind != WidgetControlSpec::Kind::Choice) {
+                    const bool ch = highlight && highlight->key == live.spec.settingKey &&
+                                    highlight->type != Action::CtxSettingReset;
+                    live.cardBg->setFill(ch ? look.rowHover : look.face);
+                }
+            }
+        }
         if (owner.type == Control::Hint && hintView && hintView->mounted()) {
             moving |= hintView->prepare(renderTarget().renderer(), look, reduce);
             if (hintOutTitleLbl && hintOutTitleLbl->visible()) {
@@ -2118,8 +2882,94 @@ class Flyout final : public Surface {
                 host.media->seek(llround(unit((px - h.rect.x) / h.rect.w) * p->length));
             return;
         }
+        if (a.type == Action::CtxSettingSlider) {
+            for (const auto &live : ctxSettingsLive) {
+                if (live.spec.settingKey != a.key || live.spec.kind != WidgetControlSpec::Kind::Slider)
+                    continue;
+                const int lo = live.spec.from, hi = live.spec.to, st = max(1, live.spec.step);
+                int val = lo + int(lround(sliderFrac * float(hi - lo) / float(st))) * st;
+                val = clamp(val, lo, hi);
+                if (val != live.sliderVal)
+                    commitCtxSetting(owner.key, owner.instanceKey, a.key, val);
+                break;
+            }
+            return;
+        }
         if (auto d = device(*host.audio, a.kind, a.device); d && d->volumeWritable)
             host.audio->setVolume(a.kind, a.device, lround(sliderFrac * 150.f));
+    }
+    void commitCtxSetting(string_view widgetId, string_view instanceKey, string_view settingKey,
+                          const nlohmann::ordered_json &value) {
+        if (widgetId.empty() || instanceKey.empty() || settingKey.empty())
+            return;
+        const string wid(widgetId), ik(instanceKey), sk(settingKey);
+        if (host.config.managed) {
+            if (host.configLease && host.configLease->ready()) {
+                host.configLease->request(
+                    ConfigLease::Domain::Settings,
+                    [wid, ik, sk, value] {
+                        const auto written = ConfigStore::update("settings", [&](nlohmann::ordered_json &doc) {
+                            applyWidgetInstanceSetting(doc, wid, ik, sk, value);
+                        });
+                        if (written.ok)
+                            trace("config_write", "domain=settings ok=1 widget=%s key=%s", ik.c_str(), sk.c_str());
+                        return written.ok;
+                    },
+                    [] {});
+            }
+            return;
+        }
+        const auto written = ConfigStore::update("settings", [&](nlohmann::ordered_json &doc) {
+            applyWidgetInstanceSetting(doc, wid, ik, sk, value);
+        });
+        if (written.ok) {
+            trace("config_write", "domain=settings ok=1 widget=%s key=%s via=standalone", ik.c_str(), sk.c_str());
+            if (host.onStandaloneConfigChanged)
+                host.onStandaloneConfigChanged();
+        } else {
+            trace("config_write_failed", "domain=settings error=%s widget=%s key=%s", written.error.c_str(),
+                  ik.c_str(), sk.c_str());
+        }
+    }
+    void commitCtxAddWidget(string_view widgetId, int section) {
+        const string wid(widgetId);
+        if (host.config.managed)
+            return;
+        string createdKey;
+        const auto written = ConfigStore::update("layout", [&](nlohmann::ordered_json &doc) {
+            createdKey = applyAddWidget(doc, wid, section);
+        });
+        if (!written.ok) {
+            trace("config_write_failed", "domain=layout error=%s action=add-widget id=%s", written.error.c_str(),
+                  wid.c_str());
+            return;
+        }
+        if (!createdKey.empty() && isInstanceScopedWidget(wid)) {
+            ConfigStore::update("settings", [&](nlohmann::ordered_json &doc) {
+                seedWidgetInstanceDefaults(doc, wid, createdKey);
+            });
+        }
+        trace("config_write", "domain=layout ok=1 action=add-widget key=%s section=%d via=standalone",
+              createdKey.c_str(), section);
+        if (host.onStandaloneConfigChanged)
+            host.onStandaloneConfigChanged();
+    }
+    void commitCtxRemoveWidget(string_view instanceKey) {
+        const string ik(instanceKey);
+        const auto written = ConfigStore::update("layout", [&](nlohmann::ordered_json &doc) {
+            applyRemoveWidget(doc, ik);
+        });
+        if (!written.ok) {
+            trace("config_write_failed", "domain=layout error=%s action=remove key=%s", written.error.c_str(),
+                  ik.c_str());
+            return;
+        }
+        ConfigStore::update("settings", [&](nlohmann::ordered_json &doc) {
+            removeWidgetInstanceSettings(doc, ik);
+        });
+        trace("config_write", "domain=layout ok=1 action=remove key=%s via=standalone", ik.c_str());
+        if (host.onStandaloneConfigChanged)
+            host.onStandaloneConfigChanged();
     }
     void invoke(Action a, int level) {
         flash = a;
@@ -2344,20 +3194,68 @@ class Flyout final : public Surface {
             if (host.audio && a.device && a.id > 0)
                 host.audio->moveStream(a.device, uint32_t(a.id));
             break;
+        case Action::CtxPage:
+            beginCtxPageSwap(a.key, float(a.id < 0 ? -1 : 1));
+            break;
+        case Action::CtxAddWidget:
+            commitCtxAddWidget(a.key, a.id);
+            break;
+        case Action::CtxSettingToggle: {
+            const auto cur = readWidgetSettingValue(owner.key, owner.instanceKey, a.key);
+            const bool next = !(cur.is_boolean() && cur.get<bool>());
+            commitCtxSetting(owner.key, owner.instanceKey, a.key, next);
+            break;
+        }
+        case Action::CtxSettingSlider:
+            break;
+        case Action::CtxSettingSwatch: {
+            if (const auto *def = widgetDefinition(owner.key)) {
+                for (const auto &spec : def->controls) {
+                    if (spec.settingKey == a.key && a.id >= 0 && size_t(a.id) < spec.options.size()) {
+                        commitCtxSetting(owner.key, owner.instanceKey, a.key, string(spec.options[size_t(a.id)].value));
+                        break;
+                    }
+                }
+            }
+            break;
+        }
+        case Action::CtxSettingChoiceHead:
+            ctxChoiceOpen[a.key] = !ctxChoiceOpen[a.key];
+            refresh();
+            break;
+        case Action::CtxSettingChoiceOpt: {
+            if (const auto *def = widgetDefinition(owner.key)) {
+                for (const auto &spec : def->controls) {
+                    if (spec.settingKey == a.key && a.id >= 0 && size_t(a.id) < spec.options.size()) {
+                        ctxChoiceOpen[a.key] = false;
+                        commitCtxSetting(owner.key, owner.instanceKey, a.key, string(spec.options[size_t(a.id)].value));
+                        refresh();
+                        break;
+                    }
+                }
+            }
+            break;
+        }
+        case Action::CtxSettingReset: {
+            const auto defs = widgetDefaults(owner.key);
+            if (auto it = defs.find(a.key); it != defs.end())
+                commitCtxSetting(owner.key, owner.instanceKey, a.key, *it);
+            break;
+        }
         case Action::ContextAction:
             if (host.config.managed && !a.key.empty()) {
                 host.dismiss();
                 const string line = "bar-context:" + a.key + ":" + to_string(a.id) + ":" + to_string(a.device);
                 const bool move = a.key == "move-left" || a.key == "move-right" || a.key == "move-section";
                 if (move && host.configLease && host.configLease->ready() &&
-                    layoutActionPossible(a.id, int(a.device), a.key)) {
+                    layoutActionPossible(a.id, int(a.device), a.key, owner.instanceKey)) {
                     const int section = a.id, index = int(a.device);
-                    const string action = a.key;
+                    const string action = a.key, ik = owner.instanceKey;
                     if (host.configLease->request(
                             ConfigLease::Domain::Layout,
-                            [section, index, action] {
+                            [section, index, action, ik] {
                                 const auto written = ConfigStore::update("layout", [&](nlohmann::ordered_json &doc) {
-                                    applyLayoutAction(doc, section, index, action);
+                                    applyLayoutAction(doc, section, index, action, ik);
                                 });
                                 if (written.ok)
                                     trace("config_write", "domain=layout ok=1 created=%d backup=%d action=%s",
@@ -2371,24 +3269,39 @@ class Flyout final : public Surface {
                 }
                 sendHost(line);
             } else if (!host.config.managed && !a.key.empty()) {
-                host.dismiss();
-                if (a.key == "shell-settings") {
+                if (a.key == "layout-mode") {
+                    const bool cur = host.isLayoutMode ? host.isLayoutMode() : false;
+                    if (host.onSetLayoutMode)
+                        host.onSetLayoutMode(!cur);
+                    host.dismiss();
+                    break;
+                }
+                if (a.key == "shell-settings" || a.key == "open-settings") {
+                    host.dismiss();
                     if (host.onOpenPreferences)
                         host.onOpenPreferences();
                     break;
                 }
+                if (a.key == "remove") {
+                    const string ik = owner.instanceKey;
+                    host.dismiss();
+                    if (!ik.empty())
+                        commitCtxRemoveWidget(ik);
+                    break;
+                }
                 const bool move = a.key == "move-left" || a.key == "move-right" || a.key == "move-section";
-                if (move && layoutActionPossible(a.id, int(a.device), a.key)) {
+                if (move && layoutActionPossible(a.id, int(a.device), a.key, owner.instanceKey)) {
                     const int section = a.id, index = int(a.device);
-                    const string action = a.key;
+                    const string action = a.key, ik = owner.instanceKey;
                     const auto written = ConfigStore::update("layout", [&](nlohmann::ordered_json &doc) {
-                        applyLayoutAction(doc, section, index, action);
+                        applyLayoutAction(doc, section, index, action, ik);
                     });
                     if (written.ok) {
-                        trace("config_write", "domain=layout ok=1 created=%d backup=%d action=%s via=standalone",
-                              written.created ? 1 : 0, written.backup.empty() ? 0 : 1, action.c_str());
+                        trace("config_write", "domain=layout ok=1 created=%d backup=%d action=%s key=%s via=standalone",
+                              written.created ? 1 : 0, written.backup.empty() ? 0 : 1, action.c_str(), ik.c_str());
                         if (host.onStandaloneConfigChanged)
                             host.onStandaloneConfigChanged();
+                        refresh();
                     } else {
                         trace("config_write_failed", "domain=layout error=%s action=%s via=standalone",
                               written.error.c_str(), action.c_str());
@@ -2412,6 +3325,18 @@ class Flyout final : public Surface {
             int cur = b.known && b.percent >= 0 ? b.percent : host.status.brightness;
             if (cur >= 0)
                 host.setBrightnessPercent(clamp(cur + direction * b.step, 1, 100));
+            return;
+        }
+        if (a.type == Action::CtxSettingSlider) {
+            for (const auto &live : ctxSettingsLive) {
+                if (live.spec.settingKey != a.key || live.spec.kind != WidgetControlSpec::Kind::Slider)
+                    continue;
+                const int lo = live.spec.from, hi = live.spec.to, st = max(1, live.spec.step);
+                const int val = clamp(live.sliderVal + direction * st, lo, hi);
+                if (val != live.sliderVal)
+                    commitCtxSetting(owner.key, owner.instanceKey, a.key, val);
+                break;
+            }
             return;
         }
         if (auto d = device(*host.audio, a.kind, a.device); d && d->volumeWritable)
@@ -2518,6 +3443,8 @@ class Flyout final : public Surface {
             hintTitleFade.jump(1.f);
             hintRailPulse = {};
             hintLastBindToken = c.type == Control::Hint && host.hint.bindToken == 0 ? 0 : hintLastBindToken;
+            ctxTargetKey.clear();
+            resetCtxMenuState();
             if (host.tray && (owner.type == Control::Item || c.type == Control::Item))
                 host.tray->openMenu(c.type == Control::Item ? c.key : "");
             const bool seamSwitch = face && !closing && owner.type != Control::None && owner != c && !reduce;
@@ -2565,6 +3492,15 @@ class Flyout final : public Surface {
     void refresh() {
         dirty = true;
         requestUpdate();
+    }
+    bool keepsContextOpen() const {
+        return !closing && owner.type == Control::Context && (ctxPage == "add-widget" || ctxPage == "move");
+    }
+    void refreshOrSyncContext() {
+        if (owner.type == Control::Context && !dirty && ctxPage == "widget-settings")
+            syncContextSettingsInPlace();
+        else
+            refresh();
     }
     void updateHintInPlace(const WindowHintState &next) {
         if (owner.type != Control::Hint || !hintView || !hintView->mounted() || dirty) {
@@ -2645,7 +3581,9 @@ class Flyout final : public Surface {
             return;
         }
         if (e.sym == XKB_KEY_Escape || e.sym == XKB_KEY_Left) {
-            if (!path.empty() && !collapsing) {
+            if (owner.type == Control::Context && !ctxPage.empty()) {
+                beginCtxPageSwap("", -1.f);
+            } else if (!path.empty() && !collapsing) {
                 hoveredParent = -1;
                 branch(-1, 0);
             } else
@@ -2747,7 +3685,7 @@ class Flyout final : public Surface {
                 if (h) {
                     pressed = h->action;
                     if (h->action.type == Action::Volume || h->action.type == Action::Seek ||
-                        h->action.type == Action::BrightnessSet) {
+                        h->action.type == Action::BrightnessSet || h->action.type == Action::CtxSettingSlider) {
                         drag = *h;
                         adjust(*h);
                     }
@@ -3462,7 +4400,7 @@ bool Controls::updateWindowHint(WindowHintState next, wl_output *output, float c
         trace("window_hint", "held=0");
         return true;
     }
-    if (suppressed)
+    if (suppressed || (flyout && !flyout->closing && flyout->owner.type == Control::Context))
         return true;
     deadline = 0;
     if (flyout && !flyout->closing && flyout->owner.type == Control::Hint &&
@@ -3807,10 +4745,26 @@ void Controls::syncSpectrum() {
     if (spectrum)
         spectrum->setEnabled(want);
 }
+bool Controls::keepContextOpen() const {
+    return flyout && flyout->keepsContextOpen();
+}
+void Controls::syncContextAfterLayout() {
+    if (!flyout || flyout->closing || flyout->owner.type != Control::Context)
+        return;
+    if (!flyout->owner.instanceKey.empty()) {
+        int newIdx = -1;
+        const int newSec = ctxSectionIndexFromKey(config, flyout->owner.instanceKey, newIdx);
+        if (newSec >= 0) {
+            flyout->owner.section = newSec;
+            flyout->owner.index = newIdx;
+        }
+    }
+    flyout->refresh();
+}
 void Controls::refresh(Control::Type type) {
     syncSpectrum();
     if (flyout && !flyout->closing && (type == Control::None || type == flyout->owner.type))
-        flyout->refresh();
+        flyout->refreshOrSyncContext();
     if (overlay && (type == Control::None || type == Control::Music))
         overlay->refresh();
     if (sidebar && !sidebar->isClosing())

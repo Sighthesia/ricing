@@ -1,4 +1,5 @@
 #include "bar.h"
+#include "widget_settings.h"
 #include "launcher_motion.h"
 #include "style.h"
 #include "theme_schedule.h"
@@ -36,14 +37,17 @@ struct Hit {
 };
 struct Slot {
     string key;
+    string instanceKey;
     float width;
     unsigned instance;
     int section = -1;
     int index = -1;
     float dividerAlpha = 0.14f;
+    string dividerColor = "default";
 };
 struct SlotBounds {
     string key;
+    string instanceKey;
     int section, index;
     float x, width;
 };
@@ -252,6 +256,28 @@ class BarScene {
     float pointerX = -1;
     vector<Hit> hits;
     vector<SlotBounds> slotBounds;
+    struct SectionBound {
+        float left = 0, right = 0;
+        bool hasWidgets = false;
+    } sectionBounds[3]{};
+    struct WidgetCenter {
+        string instanceKey;
+        float left = 0, right = 0, centerX = 0;
+    };
+    vector<WidgetCenter> widgetCenters[3];
+    struct DragState {
+        bool active = false;
+        string instanceKey, widgetId;
+        int srcSection = -1, srcIndex = -1;
+        int ghostSection = -1, ghostIndex = -1;
+        float visualCenterX = 0;
+    } layoutDrag;
+    Node *editOverlay = nullptr;
+    Box *dockZones[3]{};
+    Box *dropCaret = nullptr;
+    Tween editOpacity{};
+    vector<pair<string, Node *>> dragFadeTargets;
+    bool lastLayoutMode = false;
     vector<const Niri::Workspace *> spaces;
     unordered_map<string, const App *> apps;
     vector<function<void(Renderer &)>> updates;
@@ -1670,10 +1696,15 @@ class BarScene {
         out.showText = out.on && (!out.deviceLabel.empty() || out.charge >= 0);
         return out;
     }
-    bool showBrightnessText() const {
-        if (config.brightnessReadout == "off")
+    const BarSettings::InstanceStyle *slotStyle(string_view instanceKey) const {
+        return config.instanceStyle(instanceKey);
+    }
+    bool showBrightnessText(string_view instanceKey = {}) const {
+        const auto *st = slotStyle(instanceKey);
+        const string &mode = st ? st->brightnessReadout : config.brightnessReadout;
+        if (mode == "off")
             return false;
-        if (config.brightnessReadout == "transient")
+        if (mode == "transient")
             return brightnessReadoutUntil > 0 && micros() < brightnessReadoutUntil;
         return true;
     }
@@ -1683,10 +1714,12 @@ class BarScene {
             return {};
         return !d->title.empty() ? d->title : d->name;
     }
-    bool showVolumeText() const {
-        if (config.volumeReadout == "off" || volumeSinkLabel().empty())
+    bool showVolumeText(string_view instanceKey = {}) const {
+        const auto *st = slotStyle(instanceKey);
+        const string &mode = st ? st->volumeReadout : config.volumeReadout;
+        if (mode == "off" || volumeSinkLabel().empty())
             return false;
-        if (config.volumeReadout == "transient")
+        if (mode == "transient")
             return volumeReadoutUntil > 0 && micros() < volumeReadoutUntil;
         return true;
     }
@@ -1746,7 +1779,8 @@ class BarScene {
         return host.controls.mediaView().has;
     }
 
-    float ideal(Renderer &r, const string &id) {
+    float ideal(Renderer &r, const string &id, string_view instanceKey = {}) {
+        const auto *st = slotStyle(instanceKey);
         const float h = float(config.height);
         if (id == "settings")
             return 42;
@@ -1784,10 +1818,11 @@ class BarScene {
         if (id == "media" && hasMedia()) {
             const float coverSize = max(26.f, h - 6 - 8);
             const float textW = mediaTextWidth(r);
-            return max(float(config.mediaMinWidth), coverSize + 8 + 3 + 8 + textW + 20);
+            const int minW = st ? st->mediaMinWidth : config.mediaMinWidth;
+            return max(float(minW), coverSize + 8 + 3 + 8 + textW + 20);
         }
         if (id == "volume") {
-            if (showVolumeText())
+            if (showVolumeText(instanceKey))
                 return max(42.f, 24 + 5 + 2.5f + 5 + volumeReadoutWidth(r) + 10);
             return 42;
         }
@@ -1837,14 +1872,14 @@ class BarScene {
         }
         if (id == "brightness" && (brightnessPercent() >= 0 || host.controls.devices.brightness.known)) {
             float w = 42;
-            if (showBrightnessText())
+            if (showBrightnessText(instanceKey))
                 w = max(42.f, 24 + 5 + 2.5f + 5 + brightnessReadoutWidth(r) + 10);
             return w;
         }
         if (id == "battery" && (batteryPercent() >= 0 || host.controls.devices.battery.known))
             return 24 + 7 + 3 + 7 + batteryTextWidth(r) + 10;
-        if (id == "network" && (config.networkShowTraffic || !networkGlyph().empty())) {
-            if (config.networkShowTraffic)
+        if (id == "network" && ((st ? st->showTraffic : config.networkShowTraffic) || !networkGlyph().empty())) {
+            if (st ? st->showTraffic : config.networkShowTraffic)
                 return 24 + 8 + 3 + 8 + rateColumnWidth(r) + 10;
             return 42;
         }
@@ -2012,7 +2047,9 @@ class BarScene {
             const float textW = max(1.f, x + w - 12 - textX);
             mediaBandOffsetX = textX - x;
             mediaBandRightPad = 12.f;
-            if (host.controls.spectrum && config.showAudioSpectrum && !reduce && !host.controls.suppressEffects) {
+            const bool slotSpectrum = slotStyle(slot.instanceKey) ? slotStyle(slot.instanceKey)->showAudioSpectrum
+                                                                : config.showAudioSpectrum;
+            if (host.controls.spectrum && slotSpectrum && !reduce && !host.controls.suppressEffects) {
                 spectrumView.mount(*content);
                 if (auto *band = spectrumView.rootNode()) {
                     float slotW = w;
@@ -2138,7 +2175,7 @@ class BarScene {
             });
         } else if (id == "volume") {
             auto d = host.controls.sink();
-            const bool showText = showVolumeText();
+            const bool showText = showVolumeText(slot.instanceKey);
             const float readoutW = showText ? volumeReadoutWidth(r) : 0.f;
             const float contentW = 24 + 5 + 2.5f + (showText ? 5 + readoutW : 0.f);
             const float left = x + (w - contentW) / 2;
@@ -2211,8 +2248,18 @@ class BarScene {
             search->setPosition(x + 6, mid - 12);
             search->setOpacity(.85f);
         } else if (id == "divider") {
-            auto color = text;
-            color.a = slot.dividerAlpha;
+            const auto src = dividerSwatchSource(slot.dividerColor);
+            Color color = text;
+            if (src == "textPrimary")
+                color = light ? railInk : hex("#FFFFFF");
+            else if (src == "textMuted")
+                color = sub;
+            else if (src == "osuPink")
+                color = (host.controls.themeAdapt && host.controls.hostLook) ? host.controls.hostLook->logoTint
+                                                                           : hex("#FF66AA");
+            else if (src == "osuGreen")
+                color = light ? hex("#008F5B") : hex("#00FFA2");
+            color.a = clamp(slot.dividerAlpha, 0.05f, 1.0f);
             place(*box(*content, color, .75f), x + (w - 1.5f) / 2, mid - 11, 1.5f, 22);
         } else if (id == "active-window") {
             auto at = activeText();
@@ -2377,7 +2424,9 @@ class BarScene {
             const float fillFraction = eth ? 1.f : (connecting ? 1.f : wifiConnected ? clamp(signal / 100.f, 0.f, 1.f) : 0.f);
             const string iconFile = eth ? "../../bar/icons/network-wired.svg" : "../../bar/icons/wifi.svg";
             const float iconOpacity = (!wifiEnabled && !eth) ? .35f : (linkUp ? .92f : .6f);
-            if (config.networkShowTraffic) {
+            const bool showTraffic = slotStyle(slot.instanceKey) ? slotStyle(slot.instanceKey)->showTraffic
+                                                                 : config.networkShowTraffic;
+            if (showTraffic) {
                 const float left = x + 5;
                 const float trackX = left + 24 + 8;
                 const float colX = trackX + 3 + 8;
@@ -2459,7 +2508,7 @@ class BarScene {
                           mid + 15, trackW * fillFraction, 3);
             }
         } else if (id == "brightness") {
-            const bool showText = showBrightnessText();
+            const bool showText = showBrightnessText(slot.instanceKey);
             const float readoutW = showText ? brightnessReadoutWidth(r) : 0.f;
             const float contentW = 24 + 5 + 2.5f + (showText ? 5 + readoutW : 0.f);
             const float left = x + (w - contentW) / 2;
@@ -2582,6 +2631,15 @@ class BarScene {
         wsCells.clear();
         winToWs.clear();
         slotBounds.clear();
+        dragFadeTargets.clear();
+        for (int i = 0; i < 3; ++i) {
+            sectionBounds[i] = {};
+            widgetCenters[i].clear();
+        }
+        editOverlay = nullptr;
+        for (auto *&z : dockZones)
+            z = nullptr;
+        dropCaret = nullptr;
         updates.clear();
         clockDigits.clear();
         clockDialHand = nullptr;
@@ -2638,6 +2696,7 @@ class BarScene {
                        : activeWs != niri.workspaces.end() ? activeWs->activeWindow
                        : win != niri.windows.end() && !matchOutput ? win->id
                                                                    : 0;
+        const bool editing = host.layoutMode;
         Group groups[3];
         unordered_map<string, unsigned> occurrences;
         for (int i = 0; i < 3; ++i) {
@@ -2646,21 +2705,30 @@ class BarScene {
             for (auto &key : config.sections[i]) {
                 int currentIdx = idx++;
                 auto occurrence = occurrences[key]++;
-                float width = ideal(r, key);
-                if (!width || (key == "divider" && !g.empty() && g.back().key == key))
+                string instKey = currentIdx >= 0 && size_t(currentIdx) < config.instanceKeys[i].size()
+                                     ? config.instanceKeys[i][currentIdx]
+                                     : (key + ":" + to_string(occurrence));
+                float width = ideal(r, key, instKey);
+                if (!width || (!editing && key == "divider" && !g.empty() && g.back().key == key))
                     continue;
                 float alpha = 0.14f;
+                string colName = "default";
                 if (i >= 0 && i < 3 && currentIdx >= 0 && size_t(currentIdx) < config.dividerAlphas[i].size())
                     alpha = config.dividerAlphas[i][currentIdx];
-                g.push_back({key, width, occurrence, i, currentIdx, alpha});
+                if (i >= 0 && i < 3 && currentIdx >= 0 && size_t(currentIdx) < config.dividerColors[i].size())
+                    colName = config.dividerColors[i][currentIdx];
+                g.push_back({key, std::move(instKey), width, occurrence, i, currentIdx, alpha, std::move(colName)});
             }
         }
         bool overflowed[3]{};
-        overflowed[1] = fit(groups[1], max(40.f, w * .48f), true);
+        if (!editing) {
+            overflowed[1] = fit(groups[1], max(40.f, w * .48f), true);
+            float center = spanWidth(groups[1]) + (overflowed[1] ? 42.f : 0.f);
+            float side = max(0.f, (w - center) / 2 - (center ? 34 : 18));
+            overflowed[0] = fit(groups[0], side);
+            overflowed[2] = fit(groups[2], side);
+        }
         float center = spanWidth(groups[1]) + (overflowed[1] ? 42.f : 0.f);
-        float side = max(0.f, (w - center) / 2 - (center ? 34 : 18));
-        overflowed[0] = fit(groups[0], side);
-        overflowed[2] = fit(groups[2], side);
         float rightSpan = spanWidth(groups[2]) + (overflowed[2] ? 42.f : 0.f);
         float start[]{15, round((w - center) / 2), w - 18 - rightSpan};
         auto drawOverflow = [&](float ox) {
@@ -2674,9 +2742,11 @@ class BarScene {
                 drawOverflow(x);
                 x += 42.f;
             }
+            const float zoneStart = x;
             for (auto &slot : groups[i]) {
                 instance = slot.instance;
-                slotBounds.push_back({slot.key, slot.section, slot.index, x, slot.width});
+                slotBounds.push_back({slot.key, slot.instanceKey, slot.section, slot.index, x, slot.width});
+                widgetCenters[i].push_back({slot.instanceKey, x, x + slot.width, x + slot.width * 0.5f});
                 const string mkey = to_string(slot.section) + ":" + slot.key + ":" + to_string(slot.instance);
                 const bool firstSeen = (slotMotions.find(mkey) == slotMotions.end());
                 auto &sm = slotMotions[mkey];
@@ -2692,7 +2762,17 @@ class BarScene {
                 }
                 if (slot.key == "workspaces") {
                     // Workspaces own activeFill/underline animated directly in bar coords.
-                    draw(r, slot, x);
+                    if (editing) {
+                        auto *wsWrap = child<Node>(*content);
+                        place(*wsWrap, 0.f, 0.f, w, h);
+                        Node *savedContent = content;
+                        content = wsWrap;
+                        draw(r, slot, x);
+                        content = savedContent;
+                        dragFadeTargets.push_back({slot.instanceKey, wsWrap});
+                    } else {
+                        draw(r, slot, x);
+                    }
                 } else {
                     auto *slotClip = child<Node>(*content);
                     const bool clipElastic = (slot.key == "media" || slot.key == "active-window" ||
@@ -2718,11 +2798,39 @@ class BarScene {
                     currentSlotNode = nullptr;
                     currentSlotIconHover = false;
                     content = savedContent;
+                    dragFadeTargets.push_back({slot.instanceKey, slotClip});
                 }
                 x += slot.width + 6;
             }
+            if (!groups[i].empty()) {
+                sectionBounds[i] = {zoneStart, x - 6.f, true};
+            } else {
+                const float emptyLeft = i == 0 ? 15.f : (i == 1 ? round(w * 0.5f - 24.f) : max(0.f, w - 66.f));
+                sectionBounds[i] = {emptyLeft, emptyLeft + 48.f, false};
+            }
             if ((i == 0 || i == 1) && overflowed[i])
                 drawOverflow(x);
+        }
+        // Edit-mode dockzone outlines and 3px drop caret (BarContent.qml:1063-1098).
+        if (editing || editOpacity.current > 0.001f) {
+            editOverlay = child<Node>(*content);
+            editOverlay->setHitTestVisible(false);
+            editOverlay->setZIndex(40);
+            place(*editOverlay, 0.f, 0.f, w, h);
+            for (int i = 0; i < 3; ++i) {
+                const auto &sb = sectionBounds[i];
+                auto *zone = box(*editOverlay, transparent, 0.f);
+                zone->setBorder(withAlpha(text, 0.22f), 1.f);
+                zone->setHitTestVisible(false);
+                place(*zone, round(sb.left - 6.f), 4.f, max(12.f, round(sb.right - sb.left + 12.f)), max(1.f, h - 8.f));
+                zone->setOpacity(editOpacity.current);
+                dockZones[i] = zone;
+            }
+            const Color caretColor = light ? hex("#008F5B") : hex("#00FFA2");
+            dropCaret = box(*editOverlay, caretColor, 1.5f);
+            dropCaret->setHitTestVisible(false);
+            dropCaret->setVisible(false);
+            place(*dropCaret, 0.f, 6.f, 3.f, max(1.f, h - 12.f));
         }
         // Drop motions for widgets no longer present so re-appearing widgets snap cleanly.
         for (auto it = slotMotions.begin(); it != slotMotions.end();) {
@@ -2836,6 +2944,66 @@ class BarScene {
     void clearPointer() {
         pointerX = -1;
         pressed = {};
+        layoutDrag = {};
+    }
+
+    int sectionAtX(float px) const {
+        for (int i = 0; i < 3; ++i) {
+            if (px >= sectionBounds[i].left - 6.f && px <= sectionBounds[i].right + 6.f)
+                return i;
+        }
+        int best = 1;
+        float bestDist = 1e9f;
+        for (int i = 0; i < 3; ++i) {
+            const float midX = (sectionBounds[i].left + sectionBounds[i].right) * 0.5f;
+            const float d = fabsf(px - midX);
+            if (d < bestDist) {
+                bestDist = d;
+                best = i;
+            }
+        }
+        return best;
+    }
+
+    void updateLayoutDrag(float pointerPosX) {
+        const float cx = max(0.f, pointerPosX);
+        const int ghostSec = sectionAtX(cx);
+        vector<WidgetCenter> filtered;
+        filtered.reserve(widgetCenters[ghostSec].size());
+        for (const auto &wc : widgetCenters[ghostSec]) {
+            if (wc.instanceKey != layoutDrag.instanceKey)
+                filtered.push_back(wc);
+        }
+        int ghostIdx = int(filtered.size());
+        for (size_t i = 0; i < filtered.size(); ++i) {
+            if (cx < filtered[i].centerX) {
+                ghostIdx = int(i);
+                break;
+            }
+        }
+        layoutDrag.visualCenterX = cx;
+        layoutDrag.ghostSection = ghostSec;
+        layoutDrag.ghostIndex = ghostIdx;
+    }
+
+    float dropCaretX() const {
+        const int sec = layoutDrag.ghostSection;
+        if (sec < 0 || sec >= 3)
+            return 0.f;
+        vector<WidgetCenter> filtered;
+        for (const auto &wc : widgetCenters[sec]) {
+            if (wc.instanceKey != layoutDrag.instanceKey)
+                filtered.push_back(wc);
+        }
+        if (filtered.empty())
+            return round((sectionBounds[sec].left + sectionBounds[sec].right) * 0.5f - 1.5f);
+        if (layoutDrag.ghostIndex <= 0)
+            return round(filtered.front().left - 4.5f);
+        if (size_t(layoutDrag.ghostIndex) >= filtered.size())
+            return round(filtered.back().right + 1.5f);
+        const auto &prev = filtered[size_t(layoutDrag.ghostIndex - 1)];
+        const auto &next = filtered[size_t(layoutDrag.ghostIndex)];
+        return round((prev.right + next.left) * 0.5f - 1.5f);
     }
 
     void sample(Status next) {
@@ -2977,11 +3145,36 @@ class BarScene {
     void prepare(Renderer &r) {
         UiPhaseScope scope(UiPhase::Layout);
         reduce = bar.reduceMotion();
+        if (lastLayoutMode != host.layoutMode) {
+            lastLayoutMode = host.layoutMode;
+            if (!host.layoutMode)
+                layoutDrag = {};
+            dirty = true;
+        }
+        editOpacity.target(host.layoutMode ? 1.f : 0.f);
         if (dirty)
             layout(r);
         for (auto &fn : updates)
             fn(r);
         moving = bar.reveal.advance(config.opacity, reduce);
+        moving |= editOpacity.advance(fast, reduce);
+        if (editOverlay) {
+            for (int i = 0; i < 3; ++i)
+                if (dockZones[i])
+                    dockZones[i]->setOpacity(editOpacity.current);
+            if (dropCaret) {
+                const bool showCaret = host.layoutMode && layoutDrag.active && layoutDrag.ghostSection >= 0;
+                dropCaret->setVisible(showCaret);
+                if (showCaret)
+                    dropCaret->setPosition(dropCaretX(), 6.f);
+            }
+        }
+        for (const auto &[ikey, node] : dragFadeTargets) {
+            if (!node)
+                continue;
+            const bool dimmed = host.layoutMode && layoutDrag.active && ikey == layoutDrag.instanceKey;
+            node->setOpacity(dimmed ? 0.3f : 1.f);
+        }
         if (content)
             content->setPosition(0, round((1.f - bar.reveal.progress) * (config.bottom ? bar.height() : -float(bar.height()))));
         if (edgeHint)
@@ -3271,31 +3464,76 @@ class BarScene {
         }
         pointerX = e.type == P::Leave ? -1 : e.sx;
         Target t = hit();
-        if (e.type == P::Leave)
+        if (e.type == P::Leave) {
             pressed = {};
+            if (layoutDrag.active) {
+                layoutDrag = {};
+                bar.requestUpdate();
+            }
+        }
         float anchor = pointerX;
         for (auto &h : hits)
             if (h.target == t)
                 anchor = h.x + h.width / 2;
-        if (e.type == P::Enter || e.type == P::Motion || e.type == P::Leave)
+        if (!host.layoutMode && (e.type == P::Enter || e.type == P::Motion || e.type == P::Leave))
             host.controls.hover(t.control, anchor, bar.targetOutput());
-        if (e.type == P::Axis && e.axis == WL_POINTER_AXIS_VERTICAL_SCROLL && t.kind == Target::Popup)
+        if (!host.layoutMode && e.type == P::Axis && e.axis == WL_POINTER_AXIS_VERTICAL_SCROLL && t.kind == Target::Popup)
             host.controls.wheel(t.control, e);
         if (e.type == P::Button && e.button == BTN_RIGHT &&
-            !(t.kind == Target::Popup && t.control.type == Control::Item)) {
+            (host.layoutMode || !(t.kind == Target::Popup && t.control.type == Control::Item))) {
             if (!e.pressed && !host.controls.suppressed) {
                 Control ctx{Control::Context};
+                bool matched = false;
                 for (const auto &sb : slotBounds) {
                     if (pointerX >= sb.x && pointerX < sb.x + sb.width) {
                         ctx.key = sb.key;
+                        ctx.instanceKey = sb.instanceKey;
                         ctx.section = sb.section;
                         ctx.index = sb.index;
+                        matched = true;
                         break;
                     }
                 }
+                if (!matched) {
+                    ctx.section = sectionAtX(pointerX);
+                    ctx.index = -1;
+                }
                 host.controls.click(ctx, pointerX, BTN_RIGHT, bar.targetOutput());
             }
+            layoutDrag = {};
             pressed = {};
+        } else if (host.layoutMode && e.type == P::Button && e.button == BTN_LEFT) {
+            if (e.pressed) {
+                for (const auto &sb : slotBounds) {
+                    if (pointerX >= sb.x && pointerX < sb.x + sb.width) {
+                        layoutDrag = {};
+                        layoutDrag.active = true;
+                        layoutDrag.instanceKey = sb.instanceKey;
+                        layoutDrag.widgetId = sb.key;
+                        layoutDrag.srcSection = sb.section;
+                        layoutDrag.srcIndex = sb.index;
+                        updateLayoutDrag(pointerX);
+                        trace("bar_drag_start", "key=%s section=%d index=%d", sb.instanceKey.c_str(), sb.section,
+                              sb.index);
+                        break;
+                    }
+                }
+            } else if (layoutDrag.active) {
+                updateLayoutDrag(pointerX);
+                const string key = layoutDrag.instanceKey;
+                const int dstSec = layoutDrag.ghostSection;
+                const int dstIdx = layoutDrag.ghostIndex;
+                const bool changed = dstSec >= 0 && dstIdx >= 0 &&
+                                     (dstSec != layoutDrag.srcSection || dstIdx != layoutDrag.srcIndex);
+                trace("bar_drag_end", "key=%s src=%d:%d dst=%d:%d changed=%d", key.c_str(), layoutDrag.srcSection,
+                      layoutDrag.srcIndex, dstSec, dstIdx, changed ? 1 : 0);
+                layoutDrag = {};
+                if (changed && host.onMoveWidget)
+                    host.onMoveWidget(key, dstSec, dstIdx);
+            }
+            pressed = {};
+        } else if (host.layoutMode && e.type == P::Motion && layoutDrag.active) {
+            updateLayoutDrag(pointerX);
         } else if (e.type == P::Button && (e.button == BTN_LEFT || t.kind == Target::Popup)) {
             if (e.pressed)
                 pressed = t;
@@ -3337,6 +3575,15 @@ class BarScene {
 
 BarHost::BarHost(WaylandConnection &w, RenderContext &r, AppIndex &apps, bool managed)
     : settings(BarSettings::load(managed)), controls(w, r, settings, apps) {}
+
+void BarHost::setLayoutMode(bool enabled) {
+    if (layoutMode == enabled)
+        return;
+    layoutMode = enabled;
+    trace("bar_layout_mode", "enabled=%d", layoutMode ? 1 : 0);
+    if (onLayoutModeChanged)
+        onLayoutModeChanged();
+}
 
 bool BarHost::hasBluetooth() const {
     return settings.managed && ranges::any_of(settings.sections, [](const auto &items) {
@@ -3385,10 +3632,17 @@ bool BarHost::reconfigure(string_view body, bool &moved, bool &sectionsChanged, 
     const auto oldUiFontFamily = settings.uiFontFamily;
     const float oldUiFontScale = settings.uiFontScale;
     const auto oldSections = settings.sections;
+    const auto oldInstanceKeys = settings.instanceKeys;
+    const auto oldDividerAlphas = settings.dividerAlphas;
+    const auto oldDividerColors = settings.dividerColors;
+    const auto oldInstanceStyles = settings.instanceStyles;
+    const bool oldNetworkTraffic = settings.networkShowTraffic;
+    const bool oldTranslated = settings.preferTranslatedLyrics;
+    const auto oldDesktopLabel = settings.activeDesktopLabel;
     if (!settings.applyLayout(body))
         return false;
     moved = oldHeight != settings.height || oldBottom != settings.bottom || oldMargin != settings.margin;
-    sectionsChanged = oldSections != settings.sections;
+    sectionsChanged = oldSections != settings.sections || oldInstanceKeys != settings.instanceKeys;
     visualChanged = oldFloating != settings.floating || oldCornerRadius != settings.cornerRadius ||
                     fabs(oldOpacity - settings.opacity) > 0.001f || oldSeconds != settings.seconds ||
                     oldShowDate != settings.showDate || oldShowActiveIcon != settings.showActiveIcon ||
@@ -3396,6 +3650,11 @@ bool BarHost::reconfigure(string_view body, bool &moved, bool &sectionsChanged, 
                     oldBrightnessReadout != settings.brightnessReadout ||
                     oldVolumeReadout != settings.volumeReadout ||
                     oldShowSpectrum != settings.showAudioSpectrum || oldMediaMinWidth != settings.mediaMinWidth ||
+                    oldDividerAlphas != settings.dividerAlphas || oldDividerColors != settings.dividerColors ||
+                    oldInstanceStyles != settings.instanceStyles ||
+                    oldNetworkTraffic != settings.networkShowTraffic ||
+                    oldTranslated != settings.preferTranslatedLyrics ||
+                    oldDesktopLabel != settings.activeDesktopLabel ||
                     oldClockTimeFormat != settings.clockTimeFormat || oldClockDateFormat != settings.clockDateFormat ||
                     oldClockRolling != settings.clockRolling || oldClockHasSeconds != settings.clockHasSeconds ||
                     oldMonoFontFamily != settings.monoFontFamily ||
@@ -3445,10 +3704,17 @@ bool BarHost::applyStandalone(const BarSettings &nextInput, bool &moved, bool &s
     const auto oldUiFontFamily = settings.uiFontFamily;
     const float oldUiFontScale = settings.uiFontScale;
     const auto oldSections = settings.sections;
+    const auto oldInstanceKeys = settings.instanceKeys;
+    const auto oldDividerAlphas = settings.dividerAlphas;
+    const auto oldDividerColors = settings.dividerColors;
+    const auto oldInstanceStyles = settings.instanceStyles;
+    const bool oldNetworkTraffic = settings.networkShowTraffic;
+    const bool oldTranslated = settings.preferTranslatedLyrics;
+    const auto oldDesktopLabel = settings.activeDesktopLabel;
     const auto oldNotifications = settings.notifications;
     settings = std::move(next);
     moved = oldHeight != settings.height || oldBottom != settings.bottom || oldMargin != settings.margin;
-    sectionsChanged = oldSections != settings.sections;
+    sectionsChanged = oldSections != settings.sections || oldInstanceKeys != settings.instanceKeys;
     visualChanged = oldFloating != settings.floating || oldCornerRadius != settings.cornerRadius ||
                     fabs(oldOpacity - settings.opacity) > 0.001f || oldSeconds != settings.seconds ||
                     oldShowDate != settings.showDate || oldShowActiveIcon != settings.showActiveIcon ||
@@ -3456,6 +3722,11 @@ bool BarHost::applyStandalone(const BarSettings &nextInput, bool &moved, bool &s
                     oldBrightnessReadout != settings.brightnessReadout ||
                     oldVolumeReadout != settings.volumeReadout ||
                     oldShowSpectrum != settings.showAudioSpectrum || oldMediaMinWidth != settings.mediaMinWidth ||
+                    oldDividerAlphas != settings.dividerAlphas || oldDividerColors != settings.dividerColors ||
+                    oldInstanceStyles != settings.instanceStyles ||
+                    oldNetworkTraffic != settings.networkShowTraffic ||
+                    oldTranslated != settings.preferTranslatedLyrics ||
+                    oldDesktopLabel != settings.activeDesktopLabel ||
                     oldClockTimeFormat != settings.clockTimeFormat || oldClockDateFormat != settings.clockDateFormat ||
                     oldClockRolling != settings.clockRolling || oldClockHasSeconds != settings.clockHasSeconds ||
                     oldMonoFontFamily != settings.monoFontFamily ||
@@ -3469,8 +3740,12 @@ bool BarHost::applyStandalone(const BarSettings &nextInput, bool &moved, bool &s
         controls.notices->configure(n);
         visualChanged = true;
     }
-    if (moved || sectionsChanged)
-        controls.dismiss(false);
+    if (moved || sectionsChanged) {
+        if (moved || !controls.keepContextOpen())
+            controls.dismiss(false);
+        else
+            controls.syncContextAfterLayout();
+    }
     if (sectionsChanged) {
         controls.syncSources();
         source.configure(settings);
@@ -3569,7 +3844,7 @@ void Bar::handleCollapse(bool collapsed, const char *reason) {
 }
 
 void Bar::syncPinned() {
-    const bool next = hostPinned || panelPinned || host.controls.isOpenOn(targetOutput_);
+    const bool next = hostPinned || panelPinned || host.layoutMode || host.controls.isOpenOn(targetOutput_);
     if (next == reveal.pinned)
         return;
     const bool collapsed = reveal.setPinned(next, reduceMotion());

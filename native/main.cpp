@@ -6,6 +6,7 @@
 #include "config_lease.h"
 #include "config_snapshot.h"
 #include "config_store.h"
+#include "layout_edit.h"
 #include "lock_client.h"
 #include "palette.h"
 #include "session_actions.h"
@@ -465,6 +466,33 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         barHost->controls.onStandaloneConfigChanged = [&] {
             if (reloadStandalone)
                 reloadStandalone();
+        };
+        barHost->controls.isLayoutMode = [&] { return barHost && barHost->layoutMode; };
+        barHost->controls.onSetLayoutMode = [&](bool enabled) {
+            if (barHost)
+                barHost->setLayoutMode(enabled);
+        };
+        barHost->onLayoutModeChanged = [&] {
+            for (auto &b : bars) {
+                applyFullscreenToBar(*b);
+                b->invalidate();
+            }
+        };
+        barHost->onMoveWidget = [&](const string &instanceKey, int dstSection, int dstIndex) {
+            if (managed || instanceKey.empty())
+                return;
+            const auto written = ConfigStore::update("layout", [&](nlohmann::ordered_json &doc) {
+                lazer::applyMoveWidget(doc, instanceKey, dstSection, dstIndex);
+            });
+            if (written.ok) {
+                trace("config_write", "domain=layout ok=1 action=drag-move key=%s dst=%d:%d via=standalone",
+                      instanceKey.c_str(), dstSection, dstIndex);
+                if (reloadStandalone)
+                    reloadStandalone();
+            } else {
+                trace("config_write_failed", "domain=layout error=%s action=drag-move key=%s", written.error.c_str(),
+                      instanceKey.c_str());
+            }
         };
         barHost->controls.onVisualUpdate = [&] {
             for (auto &b : bars)

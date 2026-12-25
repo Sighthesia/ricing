@@ -6,6 +6,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 struct ConfigSnapshot;
@@ -47,8 +48,30 @@ struct BarSettings {
     std::string autoLatitude, autoLongitude;
     int sunrise = 390, sunset = 1110;
     std::array<std::vector<std::string>, 3> sections;
-    // Parallel to sections: per-slot divider alpha from divider:<key>.opacity.
+    // Parallel to sections: persistent instanceKey (<id>:<idx>) per slot.
+    std::array<std::vector<std::string>, 3> instanceKeys;
+    // Parallel to sections: per-slot divider alpha & named color from divider:<key>.
     std::array<std::vector<float>, 3> dividerAlphas;
+    std::array<std::vector<std::string>, 3> dividerColors;
+    struct InstanceStyle {
+        bool showTraffic = false;
+        bool showBatteryState = true;
+        bool showAudioSpectrum = true;
+        bool preferTranslatedLyrics = true;
+        int mediaMinWidth = 180;
+        std::string brightnessReadout = "transient";
+        std::string volumeReadout = "transient";
+        std::string dividerColor = "default";
+        float dividerAlpha = 0.14f;
+        bool operator==(const InstanceStyle &) const = default;
+    };
+    std::unordered_map<std::string, InstanceStyle> instanceStyles;
+    const InstanceStyle *instanceStyle(std::string_view key) const {
+        if (key.empty())
+            return nullptr;
+        auto it = instanceStyles.find(std::string(key));
+        return it == instanceStyles.end() ? nullptr : &it->second;
+    }
     std::vector<std::string> pinnedTrayKeys;
     bool managed = false;
     bool layoutValid = true, flashGlow = true;
