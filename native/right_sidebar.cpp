@@ -380,27 +380,27 @@ RightSidebar::Impl::SectionBuild RightSidebar::Impl::beginSection(Node &parent, 
     const bool isDragging = reorder.dragging && !reorder.fromRail && reorder.page == pageIdx && reorder.key == key;
 
     auto *sec = child<Node>(parent);
-    place(*sec, kSectionX, y, kSectionW, kSectionHeaderH);
+    place(*sec, kSectionSurfaceX, y, kSectionSurfaceW, kSectionHeaderH);
     if (isDragging) {
         sec->setZIndex(20);
         sec->setOpacity(0.94f);
     }
 
-    // Unified square-edged category surface matching SidebarCollapsibleSection.qml
+    // Unified square-edged full-bleed category surface matching LazerSettingsSection.
     auto *surf = box(*sec, sectionBg, 0.f);
     if (isDragging)
         surf->setBorder(accent, 1.f);
-    place(*surf, 0.f, 0.f, kSectionW, kSectionHeaderH);
+    place(*surf, 0.f, 0.f, kSectionSurfaceW, kSectionHeaderH);
 
     // Full-width category header directly on the section surface, matching
     // the left settings panel's section header (typo/geometry shared tokens).
     const float savedOx = originX, savedOy = originY;
-    originX = kSectionX;
+    originX = kSectionSurfaceX;
     originY = savedOy + y;
 
     if (isDragging)
-        place(*box(*sec, selectedFill, 0.f), 0.f, 0.f, kSectionW, kSectionHeaderH);
-    addAction(*sec, {0.f, 0.f, kSectionW, kSectionHeaderH},
+        place(*box(*sec, selectedFill, 0.f), 0.f, 0.f, kSectionSurfaceW, kSectionHeaderH);
+    addAction(*sec, {0.f, 0.f, kSectionSurfaceW, kSectionHeaderH},
               {SAction::SectionHeader, draggable ? 1 : 0, Audio::Output, 0, string(key)}, 0.f, SRegion::Content);
 
     // Category icon centered vertically, followed by the 16px DemiBold title.
@@ -410,9 +410,9 @@ RightSidebar::Impl::SectionBuild RightSidebar::Impl::beginSection(Node &parent, 
     }
 
     // Right-side 2x3 grip dots
-    float rightEdge = kSectionW - 2.f;
+    float rightEdge = kSectionSurfaceW - 2.f;
     if (draggable) {
-        const float gx0 = kSectionW - 2.f - 15.f;
+        const float gx0 = kSectionSurfaceW - 2.f - 15.f;
         const float gy0 = round((kSectionHeaderH - 10.f) / 2.f);
         const Color dotCol = withAlpha(isDragging ? accent : secondary, isDragging ? 1.f : 0.42f);
         for (int row = 0; row < 3; ++row)
@@ -446,8 +446,8 @@ RightSidebar::Impl::SectionBuild RightSidebar::Impl::beginSection(Node &parent, 
 
     // Title (16px DemiBold)
     const float titleX = iconRel.empty() ? sectionHeaderInset : sectionHeaderTitleX;
-    line(*sec, r, title, titleX, kSectionHeaderH / 2.f, max(1.f, rightEdge - titleX), 16.f, FontWeight::SemiBold,
-         !(expanded || isDragging));
+    line(*sec, r, title, titleX, kSectionHeaderH / 2.f, max(1.f, rightEdge - titleX), sectionHeaderTitleSize,
+         FontWeight::SemiBold, !(expanded || isDragging));
 
     // Whole-block rail-jump ClickFlash wash
     if (!reduce && st.flashStart && elapsed(st.flashStart) < clickFlashDuration) {
@@ -455,17 +455,17 @@ RightSidebar::Impl::SectionBuild RightSidebar::Impl::beginSection(Node &parent, 
         const float lv = 1.f - ease(t);
         auto *fl = box(*sec, withAlpha(look.wash, (look.light ? .35f : .22f) * lv), 0.f);
         fl->setZIndex(10);
-        place(*fl, 0.f, 0.f, kSectionW, kSectionHeaderH); // resized in finishSection
+        place(*fl, 0.f, 0.f, kSectionSurfaceW, kSectionHeaderH); // resized in finishSection
     } else {
         st.flashStart = 0;
     }
 
     // Body drawer
     auto *drawer = child<Node>(*sec);
-    place(*drawer, 0.f, kSectionHeaderH, kSectionW, 0.f);
+    place(*drawer, 0.f, kSectionHeaderH, kSectionSurfaceW, 0.f);
     drawer->setClipChildren(true);
     auto *body = child<Node>(*drawer);
-    place(*body, 10.f, 8.f, kSectionW - 20.f, 0.f);
+    place(*body, kSectionX + 10.f, 8.f, kSectionW - 20.f, 0.f);
 
     originX = kSectionX + 10.f;
     originY = savedOy + y + kSectionHeaderH + 8.f;
@@ -481,14 +481,14 @@ float RightSidebar::Impl::finishSection(SectionBuild &sb, float bodyContentH, fl
     const float totalH = kSectionHeaderH + drawerH;
 
     // Resize outer section node, background rect, and optional jump-flash overlay
-    sb.sec->setSize(kSectionW, totalH);
+    sb.sec->setSize(kSectionSurfaceW, totalH);
     if (!sb.sec->children().empty())
-        sb.sec->children().front()->setSize(kSectionW, totalH);
+        sb.sec->children().front()->setSize(kSectionSurfaceW, totalH);
     for (const auto &ch : sb.sec->children()) {
         if (ch->zIndex() == 10)
-            ch->setSize(kSectionW, totalH);
+            ch->setSize(kSectionSurfaceW, totalH);
     }
-    sb.drawer->setSize(kSectionW, drawerH);
+    sb.drawer->setSize(kSectionSurfaceW, drawerH);
     sb.drawer->setVisible(drawerH > 0.5f);
     sb.body->setSize(kSectionW - 20.f, bodyContentH);
 
@@ -502,11 +502,11 @@ float RightSidebar::Impl::finishSection(SectionBuild &sb, float bodyContentH, fl
     }
 
     sectionMetrics.push_back({sb.key, st.expanded, sb.topY, sb.topY + totalH, sb.topY + kSectionHeaderH / 2.f});
-    registerWave(sb.sec, kSectionX, sb.topY);
+    registerWave(sb.sec, kSectionSurfaceX, sb.topY);
 
     originX = sb.savedOx;
     originY = sb.savedOy;
-    return sb.topY + totalH + 10.f;
+    return sb.topY + totalH + kSectionGap;
 }
 
 void RightSidebar::Impl::splitSliderRow(Node &parent, Renderer &r, float x, float y, float w, string_view labelTxt,
@@ -883,9 +883,8 @@ void RightSidebar::Impl::rebuild(Renderer &r) {
     place(*contentNode, W - rw - kContentW, 0.f, kContentW, H);
     contentNode->setClipChildren(false);
 
-    // Pinned outer surfaces
+    // Pinned outer surfaces (panel backdrop shows through the section gaps)
     place(*box(*contentNode, panelBg), 0.f, 0.f, kContentW, H);
-    place(*box(*contentNode, sectionBg), 0.f, kTitleBandH, kContentW, max(0.f, H - kTitleBandH));
 
     // Scrollable body (z = 1)
     const float viewH = max(1.f, H - kTitleBandH);
@@ -2608,7 +2607,7 @@ void RightSidebar::pointer(const PointerEvent &e) {
                     d->dragRect = h->rect;
                     d->adjustSlider(h->action, h->rect);
                 } else if (h->action.type == SAction::SectionHeader && h->action.id != 0 && d->pageIdx > 0 &&
-                           d->contentNode && (d->px - d->contentNode->x()) >= (kSectionX + kSectionW - 26.f)) {
+                           d->contentNode && (d->px - d->contentNode->x()) >= (kSectionSurfaceW - 26.f)) {
                     d->reorder = {true, false, false, d->pageIdx, h->action.key, d->py, 0.f};
                 } else if (h->action.type == SAction::RailSubItem && d->pageIdx > 0) {
                     d->reorder = {true, true, false, d->pageIdx, h->action.key, d->py, d->reorder.subColTopY};

@@ -40,8 +40,13 @@ constexpr float kRailNavH = 46.f;
 constexpr float kRailNavPitch = 50.f;
 constexpr float kRailSubRowH = 28.f;
 constexpr float kSectionHeaderH = lazer::sectionHeaderH;
+// Content column for hero/control cards and section bodies (kept inset).
 constexpr float kSectionX = 12.f;
 constexpr float kSectionW = kContentW - 24.f; // 376px
+// Full-bleed section surface, matching the settings panel's category blocks.
+constexpr float kSectionSurfaceX = 0.f;
+constexpr float kSectionSurfaceW = kContentW;
+constexpr float kSectionGap = lazer::sectionGap;
 
 struct SRect {
     float x = 0, y = 0, w = 0, h = 0;

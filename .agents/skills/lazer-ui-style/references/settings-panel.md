@@ -12,8 +12,8 @@
 | 浅色实测 L* | `83.8` | `92.1` | `93.2` | `95.3` | `97.3` |
 
 - 内容底 `panelBg`：暗色取 `look.surface`；浅色取 `lerpColor(look.railInk, sectionColor, .60f)`（`PreferencesPage::Impl::syncColors()`），保留约 `2.0 L*` 的 `section − panel` 层差（`card − control` 约 `1.1 L*`，辅以输入框细描边）。
-- 顶部搜索栏为全宽直角 `look.railInk` 色带，无圆角与内外缩进；分类区块用 `look.section` 直角矩形 + `4px` 间距；行内控件缩进约 `8px`。
-- 分类区块表头由 `native/style.h` 共享：`sectionHeaderH = 48`、16px 图标（左缩进 `16`）、16px DemiBold 标题（`x = 40`），垂直居中。设置面板表头图标复用左侧导航同源 `model.icons`（当前分类 `accent`，其余 `inactive`）；右侧侧边栏分类头同几何，保留折叠 chevron、拖拽 grip 与右侧摘要，无前导竖条与底部分隔线。
+- 顶部搜索栏为全宽直角 `look.railInk` 色带，无圆角与内外缩进；分类区块为全宽 `look.section` 直角矩形，以 `sectionGap = 4px` 的 `panelBg` 细间隔划分；行内控件缩进约 `8px`。
+- 分类区块表头由 `native/style.h` 共享：`sectionHeaderH = 48`、16px 图标（左缩进 `16`）、`sectionHeaderTitleSize = 16px` SemiBold 标题（`x = 40`），垂直居中。设置面板表头图标复用左侧导航同源 `model.icons`（当前分类 `accent`，其余 `inactive`）；右侧侧边栏分类区块同样全宽贴边、4px 间隔，表头同几何，保留折叠 chevron、拖拽 grip 与右侧摘要，无前导竖条与底部分隔线，正文卡片列保持内缩。
 
 ## 行卡片与矩形月牙默认按钮（`native/preferences.cpp`）
 

@@ -30,7 +30,7 @@ string profileKindLabel(string_view kind) {
 // ============================================================================
 float RightSidebar::Impl::buildAudio(Node &body, Renderer &r, float viewH) {
     if (!host.audio) {
-        auto sb = beginSection(body, r, 12.f, "output", "输出", "../bar/icons/volume.svg");
+        auto sb = beginSection(body, r, 0.f, "output", "输出", "../bar/icons/volume.svg");
         alignText(r, *label(*sb.body, "音频服务未启用", 12.f, secondary), (kSectionW - 20.f) / 2.f, 20.f, true);
         return finishSection(sb, 40.f, viewH);
     }
@@ -58,7 +58,7 @@ float RightSidebar::Impl::buildAudio(Node &body, Renderer &r, float viewH) {
         activeSource = sources.front();
 
     const float innerW = kSectionW - 20.f;
-    float y = 12.f;
+    float y = 0.f;
 
     auto renderDeviceControl = [&](SectionBuild &sb, const Audio::Device *activeDev,
                                    const vector<const Audio::Device *> &list, string_view volLabel,
@@ -213,7 +213,7 @@ float RightSidebar::Impl::buildAudio(Node &body, Renderer &r, float viewH) {
             y = finishSection(sb, cy, viewH);
         }
     }
-    return y + 12.f;
+    return y;
 }
 
 // ============================================================================
@@ -225,7 +225,7 @@ float RightSidebar::Impl::buildNetwork(Node &body, Renderer &r, float viewH) {
     const bool wifiOn = n.known ? n.wifiEnabled : host.status.network == "wifi";
     const bool wifiUp = n.known ? n.wifiConnected : host.status.network == "wifi";
     const float innerW = kSectionW - 20.f;
-    float y = 12.f;
+    float y = 0.f;
 
     // Active Link Hero Card (pinned at top of Network page)
     if (wired || wifiUp || !n.ip.empty()) {
@@ -262,7 +262,7 @@ float RightSidebar::Impl::buildNetwork(Node &body, Renderer &r, float viewH) {
             kvRow(*hero, r, 12.f, hy, kSectionW - 24.f, "DNS", dnsJoined, true);
         }
         registerWave(hero, kSectionX, y);
-        y += heroH + 10.f;
+        y += heroH + kSectionGap;
     }
 
     for (const string &secKey : sectionOrders[2]) {
@@ -444,7 +444,7 @@ float RightSidebar::Impl::buildNetwork(Node &body, Renderer &r, float viewH) {
             y = finishSection(sb, cy, viewH);
         }
     }
-    return y + 12.f;
+    return y;
 }
 
 // ============================================================================
@@ -455,7 +455,7 @@ float RightSidebar::Impl::buildBluetooth(Node &body, Renderer &r, float viewH) {
     const bool avail = bt.known ? bt.available : host.bluetoothState > 0;
     const bool on = bt.known ? bt.enabled : host.bluetoothState == 2;
     const float innerW = kSectionW - 20.f;
-    float y = 12.f;
+    float y = 0.f;
 
     // Top controls block (Power + Discoverable + Notice)
     {
@@ -478,11 +478,11 @@ float RightSidebar::Impl::buildBluetooth(Node &body, Renderer &r, float viewH) {
         originX = sx;
         originY = sy;
         registerWave(ctrl, kSectionX, y);
-        y += ctrlH + 10.f;
+        y += ctrlH + kSectionGap;
     }
 
     if (!avail || !on)
-        return y + 12.f;
+        return y;
 
     vector<const DeviceState::BtDevice *> pairedDevs, nearbyDevs;
     for (const auto &dev : bt.devices) {
@@ -551,9 +551,9 @@ float RightSidebar::Impl::buildBluetooth(Node &body, Renderer &r, float viewH) {
         originX = sx;
         originY = sy;
         registerWave(scanWrap, kSectionX, y);
-        y += 48.f;
+        y += 38.f + kSectionGap;
     }
-    return y + 12.f;
+    return y;
 }
 
 // ============================================================================
@@ -579,7 +579,7 @@ float RightSidebar::Impl::buildBattery(Node &body, Renderer &r, float viewH) {
                              : b.low      ? "电量低"
                                           : "放电中";
     const float innerW = kSectionW - 20.f;
-    float y = 12.f;
+    float y = 0.f;
 
     // Top Hero Card (SystemSidebarBattery.qml: 24px mono %, right state + ±W · dur, 6px bar)
     {
@@ -609,7 +609,7 @@ float RightSidebar::Impl::buildBattery(Node &body, Renderer &r, float viewH) {
         if (fillW > 0.f)
             place(*box(*hero, levelColor, 3.f), 12.f, 48.f, fillW, 6.f);
         registerWave(hero, kSectionX, y);
-        y += heroH + 10.f;
+        y += heroH + kSectionGap;
     }
 
     for (const string &secKey : sectionOrders[4]) {
@@ -884,7 +884,7 @@ float RightSidebar::Impl::buildBattery(Node &body, Renderer &r, float viewH) {
             y = finishSection(sb, cy > 6.f ? cy - 6.f : cy, viewH);
         }
     }
-    return y + 12.f;
+    return y;
 }
 
 // ============================================================================
@@ -901,7 +901,7 @@ float RightSidebar::Impl::buildCalendar(Node &body, Renderer &r, float viewH) {
     clockDateKey = todayKey;
 
     const float innerW = kSectionW - 20.f;
-    float y = 12.f;
+    float y = 0.f;
 
     for (const string &secKey : sectionOrders[5]) {
         if (secKey == "calendar") {
@@ -1275,7 +1275,7 @@ float RightSidebar::Impl::buildCalendar(Node &body, Renderer &r, float viewH) {
             y = finishSection(sb, cy - 6.f, viewH);
         }
     }
-    return y + 12.f;
+    return y;
 }
 
 // ============================================================================

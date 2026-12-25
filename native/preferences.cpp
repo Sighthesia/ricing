@@ -213,7 +213,7 @@ struct PreferencesPage::Impl {
             s.dim = box(*stack, hex("#000000"));
             s.dim->setHitTestVisible(false);
             s.dim->setZIndex(4);
-            s.title = label(*s.surface, "", 16, l.ink, FontWeight::SemiBold);
+            s.title = label(*s.surface, "", sectionHeaderTitleSize, l.ink, FontWeight::SemiBold);
         }
         menu = box(*stack, l.surface, 5);
         menu->setClipChildren(true);
@@ -541,10 +541,10 @@ struct PreferencesPage::Impl {
                 y += row.height + 8;
             }
             if (y > s.y)
-                y += 4;
+                y += sectionGap;
             s.height = y - s.y;
             if (s.height)
-                y += 4;
+                y += sectionGap;
         }
         empty->setVisible(!y);
         emptyHint->setVisible(!y);
