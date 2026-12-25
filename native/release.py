@@ -80,6 +80,7 @@ def main():
         bundle.mkdir()
         binary = bundle / "afloat-native"
         shutil.copy(args.stage / "build/afloat-native", binary)
+        shutil.copy(args.stage / "build/afloat-native-lock", bundle)
         shutil.copy(args.stage / "build/afloat-native-ipc", bundle)
         shutil.copy(args.stage / "build/afloat-native-pam", bundle)
         copy_tracked(ROOT, bundle, *RESOURCES)
@@ -89,7 +90,7 @@ def main():
         if stamp != versions():
             raise SystemExit("Source revision changed during build")
         (bundle / "VERSION").write_text(stamp)
-        for program in (binary, bundle / "afloat-native-ipc", bundle / "afloat-native-pam"):
+        for program in (binary, bundle / "afloat-native-lock", bundle / "afloat-native-ipc", bundle / "afloat-native-pam"):
             dynamic = subprocess.check_output(["readelf", "-d", program], text=True)
             needed = re.findall(r"\(NEEDED\).*?\[(.*?)\]", dynamic)
             if not needed:

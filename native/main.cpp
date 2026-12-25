@@ -6,7 +6,7 @@
 #include "config_lease.h"
 #include "config_snapshot.h"
 #include "config_store.h"
-#include "lock.h"
+#include "lock_client.h"
 #include "palette.h"
 #include "session_actions.h"
 #include "standalone_prefs.h"
@@ -179,6 +179,14 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     if (!wayland.connect() || !wayland.extension<LayerShell>().shell)
         throw runtime_error("Wayland layer shell unavailable");
     wayland.setTextInputService(&ime);
+    struct ImeGuard {
+        WaylandConnection &w;
+        TextInputService &t;
+        ~ImeGuard() {
+            t.cleanup();
+            w.setTextInputService(nullptr);
+        }
+    } imeGuard{wayland, ime};
     const auto *warmSetting = getenv("AFLOAT_PREWARM");
     bool prewarm = !warmSetting || g_strcmp0(warmSetting, "1") == 0;
     const string family = getenv("AFLOAT_FONT") ? getenv("AFLOAT_FONT") : "sans-serif";
@@ -219,14 +227,23 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     WallpaperConfig wallpaperConfig;
     wallpaperConfig.reducedMotion = lazer::reducedMotion();
     unique_ptr<Panel> panel;
-    unique_ptr<LockScreen> lock;
+    unique_ptr<LockClient> lockClient;
     unique_ptr<ClockPlacementService> clockPlacement;
-    struct SavedLockWorkspace {
-        string output;
-        uint64_t wsId = 0;
-        bool focused = false;
-    };
-    vector<SavedLockWorkspace> savedLockWorkspaces;
+    // Destroyed BEFORE panel/bars/wallpapers/barHost/lockClient/clockPlacement
+    // even during exception unwind, so WaylandConnection::cleanup never calls
+    // a dangling output callback (e.g. Devices::notifyOutputsChanged).
+    struct WaylandCallbackGuard {
+        WaylandConnection &w;
+        ~WaylandCallbackGuard() {
+            w.setOutputLifecycleCallbacks({}, {});
+            w.setOutputChangeCallback({});
+            w.setPointerEventCallback({});
+            w.setKeyboardEventCallback({});
+            w.setKeyboardFocusCallback({});
+        }
+    } waylandCallbackGuard{wayland};
+    bool remoteLockStandby = false;
+    bool standbyClearPending = false;
     bool lockReflowActive = false;
     long long lockReflowUntil = 0;
     Panel::ReturnState interrupted;
@@ -273,7 +290,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     auto syncPanelPin = [&] {
         const bool panelActive = panel && !panel->finished;
         const bool cover = panelActive && panel->coverActive();
-        const bool lockStandby = lock && lock->holdsDesktop();
+        const bool lockStandby = (lockClient && lockClient->holdsDesktop()) || remoteLockStandby;
         wl_output *panelOut = panelActive ? panel->targetOutput() : nullptr;
         for (auto &b : bars) {
             const bool onThis = panelActive && (!panelOut || !b->targetOutput() || panelOut == b->targetOutput());
@@ -561,7 +578,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     };
     if (shell && !managed) {
         clockPlacement = make_unique<ClockPlacementService>();
-        lock = make_unique<LockScreen>(wayland, renderer, true, &sessionActions);
+        lockClient = make_unique<LockClient>();
     }
     auto syncStandaloneCover = [&] {
         if (managed || !shell)
@@ -580,7 +597,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         syncStandaloneCover();
     }
     auto syncLockBackdrop = [&] {
-        if (!lock)
+        if (!lockClient)
             return;
         LockScreen::Backdrop backdrop;
         backdrop.light = wallpaperConfig.light;
@@ -594,8 +611,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             backdrop.monoFontFamily = barHost->settings.monoFontFamily;
             backdrop.uiFontFamily = barHost->settings.uiFontFamily;
         }
-        backdrop.clockPlacement = clockPlacement.get();
-        lock->setBackdrop(backdrop);
+        lockClient->setBackdrop(backdrop);
         syncClockPlacement();
     };
     bool reported = false;
@@ -820,98 +836,43 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         syncAppThemes();
     if (!managed && barHost && !index.preferences.revision)
         refreshPrefs();
-    if (lock) {
-        lock->setStandbyHooks(
-            [&](bool active, bool photograph) {
-                if (active) {
-                    if (barHost) {
-                        barHost->controls.dismiss(true);
-                        barHost->controls.suppressed = true;
-                    }
-                    if (panel && panel->open)
-                        launch("close");
-                    syncPanelPin();
-                    if (photograph) {
-                        for (auto &b : bars)
-                            b->setExclusiveReleased(true);
-                        if (!niri.windows.empty()) {
-                            lockReflowActive = true;
-                            lockReflowUntil = micros() + 400'000;
-                        } else {
-                            lockReflowActive = false;
-                            lockReflowUntil = 0;
-                        }
-                    }
-                } else {
-                    lockReflowActive = false;
-                    lockReflowUntil = 0;
+    if (lockClient) {
+        lockClient->onStandby = [&](bool active, bool photograph) {
+            remoteLockStandby = active;
+            if (active) {
+                if (barHost) {
+                    barHost->controls.dismiss(true);
+                    barHost->controls.suppressed = true;
+                }
+                if (panel && panel->open)
+                    launch("close");
+                syncPanelPin();
+                if (photograph) {
                     for (auto &b : bars)
-                        b->setExclusiveReleased(false);
-                    if (barHost && !(panel && panel->open))
-                        barHost->controls.suppressed = false;
-                    syncPanelPin();
-                }
-            },
-            [&]() -> bool {
-                if (panel && !panel->finished)
-                    return false;
-                for (const auto &b : bars)
-                    if (!b->standdownCleared())
-                        return false;
-                if (lockReflowActive && micros() < lockReflowUntil)
-                    return false;
-                return true;
-            });
-        lock->setWorkspaceHooks(
-            [&]() -> bool { return niri.connected && !niri.workspaces.empty(); },
-            [&]() {
-                if (!niri.connected)
-                    return;
-                savedLockWorkspaces.clear();
-                niri.closeOverview();
-                unordered_map<string, const Niri::Workspace *> activeByOut;
-                unordered_map<string, const Niri::Workspace *> emptyByOut;
-                auto hasWindows = [&](uint64_t wsId) {
-                    return ranges::any_of(niri.windows, [wsId](const Niri::Window &w) { return w.workspace == wsId; });
-                };
-                for (const auto &ws : niri.workspaces) {
-                    if (ws.active)
-                        activeByOut[ws.output] = &ws;
-                    if (ws.activeWindow == 0 && !hasWindows(ws.id)) {
-                        auto it = emptyByOut.find(ws.output);
-                        if (it == emptyByOut.end() || ws.index > it->second->index)
-                            emptyByOut[ws.output] = &ws;
+                        b->setExclusiveReleased(true);
+                    if (!niri.windows.empty()) {
+                        lockReflowActive = true;
+                        lockReflowUntil = micros() + 400'000;
+                    } else {
+                        lockReflowActive = false;
+                        lockReflowUntil = 0;
                     }
                 }
-                for (const auto &[out, activeWs] : activeByOut) {
-                    auto it = emptyByOut.find(out);
-                    if (it == emptyByOut.end() || !it->second || it->second->id == activeWs->id)
-                        continue;
-                    savedLockWorkspaces.push_back({out, activeWs->id, activeWs->focused});
-                    niri.focusWorkspace(it->second->id);
-                }
-                niri.tick();
-                trace("lock_workspace_push", "saved=%zu", savedLockWorkspaces.size());
-            },
-            [&]() {
-                if (!niri.connected || savedLockWorkspaces.empty()) {
-                    savedLockWorkspaces.clear();
-                    return;
-                }
-                const size_t count = savedLockWorkspaces.size();
-                // Restore unfocused outputs first, then the originally-focused output last.
-                for (const auto &entry : savedLockWorkspaces)
-                    if (!entry.focused)
-                        niri.focusWorkspace(entry.wsId);
-                for (const auto &entry : savedLockWorkspaces)
-                    if (entry.focused)
-                        niri.focusWorkspace(entry.wsId);
-                savedLockWorkspaces.clear();
-                niri.tick();
-                trace("lock_workspace_restore", "count=%zu", count);
-            });
+                standbyClearPending = true;
+            } else {
+                standbyClearPending = false;
+                lockReflowActive = false;
+                lockReflowUntil = 0;
+                for (auto &b : bars)
+                    b->setExclusiveReleased(false);
+                if (barHost && !(panel && panel->open))
+                    barHost->controls.suppressed = false;
+                syncPanelPin();
+            }
+        };
+        lockClient->onState = [&](bool, bool, bool) { syncPanelPin(); };
         syncLockBackdrop();
-        lock->startup();
+        lockClient->start();
     }
     togglePreferences = [&] {
         if (!barHost || !shell || managed)
@@ -1001,7 +962,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         return true;
     };
     auto handleIpc = [&](const ipc::Request &request) -> string {
-        if (lock && lock->active() && request.target != "lock") {
+        if (lockClient && lockClient->active() && request.target != "lock") {
             trace("ipc_refused", "reason=locked command=%.*s.%.*s", int(request.target.size()), request.target.data(),
                   int(request.method.size()), request.method.data());
             return "error locked";
@@ -1015,21 +976,20 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         trace("ipc", "command=%.*s.%.*s transport=%.*s", int(request.target.size()), request.target.data(),
               int(request.method.size()), request.method.data(), int(request.version.size()), request.version.data());
         if (request.target == "lock") {
-            if (!lock || !lock->available())
+            if (!lockClient)
                 return "error unavailable";
             if (request.method == "lock") {
-                if (!lock->request(false))
-                    return "error unavailable";
+                const auto res = lockClient->request("lock");
+                if (!res.starts_with("ok"))
+                    return res;
                 if (panel)
                     launch("close");
                 if (barHost)
                     barHost->controls.dismiss(true);
                 return "ok";
             }
-            if (request.method == "unlock")
-                return lock->unlockIpc() ? "ok" : "error unavailable";
-            if (request.method == "isLocked")
-                return lock->locked() ? "ok locked" : "ok unlocked";
+            if (request.method == "unlock" || request.method == "isLocked")
+                return lockClient->request(request.method);
             return "error unsupported";
         }
         if (!barHost)
@@ -1167,10 +1127,6 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         return "error unsupported";
     };
     wayland.setKeyboardEventCallback([&](auto &event) {
-        if (lock && lock->active()) {
-            lock->keyboard(event);
-            return;
-        }
         if (panel && panel->open)
             panel->keyboard(event);
         else if (barHost)
@@ -1181,10 +1137,6 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             panel->focus(entered);
     });
     wayland.setPointerEventCallback([&](auto &e) {
-        if (lock && lock->active()) {
-            lock->pointer(e);
-            return;
-        }
         if (e.surface) {
             for (auto &b : bars) {
                 if (e.surface == b->wlSurface()) {
@@ -1208,8 +1160,20 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         timers.tick();
         wayland.repeatTick();
         sessionActions.tick();
-        if (lock)
-            lock->tick();
+        if (lockClient) {
+            lockClient->tick();
+            if (standbyClearPending) {
+                bool clear = (!panel || panel->finished) && (!lockReflowActive || micros() >= lockReflowUntil);
+                if (clear)
+                    for (const auto &b : bars)
+                        if (!b->standdownCleared())
+                            clear = false;
+                if (clear) {
+                    standbyClearPending = false;
+                    lockClient->sendStandbyClear();
+                }
+            }
+        }
         if (barHost) {
             wl_output *toggleOutput = nullptr;
             bool toggled = false;
@@ -1265,8 +1229,6 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         }
         Surface::drainPendingFrameWork();
         Surface::drainPendingRenders();
-        if (lock)
-            lock->syncOutputs();
         if (managed && !reported && (!barHost || allBarsPresented())) {
             reported = true;
             puts("mounted");
@@ -1305,10 +1267,13 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 puts(request.c_str());
                 fflush(stdout);
             }
-            if (!managed && request == "builtin:cmd-lock" && lock && lock->request(false)) {
-                if (barHost)
-                    barHost->controls.dismiss(true);
-                trace("lock_request_source", "source=launcher");
+            if (!managed && request == "builtin:cmd-lock" && lockClient) {
+                const auto res = lockClient->request("lock");
+                if (res.starts_with("ok")) {
+                    if (barHost)
+                        barHost->controls.dismiss(true);
+                    trace("lock_request_source", "source=launcher");
+                }
             }
         }
         if (wl_display_prepare_read(display) != 0)
@@ -1337,21 +1302,21 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             fds.push_back({geocoder.fd(), POLLIN, 0});
         if (clockPlacement && clockPlacement->fd() >= 0)
             fds.push_back({clockPlacement->fd(), POLLIN, 0});
-        const bool lockPolling = lock && lock->authFd() >= 0;
-        const size_t lockPollIndex = fds.size();
-        if (lockPolling)
-            fds.push_back({lock->authFd(), POLLIN, 0});
+        if (lockClient)
+            lockClient->addPoll(fds);
         auto texIdx = textures.addPollFds(fds);
         int timeout = timers.pollTimeoutMs();
         if (barHost)
             for (int limit : {barTimeout(), niri.timeoutMs()})
                 if (limit >= 0 && (timeout < 0 || limit < timeout))
                     timeout = limit;
-        if (lock) {
-            const int limit = lock->timeoutMs();
+        if (lockClient) {
+            const int limit = lockClient->timeoutMs();
             if (limit >= 0 && (timeout < 0 || limit < timeout))
                 timeout = limit;
         }
+        if (standbyClearPending && (timeout < 0 || timeout > 16))
+            timeout = 16;
         int repeat = wayland.repeatPollTimeoutMs();
         if (repeat >= 0 && (timeout < 0 || repeat < timeout))
             timeout = repeat;
@@ -1384,8 +1349,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             throw runtime_error("Wayland disconnected");
         if (fds[4].revents)
             break;
-        if (lockPolling && lockPollIndex < fds.size() && fds[lockPollIndex].revents)
-            lock->drainAuth();
+        if (lockClient)
+            lockClient->dispatch(fds);
         if (fds[3].revents)
             DeferredCall::drainWakeFd();
         if (managed && fds[6].revents) {
@@ -1606,7 +1571,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                     // Legacy bare datagrams could bypass the parent's single-owner
                     // arbitration; only the stdin bridge may drive a managed child.
                     trace("ipc", "transport=legacy managed=1 ignored");
-                } else if (known && lock && lock->active()) {
+                } else if (known && lockClient && lockClient->active()) {
                     trace("ipc_refused", "reason=locked command=%s transport=legacy", cmd.c_str());
                 } else if (known) {
                     trace("ipc", "command=%s transport=legacy", cmd.c_str());
@@ -1680,8 +1645,6 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             }
         }
         if (clockPlacement && polled(clockPlacement->fd()) && clockPlacement->drain()) {
-            if (lock)
-                lock->notifyPlacementChanged();
             if (!managed && barHost) {
                 refreshPrefs();
                 if (panel)
@@ -1742,12 +1705,6 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     bars.clear();
     wallpapers.clear();
     barHost.reset();
-    // Detaching alone would leave the proxy alive after disconnection.
-    ime.cleanup();
-    wayland.setTextInputService(nullptr);
-    wayland.setPointerEventCallback({});
-    wayland.setKeyboardEventCallback({});
-    wayland.setKeyboardFocusCallback({});
     renderer.setAsyncTextureCache(nullptr);
     wl_display_flush(display);
     close(signals);
