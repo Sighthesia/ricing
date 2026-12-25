@@ -285,7 +285,7 @@ QtObject {
     // Master switch for every flash halo. Defaults on when there is no settings
     // service, so a standalone theme still paints light.
     readonly property bool glowEnabled: settingsService
-        ? settingsService.appearance.flashGlowEnabled !== false
+        ? settingsService.effectiveFlashGlowEnabled !== false
         : true
     readonly property color flashGlow: glowFor(clickFlashWash)
     // How far a halo reaches past its host, in pixels. A host picks a tier by how

@@ -44,6 +44,8 @@ LazerSettingsSection {
     property alias themeAdaptationToggle: themeAdaptationToggleControl
     property alias ripplePulseToggle: ripplePulseToggleControl
     property alias flashGlowToggle: flashGlowToggleControl
+    property alias reducedMotionRow: reducedMotionRow
+    property alias reducedMotionChoice: reducedMotionChoiceControl
     property alias wallpaperRow: wallpaperRow
     property alias lockClockRow: lockClockRow
     property alias lockClockToggle: lockClockToggleControl
@@ -887,5 +889,29 @@ LazerSettingsSection {
         currentValue: root.settingsObject ? root.settingsObject.flashGlowEnabled : null
         resetCallback: function() { root.resetKey("flashGlowEnabled") }
         LazerSettingsToggle { id: flashGlowToggleControl; checked: root.settingsObject ? root.settingsObject.flashGlowEnabled !== false : true; onToggled: function(value) { if (root.settingsObject) { root.settingsObject.flashGlowEnabled = value; root.save() } } }
+    }
+    LazerSettingsRow {
+        id: reducedMotionRow
+        width: parent.width - 16; x: 8
+        searchQuery: root.searchQuery
+        labelText: Services.Tr.q("settings.reducedMotionMode"); descriptionText: Services.Tr.q("settings.reducedMotionMode.description")
+        defaultValue: root.defaultOf("reducedMotionMode")
+        currentValue: root.settingsObject ? String(root.settingsObject.reducedMotionMode || "off") : "off"
+        resetCallback: function() { root.resetKey("reducedMotionMode") }
+        LazerSettingsChoice {
+            id: reducedMotionChoiceControl
+            options: [
+                { value: "off", label: Services.Tr.q("settings.reducedMotionMode.off") },
+                { value: "auto", label: Services.Tr.q("settings.reducedMotionMode.auto") },
+                { value: "on", label: Services.Tr.q("settings.reducedMotionMode.on") }
+            ]
+            currentValue: root.settingsObject ? String(root.settingsObject.reducedMotionMode || "off") : "off"
+            onActivated: function(value) {
+                if (root.settingsObject) {
+                    root.settingsObject.reducedMotionMode = String(value)
+                    root.save()
+                }
+            }
+        }
     }
 }

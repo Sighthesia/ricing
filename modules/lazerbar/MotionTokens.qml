@@ -3,8 +3,18 @@ import QtQuick
 
 // Keep all interaction motion on one explicit timing system.
 QtObject {
+    property var settingsService: null
+    property var batteryService: null
+    property bool envReducedMotion: false
     property bool reducedMotionOverride: false
-    readonly property bool reducedMotion: reducedMotionOverride
+    readonly property string _reducedMotionMode: settingsService && settingsService.appearance
+        ? String(settingsService.appearance.reducedMotionMode || "off")
+        : "off"
+    readonly property bool _onBattery: batteryService && batteryService.available && batteryService.ready
+        ? !batteryService.onAcPower
+        : false
+    readonly property bool reducedMotion: reducedMotionOverride || envReducedMotion
+        || _reducedMotionMode === "on" || (_reducedMotionMode === "auto" && _onBattery)
 
     readonly property int instant: 70
     readonly property int fast: 100

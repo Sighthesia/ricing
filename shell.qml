@@ -475,6 +475,9 @@ ShellRoot {
         root.perf("begin", { screens: Quickshell.screens.length })
         LazerBar.LazerTheme.settingsService = Services.SettingsService
         LazerBar.LazerTheme.colorService = Services.Color
+        LazerBar.MotionTokens.settingsService = Services.SettingsService
+        LazerBar.MotionTokens.batteryService = Services.BatteryService
+        LazerBar.MotionTokens.envReducedMotion = (Quickshell.env("AFLOAT_REDUCED_MOTION") || "").trim() === "1"
         Services.RipplePulseService.duration = LazerBar.MotionTokens.glowSweep
         // The lid policy must run from session start, not from the first time the
         // battery popup is opened (a QML singleton is only built on first use).

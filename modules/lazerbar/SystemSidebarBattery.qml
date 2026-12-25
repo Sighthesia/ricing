@@ -759,9 +759,261 @@ Item {
                     width: parent.width
                 }
 
+                // Visual power-saving (reduced motion) policy + battery effects toggle.
+                Rectangle {
+                    width: parent.width
+                    height: powerSaveCol.implicitHeight + 20
+                    radius: 6
+                    color: LazerTheme.settingsCard
+                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+
+                    Column {
+                        id: powerSaveCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.margins: 10
+                        spacing: 8
+
+                        readonly property string currentMode: Services.SettingsService && Services.SettingsService.appearance
+                            ? String(Services.SettingsService.appearance.reducedMotionMode || "off") : "off"
+
+                        Item {
+                            width: parent.width
+                            height: 16
+
+                            Text {
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: Services.Tr.q("sidebar.battery.powerSaveMode")
+                                color: LazerTheme.textPrimary
+                                font.pixelSize: 12
+                            }
+
+                            Text {
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: {
+                                    if (powerSaveCol.currentMode === "on")
+                                        return Services.Tr.q("sidebar.battery.powerSaveOn")
+                                    if (powerSaveCol.currentMode === "auto")
+                                        return MotionTokens.reducedMotion
+                                            ? Services.Tr.q("sidebar.battery.powerSaveActive")
+                                            : Services.Tr.q("sidebar.battery.powerSaveStandby")
+                                    return Services.Tr.q("sidebar.battery.powerSaveOff")
+                                }
+                                color: MotionTokens.reducedMotion ? LazerTheme.accentColor : LazerTheme.textMuted
+                                font.pixelSize: 10
+                                font.weight: Font.DemiBold
+                            }
+                        }
+
+                        Row {
+                            id: powerSaveRow
+                            width: parent.width
+                            spacing: 6
+
+                            Repeater {
+                                model: [
+                                    { value: "off", label: Services.Tr.q("sidebar.battery.powerSaveOff") },
+                                    { value: "auto", label: Services.Tr.q("sidebar.battery.powerSaveAuto") },
+                                    { value: "on", label: Services.Tr.q("sidebar.battery.powerSaveOn") }
+                                ]
+
+                                delegate: Rectangle {
+                                    id: rmBtn
+                                    required property var modelData
+                                    readonly property bool selected: powerSaveCol.currentMode === rmBtn.modelData.value
+                                    width: (powerSaveRow.width - 2 * powerSaveRow.spacing) / 3
+                                    height: 26
+                                    radius: 4
+                                    color: rmBtn.selected
+                                        ? LazerTheme.settingsSelected
+                                        : (rmHover.hovered ? LazerTheme.settingsRowHover : LazerTheme.settingsTrack)
+                                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: rmBtn.modelData.label
+                                        color: rmBtn.selected || rmHover.hovered ? LazerTheme.textPrimary : LazerTheme.textMuted
+                                        font.pixelSize: 11
+                                        font.bold: rmBtn.selected
+                                    }
+
+                                    ClickFlash {
+                                        id: rmFlash
+                                        anchors.fill: parent
+                                        radius: 4
+                                        surfaceColor: LazerTheme.settingsCard
+                                    }
+
+                                    HoverHandler { id: rmHover; enabled: root.interactive }
+                                    TapHandler {
+                                        enabled: root.interactive
+                                        onTapped: {
+                                            rmFlash.restart()
+                                            Services.SettingsService.appearance.reducedMotionMode = rmBtn.modelData.value
+                                            Services.SettingsService.save()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Suppress blur/glow/spectrum while on battery without overwriting AC preferences.
+                Rectangle {
+                    width: parent.width
+                    height: 48
+                    radius: 6
+                    color: effectsHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
+                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                    HoverHandler { id: effectsHover; blocking: false }
+
+                    Column {
+                        anchors.left: parent.left
+                        anchors.leftMargin: 12
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.max(0, parent.width - 12 - 12 - effectsToggle.width - 12)
+                        spacing: 1
+
+                        Text {
+                            width: parent.width
+                            text: Services.Tr.q("sidebar.battery.reduceEffectsOnBattery")
+                            color: LazerTheme.textPrimary
+                            font.pixelSize: 12
+                            elide: Text.ElideRight
+                            maximumLineCount: 1
+                        }
+
+                        Text {
+                            width: parent.width
+                            text: Services.Tr.q("sidebar.battery.reduceEffectsOnBattery.description")
+                            color: LazerTheme.textMuted
+                            font.pixelSize: 10
+                            elide: Text.ElideRight
+                            maximumLineCount: 1
+                        }
+                    }
+
+                    LazerSettingsToggle {
+                        id: effectsToggle
+                        anchors.right: parent.right
+                        anchors.rightMargin: 12
+                        anchors.verticalCenter: parent.verticalCenter
+                        checked: Services.SettingsService.power.reduceEffectsOnBattery === true
+                        accessibleName: Services.Tr.q("sidebar.battery.reduceEffectsOnBattery")
+                        onToggled: function(value) {
+                            Services.SettingsService.power.reduceEffectsOnBattery = value === true
+                            Services.SettingsService.save()
+                        }
+                    }
+                }
+
+                // System power-profiles-daemon switch (independent of AC state).
+                Rectangle {
+                    width: parent.width
+                    height: profileCol.implicitHeight + 20
+                    radius: 6
+                    visible: Services.BatteryService.powerProfileAvailable
+                    color: LazerTheme.settingsCard
+                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+
+                    Column {
+                        id: profileCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.margins: 10
+                        spacing: 8
+
+                        readonly property string currentProfile: Services.BatteryService.powerProfile
+
+                        Item {
+                            width: parent.width
+                            height: 16
+
+                            Text {
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: Services.Tr.q("sidebar.battery.systemPowerProfile")
+                                color: LazerTheme.textPrimary
+                                font.pixelSize: 12
+                            }
+
+                            Text {
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: profileCol.currentProfile === "power-saver"
+                                    ? Services.Tr.q("sidebar.battery.profileSaver")
+                                    : (profileCol.currentProfile === "performance"
+                                        ? Services.Tr.q("sidebar.battery.profilePerformance")
+                                        : Services.Tr.q("sidebar.battery.profileBalanced"))
+                                color: profileCol.currentProfile === "power-saver"
+                                    ? LazerTheme.accentColor : LazerTheme.textMuted
+                                font.pixelSize: 10
+                                font.weight: Font.DemiBold
+                            }
+                        }
+
+                        Row {
+                            id: profileRow
+                            width: parent.width
+                            spacing: 6
+
+                            Repeater {
+                                model: [
+                                    { value: "power-saver", label: Services.Tr.q("sidebar.battery.profileSaver") },
+                                    { value: "balanced", label: Services.Tr.q("sidebar.battery.profileBalanced") },
+                                    { value: "performance", label: Services.Tr.q("sidebar.battery.profilePerformance") }
+                                ]
+
+                                delegate: Rectangle {
+                                    id: profBtn
+                                    required property var modelData
+                                    readonly property bool selected: profileCol.currentProfile === profBtn.modelData.value
+                                    width: (profileRow.width - 2 * profileRow.spacing) / 3
+                                    height: 26
+                                    radius: 4
+                                    color: profBtn.selected
+                                        ? LazerTheme.settingsSelected
+                                        : (profHover.hovered ? LazerTheme.settingsRowHover : LazerTheme.settingsTrack)
+                                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: profBtn.modelData.label
+                                        color: profBtn.selected || profHover.hovered ? LazerTheme.textPrimary : LazerTheme.textMuted
+                                        font.pixelSize: 11
+                                        font.bold: profBtn.selected
+                                    }
+
+                                    ClickFlash {
+                                        id: profFlash
+                                        anchors.fill: parent
+                                        radius: 4
+                                        surfaceColor: LazerTheme.settingsCard
+                                    }
+
+                                    HoverHandler { id: profHover; enabled: root.interactive }
+                                    TapHandler {
+                                        enabled: root.interactive
+                                        onTapped: {
+                                            profFlash.restart()
+                                            Services.BatteryService.setPowerProfile(profBtn.modelData.value)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Smart charge limiting, battery protection through UPower.
                 ChargeLimitRow {
                     width: parent.width
+                    enabled: !Services.BatteryService.chargeScheduleEnabled
                 }
 
                 // Custom ceiling: firmware thresholds are fixed on this
@@ -770,10 +1022,11 @@ Item {
                 LazerSettingsRow {
                     width: parent.width
                     visible: Services.BatteryService.chargeThresholdSupported
-                    // Firmware smart limiting takes precedence: while it is
-                    // on, the custom ceiling slider dims and stops taking input.
-                    enabled: !Services.BatteryService.chargeThresholdEnabled
-                    footerText: Services.BatteryService.chargeThresholdEnabled
+                    readonly property bool blockedByManual: Services.BatteryService.chargeThresholdEnabled
+                        && Services.BatteryService.chargeLimitPercent <= 0
+                        && !Services.BatteryService.chargeScheduleEnabled
+                    enabled: !blockedByManual
+                    footerText: blockedByManual
                         ? Services.Tr.q("sidebar.battery.customChargeLimitBlocked") : ""
                     labelText: Services.BatteryService.chargeLimitPercent > 0
                         ? Services.Tr.q("sidebar.battery.chargeLimitValue", { "limit": Services.BatteryService.chargeLimitPercent })
@@ -799,6 +1052,185 @@ Item {
                     iconSource: Qt.resolvedUrl("icons/undo.svg")
                     labelText: Services.Tr.q("sidebar.battery.customChargeLimitOff")
                     onActivated: Services.BatteryService.setChargeLimitPercent(0)
+                }
+
+                // Scheduled smart charging window toggle.
+                Rectangle {
+                    width: parent.width
+                    height: 48
+                    radius: 6
+                    visible: Services.BatteryService.chargeThresholdSupported
+                    color: schedHover.hovered ? LazerTheme.settingsCardHover : LazerTheme.settingsCard
+                    Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+                    HoverHandler { id: schedHover; blocking: false }
+
+                    readonly property bool sameEdge: Services.BatteryService.chargeScheduleStart === Services.BatteryService.chargeScheduleEnd
+                    readonly property string subtitleText: {
+                        var svc = Services.BatteryService
+                        if (!svc.chargeScheduleEnabled)
+                            return Services.Tr.q("sidebar.battery.chargeScheduleHint")
+                        if (sameEdge)
+                            return Services.Tr.q("sidebar.battery.chargeScheduleSameEdge")
+                        if (svc.chargeScheduleInWindow)
+                            return Services.Tr.q("sidebar.battery.chargeScheduleInWindow", {
+                                start: svc.chargeScheduleStart,
+                                end: svc.chargeScheduleEnd
+                            })
+                        return Services.Tr.q("sidebar.battery.chargeScheduleOutside", {
+                            start: svc.chargeScheduleStart,
+                            end: svc.chargeScheduleEnd
+                        })
+                    }
+
+                    Column {
+                        anchors.left: parent.left
+                        anchors.leftMargin: 12
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.max(0, parent.width - 12 - 12 - schedToggle.width - 12)
+                        spacing: 1
+
+                        Text {
+                            width: parent.width
+                            text: Services.Tr.q("sidebar.battery.chargeSchedule")
+                            color: LazerTheme.textPrimary
+                            font.pixelSize: 12
+                            elide: Text.ElideRight
+                            maximumLineCount: 1
+                        }
+
+                        Text {
+                            width: parent.width
+                            text: parent.parent.subtitleText
+                            color: LazerTheme.textMuted
+                            font.pixelSize: 10
+                            elide: Text.ElideRight
+                            maximumLineCount: 1
+                        }
+                    }
+
+                    LazerSettingsToggle {
+                        id: schedToggle
+                        anchors.right: parent.right
+                        anchors.rightMargin: 12
+                        anchors.verticalCenter: parent.verticalCenter
+                        checked: Services.BatteryService.chargeScheduleEnabled
+                        accessibleName: Services.Tr.q("sidebar.battery.chargeSchedule")
+                        onToggled: function(value) {
+                            Services.BatteryService.setChargeSchedule(
+                                value === true,
+                                Services.BatteryService.chargeScheduleStart,
+                                Services.BatteryService.chargeScheduleEnd)
+                        }
+                    }
+                }
+
+                // Scheduled smart charging start/end window picker.
+                Rectangle {
+                    width: parent.width
+                    height: schedPickRow.implicitHeight + 20
+                    radius: 6
+                    visible: Services.BatteryService.chargeThresholdSupported && Services.BatteryService.chargeScheduleEnabled
+                    color: LazerTheme.settingsCard
+
+                    Row {
+                        id: schedPickRow
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.margins: 10
+                        spacing: 10
+
+                        Repeater {
+                            model: [
+                                { key: "start", label: Services.Tr.q("sidebar.battery.chargeScheduleStart"), val: Services.BatteryService.chargeScheduleStart },
+                                { key: "end", label: Services.Tr.q("sidebar.battery.chargeScheduleEnd"), val: Services.BatteryService.chargeScheduleEnd }
+                            ]
+
+                            delegate: Column {
+                                id: schedCol
+                                required property var modelData
+                                width: (schedPickRow.width - schedPickRow.spacing) / 2
+                                spacing: 6
+
+                                Text {
+                                    text: schedCol.modelData.label
+                                    color: LazerTheme.textMuted
+                                    font.pixelSize: 10
+                                }
+
+                                LazerSettingsTextField {
+                                    width: parent.width
+                                    text: schedCol.modelData.val
+                                    placeholderText: schedCol.modelData.key === "start" ? "22:00" : "07:00"
+                                    onTextCommitted: function(committed) {
+                                        var svc = Services.BatteryService
+                                        var s = schedCol.modelData.key === "start"
+                                            ? BatteryLogic.normalizeScheduleTime(committed, svc.chargeScheduleStart)
+                                            : svc.chargeScheduleStart
+                                        var e = schedCol.modelData.key === "end"
+                                            ? BatteryLogic.normalizeScheduleTime(committed, svc.chargeScheduleEnd)
+                                            : svc.chargeScheduleEnd
+                                        svc.setChargeSchedule(svc.chargeScheduleEnabled, s, e)
+                                    }
+                                }
+
+                                Row {
+                                    id: stepRow
+                                    width: parent.width
+                                    spacing: 4
+
+                                    Repeater {
+                                        model: [
+                                            { delta: -30, label: "-30m" },
+                                            { delta: 30, label: "+30m" }
+                                        ]
+
+                                        delegate: Rectangle {
+                                            id: stepBtn
+                                            required property var modelData
+                                            width: (stepRow.width - stepRow.spacing) / 2
+                                            height: 22
+                                            radius: 4
+                                            color: stepHover.hovered ? LazerTheme.settingsRowHover : LazerTheme.settingsTrack
+                                            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: stepBtn.modelData.label
+                                                color: stepHover.hovered ? LazerTheme.textPrimary : LazerTheme.textMuted
+                                                font.family: root.monoFamily
+                                                font.pixelSize: Math.round(10 * root.monoScale)
+                                                font.weight: Font.DemiBold
+                                            }
+
+                                            ClickFlash {
+                                                id: stepFlash
+                                                anchors.fill: parent
+                                                radius: 4
+                                                surfaceColor: LazerTheme.settingsCard
+                                            }
+
+                                            HoverHandler { id: stepHover; enabled: root.interactive }
+                                            TapHandler {
+                                                enabled: root.interactive
+                                                onTapped: {
+                                                    stepFlash.restart()
+                                                    var svc = Services.BatteryService
+                                                    var s = schedCol.modelData.key === "start"
+                                                        ? BatteryLogic.stepScheduleTime(svc.chargeScheduleStart, stepBtn.modelData.delta)
+                                                        : svc.chargeScheduleStart
+                                                    var e = schedCol.modelData.key === "end"
+                                                        ? BatteryLogic.stepScheduleTime(svc.chargeScheduleEnd, stepBtn.modelData.delta)
+                                                        : svc.chargeScheduleEnd
+                                                    svc.setChargeSchedule(svc.chargeScheduleEnabled, s, e)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
             }

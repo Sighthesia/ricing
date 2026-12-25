@@ -62,6 +62,7 @@ QtObject {
         themeAdaptation: true,
         ripplePulseEnabled: true,
         flashGlowEnabled: true,
+        reducedMotionMode: "off",
         transientMediaCover: false,
         fontDefault: "",
         fontFixed: "",
@@ -103,6 +104,14 @@ QtObject {
         // settable thresholds (firmware conservation only) emulates the
         // ceiling in software: see BatteryService charge-limit management.
         chargeLimitPercent: 0,
+        // Suppress heavy compositor/shader effects while on battery without
+        // mutating the user's persisted AC preferences.
+        reduceEffectsOnBattery: true,
+        // Scheduled smart charging window: enforce charge limit inside the
+        // [start, end) window and release outside it.
+        chargeScheduleEnabled: false,
+        chargeScheduleStart: "22:00",
+        chargeScheduleEnd: "07:00",
     })
     property int widgetSettingsRevision: 0
     property int traySettingsRevision: 0
@@ -110,7 +119,14 @@ QtObject {
     // terminal missing/error state. Wallpaper bootstrap must not treat the
     // default empty path as the user's actual wallpaper before this settles.
     property bool settingsReady: false
-    readonly property real panelSurfaceOpacity: appearance.enableBlur
+    readonly property bool _batteryDischarging: Services.BatteryService.available
+        && Services.BatteryService.ready && !Services.BatteryService.onAcPower
+    readonly property bool batteryEffectsSuppressed: power.reduceEffectsOnBattery === true
+        && root._batteryDischarging
+    readonly property bool effectiveEnableBlur: appearance.enableBlur && !root.batteryEffectsSuppressed
+    readonly property bool effectiveRipplePulseEnabled: appearance.ripplePulseEnabled && !root.batteryEffectsSuppressed
+    readonly property bool effectiveFlashGlowEnabled: appearance.flashGlowEnabled && !root.batteryEffectsSuppressed
+    readonly property real panelSurfaceOpacity: root.effectiveEnableBlur
         ? appearance.blurSurfaceOpacity
         : appearance.panelOpacity
     // Blur-region edge inset for attached surfaces (bar dockzones, island).
@@ -266,6 +282,18 @@ QtObject {
         function openHoverDebug(screenName: string) { root.requestHoverDebugOpen(screenName) }
         function debugCategory(category: string) { root.setHoverDebugCategory(category) }
         function maskOverride(mode: string) { root.setSettingsMaskOverride(mode) }
+        function setReducedMotion(mode: string) {
+            var next = String(mode || "").toLowerCase()
+            if (next !== "off" && next !== "auto" && next !== "on")
+                return
+            if (adapter.appearance.reducedMotionMode !== next) {
+                adapter.appearance.reducedMotionMode = next
+                root.save()
+            }
+        }
+        function reducedMotion(): string {
+            return String(adapter.appearance.reducedMotionMode || "off")
+        }
     }
 
     function setHoverDebug(enabled) {
@@ -655,6 +683,8 @@ QtObject {
                 // Halo around every flash wash (click, beat, sweep, rail mark);
                 // off leaves the wash alone.
                 property bool flashGlowEnabled: true
+                // Reduced motion mode: "off", "auto" (on battery), or "on".
+                property string reducedMotionMode: "off"
                 // Show album art in media transient messages (off by default since
                 // the adjacent media widget already displays the cover).
                 property bool transientMediaCover: false
@@ -703,6 +733,10 @@ QtObject {
                 // panel and holds logind's lid suspend off while it is on.
                 property bool lidScreenOff: true
                 property int chargeLimitPercent: 0
+                property bool reduceEffectsOnBattery: true
+                property bool chargeScheduleEnabled: false
+                property string chargeScheduleStart: "22:00"
+                property string chargeScheduleEnd: "07:00"
             }
 
             property JsonObject media: JsonObject {

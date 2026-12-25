@@ -1208,7 +1208,7 @@ Variants {
                     // on the output is also this item's place on it.
                     hostScreenX: screenScope.barWindowX
                     hostScreenY: screenScope.barWindowY
-                    glowEnabled: Services.SettingsService.appearance.ripplePulseEnabled !== false
+                    glowEnabled: Services.SettingsService.effectiveRipplePulseEnabled !== false
                 }
 
                 BarContent {

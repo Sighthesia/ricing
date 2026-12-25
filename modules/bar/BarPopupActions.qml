@@ -2193,10 +2193,204 @@ Item {
                 }
             }
 
+            // Visual power-saving (reduced motion) mode selector.
+            Rectangle {
+                id: batteryPowerSaveCard
+                anchors.top: batteryCard.bottom
+                anchors.topMargin: 8
+                width: parent.width
+                height: 56
+                radius: 6
+                color: LazerTheme.settingsCard
+
+                readonly property string currentMode: Services.SettingsService && Services.SettingsService.appearance
+                    ? String(Services.SettingsService.appearance.reducedMotionMode || "off") : "off"
+
+                Text {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 12
+                    anchors.top: parent.top
+                    anchors.topMargin: 7
+                    text: Services.Tr.q("settings.reducedMotionMode")
+                    color: LazerTheme.textPrimary
+                    font.pixelSize: 11
+                }
+
+                Text {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 12
+                    anchors.top: parent.top
+                    anchors.topMargin: 8
+                    text: {
+                        if (batteryPowerSaveCard.currentMode === "on")
+                            return Services.Tr.q("sidebar.battery.powerSaveOn")
+                        if (batteryPowerSaveCard.currentMode === "auto")
+                            return MotionTokens.reducedMotion
+                                ? Services.Tr.q("sidebar.battery.powerSaveActive")
+                                : Services.Tr.q("sidebar.battery.powerSaveStandby")
+                        return Services.Tr.q("sidebar.battery.powerSaveOff")
+                    }
+                    color: MotionTokens.reducedMotion ? LazerTheme.accentColor : LazerTheme.textMuted
+                    font.pixelSize: 10
+                    font.weight: Font.DemiBold
+                }
+
+                Row {
+                    id: popupRmRow
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    anchors.margins: 8
+                    anchors.leftMargin: 12
+                    anchors.rightMargin: 12
+                    spacing: 6
+
+                    Repeater {
+                        model: [
+                            { value: "off", label: Services.Tr.q("sidebar.battery.powerSaveOff") },
+                            { value: "auto", label: Services.Tr.q("settings.colorScheme.auto") },
+                            { value: "on", label: Services.Tr.q("sidebar.battery.powerSaveOn") }
+                        ]
+
+                        delegate: Rectangle {
+                            id: popRmBtn
+                            required property var modelData
+                            readonly property bool selected: batteryPowerSaveCard.currentMode === popRmBtn.modelData.value
+                            width: (popupRmRow.width - 2 * popupRmRow.spacing) / 3
+                            height: 22
+                            radius: 4
+                            color: popRmBtn.selected
+                                ? LazerTheme.settingsSelected
+                                : (popRmHover.hovered ? LazerTheme.settingsRowHover : LazerTheme.settingsTrack)
+                            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: popRmBtn.modelData.label
+                                color: popRmBtn.selected || popRmHover.hovered ? LazerTheme.textPrimary : LazerTheme.textMuted
+                                font.pixelSize: 10
+                                font.bold: popRmBtn.selected
+                            }
+
+                            ClickFlash {
+                                id: popRmFlash
+                                anchors.fill: parent
+                                radius: 4
+                                surfaceColor: LazerTheme.settingsCard
+                            }
+
+                            HoverHandler { id: popRmHover }
+                            TapHandler {
+                                onTapped: {
+                                    popRmFlash.restart()
+                                    Services.SettingsService.appearance.reducedMotionMode = popRmBtn.modelData.value
+                                    Services.SettingsService.save()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // System power profile switch (works on AC too).
+            Rectangle {
+                id: batteryProfileCard
+                anchors.top: batteryPowerSaveCard.bottom
+                anchors.topMargin: Services.BatteryService.powerProfileAvailable ? 8 : 0
+                width: parent.width
+                height: Services.BatteryService.powerProfileAvailable ? 56 : 0
+                visible: Services.BatteryService.powerProfileAvailable
+                radius: 6
+                color: LazerTheme.settingsCard
+
+                readonly property string currentProfile: Services.BatteryService.powerProfile
+
+                Text {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 12
+                    anchors.top: parent.top
+                    anchors.topMargin: 7
+                    text: Services.Tr.q("sidebar.battery.systemPowerProfile")
+                    color: LazerTheme.textPrimary
+                    font.pixelSize: 11
+                }
+
+                Text {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 12
+                    anchors.top: parent.top
+                    anchors.topMargin: 8
+                    text: batteryProfileCard.currentProfile === "power-saver"
+                        ? Services.Tr.q("sidebar.battery.profileSaver")
+                        : (batteryProfileCard.currentProfile === "performance"
+                            ? Services.Tr.q("sidebar.battery.profilePerformance")
+                            : Services.Tr.q("sidebar.battery.profileBalanced"))
+                    color: batteryProfileCard.currentProfile === "power-saver"
+                        ? LazerTheme.accentColor : LazerTheme.textMuted
+                    font.pixelSize: 10
+                    font.weight: Font.DemiBold
+                }
+
+                Row {
+                    id: popupProfRow
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    anchors.margins: 8
+                    anchors.leftMargin: 12
+                    anchors.rightMargin: 12
+                    spacing: 6
+
+                    Repeater {
+                        model: [
+                            { value: "power-saver", label: Services.Tr.q("sidebar.battery.profileSaver") },
+                            { value: "balanced", label: Services.Tr.q("sidebar.battery.profileBalanced") },
+                            { value: "performance", label: Services.Tr.q("sidebar.battery.profilePerformance") }
+                        ]
+
+                        delegate: Rectangle {
+                            id: popProfBtn
+                            required property var modelData
+                            readonly property bool selected: batteryProfileCard.currentProfile === popProfBtn.modelData.value
+                            width: (popupProfRow.width - 2 * popupProfRow.spacing) / 3
+                            height: 22
+                            radius: 4
+                            color: popProfBtn.selected
+                                ? LazerTheme.settingsSelected
+                                : (popProfHover.hovered ? LazerTheme.settingsRowHover : LazerTheme.settingsTrack)
+                            Behavior on color { ColorAnimation { duration: MotionTokens.fast } }
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: popProfBtn.modelData.label
+                                color: popProfBtn.selected || popProfHover.hovered ? LazerTheme.textPrimary : LazerTheme.textMuted
+                                font.pixelSize: 10
+                                font.bold: popProfBtn.selected
+                            }
+
+                            ClickFlash {
+                                id: popProfFlash
+                                anchors.fill: parent
+                                radius: 4
+                                surfaceColor: LazerTheme.settingsCard
+                            }
+
+                            HoverHandler { id: popProfHover }
+                            TapHandler {
+                                onTapped: {
+                                    popProfFlash.restart()
+                                    Services.BatteryService.setPowerProfile(popProfBtn.modelData.value)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Lid policy row shared with the sidebar power section.
             LidPolicyRow {
                 id: lidRow
-                anchors.top: batteryCard.bottom
+                anchors.top: batteryProfileCard.bottom
                 anchors.topMargin: 8
             }
         }

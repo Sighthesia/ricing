@@ -154,6 +154,42 @@ function chargeLimitAction(percentage, limit, enabled) {
     return ""
 }
 
+function parseScheduleMinutes(raw) {
+    var m = /^(\d{1,2}):(\d{2})$/.exec(String(raw == null ? "" : raw).trim())
+    if (!m)
+        return -1
+    var h = parseInt(m[1], 10)
+    var min = parseInt(m[2], 10)
+    if (!isFinite(h) || !isFinite(min) || h < 0 || h >= 24 || min < 0 || min >= 60)
+        return -1
+    return h * 60 + min
+}
+
+function normalizeScheduleTime(raw, fallback) {
+    var mins = parseScheduleMinutes(raw)
+    if (mins < 0)
+        mins = parseScheduleMinutes(fallback)
+    if (mins < 0)
+        return "22:00"
+    return pad2(Math.floor(mins / 60)) + ":" + pad2(mins % 60)
+}
+
+function isInChargeScheduleWindow(nowMin, startMin, endMin) {
+    if (startMin < 0 || endMin < 0 || startMin === endMin)
+        return false
+    if (startMin < endMin)
+        return nowMin >= startMin && nowMin < endMin
+    return nowMin >= startMin || nowMin < endMin
+}
+
+function stepScheduleTime(hhmm, deltaMinutes) {
+    var mins = parseScheduleMinutes(hhmm)
+    if (mins < 0)
+        mins = 0
+    var next = ((mins + Math.round(Number(deltaMinutes) || 0)) % 1440 + 1440) % 1440
+    return pad2(Math.floor(next / 60)) + ":" + pad2(next % 60)
+}
+
 function pad2(n) {
     return n < 10 ? "0" + n : String(n)
 }

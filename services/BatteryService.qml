@@ -70,6 +70,27 @@ Singleton {
     // firmware limit at the crossing points.
     readonly property int chargeLimitPercent: Services.SettingsService && Services.SettingsService.power
         ? BatteryLogic.clampChargeLimit(Services.SettingsService.power.chargeLimitPercent) : 0
+    readonly property bool chargeScheduleEnabled: Services.SettingsService && Services.SettingsService.power
+        ? Services.SettingsService.power.chargeScheduleEnabled === true : false
+    readonly property string chargeScheduleStart: Services.SettingsService && Services.SettingsService.power
+        ? BatteryLogic.normalizeScheduleTime(Services.SettingsService.power.chargeScheduleStart, "22:00") : "22:00"
+    readonly property string chargeScheduleEnd: Services.SettingsService && Services.SettingsService.power
+        ? BatteryLogic.normalizeScheduleTime(Services.SettingsService.power.chargeScheduleEnd, "07:00") : "07:00"
+    property int _scheduleClockTick: 0
+    readonly property bool chargeScheduleInWindow: {
+        root._scheduleClockTick
+        if (!root.chargeScheduleEnabled)
+            return false
+        var s = BatteryLogic.parseScheduleMinutes(root.chargeScheduleStart)
+        var e = BatteryLogic.parseScheduleMinutes(root.chargeScheduleEnd)
+        if (s < 0 || e < 0 || s === e)
+            return false
+        var d = new Date()
+        return BatteryLogic.isInChargeScheduleWindow(d.getHours() * 60 + d.getMinutes(), s, e)
+    }
+    property bool _scheduleAppliedThreshold: false
+    property bool powerProfileAvailable: false
+    property string powerProfile: ""
     readonly property var cEnvironment: ({ "LC_ALL": "C", "LANG": "C" })
     readonly property string iconText: {
         if (!root.available)
@@ -85,7 +106,10 @@ Singleton {
         return "BAT"
     }
 
-    Component.onCompleted: root.refreshChargeThreshold()
+    Component.onCompleted: {
+        root.refreshChargeThreshold()
+        root.refreshPowerProfile()
+    }
 
     onReadyChanged: root._updateFullLatch()
     onPercentageChanged: {
@@ -266,17 +290,88 @@ Singleton {
         root._applyChargeLimitManagement()
     }
 
-    // Emulated ceiling for firmware-only machines: turn the firmware limit
-    // on at the chosen ceiling, back off 5 points below it. No-op whenever
-    // the daemon already reports the wanted side, so this is safe to call
-    // on every percentage change and every threshold re-read.
-    function _applyChargeLimitManagement() {
-        if (root.chargeLimitPercent <= 0 || !root.chargeThresholdSupported || !root.ready)
+    function setChargeSchedule(enabled, startTime, endTime) {
+        if (!Services.SettingsService || !Services.SettingsService.power)
             return
-        var action = BatteryLogic.chargeLimitAction(root.percentage, root.chargeLimitPercent, root.chargeThresholdEnabled)
-        if (action === "enable")
+        var nextEnabled = enabled === true
+        var nextStart = BatteryLogic.normalizeScheduleTime(startTime, root.chargeScheduleStart)
+        var nextEnd = BatteryLogic.normalizeScheduleTime(endTime, root.chargeScheduleEnd)
+        var changed = Services.SettingsService.power.chargeScheduleEnabled !== nextEnabled
+            || Services.SettingsService.power.chargeScheduleStart !== nextStart
+            || Services.SettingsService.power.chargeScheduleEnd !== nextEnd
+        if (changed) {
+            Services.SettingsService.power.chargeScheduleEnabled = nextEnabled
+            Services.SettingsService.power.chargeScheduleStart = nextStart
+            Services.SettingsService.power.chargeScheduleEnd = nextEnd
+            Services.SettingsService.save()
+        }
+        root._scheduleClockTick += 1
+        root._applyChargeLimitManagement()
+    }
+
+    function refreshPowerProfile() {
+        if (!powerProfileReadProcess.running)
+            powerProfileReadProcess.running = true
+    }
+
+    function setPowerProfile(profile) {
+        var next = String(profile || "")
+        if (next !== "power-saver" && next !== "balanced" && next !== "performance")
+            return
+        if (powerProfileSetProcess.running)
+            return
+        powerProfileSetProcess.command = [
+            "busctl", "--system", "set-property",
+            "net.hadess.PowerProfiles", "/net/hadess/PowerProfiles",
+            "net.hadess.PowerProfiles", "ActiveProfile", "s", next
+        ]
+        powerProfileSetProcess.running = true
+    }
+
+    // Emulated ceiling and scheduled smart charging for firmware-only machines:
+    // inside the scheduled window, enforce either custom ceiling or firmware
+    // conservation; outside the window, release the threshold to allow full charge.
+    function _applyChargeLimitManagement() {
+        if (!root.chargeThresholdSupported || !root.ready)
+            return
+        var s = BatteryLogic.parseScheduleMinutes(root.chargeScheduleStart)
+        var e = BatteryLogic.parseScheduleMinutes(root.chargeScheduleEnd)
+        var schedValid = root.chargeScheduleEnabled && s >= 0 && e >= 0 && s !== e
+        if (schedValid) {
+            if (root.chargeScheduleInWindow) {
+                if (root.chargeLimitPercent > 0) {
+                    var action = BatteryLogic.chargeLimitAction(root.percentage, root.chargeLimitPercent, root.chargeThresholdEnabled)
+                    if (action === "enable") {
+                        root._scheduleAppliedThreshold = true
+                        root.setChargeThresholdEnabled(true)
+                    } else if (action === "disable") {
+                        root._scheduleAppliedThreshold = false
+                        root.setChargeThresholdEnabled(false)
+                    }
+                } else if (!root.chargeThresholdEnabled) {
+                    root._scheduleAppliedThreshold = true
+                    root.setChargeThresholdEnabled(true)
+                }
+            } else {
+                if (root.chargeThresholdEnabled) {
+                    root._scheduleAppliedThreshold = false
+                    root.setChargeThresholdEnabled(false)
+                }
+            }
+            return
+        }
+        if (root._scheduleAppliedThreshold && root.chargeLimitPercent <= 0) {
+            root._scheduleAppliedThreshold = false
+            if (root.chargeThresholdEnabled)
+                root.setChargeThresholdEnabled(false)
+            return
+        }
+        if (root.chargeLimitPercent <= 0)
+            return
+        var action2 = BatteryLogic.chargeLimitAction(root.percentage, root.chargeLimitPercent, root.chargeThresholdEnabled)
+        if (action2 === "enable")
             root.setChargeThresholdEnabled(true)
-        else if (action === "disable")
+        else if (action2 === "disable")
             root.setChargeThresholdEnabled(false)
     }
 
@@ -384,5 +479,51 @@ Singleton {
             onRead: line => console.warn("BatteryService: charge threshold:", String(line).trim())
         }
         onExited: root.refreshChargeThreshold()
+    }
+
+    Process {
+        id: powerProfileReadProcess
+        running: false
+        environment: root.cEnvironment
+        command: [
+            "busctl", "--system", "get-property",
+            "net.hadess.PowerProfiles", "/net/hadess/PowerProfiles",
+            "net.hadess.PowerProfiles", "ActiveProfile"
+        ]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                var m = /"([^"]+)"/.exec(String(text || ""))
+                if (m && m[1]) {
+                    root.powerProfileAvailable = true
+                    root.powerProfile = m[1]
+                } else {
+                    root.powerProfileAvailable = false
+                    root.powerProfile = ""
+                }
+            }
+        }
+        stderr: StdioCollector {}
+    }
+
+    Process {
+        id: powerProfileSetProcess
+        running: false
+        environment: root.cEnvironment
+        command: ["true"]
+        stderr: SplitParser {
+            onRead: line => console.warn("BatteryService: power profile:", String(line).trim())
+        }
+        onExited: root.refreshPowerProfile()
+    }
+
+    Timer {
+        interval: 30000
+        repeat: true
+        running: true
+        onTriggered: {
+            root._scheduleClockTick += 1
+            root._applyChargeLimitManagement()
+            root.refreshPowerProfile()
+        }
     }
 }
