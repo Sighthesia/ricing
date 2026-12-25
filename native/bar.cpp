@@ -931,26 +931,77 @@ class BarScene {
         return w + 6.f * max(0, int(spaces.size()) - 1);
     }
     void drawSpaces(Renderer &r, float x, float width) {
-        // Preserve the active workspace and its focused icon when a section is crowded.
-        const float widgetH = max(16.f, float(bar.height() > 0 ? bar.height() : config.height) - 6.f);
-        const float minCell = max(widgetH, 42.f) + 6.f;
-        int count = min(int(spaces.size()), int((width + 6.f) / minCell));
-        if (!count)
+        // Allocate exact base workspace widths first, then reserve active icons and
+        // round-robin remaining icon slots so 1-window workspaces never lose icons
+        // to rounding against widgetH (65 - 42 = 23 < 25).
+        const int nSpaces = int(spaces.size());
+        if (!nSpaces)
             return;
+        vector<vector<const Niri::Window *>> allWins(nSpaces);
+        vector<float> curW(nSpaces, 0.f);
+        for (int i = 0; i < nSpaces; ++i) {
+            allWins[i] = windows(spaces[i]->id);
+            curW[i] = wsCellMetrics(r, *spaces[i], 0).width;
+        }
         int current = 0;
-        for (int i = 0; i < int(spaces.size()); ++i)
+        for (int i = 0; i < nSpaces; ++i)
             if (spaces[i]->active)
                 current = i;
-        int first = clamp(current - count / 2, 0, int(spaces.size()) - count);
-        int available = max(0, int((width + 6.f - float(count) * minCell) / 25.f));
-        int reserved = min(available, int(windows(spaces[current]->id).size()));
-        available -= reserved;
-        for (int i = first; i < first + count; ++i) {
+        int first = current, last = current;
+        float used = curW[current];
+        if (used > width + 0.5f)
+            return;
+        while ((last - first + 1) < nSpaces) {
+            bool added = false;
+            const bool tryLeftFirst = (current - first) <= (last - current);
+            for (int pass = 0; pass < 2 && !added; ++pass) {
+                const bool pickLeft = (pass == 0) ? tryLeftFirst : !tryLeftFirst;
+                if (pickLeft && first > 0) {
+                    const float nextW = used + 6.f + curW[first - 1];
+                    if (nextW <= width + 0.5f) {
+                        used = nextW;
+                        --first;
+                        added = true;
+                    }
+                } else if (!pickLeft && last + 1 < nSpaces) {
+                    const float nextW = used + 6.f + curW[last + 1];
+                    if (nextW <= width + 0.5f) {
+                        used = nextW;
+                        ++last;
+                        added = true;
+                    }
+                }
+            }
+            if (!added)
+                break;
+        }
+        float rem = max(0.f, width + 0.5f - used);
+        vector<int> shown(nSpaces, 0);
+        auto tryAddIcon = [&](int idx) -> bool {
+            if (shown[idx] >= int(allWins[idx].size()))
+                return false;
+            const float nextW = wsCellMetrics(r, *spaces[idx], shown[idx] + 1).width;
+            const float delta = nextW - curW[idx];
+            if (delta > rem)
+                return false;
+            curW[idx] = nextW;
+            rem -= delta;
+            ++shown[idx];
+            return true;
+        };
+        while (tryAddIcon(current)) {}
+        bool progress = true;
+        while (progress) {
+            progress = false;
+            for (int i = first; i <= last; ++i) {
+                if (i != current && tryAddIcon(i))
+                    progress = true;
+            }
+        }
+        for (int i = first; i <= last; ++i) {
             auto &ws = *spaces[i];
-            auto wins = windows(ws.id);
-            int icons = i == current ? reserved : min(available, int(wins.size()));
-            if (i != current)
-                available -= icons;
+            const auto &wins = allWins[i];
+            const int icons = shown[i];
             const auto cm = wsCellMetrics(r, ws, icons, x);
             const float slot = cm.slot;
             const float w = cm.width;
