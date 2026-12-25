@@ -4,22 +4,71 @@
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
+#include <glob.h>
 #include <nlohmann/json.hpp>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 
 using namespace std::chrono_literals;
 using Json = nlohmann::json;
 
+namespace {
+bool isLiveSocket(const std::string &p) {
+    if (p.empty() || p[0] != '/' || p.size() >= sizeof(sockaddr_un::sun_path))
+        return false;
+    struct stat st{};
+    return stat(p.c_str(), &st) == 0 && S_ISSOCK(st.st_mode);
+}
+
+std::string discoverNiriSocket() {
+    const char *envSock = std::getenv("NIRI_SOCKET");
+    const bool hasEnv = envSock && envSock[0] != '\0';
+    if (hasEnv && isLiveSocket(envSock))
+        return envSock;
+    // Respect intentional `env -u NIRI_SOCKET` in isolated test runners.
+    const char *isolated = std::getenv("AFLOAT_ISOLATED_NIRI");
+    if (!hasEnv && isolated && std::strcmp(isolated, "1") == 0)
+        return {};
+    const char *runtime = std::getenv("XDG_RUNTIME_DIR");
+    if (!runtime || runtime[0] != '/')
+        return hasEnv ? std::string(envSock) : std::string{};
+    const char *wl = std::getenv("WAYLAND_DISPLAY");
+    std::string pattern = std::string(runtime) + "/niri.";
+    if (wl && wl[0] != '\0')
+        pattern += std::string(wl) + ".*.sock";
+    else
+        pattern += "*.sock";
+    glob_t g{};
+    std::string best;
+    time_t bestMtime = 0;
+    if (glob(pattern.c_str(), 0, nullptr, &g) == 0) {
+        for (size_t i = 0; i < g.gl_pathc; ++i) {
+            std::string cand = g.gl_pathv[i];
+            if (cand.size() >= sizeof(sockaddr_un::sun_path))
+                continue;
+            struct stat st{};
+            if (stat(cand.c_str(), &st) == 0 && S_ISSOCK(st.st_mode) && (best.empty() || st.st_mtime >= bestMtime)) {
+                best = std::move(cand);
+                bestMtime = st.st_mtime;
+            }
+        }
+    }
+    globfree(&g);
+    if (!best.empty()) {
+        if (hasEnv && best != envSock)
+            trace("niri_socket_fallback", "stale=%s live=%s", envSock, best.c_str());
+        return best;
+    }
+    return hasEnv ? std::string(envSock) : std::string{};
+}
+} // namespace
+
 // Wire format: https://github.com/YaLTeR/niri/blob/v26.04/niri-ipc/src/lib.rs
 // EventStream starts with full snapshots, then never reads another request.
 // Keep action replies on a separate connection and never replay on reconnect.
-Niri::Niri() {
-    if (const char *socket = std::getenv("NIRI_SOCKET");
-        socket && socket[0] == '/' && std::strlen(socket) < sizeof(sockaddr_un::sun_path))
-        path = socket;
-}
+Niri::Niri() : path(discoverNiriSocket()) {}
 
 Niri::Channel::~Channel() { reset(); }
 
@@ -92,12 +141,23 @@ void Niri::disconnect() {
 }
 
 void Niri::tick() {
+    if (stream.fd < 0 && Clock::now() >= retry) {
+        if (!isLiveSocket(path))
+            path = discoverNiriSocket();
+    }
     if (path.empty())
         return;
     auto now = Clock::now();
     if (stream.fd < 0) {
-        if (now >= retry && !stream.start(path, R"("EventStream")"))
+        if (now >= retry && !stream.start(path, R"("EventStream")")) {
+            std::string fresh = discoverNiriSocket();
+            if (!fresh.empty() && fresh != path) {
+                path = std::move(fresh);
+                if (stream.start(path, R"("EventStream")"))
+                    return;
+            }
             disconnect();
+        }
         return;
     }
     if (now >= stream.deadline) {
