@@ -1327,13 +1327,83 @@ class BarScene {
                 out.text = s + " · " + b;
             else
                 out.text = !s.empty() ? s : b;
-            if (out.text.size() > 120) {
-                out.text.resize(119);
-                while (!out.text.empty() && (static_cast<unsigned char>(out.text.back()) & 0xC0) == 0x80)
-                    out.text.pop_back();
+            // Match Notifications.qml: cap by UTF-8 characters (not bytes) so
+            // multi-byte CJK text never leaves a dangling lead byte for Pango.
+            size_t chars = 0, cut = out.text.size();
+            for (size_t i = 0; i < out.text.size();) {
+                if (chars == 119)
+                    cut = i;
+                unsigned char ch = static_cast<unsigned char>(out.text[i]);
+                size_t len = (ch & 0x80) == 0 ? 1 : (ch & 0xE0) == 0xC0 ? 2 : (ch & 0xF0) == 0xE0 ? 3 : (ch & 0xF8) == 0xF0 ? 4 : 1;
+                i += min(len, out.text.size() - i);
+                ++chars;
+            }
+            if (chars > 120) {
+                out.text.resize(cut);
                 out.text += "…";
             }
         }
+        return out;
+    }
+    struct BluetoothReadout {
+        bool available = false;
+        bool on = false;
+        bool showText = false;
+        int connectedCount = 0;
+        int charge = -1;
+        int signalPct = -1;
+        float signalFrac = 0.f;
+        string primaryText;
+        string deviceLabel;
+    };
+    BluetoothReadout bluetoothReadout() const {
+        BluetoothReadout out;
+        const auto &c = host.controls;
+        const auto &bt = c.devices.bluetooth;
+        out.available = bt.known ? bt.available : c.bluetoothState > 0;
+        out.on = bt.known ? (bt.available && bt.enabled) : c.bluetoothState == 2;
+        if (bt.known) {
+            const DeviceState::BtDevice *firstConn = nullptr;
+            const DeviceState::BtDevice *batteryDev = nullptr;
+            const DeviceState::BtDevice *rssiDev = nullptr;
+            for (const auto &device : bt.devices) {
+                if (!device.connected)
+                    continue;
+                ++out.connectedCount;
+                if (!firstConn)
+                    firstConn = &device;
+                if (!batteryDev && device.battery >= 0)
+                    batteryDev = &device;
+                if (!rssiDev && device.rssi > -1000 && device.rssi < 0)
+                    rssiDev = &device;
+            }
+            if (batteryDev)
+                out.charge = batteryDev->battery;
+            if (out.on) {
+                if (rssiDev) {
+                    out.signalFrac = clamp((float(rssiDev->rssi) + 100.f) / 60.f, 0.f, 1.f);
+                    out.signalPct = clamp(int(lround(out.signalFrac * 100.f)), 0, 100);
+                } else {
+                    out.signalFrac = 1.f;
+                }
+            }
+            const auto *labelDev = batteryDev ? batteryDev : firstConn;
+            if (labelDev)
+                out.deviceLabel = !labelDev->name.empty() ? labelDev->name
+                                                          : (!labelDev->alias.empty() ? labelDev->alias : labelDev->address);
+        } else {
+            out.charge = out.on ? c.bluetoothCharge : -1;
+            out.signalFrac = out.on ? clamp(c.bluetoothSignal / 100.f, 0.f, 1.f) : 0.f;
+            if (out.on && c.bluetoothSignal >= 0)
+                out.signalPct = clamp(c.bluetoothSignal, 0, 100);
+        }
+        if (out.charge >= 0)
+            out.primaryText = percent(out.charge);
+        else if (out.signalPct >= 0)
+            out.primaryText = percent(out.signalPct);
+        else if (out.connectedCount > 0)
+            out.primaryText = to_string(out.connectedCount);
+        out.showText = out.on && (!out.deviceLabel.empty() || out.charge >= 0);
         return out;
     }
     bool showBrightnessText() const {
@@ -1399,19 +1469,19 @@ class BarScene {
         if (id == "settings")
             return 42;
         if (id == "bluetooth" && (config.managed || host.controls.devices.bluetooth.known)) {
-            const auto &bt = host.controls.devices.bluetooth;
-            int charge = host.controls.bluetoothCharge;
-            if (bt.known) {
-                charge = -1;
-                for (const auto &device : bt.devices)
-                    if (device.connected && device.battery >= 0) {
-                        charge = device.battery;
-                        break;
-                    }
-            }
-            if (charge < 0)
+            const auto bt = bluetoothReadout();
+            if (!bt.showText)
                 return 42;
-            return 24 + 5 + 2.5f + 5 + 2.5f + 5 + 46 + 10;
+            const float primaryW = bt.primaryText.empty()
+                                       ? 0.f
+                                       : measureText(r, bt.primaryText, mono11(), FontWeight::Bold, monoFamily().c_str());
+            const float maxLineW = max(46.f, primaryW);
+            const float secondW = bt.deviceLabel.empty()
+                                      ? 0.f
+                                      : min(maxLineW, measureText(r, bt.deviceLabel, mono11(), kMonoSubtitleWeight,
+                                                                  monoFamily().c_str()));
+            const float textW = max(primaryW, secondW);
+            return max(42.f, 24 + 5 + 2.5f + (bt.charge >= 0 ? 5 + 2.5f : 0.f) + 5 + textW + 10);
         }
         if (id == "notifications") {
             const auto ns = noticeSummary();
@@ -1513,66 +1583,65 @@ class BarScene {
             gear->setPosition(x + 9, mid - 12);
             gear->setOpacity(.85f);
         } else if (id == "bluetooth") {
-            // Bluetooth.qml: adapter glyph, signal track, optional device battery + two-line readout.
-            const auto &c = host.controls;
-            const auto &bt = c.devices.bluetooth;
-            const bool btAvailable = bt.known ? bt.available : c.bluetoothState > 0;
-            const bool btOn = bt.known ? (bt.available && bt.enabled) : c.bluetoothState == 2;
-            int charge = -1;
-            string deviceName;
-            if (bt.known) {
-                for (const auto &device : bt.devices)
-                    if (device.connected) {
-                        deviceName = device.name;
-                        if (device.battery >= 0)
-                            charge = device.battery;
-                        if (charge >= 0)
-                            break;
-                    }
-            } else {
-                charge = c.bluetoothCharge;
-            }
-            int signal = bt.known ? (btOn ? 100 : 0) : c.bluetoothSignal;
-            const float primaryW =
-                charge >= 0 ? measureText(r, percent(charge), mono11(), FontWeight::Bold, monoFamily().c_str()) : 0.f;
-            const float secondW =
-                charge >= 0 && !deviceName.empty()
-                    ? measureText(r, deviceName, mono11(), kMonoSubtitleWeight, monoFamily().c_str())
-                    : 0.f;
-            const float textW = charge >= 0 ? max(46.f, max(primaryW, min(secondW, max(46.f, primaryW)))) : 0.f;
-            const float contentW = charge >= 0 ? 24 + 5 + 2.5f + 5 + 2.5f + 5 + textW : 24 + 5 + 2.5f;
+            // Bluetooth.qml: adapter glyph, signal track, optional device battery + two-line readout with marquee.
+            const auto bt = bluetoothReadout();
+            const float primaryW = bt.primaryText.empty()
+                                       ? 0.f
+                                       : measureText(r, bt.primaryText, mono11(), FontWeight::Bold, monoFamily().c_str());
+            const float maxLineW = max(46.f, primaryW);
+            const float secondW = bt.deviceLabel.empty()
+                                      ? 0.f
+                                      : min(maxLineW, measureText(r, bt.deviceLabel, mono11(), kMonoSubtitleWeight,
+                                                                  monoFamily().c_str()));
+            const float textW = bt.showText ? max(primaryW, secondW) : 0.f;
+            const float contentW = 24 + 5 + 2.5f + (bt.charge >= 0 ? 5 + 2.5f : 0.f) + (bt.showText ? 5 + textW : 0.f);
             const float left = x + (w - contentW) / 2;
             button({Target::Popup, 0, {Control::Bluetooth}}, x, w);
             auto icon = svg(*content, r, "../../bar/icons/bluetooth.svg", 24, text);
             icon->setPosition(left, mid - 12);
-            icon->setOpacity(!btAvailable ? .3f : (btOn ? .92f : .42f));
-            const float level = clamp(signal / 100.f, 0.f, 1.f);
+            icon->setOpacity(!bt.available ? .3f : (bt.on ? .92f : .42f));
             const float signalTrackX = left + 24 + 5;
             place(*box(*content, withAlpha(text, .16f), 1.25f), signalTrackX, mid - 10, 2.5f, 20);
-            if (level > 0)
-                place(*box(*content, accentColor, 1.25f), signalTrackX, mid + 10 - 20 * level, 2.5f, 20 * level);
-            if (charge >= 0) {
+            if (bt.signalFrac > 0)
+                place(*box(*content, accentColor, 1.25f), signalTrackX, mid + 10 - 20 * bt.signalFrac, 2.5f,
+                      20 * bt.signalFrac);
+            float textX = signalTrackX + 2.5f + 5;
+            if (bt.charge >= 0) {
                 const float batteryTrackX = signalTrackX + 2.5f + 5;
                 place(*box(*content, withAlpha(text, .16f), 1.25f), batteryTrackX, mid - 10, 2.5f, 20);
-                const float fill = clamp(charge / 100.f, 0.f, 1.f);
+                const float fill = clamp(bt.charge / 100.f, 0.f, 1.f);
                 if (fill > 0)
-                    place(*box(*content, charge <= 20 ? errorTone() : powerTone(), 1.25f), batteryTrackX,
+                    place(*box(*content, bt.charge <= 20 ? errorTone() : powerTone(), 1.25f), batteryTrackX,
                           mid + 10 - 20 * fill, 2.5f, 20 * fill);
-                const float textX = batteryTrackX + 2.5f + 5;
-                auto primary = label(*content, percent(charge), mono11(), charge <= 20 ? errorTone() : powerTone(),
-                                     FontWeight::Bold);
-                primary->setFontFamily(monoFamily());
-                auto secondary = label(*content, deviceName, mono11(), sub, kMonoSubtitleWeight);
-                secondary->setFontFamily(monoFamily());
-                applySubtitleStyle(secondary);
-                secondary->setMaxWidth(max(46.f, primaryW));
+                textX = batteryTrackX + 2.5f + 5;
+            }
+            if (bt.showText) {
+                const Color primaryInk =
+                    bt.charge >= 0 ? (bt.charge <= 20 ? errorTone() : powerTone()) : accentColor;
+                Label *primary = nullptr;
+                if (!bt.primaryText.empty()) {
+                    primary = label(*content, bt.primaryText, mono11(), primaryInk, FontWeight::Bold);
+                    primary->setFontFamily(monoFamily());
+                }
+                Label *secondary = nullptr;
+                if (!bt.deviceLabel.empty()) {
+                    secondary = mountMarquee("bt-device", bt.deviceLabel, textX, maxLineW, mono11(), sub,
+                                             kMonoSubtitleWeight, false, true);
+                    secondary->setFontFamily(monoFamily());
+                }
                 updates.emplace_back([=, this](Renderer &cr) {
-                    primary->measure(cr);
-                    secondary->measure(cr);
-                    const float subH = ceil(secondary->height());
-                    const float secondTop = secondLineBandTop(subH);
-                    primary->setPosition(round(textX), round(secondTop - 1.f - primary->height()));
-                    secondary->setPosition(round(textX), round(secondTop));
+                    if (primary)
+                        primary->measure(cr);
+                    if (secondary) {
+                        secondary->measure(cr);
+                        const float subH = ceil(secondary->height());
+                        const float secondTop = secondLineBandTop(subH);
+                        if (primary)
+                            primary->setPosition(round(textX), round(secondTop - 1.f - primary->height()));
+                        finalizeMarquee("bt-device", secondary, maxLineW, secondTop, cr);
+                    } else if (primary) {
+                        primary->setPosition(round(textX), round(mid - primary->height() / 2.f));
+                    }
                 });
             }
         } else if (id == "notifications") {
@@ -2276,7 +2345,8 @@ class BarScene {
                 } else {
                     auto *slotClip = child<Node>(*content);
                     const bool clipElastic = (slot.key == "media" || slot.key == "active-window" ||
-                                              slot.key == "brightness" || slot.key == "notifications");
+                                              slot.key == "brightness" || slot.key == "notifications" ||
+                                              slot.key == "bluetooth");
                     const bool morphing = fabsf(sm.w.current - sm.targetW) > .5f || fabsf(sm.x.current - sm.targetX) > .5f;
                     place(*slotClip, round(sm.x.current), 0.f, max(1.f, round(sm.w.current)), h);
                     slotClip->setTransformOrigin(max(1.f, round(sm.w.current)) / 2.f, h / 2.f);
@@ -2645,7 +2715,8 @@ class BarScene {
                 continue;
             if (m.sweeping) {
                 moving |= advanceMarqueeSweep(m, nowMicros);
-                continue;
+                if (m.sweeping)
+                    continue;
             }
             if (!m.active)
                 continue;

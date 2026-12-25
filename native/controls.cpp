@@ -1204,7 +1204,7 @@ class Flyout final : public Surface {
     }
     void notificationCenter(Renderer &r) {
         auto &server = *host.notices;
-        if (!pinned) {
+        if (!pinned || openedAsHover || !host.config.managed) {
             // Quick BarPopupActions.qml notificationsContent: compact DND toggle + Clear action.
             const float w = 260.f;
             const float innerW = w - 16.f;
@@ -2322,7 +2322,7 @@ class Flyout final : public Surface {
 
   public:
     Control owner;
-    bool pinned = false, closing = false, finished = false;
+    bool pinned = false, openedAsHover = false, closing = false, finished = false;
     wl_output *targetOutput() const { return output; }
     Flyout(Controls &c, WaylandConnection &w, RenderContext &context, wl_output *target = nullptr)
         : Surface(w), host(c), output(target) {
@@ -2421,6 +2421,7 @@ class Flyout final : public Surface {
         }
         anchor = x + host.config.margin;
         closing = finished = false;
+        openedAsHover = !pin;
         setPin(pin);
         trace("popup_open", "type=%d pinned=%d anchor=%.0f", int(owner.type), pin, anchor);
         refresh();
@@ -3487,18 +3488,12 @@ void Controls::click(Control c, float x, uint32_t button, wl_output *output) {
         return;
     }
     if (c.type == Control::Music) {
-        if (button == BTN_MIDDLE) {
-            media->playPause();
+        if (button != BTN_LEFT && button != BTN_MIDDLE)
             return;
-        }
-        if (button != BTN_LEFT)
-            return;
-        if (overlay && !overlay->isClosing() && (!output || overlay->targetOutput() == output)) {
+        if (overlay)
             closeMusicOverlay();
-            return;
-        }
-        dismiss(true);
-        showMusicOverlay(output, x);
+        // Quick Media.qml: clicking the bar media widget toggles play/pause.
+        media->playPause();
         return;
     }
     if (c.type == Control::None) {
