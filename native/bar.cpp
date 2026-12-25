@@ -293,9 +293,17 @@ class BarScene {
     struct WsCellState {
         uint64_t id = 0;
         Box *hover = nullptr;
+        Box *activeBox = nullptr;
         Label *badge = nullptr;
-        Color restBadgeColor{};
+        float badgeX = 0.f, badgeSlot = 0.f;
+        bool active = false;
+        Color inactiveColor{}, activeColor{};
         Tween level{};
+    };
+    struct WsBadgeAnim {
+        Tween opacity;
+        lazer::Pulse pulse;
+        bool active = false, seen = false;
     };
     struct MarqueeGlyph {
         string ch;
@@ -378,6 +386,7 @@ class BarScene {
     bool currentSlotIconHover = false;
     uint64_t lastNoticeRev = 0;
     vector<WsCellState> wsCells;
+    unordered_map<uint64_t, WsBadgeAnim> wsBadges;
     unordered_map<uint64_t, uint64_t> winToWs;
     vector<ClockDigit> clockDigits;
     array<ClockDigitAnim, 6> clockAnim{};
@@ -998,6 +1007,7 @@ class BarScene {
                     progress = true;
             }
         }
+        const auto badgeLook = host.controls.hostLook ? *host.controls.hostLook : lazer::Look{};
         for (int i = first; i <= last; ++i) {
             auto &ws = *spaces[i];
             const auto &wins = allWins[i];
@@ -1025,13 +1035,36 @@ class BarScene {
             }
             const float numHitW = icons > 0 ? (contentX - x) + slot + 2.5f : w;
             buttonRect({Target::Workspace, ws.id}, x, numHitW, false, x, w);
-            if (ws.active)
-                place(*box(*content, accentColor), round(contentX), mid - 12, slot, 24);
-            Color digit = ws.active ? (light ? ink : hex("#1A1210")) : withAlpha(text, .64f);
+            auto [bit, bInserted] = wsBadges.try_emplace(ws.id);
+            auto &ba = bit->second;
+            ba.seen = true;
+            const bool wasActive = ba.active;
+            ba.active = ws.active;
+            if (bInserted || !hadActive || reduce) {
+                ba.opacity.jump(ws.active ? 1.f : 0.f);
+            } else {
+                ba.opacity.target(ws.active ? 1.f : 0.f);
+                if (!wasActive && ws.active)
+                    ba.pulse.restart(false);
+                else if (!ws.active && ba.pulse.start)
+                    ba.pulse.cancel();
+            }
+            Box *activeBox = nullptr;
+            if (ba.opacity.current > .01f || ba.opacity.to > .01f) {
+                activeBox = box(*content, accentColor);
+                place(*activeBox, round(contentX), mid - 12, slot, 24);
+                activeBox->setOpacity(ba.opacity.current);
+                if (ws.active)
+                    ba.pulse.mount(*content, badgeLook, 0.f, true);
+            }
+            const Color inactiveDigit = withAlpha(text, .64f);
+            const Color activeDigit = light ? ink : hex("#1A1210");
+            const Color digit = blendColor(inactiveDigit, activeDigit, ba.opacity.current);
             auto badge = label(*content, to_string(ws.index), uiSize(12), digit, FontWeight::Bold);
             applyUiFont(badge);
             alignText(r, *badge, contentX + slot / 2.f, mid, true);
-            wsCells.push_back({ws.id, cellHover, badge, digit, {}});
+            wsCells.push_back({ws.id, cellHover, activeBox, badge, contentX, slot, ws.active, inactiveDigit,
+                               activeDigit, {}});
             auto focused = ranges::find_if(wins, [this](auto win) { return win->id == activeWindow; });
             int start = focused == wins.end() ? 0 : max(0, int(focused - wins.begin()) + 1 - icons);
             bool focusedIconShown = false;
@@ -1097,6 +1130,12 @@ class BarScene {
                 marker.target(-int(ws.index) - 1, target - 3, reduce || !marker.placed);
             }
             x += w + 6.f;
+        }
+        for (auto it = wsBadges.begin(); it != wsBadges.end();) {
+            if (!it->second.seen)
+                it = wsBadges.erase(it);
+            else
+                ++it;
         }
         // Move unseen icons to retiring ghosts so closed windows shrink/fade cleanly.
         for (auto it = wsIcons.begin(); it != wsIcons.end();) {
@@ -2104,6 +2143,11 @@ class BarScene {
             st.seen = false;
             st.node = nullptr;
         }
+        for (auto &[id, ba] : wsBadges) {
+            ba.seen = false;
+            ba.pulse.bleed = nullptr;
+            ba.pulse.wash = nullptr;
+        }
         for (auto &g : retiringWsIcons)
             g.node = nullptr;
         activeIconFade.reset();
@@ -2516,8 +2560,22 @@ class BarScene {
             moving |= cell.level.advance(fast, reduce);
             if (cell.hover)
                 cell.hover->setOpacity(.0941f * cell.level.current);
-            if (cell.hover && cell.badge)
-                cell.badge->setColor(hoveredCell ? text : cell.restBadgeColor);
+            float badgeOp = cell.active ? 1.f : 0.f;
+            if (auto bit = wsBadges.find(cell.id); bit != wsBadges.end()) {
+                auto &ba = bit->second;
+                moving |= ba.opacity.advance(medium, reduce, Ease::OutQuad);
+                badgeOp = ba.opacity.current;
+                if (cell.activeBox) {
+                    cell.activeBox->setOpacity(badgeOp);
+                    cell.activeBox->setVisible(badgeOp > .01f);
+                }
+                if (cell.active && ba.pulse.bleed && ba.pulse.wash)
+                    moving |= ba.pulse.draw(round(cell.badgeX), mid - 12.f, cell.badgeSlot, 24.f, true, light);
+            }
+            if (cell.badge) {
+                const Color offInk = (cell.hover && hoveredCell) ? text : cell.inactiveColor;
+                cell.badge->setColor(blendColor(offInk, cell.activeColor, badgeOp));
+            }
         }
         for (auto *fade : {&activeIconFade, &mediaCoverFade}) {
             if (!fade->active)
@@ -2537,8 +2595,8 @@ class BarScene {
             }
         }
         if (activeFill) {
-            moving |= activeX.advance(travel, reduce);
-            moving |= activeWidth.advance(travel, reduce);
+            moving |= activeX.advance(medium, reduce, Ease::OutQuad);
+            moving |= activeWidth.advance(medium, reduce, Ease::OutQuad);
             place(*activeFill, activeX.current, 5, activeWidth.current, bar.height() - 10);
         }
         for (auto *sm : activeMotions) {
