@@ -39,7 +39,7 @@ constexpr float kRailContentTop = 62.f;
 constexpr float kRailNavH = 46.f;
 constexpr float kRailNavPitch = 50.f;
 constexpr float kRailSubRowH = 28.f;
-constexpr float kSectionHeaderH = 40.f;
+constexpr float kSectionHeaderH = lazer::sectionHeaderH;
 constexpr float kSectionX = 12.f;
 constexpr float kSectionW = kContentW - 24.f; // 376px
 

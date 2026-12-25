@@ -10,6 +10,8 @@
 // MotionTokens.qml + LazerTheme.qml. Keep component geometry in the scene.
 namespace lazer {
 constexpr float titleSize = 14, subtitleSize = 11, travel = 160;
+constexpr float sectionHeaderH = 48.f, sectionHeaderIconSize = 16.f, sectionHeaderInset = 16.f,
+                sectionHeaderTitleX = sectionHeaderInset + sectionHeaderIconSize + 8.f;
 constexpr auto barDark = hex("#18171C"), barLight = hex("#F2F0F5");
 inline bool &runtimeReducedMotionRef() {
     static bool flag = false;

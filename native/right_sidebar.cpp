@@ -392,36 +392,28 @@ RightSidebar::Impl::SectionBuild RightSidebar::Impl::beginSection(Node &parent, 
         surf->setBorder(accent, 1.f);
     place(*surf, 0.f, 0.f, kSectionW, kSectionHeaderH);
 
-    // Leading 3px accent/muted pill on section surface left of header highlight (x=0)
-    const float pillH = expanded ? 18.f : 6.f;
-    place(*box(*sec, (expanded || isDragging) ? accent : secondary, 1.5f), 0.f,
-          round((kSectionHeaderH - pillH) / 2.f), 3.f, pillH);
-
-    // Header hit area (inset leftMargin: 7 so leading pill stays outside; spans full right edge including grip dots)
-    const float hdrX = 7.f;
-    const float hdrW = kSectionW - 7.f;
+    // Full-width category header directly on the section surface, matching
+    // the left settings panel's section header (typo/geometry shared tokens).
     const float savedOx = originX, savedOy = originY;
     originX = kSectionX;
     originY = savedOy + y;
 
     if (isDragging)
-        place(*box(*sec, selectedFill, 0.f), hdrX, 0.f, hdrW, kSectionHeaderH);
-    addAction(*sec, {hdrX, 0.f, hdrW, kSectionHeaderH},
+        place(*box(*sec, selectedFill, 0.f), 0.f, 0.f, kSectionW, kSectionHeaderH);
+    addAction(*sec, {0.f, 0.f, kSectionW, kSectionHeaderH},
               {SAction::SectionHeader, draggable ? 1 : 0, Audio::Output, 0, string(key)}, 0.f, SRegion::Content);
 
-    // Category 14x14 icon at hdrX + 5
-    float titleX = hdrX + 5.f;
+    // Category icon centered vertically, followed by the 16px DemiBold title.
     if (!iconRel.empty()) {
-        sidebarSvg(*sec, r, iconRel, 14.f, (expanded || isDragging) ? accent : secondary)
-            ->setPosition(titleX, 13.f);
-        titleX += 21.f;
+        sidebarSvg(*sec, r, iconRel, sectionHeaderIconSize, (expanded || isDragging) ? accent : secondary)
+            ->setPosition(sectionHeaderInset, round((kSectionHeaderH - sectionHeaderIconSize) / 2.f));
     }
 
     // Right-side 2x3 grip dots
     float rightEdge = kSectionW - 2.f;
     if (draggable) {
         const float gx0 = kSectionW - 2.f - 15.f;
-        const float gy0 = 15.f;
+        const float gy0 = round((kSectionHeaderH - 10.f) / 2.f);
         const Color dotCol = withAlpha(isDragging ? accent : secondary, isDragging ? 1.f : 0.42f);
         for (int row = 0; row < 3; ++row)
             for (int col = 0; col < 2; ++col)
@@ -432,12 +424,13 @@ RightSidebar::Impl::SectionBuild RightSidebar::Impl::beginSection(Node &parent, 
     }
 
     // Rotating 14x14 chevron-down
-    const float chevX = rightEdge - 14.f - (draggable ? 2.f : 2.f);
+    constexpr float chevSize = 14.f;
+    const float chevX = rightEdge - chevSize - 2.f;
     auto *chevWrap = child<Node>(*sec);
-    place(*chevWrap, chevX, 13.f, 14.f, 14.f);
+    place(*chevWrap, chevX, round((kSectionHeaderH - chevSize) / 2.f), chevSize, chevSize);
     chevWrap->setTransformOrigin(7.f, 7.f);
     chevWrap->setRotation(st.chevronT.current * -1.5707963f);
-    svg(*chevWrap, r, "chevron-down.svg", 14.f, secondary)->setPosition(0.f, 0.f);
+    svg(*chevWrap, r, "chevron-down.svg", chevSize, secondary)->setPosition(0.f, 0.f);
     rightEdge = chevX - 8.f;
 
     // Optional right-aligned summary readout
@@ -451,15 +444,10 @@ RightSidebar::Impl::SectionBuild RightSidebar::Impl::beginSection(Node &parent, 
         rightEdge -= sl->width() + 8.f;
     }
 
-    // Title (13px DemiBold)
-    line(*sec, r, title, titleX, kSectionHeaderH / 2.f, max(1.f, rightEdge - titleX), 13.f, FontWeight::SemiBold,
+    // Title (16px DemiBold)
+    const float titleX = iconRel.empty() ? sectionHeaderInset : sectionHeaderTitleX;
+    line(*sec, r, title, titleX, kSectionHeaderH / 2.f, max(1.f, rightEdge - titleX), 16.f, FontWeight::SemiBold,
          !(expanded || isDragging));
-
-    // Hairline separating header from body when expanded
-    if (expanded && !isDragging && st.openT.current > 0.05f) {
-        place(*box(*sec, withAlpha(dividerCol, 0.55f * st.openT.current)), hdrX + 3.f, kSectionHeaderH - 1.f,
-              hdrW - 13.f, 1.f);
-    }
 
     // Whole-block rail-jump ClickFlash wash
     if (!reduce && st.flashStart && elapsed(st.flashStart) < clickFlashDuration) {

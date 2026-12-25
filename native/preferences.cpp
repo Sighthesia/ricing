@@ -122,7 +122,7 @@ struct Section {
     Box *surface = nullptr, *nav = nullptr, *dim = nullptr;
     Tween shade;
     Label *title = nullptr, *caption = nullptr;
-    Image *icon = nullptr;
+    Image *icon = nullptr, *headerIcon = nullptr;
     float y = 0, height = 0;
     Tween hover, pressed;
     Pulse flash;
@@ -364,6 +364,9 @@ struct PreferencesPage::Impl {
                                      ? model.icons[i]
                                      : i < 3 ? string(legacy[i]) : string("settings.svg");
             sections[i].icon = svg(*rail, r, name, 20, inactive);
+            sections[i].headerIcon = svg(*sections[i].surface, r, name, sectionHeaderIconSize, inactive);
+            sections[i].headerIcon->setPosition(sectionHeaderInset,
+                                                round((sectionHeaderH - sectionHeaderIconSize) / 2.f));
         }
         mounted = true;
     }
@@ -522,7 +525,7 @@ struct PreferencesPage::Impl {
                 if (!matches)
                     continue;
                 if (y == s.y)
-                    y += 48;
+                    y += sectionHeaderH;
                 row.y = y;
                 if (f.kind == "cards") {
                     row.baseHeight = row.height = cardsHeight(f);
@@ -1643,7 +1646,7 @@ struct PreferencesPage::Impl {
                 nearest = i;
             place(*s.surface, 0, s.y, w, s.height);
             s.title->setText(model.sections[i]);
-            alignText(r, *s.title, 16, 24);
+            alignText(r, *s.title, sectionHeaderTitleX, sectionHeaderH / 2.f);
         }
         if (selected >= 0)
             current = model.rows[selected].group;
@@ -1652,6 +1655,7 @@ struct PreferencesPage::Impl {
         for (int i = 0; i < int(sections.size()); ++i) {
             auto &s = sections[i];
             s.shade.target(i == current ? 0 : hover == Hit{Part::Nav, i} ? .3f : .5f);
+            s.headerIcon->setForegroundTint(fixedColorSpec(i == current ? look.accent : inactive));
             moving |= s.shade.advance(scrollTime, look.reduce);
             place(*s.dim, 0, s.y, w, s.height);
             s.dim->setOpacity(s.shade.current);
