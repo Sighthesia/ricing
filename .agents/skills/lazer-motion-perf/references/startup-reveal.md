@@ -1,131 +1,50 @@
-> 迁移自旧 skill `startup-reveal-scheduling`。
+# 启动阶段调度与 Wallpaper Reveal
 
-# Startup / Reveal Scheduling
+Afloat Native 启动是一条多阶段流水线：Wayland/EGL 初始化 → 壁纸解码与启动展开 → 顶栏/控件就绪 → 配色提取与预热 → 锁屏交接。现象常表现为“壁纸开屏掉帧”或“顶栏迟到/闪现”，但根因几乎总是冷初始化任务与前几帧动画撞车，或阶段门控（gate）信号失真。
 
-Afloat's boot is a staged reveal: wallpaper disc opens, chrome mounts behind it,
-bar widgets batch in, the lock waves. When that pipeline stalls, the symptom is
-"the wallpaper stutters" or "the bar arrives late" — which points at the
-animation, while the real cost is almost always initialization work colliding
-with the first frames.
+## 1. 先打点看事件循环空洞，再动代码
 
-## 1. Instrument before changing anything
+不要靠猜调动画参数。读取 `native/main.cpp` 与各子系统输出的 `trace()` 日志（`mono_us=<微秒> event=<事件名> ...`，实时会话位于 `/tmp/afloat-native.log`，锁屏守护进程位于 `$XDG_RUNTIME_DIR/afloat-native-lock.log`）：
 
-Two rounds of guessing were spent on this (a suspected second wallpaper decode,
-then a parameter retune) and both were wrong. One trace produced both real root
-causes.
+- 记录每个阶段门控的时间戳（`ready`、`wallpaper_start`、`wallpaper_reveal_start`、`wallpaper_reveal_done`、`bar_state`、`palette_*`）。
+- **重点找百毫秒级的 `mono_us` 间隔（event-loop gap）**：主 `poll` 循环出现明显停顿，意味着有同步 CPU/I/O 任务落在了主线程上；紧挨该空洞前后的日志事件往往直接点名罪魁祸首。
 
-Add temporary instrumentation, have the user reproduce with a **real reload**,
-read it, then delete it. What to record:
+## 2. 门控只认真实完成信号，不认空默认值或猜测延时
 
-- a phase timestamp at each gate (`wallpaper-begin`, `mountChrome:begin`, …)
-- **event-loop gaps** — the single most valuable signal. A gap in the hundreds of
-  milliseconds is a synchronous CPU job on the GUI thread, named by whatever
-  warning appears inside the same window.
+- **空值不是终态**：配置刚启动时路径为空或异步纹理尚未就绪，绝不能把“空”当成启动完成，否则顶栏会立刻提前落位，等真实壁纸晚到后再触发二次切换撞车。
+- **等待真实像素就绪**：`native/wallpaper.cpp` 的 `WallpaperSurface` 在 `beginWallpaper()` 中置位 `revealWaitingForImage` / `bootRevealWaitingForImage`，只有异步纹理真正解码成功（`slots[incomingSlot].texture.valid()`）触发 `handleIncomingResolved()` 时才调用 `startRevealAnimation()`；失败走 `handleIncomingFailed()` 降级，绝不用固定毫秒延时去“赌”图片已解码。
 
-A `qml:`-category warning appearing right next to a large gap is the cheapest
-possible root cause. In this session the gap and
-`LauncherResultRow.qml … Cannot open …` landed in the same window and named the
-culprit outright.
+## 3. 独立阶段从“开始信号”并行，不串行等“完成信号”
 
-## 2. Gate on real completion signals, never on a guessed delay
+把顶栏、Niri/设备状态、应用索引全串在壁纸展开完成之后，会白白拖慢桌面可交互时间。
 
-The classic Afloat bug: a `JsonAdapter` starts with an empty path, the wallpaper
-treated "empty" as a terminal boot outcome, boot completed instantly, chrome
-mounted, and the real wallpaper arrived ~2s later — so the boot reveal degenerated
-into a live switch colliding with bar initialization.
+- `native/main.cpp` 在启动时立即并发发起 `AppIndex::refresh(shell)`、`prepareFonts()` 后台 Pango 预备、以及 Niri/设备初始快照收集；用有界窗口 `barDeadline`（100ms）合并首轮快照，若此时已有启动器打开请求在途（`panel && !panel->settled()`），优先让路给交互帧。
+- **前提**：并行工作必须真正独立且不重入同一对象图构造；跨线程结果一律通过 `eventfd`/队列在主循环边界消费。
 
-**Rule: an empty/default value is not a terminal state.** Wait for the source that
-can supply a real one (persisted settings loaded, image decoded, window measured).
+## 4. 首帧禁忌：冷 CPU 任务全部移出帧 1 与主线程
 
-**Rule: never wait a fixed number of frames or milliseconds for something you can
-be told about.** DymicShell waits 150ms here on purpose; Afloat deliberately does
-not, because it can wait for the wallpaper's own pixels.
-
-## 3. Parallelize independent stages — from a *start* cue, not a completion cue
-
-Serializing chrome behind "wallpaper boot complete" guarantees the bar is always
-at least one reveal behind. Move the cue earlier to the wallpaper's **start**:
-
-```qml
-// WallpaperBackground: fires when the first request begins, not when it lands.
-function reportBootStarted() { … }
-
-// shell.qml: stage chrome alongside the decode.
-onBootStartedChanged: if (bootStarted) root.mountChromeForWallpaperBootstrap()
-```
-
-The later gate still exists for the startup lock wave — `bootReady` keeps its own
-meaning, and only the *cue to mount* moved.
-
-**Gotcha:** this only holds if the parallel work is genuinely independent. Mounting
-chrome in the middle of `beginWallpaper()` re-enters the constructor of a large
-object graph; keep the cue at a boundary, not inside someone else's setup.
-
-## 4. Keep first-frame-adjacent cold paths off the first frame
-
-Classify each boot task:
-
-| Class | Examples | Rule |
+| 分类 | 典型任务 | 规则 |
 |---|---|---|
-| Must block first frame | wallpaper decode, bar shell geometry | do it, gate on its real signal |
-| May overlap | bar widget batches, settings-dependent styling | start early, stagger |
-| Must not touch frame 1 | launcher page/delegate construction, palette extraction (~1.6s CPU-bound), icon and font first-use init | defer behind an explicit gate |
+| 必须阻塞首帧 | Wayland 连接、EGL/RenderContext 初始化、壁纸表面创建 | 主路径执行，按真实就绪信号放行 |
+| 可并行交叠 | `AppIndex` 扫描、`prepareFonts()`、首轮 Niri/设备快照 | 启动即发往工作线程，主循环边界收敛 |
+| 严禁阻塞帧 1 | 配色提取（`PaletteService` 调 `template-processor.py`，~1.6s CPU）、`FontCatalog`（`fc-list`）、`PresetCatalog`、`warmRenderer()` | 全部放工作线程或延迟到空载/按需触发；配色在启动初期可先消费缓存，提取完再通过 `eventfd` 异步更新 |
 
-Concretely: `routeLoader.active: root.phase !== "closed"` stops a closed wave from
-constructing `LauncherPage`, and launcher prewarm waits on
-`startupPrewarmAllowed` (wired to `shell.qml`'s `startupWorkFinished`).
+## 5. 长柔和开屏本身是负荷分摊；启动与手动换壁纸分轨
 
-Palette extraction is the one that hurts most: ~1.6s of synchronous CPU. It must
-not start until the circle has finished growing — `ColorService.revealStarted()` /
-`revealCompleted()` are that handshake.
+`native/wallpaper.cpp` 刻意区分两条曲线与时长：
 
-## 5. Re-check every budget sized against what you just changed
+- **启动展开（boot reveal）**：`kBootRevealMs = 3000.f`，曲线 **`InQuad`**（`t * t`）。3 秒缓启加速展开既给开屏足够视觉张力，也自然掩盖底层冷初始化的收尾工作，不额外耗帧。
+- **用户切换壁纸（swap）**：`kSwapMs = 480.f`，曲线 **`OutCubic`**（`1 - (1 - t)^3`），保证手动切壁纸干脆利落，不拖沓。
 
-Lengthening a step silently breaks any timer that was calibrated to the old
-length. The startup watchdog was `slow * 10` = 2400ms; raising the boot reveal to
-3000ms made **every healthy login** trip it, which both released the gates early
-(shell popping in mid-circle — the exact artifact the change was meant to remove)
-and logged a misleading degraded-boot warning.
+切忌把两条路径合并成同一时长或把 `InQuad` 改成对称慢收尾。
 
-**Rule: after changing any boot duration, grep for every timeout, watchdog and
-budget that references it, and make each one cover the new length explicitly.**
+## 6. 锁屏交接与预算重核
 
-## 6. Long, soft motion is legitimate load shedding
+- **锁屏 `standby_clear` 门控**（`native/main.cpp` + `native/fullscreen_reveal.h` + `native/lock_client.h`）：锁屏激活前，顶栏进入 `setStanddown(true)`（`standdownMs = 150.f` 快速收起），主循环检查 `(!panel || panel->finished)`、`(!lockReflowActive || micros() >= lockReflowUntil)`（400ms 桌面回流窗口）及每个顶栏 `bar->standdownCleared()` 全部满足后，才向独立进程 `afloat-native-lock` 发送 `standby_clear`。
+- **预算联动规则**：一旦拉长任何启动、展开或回流阶段时长，必须全局 grep 检查所有按旧时长校准的 deadline / watchdog（如 `barDeadline`、`lockReflowUntil`），显式同步放宽，否则健康启动会误触发提前放行或降级路径。
 
-DymicShell's wallpaper reveal runs `Math.round(3000 / speedFactor)` (default
-speedFactor 1.0) — a three-second open from the centre. Afloat originally shipped
-480ms `OutCubic`, a hard stop.
+## 验证口径
 
-A long open does not cost frames; it **hides** the initialization happening
-underneath it. Treat boot motion as a load-shedding decision, not only a taste
-decision. Keep a user-initiated action on a fast contract — a live wallpaper switch
-should not crawl open for three seconds, so the two are separate tokens
-(`wallpaperBootReveal` vs `wallpaperSwap`) selected by a shared rule.
-
-**Copy the reference's duration, not its whole contract.** DymicShell's curve is
-`InOutSine`, which eases back off at the end and reads as the transition settling;
-this shell ships `InQuad` instead, which accelerates all the way out so the open
-commits. A comment that says "follows DymicShell" without saying *which part*
-invites someone to "restore parity" and undo a deliberate choice.
-
-Reference: `DymicShell/modules/background/BackgroundWindow.qml` (this user's local
-checkout at `~/0_Files/Producing/Software/Quickshell/DymicShell`).
-
-## Don't
-
-- Don't tune animation parameters to fix what is really a blocking CPU job.
-- Don't treat "the tests pass" as evidence a surface exists — see
-  `quickshell-platform-traps`, where a static test stayed green through a
-  completely dead surface.
-- Don't add a `Timer` to paper over a missing readiness signal.
-
-## Verification
-
-- Re-read the trace after the change and confirm the large event-loop gaps are gone,
-  not merely shifted.
-- `scripts/check-shell.sh` after restarting the shell. Never launch a second shell — it maps
-  real windows and destroys fcitx5 input on a live session.
-- Confirm the startup ladder still has exactly one writer per quiet-ready gate, and
-  that the watchdog budget textually covers the longest legitimate step.
-- Ask the user for one real reload; startup regressions are invisible to headless
-  tests by construction.
+1. 在隔离 Niri（`isolated-niri-verify`）或干净重启后的实时日志 `/tmp/afloat-native.log` 中，核对 `mono_us` 差值确认大空洞已消除而非转移。
+2. 遵循 `AGENTS.md` 与 `native-platform-traps`：绝不在已有实例上再起第二个 `afloat-native --shell`；重启前动态获取当前 `NIRI_SOCKET`，重启后确认 `event=bar_state connected=1` 且 `niri msg -j layers` 中壁纸与顶栏表面均已正确映射。
+3. 核对锁屏交接时，先确认 `afloat-native-lock --is-locked` 状态，绝不对锁屏守护进程使用 `pkill -9`。

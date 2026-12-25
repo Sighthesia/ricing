@@ -40,7 +40,7 @@
 - ParticleSpewer 继承 Sprite，自绘 DrawNode；粒子结构：StartTime/StartPosition/Velocity/Duration/StartAngle/EndAngle/EndScale
 - 生命周期插值：alpha = 1-progress（线性衰减）、scale 从 1 lerp 到 EndScale、角度 Start→End、支持 gravity
 - `IsPresent = hasActiveParticles` 无粒子即不参与渲染；`Active` Bindable 控制发射开关
-- ParticleExplosion：一次性爆发粒子云。QML 复刻可用 Canvas 或粒子 Repeater + Behavior 动画等价实现
+- ParticleExplosion：一次性爆发粒子云。Afloat Native 复刻可用 Noctalia 场景子节点（`Box`/`RectNode`）配合帧回调与 `native/style.h` 的 `lazer::Tween` 等价实现
 - TrianglesV2 三角纹理层：按钮/对话框底纹（ColourLight/ColourDark 双色渐变三角），lazer 质感标志
 
 ## 6. 屏幕切换转场
@@ -92,6 +92,6 @@
 
 1. 一切默认 **OutQuint**；弹性曲线只用于形变(scale/宽度)、透明度保持平滑
 2. "快进慢出"不对称：进场果断（40-500ms），离场从容或带延迟（OSD 进 500/出 1500）
-3. 打断永远顺滑：所有 transform 可被反向 transform 无缝接管（QML 中对应 Behavior 可被新动画打断）
+3. 打断永远顺滑：所有 transform 可被反向 transform 无缝接管（Afloat Native 中对应 `lazer::Tween::target()` 从当前值平滑重定位）
 4. 视差/跟随类动画用长时长插值追赶（1000ms OutQuint）制造惯性，而非逐帧硬跟
 5. 大位移配 OutExpo/OutPow10，大表面配弹性 OutElastic*

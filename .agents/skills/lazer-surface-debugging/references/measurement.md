@@ -1,81 +1,49 @@
-> 迁移自旧 skill `reactive-measurement-layout-debugging`。
+# Measurement, Pango Metrics & Clipping Debugging
 
-# Reactive Measurement Layout Debugging
+Diagnose content truncation, edge clipping, or text drift when the theoretical maximum width looks large enough.
 
-## A. The Generic Pattern / Methodology
+## Multi-Domain Sizing Checklist
 
-**Core Concept**: Reactive layout often has multiple width or height domains: natural content size, preferred size, host/stage target size, animated current size, actual rendered size, and clipped viewport size. A bug can persist when only one domain is fixed while another still constrains rendering.
+Native Noctalia layout passes through six distinct size domains. A bug persists whenever you fix one domain while another still constrains rendering:
 
-**Universal Checklist**:
+| Step | Size domain | What to check in `native/` |
+|---|---|---|
+| 1 | **Content** | Raw string, glyph set, icon count, or slot items being rendered |
+| 2 | **Measured** | `label->measure(r)` output (`label->width()`, `label->height()`), Pango cursor stops (`measureTextCursorStopsScaled`) |
+| 3 | **Preferred** | Computed slot/card target width (e.g. `Slot::width` in `native/bar.cpp`, `infoW` in `native/controls.cpp`) |
+| 4 | **Target** | Budgeted/clamped final size after `fit(group, budget)` or `activeMaxWidth` / `mediaMinWidth` constraints |
+| 5 | **Actual** | Live `Node::width()`/`height()` passed to `lazer::place(...)`, including animated `SlotMotion::w.current` |
+| 6 | **Clip** | Every ancestor with `setClipChildren(true)` (`root`, `slotClip`, `face`, `bodyLayer`, `resultClip`, `scrollClip`) |
 
-| Step | Check |
-| --- | --- |
-| 1 | Name every size domain in the path: content, measured, preferred, target, actual, clip. |
-| 2 | Identify which domain owns final rendered geometry. |
-| 3 | Verify measurement invalidates when children/delegates/items are created, removed, or rebound. |
-| 4 | Ensure the target size uses measured preferred size when max bounds allow it. |
-| 5 | Ensure title/text cap logic uses the final target or actual available size, not a transient animation width. |
-| 6 | Verify the clip container is at least as large as the content that should be visible. |
+## Native Noctalia & Pango Traps
 
-## B. The Specific Trap / Symptom
+1. **Zero size from unmeasured `Label`**: Noctalia `Label` reports zero `width()`/`height()` until `label->measure(r)` runs with the active `Renderer`. Always call `label->measure(r)` before computing slot width, centering, or `lazer::place(...)`.
+2. **Capping/eliding against transient animated width**: driving text elide, marquee activation, or spectrum band layout from an animated `Tween::current` width traps text at a stale intermediate size. Compute text caps and marquee thresholds against the **committed target width** (while letting visual clip/reveal track `SlotMotion::w.current`).
+3. **Host clip boundary masquerading as content clipping**: when left/right edges clip worse as a capsule grows wider, suspect an outer ancestor's `setClipChildren(true)` before tweaking inner margins or paint guards.
+4. **Pango vertical leading & sweep glyph stops**:
+   - Pango line boxes carry taller vertical leading than raw cap-height; align baselines explicitly with `lazer::alignText(...)` (`native/style.h`) or baseline-aware row layout (`Row::assign` in `native/panel.cpp`).
+   - Position per-character marquee/sweep glyphs using Pango cursor stops (`RenderContext::measureTextCursorStopsScaled`), never uniform byte or codepoint stride, so kerning and multi-byte UTF-8 stay aligned.
+   - Avoid `std::round()` on coordinates during smooth scroll or slot morphs on fractional-scale HiDPI outputs (causes `0/2/0/2` physical-pixel jitter; `CairoTextRenderer::draw()` already snaps at physical buffer scale — see `native-platform-traps`).
+5. **Stale measurement invalidation**: when dynamic slots, filter results, or font/scale settings change, bump the explicit dirty/revision flag (`chromeDirty`, `scene->dirty`, `listRevision`) so layout recomputes `measure(r)` and `place(...)` on the next frame instead of reusing stale widths.
 
-**Context**: A capsule had screen-width max space available, but its title cards stayed truncated. The first fix changed the title-width cap formula, but the problem remained because the capsule's actual width was still driven by a smaller stage metric and the measurement chain could be stale.
+## Anti-Pattern vs. Best Practice
 
-**Trigger Symptom**: Text or content is clipped even though logs or obvious constants say the maximum width is large enough.
+| Avoid | Do instead |
+|---|---|
+| Fix only a max-width constant (`activeMaxWidth`) while an inner `Slot` or `clip` stays narrower | Log all six size domains in one `trace(...)` line to identify the exact constraining domain |
+| Stack speculative inner padding or paint guards across multiple layers | Run a one-line A/B toggle: flip **exactly one** suspected `setClipChildren(true)` to `false` and compare visually |
+| Read `label->width()` before `label->measure(r)` | Measure with the current `Renderer` first, then `place(...)` |
+| Compute elide/overflow thresholds from transient `Tween::current` | Compute truncation thresholds from final committed target width; animate only presentation/clip |
 
-**Second trap**: A workspace capsule looked clipped on its left and right edges even after widening the outer body. Narrow capsules first suggested a paint/border issue, but wider capsules made the clipping worse. The real owner was a host `clip: true` on the stage container, not the capsule's own drawing or content viewport.
+## Rules & Warning Signs
 
-## C. The Anti-Pattern vs. Best Practice
+- Treat screen width or `activeMaxWidth` as a ceiling, never as proof that the slot expanded to use it.
+- If disabling one ancestor's `setClipChildren(true)` removes the artifact, widen or move that clip outward (or gate it strictly to morph/sweep states, as `slotClip->setClipChildren(clipElastic && (morphing || slotHasSweep(slot.key)))` in `native/bar.cpp`) instead of distorting the child.
+- **Warning signs**: hardcoded fallback widths lingering in preferred-size math; clipping that reverses severity between narrow and wide slots; truncation disappearing after a hover, resize, or config reload (missing dirty invalidation); clipped descenders or misaligned CJK/Latin baselines.
 
-| Anti-Pattern | Why It Fails |
-| --- | --- |
-| Fixing only the cap/elide formula | The visual owner may still render at a smaller actual width. |
-| Assuming `itemAt()` or child traversal automatically rebinds | Many reactive engines do not track future delegate creation through imperative lookup calls. |
-| Trusting max width as proof of available space | Max width is only a bound; target and actual width may still be smaller. |
-| Testing only helper math | Helper math can pass while the component geometry still clips. |
-| Adding paint guards or content-viewport guards before proving the clip owner | Can make the opposite width range worse and create regressions. |
+## Verification
 
-| Best Practice | Effect |
-| --- | --- |
-| Drive actual geometry from measured preferred size when within max bounds | Content can expand when it genuinely fits. |
-| Add explicit generation/revision invalidation around dynamic children | Parent measurements recompute after delegate creation/removal. |
-| Test the composed component, not just pure functions | Regression covers measurement, target sizing, and clipping together. |
-| Build a small harness that prints all relevant size domains | Quickly reveals which domain is still constraining the UI. |
-| Use one-line A/B clip toggles on suspected owners | Immediately distinguishes inner-content clipping from outer-container clipping. |
-
-## D. Generalizable Rules
-
-**Agnostic Rules**:
-
-- Treat `maxWidth` or screen width as a ceiling, not evidence that layout actually expanded.
-- When using dynamic delegates, make measurement depend on an explicit revision/generation updated on item add/remove.
-- If a component has animation, distinguish transient current size from final target size.
-- If content is clipped, inspect both the content width and the clip viewport width.
-- Fix the owner of the final rendered geometry, not only the helper that computes desired geometry.
-- If left/right clipping gets worse as width grows, suspect a host clip boundary before suspecting the content itself.
-- When several nested layers can clip, temporarily disable exactly one `clip: true` at a time; do not stack speculative padding fixes across multiple layers.
-- If disabling a host clip removes the artifact, prefer moving that clip outward or adding stable outer padding around the clipped region instead of over-expanding the child itself.
-
-**Warning Signs**:
-
-- Imperative child lookup inside a reactive property, such as `itemAt()`, `children[index]`, refs maps, or view-holder traversal.
-- Fallback widths like `56`, `144`, or fixed skeleton sizes appearing in preferred-size calculations.
-- Separate modules computing stage/host size and child/content size.
-- Text cap, elide, or overflow logic based on animated current width.
-- The issue disappears after reload, delay, or interaction, indicating stale measurement invalidation.
-- The issue changes direction across width ranges (for example, narrow looks worse, then wide looks worse after a paint-guard fix), indicating the wrong clip owner is being compensated.
-
-## E. Universal Verification Strategy
-
-**Agnostic Testing Logic**:
-
-| Verification | What It Proves |
-| --- | --- |
-| Create a component with small initial/stage metrics but a larger max bound | The component can grow beyond the stale/current metric. |
-| Use content whose natural width fits within max bounds | Any truncation is a bug, not a valid overflow. |
-| Assert actual width equals preferred width | The final visual owner follows measurement. |
-| Assert cap/elide is disabled or infinite when content fits | Text logic no longer constrains unnecessarily. |
-| Print measured, preferred, target, actual, and clip widths in a temporary harness | Confirms the constraining domain before and after the fix. |
-| Toggle a single suspected `clip: true` to `false` and compare visually | Proves whether that exact layer is the clip owner before deeper refactors. |
-
-**Cleanup Rule**: Remove temporary harnesses and debug logs after verification; keep only regression tests at the real composed-component seam.
+1. Add a temporary `trace(...)` printing `measured`, `preferred`, `target`, `actual`, and every clipping ancestor's `(x, y, w, h)` for the failing slot/card.
+2. Prove the clip owner with a single `setClipChildren(false)` A/B capture (`grim` in `isolated-niri-verify`).
+3. Test both narrow and wide content (including multi-byte UTF-8 and fractional scale if applicable) so text that fits within `target` renders without truncation and outer clips never shear edges.
+4. Remove temporary `trace(...)` lines and confirm clean `meson compile`.

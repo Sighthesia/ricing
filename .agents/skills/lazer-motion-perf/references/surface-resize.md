@@ -1,58 +1,51 @@
-> 迁移自旧 skill `per-frame-surface-resize-jank`。
+# 逐帧昂贵边界与子像素步进
 
-# Per-Frame Surface-Resize Jank
+定位并修复两类持续性掉帧与抖动：一是每帧把变化的几何量推过昂贵提交边界；二是在分数缩放下对运动中的逻辑坐标做整数取整。
 
-Diagnose and fix animation stutter caused by pushing a per-frame-changing size/geometry across an expensive commit boundary every frame, instead of keeping that boundary fixed and animating cheap inner content.
+## 1. 固定昂贵外边界，只动画内部场景节点
 
-## The Generic Pattern / Methodology
+平滑动画每帧只做廉价的场景树变换（已有 `Node` / `Box` / `Label` 的位置、尺寸、透明度、裁剪）。以下边界**不可逐帧变更**：
 
-**Core Concept**
+- **顶层 `wlr-layer-shell` 表面尺寸**：每帧调用 `zwlr_layer_surface_v1_set_size` 都会触发合成器 `configure` 往返与 EGL 缓冲区重分配，帧间隔从 ~16ms 飙升至 44–88ms。
+- **Wayland 合成器区域提交**：每帧重建并提交 `wl_surface_set_input_region` / `opaque_region` 或合成器 blur/mask 区域会跨协议边界引入抖动。
+- **每帧重建大棵场景节点或纹理图**：动画热路径中反复销毁重建子节点、重复解码图片或重测整段文本，会制造周期性长帧。
 
-- A smooth animation must do only *cheap* work per frame (move/resize/clip/opacity on scene-graph items the renderer already owns).
-- Some boundaries are **expensive to mutate** and must NOT be driven every frame:
-  - a top-level / OS / layer-shell **window** size (each resize = a compositor reconfigure roundtrip)
-  - a compositor **input/visible/blur region** or mask committed over a protocol/IPC boundary
-  - a **mirror/snapshot/cached** layer or any cross-process surface
-  - a per-frame **rebuild of a large model/object graph** (fresh allocations → GC pauses)
-- The portable shape of the fix: **fix the expensive outer boundary at a constant (large-enough) size, and animate cheap inner content inside it** — grow/clip the content, not the window/region/model.
-- The reference smooth implementation in the same codebase usually already does this (e.g. a popup window pinned to full-screen height with content growing inside). Compare against it.
+### 正确做法
 
-**Universal Checklist** (before tuning easing/spring)
+- **外定内动**：把 `wlr-layer-shell` 表面固定在足够容纳最大展开态的常量尺寸，透明余量靠状态切换的 input region 透传；只动画内部 Noctalia 节点几何并用 `setClipChildren(true)` 约束可见范围（对照同工程已平滑的 `Flyout` / `RightSidebar` 表面）。
+- **独立钉住 `exclusive_zone`**：固定尺寸的大表面仍通过 `zwlr_layer_surface_v1_set_exclusive_zone` 只保留静息高度，避免展开时触发桌面窗口回流。
+- **热路径零重建**：静息布局时挂载好节点（如 `SpectrumView` 一次性挂载 48 个 `Box` 与 48 个 `RectNode`），每帧仅调用 `lazer::place()` / `setOpacity()` / `setFill()` 更新已有节点。
+- **侧边预览与详情区先钉槽位再装载荷**：模式打开时立即固定预览区宽度，等宿主几何稳定后再启动大图解码、长文本排版或滚动状态初始化。
 
-| Question | Why it matters |
+## 2. 分数缩放下禁止对运动中的逻辑坐标 `std::round()`
+
+在 HiDPI 分数缩放（如 `1.75× @ 90Hz`）下，慢速平移或槽位变形每帧只移动零点几个逻辑像素：
+
+- **反模式**：每帧把坐标写成 `std::round(-off)`、`std::round(m.baseY + g.curY)` 或 `std::round(sm->x.current)`。在 `1.75×` 缩放下，逻辑整数步进被量化成 `0 / 2 / 0 / 2` 物理像素的周期性跳步，肉眼明显抖动。
+- **正确做法**（已验证于 `native/bar.cpp` commit `4b482905`）：
+  - 跑马灯滚动（`m.label->setPosition(-off, m.baseY)`）与下落字形（`g.node->setPosition(g.x, m.baseY + g.curY)`）直接传浮点逻辑坐标。
+  - 顶栏槽位弹性变形（`sm->x`、`sm->w`）在动画进行中保持浮点值，仅在落地静止时取整：
+    ```cpp
+    const float sx = mx ? sm->x.current : std::round(sm->x.current);
+    const float sw = mw ? sm->w.current : std::round(sm->w.current);
+    lazer::place(*sm->clip, sx, 0.f, std::max(1.f, sw), float(bar.height()));
+    ```
+  - Noctalia 的 `CairoTextRenderer::draw()` 已在物理缓冲区缩放尺度上对齐绘制，无需在逻辑坐标层二次取整。
+
+## 排查清单与二分验证
+
+在动任何缓动参数之前，先核对下表：
+
+| 检查项 | 命中后果 |
 |---|---|
-| Does the animated size feed a **top-level window** `implicitWidth/Height`? | Per-frame window resize = per-frame compositor reconfigure → periodic spikes. Pin it. |
-| Does it feed a **committed region** (input/visible/blur/mask) every frame? | Region commits cross a protocol/IPC boundary; coalesce or pin during the animation. |
-| Does the per-frame value flow through a **JS/model rebuild** that allocates objects? | Fresh allocations each frame thrash GC → sporadic long frames. Bypass the rebuild. |
-| Is there a **sibling feature that animates smoothly**? | It almost certainly keeps the expensive boundary fixed; mirror its structure. |
-| Can the outer boundary be a **fixed, generous size** with content clipped inside? | This is the fix; the extra transparent area is masked/click-through. |
+| 动画值是否喂给 `zwlr_layer_surface_v1_set_size`？ | 每帧 reconfigure 往返 → 40–90ms 毛刺。钉死表面尺寸。 |
+| 是否每帧调用 `wl_surface_set_input_region` 或提交模糊/遮罩区域？ | 协议提交拖慢帧节奏。按状态切换或合并提交。 |
+| `prepare()` / `tick()` 是否每帧销毁重建 `Node` 或重新调用 `measure()`？ | 分配与 Pango 排版抖动。节点复用，变化时再重建。 |
+| 滚动或变形中的 `setPosition` / `place` 是否套了 `std::round()`？ | HiDPI 分数缩放下物理像素 `0/2/0/2` 跳步。运动中去取整。 |
 
-## The Specific Trap / Symptom (Case Study)
+### 验证步骤
 
-A Wayland (Quickshell) top bar grew a dockzone downward to host a hover popup. The expand animation stuttered (frame deltas 44–88 ms instead of ~16 ms) despite a GPU `Shape` outline and a spring. Bisection found the dominant cost was the **bar `PanelWindow.implicitHeight` changing every frame** as the dockzone grew → each frame forced a layer-shell surface resize + compositor reconfigure roundtrip. A secondary cost was routing the per-frame spring value through a JS contract-model rebuild (`buildModel`/`deriveRendererMetrics`) that re-allocated objects each frame and also invalidated *unrelated* sibling sections. The sibling that was smooth (the center "island") used a **fixed full-screen-height window** with its body growing inside.
-
-## The Anti-Pattern vs. Best Practice
-
-- ❌ **Anti-Pattern**: bind an animated size to a top-level window dimension (`implicitHeight: content.implicitHeight`), or recompute a committed region / rebuild a large model object on every animation frame.
-- ✅ **Best Practice**: pin the window/region/model to a constant (generously sized) value; animate inner item geometry and **clip**; restrict input with a state-switched mask (resting shape vs full-window-for-click-away); keep the reserved/exclusive zone pinned so layout never reflows.
-- ❌ **Anti-Pattern**: feed the per-frame animated value as an *input* to a pure function that allocates a fresh nested object graph (model/metrics) each frame.
-- ✅ **Best Practice**: compute the resting model once; apply the animation as a **lightweight additive geometry override** on the already-exposed properties (QML bindings / direct style props), so the hot path allocates nothing.
-
-## Generalizable Rules (Highly Portable)
-
-- **Never animate an expensive commit boundary.** Top-level window size, compositor regions, cross-process surfaces, and large object rebuilds are not per-frame-safe. Keep them fixed; animate inner content.
-- **Fixed outer, animated inner.** Give the outer surface a constant generous size; grow/clip content within it. Mirrors the proven smooth sibling.
-- **Pin reservation/exclusion separately from visible size.** A fixed tall window must still reserve only its resting footprint (e.g. exclusiveZone = bar height), and mask input to the resting shape until the popup is open.
-- **Keep the animation hot path allocation-free.** Don't rebuild model/metrics objects per frame; apply additive overrides to existing properties.
-- **For side previews and detail panes, fix the slot before the payload.** Keep the preview area at a constant width once that mode is open, and delay image decode / long-text layout / scroll setup until the host geometry has settled.
-- **Warning signs in other code**: an `implicitWidth/Height` of a window/top-level bound to animated content; a region/mask whose `item` geometry is driven by a running animation; a `property var`/model that re-runs a builder on every frame of a transition; "smooth here but janky there" between two surfaces doing nominally the same thing.
-
-## Universal Verification Strategy
-
-- **Frame-delta probe + bisection.** Log `Date.now()` deltas on the animated property's change handler. Even ~16 ms = smooth; sporadic 40–90 ms = real jank. Then bisect by *temporarily neutralising one suspect per run* and re-measuring:
-  - freeze the committed region (point blur/mask at a resting size) — spikes gone? region commit was it.
-  - stop feeding the value through the model rebuild (additive override) — sibling elements stop firing? model rebuild was a cost.
-  - pin the window size — spikes gone? per-frame window resize was the dominant cost.
-- **Watch for cross-element contamination.** If *unrelated* siblings' geometry handlers fire every frame during one element's animation, a shared per-frame rebuild or shared committed boundary is the cause.
-- **Compare to the smooth sibling.** Diff the janky surface against an existing smooth one; the difference is almost always "the smooth one keeps the expensive boundary fixed."
-- **No mouse needed.** Drive the state from a temporary `Timer` toggling the trigger so the animation can be measured headlessly; remove the probe after.
+1. **逐帧间隔探针**：在 `prepare()` 或动画推进处用 `micros()` 记录相邻帧增量并输出 `trace()`（`mono_us=...`）。稳定 ~11–16ms 为正常，周期性 40–90ms 即真实卡顿。
+2. **单变量二分**：每次只临时中和一个嫌疑项重新采样——先冻结 region 提交，再跳过节点重建，最后钉死表面尺寸；哪一项让毛刺消失，哪一项就是主因。
+3. **跨槽位污染检查**：若某元素动画时，无关兄弟槽位也每帧重排或重绘，说明共享了重建路径或外层尺寸边界。
+4. **隔离复现**：用 `isolated-niri-verify` 配合 `afloat-native-ipc` 触发状态切换，不依赖手动鼠标拖动，并在测试后移除临时探针。

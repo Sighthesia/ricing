@@ -1,99 +1,57 @@
-> 迁移自旧 skill `multi-instance-focus-ownership`。
+# Multi-Instance Focus Ownership & Wayland IME
 
-# Multi-Instance Focus Ownership
+Diagnose and prevent keyboard-focus bugs where a surface or editable `Input` works on first open, then drops typing on second open, after page switching, or after an IME composition handoff.
 
-Debug and prevent keyboard-focus bugs caused by more than one live instance believing it owns the same editing session.
+## Core Pattern
 
-## The Generic Pattern / Methodology
+Keyboard input in Afloat Native travels through three gates:
+1. **Compositor keyboard interactivity**: `zwlr_layer_surface_v1_set_keyboard_interactivity(role, mode)` (`EXCLUSIVE`, `ON_DEMAND`, or `NONE`) + `wl_surface_commit(m_surface)`.
+2. **Noctalia `InputDispatcher` focus**: `dispatch.setFocus(targetInputArea)` / `dispatch.setFocus(nullptr)` bound to the surface's `TextInputService` via `dispatch.setTextInputContext(m_surface, &ime, true)`.
+3. **Single active owner**: exactly one editable `Input` (e.g., `Panel`'s `editor` in `native/panel.cpp`, or `PreferencesPage`'s `search` vs active inline row `field` in `native/preferences.cpp`) may hold focus per state.
 
-**Core Concept**
+Bugs occur when multiple mounted `Input` instances self-elect, when a closing surface leaves stale focus or key-repeat active, or when `text-input-v3` preedit state leaks across an overlay handoff.
 
-- Keyboard focus must have one active owner per interaction state.
-- Bugs appear when multiple mounted instances of the same editable control, or both a wrapper and its child, can request focus during the same reopen or page transition.
-- The reliable pattern is: one focus policy, one current owner, one reopen entry point, and explicit focus release when that owner stops being current.
+## Checklist
 
-**Universal Checklist**
-
-| Check | Question |
+| Check | What to inspect |
 |---|---|
-| Live instances | How many mounted copies of the editable control exist across compact/detail/page variants? |
-| Ownership rule | Which exact state makes one instance the only allowed focus owner? |
-| Entry point | Is there one outer lifecycle path that reassigns focus on reopen/page switch? |
-| Release path | Does the old owner explicitly drop focus when hidden, deactivated, or replaced? |
-| Wrapper conflict | Can a parent container and child input both call focus APIs during the same transition? |
+| Compositor interactivity | Does `setOpen(true)` / `setPin(true)` set `EXCLUSIVE` (or `ON_DEMAND` for `right_sidebar.cpp`) and `wl_surface_commit`, and does close reset to `NONE` + `m_connection.stopKeyRepeat()`? |
+| Live editable instances | Count every mounted `Input` across launcher (`editor`), embedded preferences (`search`, `rows[i].field`), and standalone overlays. |
+| Single ownership rule | Which state boolean (`inPreferences`, `writing >= 0`, `preview.focused()`, `open`) uniquely picks the one allowed owner? |
+| Centralized assignment | Are all focus transitions routed through one lifecycle entrypoint (`Panel::setOpen`, `Scene::showPreferences`, `Scene::resumeLauncher`, `PreferencesPage` edit start/commit)? |
+| Explicit release | Does the outgoing owner call `dispatch.setFocus(nullptr)` (and `row.caret->reset()` for inline editors) before yielding? |
+| IME / `text-input-v3` reset | Does focus handoff clear or notify `TextInputService` (`ime.notifyClientStateChanged`, `noctalia-input.patch`) so abandoned preedit never replays as an `Escape` or stale commit on the new target? |
 
-- Gate focus with a single derived boolean that answers "may this instance own focus right now?".
-- Route reopen and page-switch focus through one outer function instead of scattering focus calls across loaders, children, and completion hooks.
-- Clear focus when an instance stops being current; do not leave dormant inputs with `focus: true`.
+## Native Focus & IME Traps
 
-## The Specific Trap / Symptom
+### 1. Second-open focus loss (`native/panel.cpp`, `native/preferences.cpp`)
+- `Panel` hosts both the launcher (`editor`) and in-surface `PreferencesPage` (`search` + row `field`s).
+- Entering preferences (`Scene::showPreferences`) must release launcher focus (`dispatch.setFocus(nullptr)`) so the launcher `editor` cannot fight `PreferencesPage`'s `InputDispatcher`.
+- Returning to the launcher (`Scene::resumeLauncher`) or reopening (`Panel::setOpen(true)`) must deterministically reassign `dispatch.setFocus(editor->inputArea())` and reset stale close-time state (`returnState`, `inPreferences`, `writing`).
+- When a preview pane (`preview.focused()`) or modal overlay intercepts keys, defer back to `editor->inputArea()` cleanly once text entry resumes instead of letting both wrapper and editor compete.
 
-**Context**
+### 2. External caret & `text-input-v3` preedit replay (`noctalia-input.patch`)
+- Editors using Afloat's animated caret call `Input::useExternalCaret(selectionColor)` (`native/noctalia-input.patch`), which hides Noctalia's blinking caret while keeping native cursor stops, horizontal scroll, and `text-input-v3` IME cursor-rect updates intact.
+- During active composition (`editor->composing()`), notify `ime.notifyClientStateChanged(editor, TextInputChangeCause::Other)` as layout/caret updates (`native/panel.cpp`).
+- When handing keyboard focus between an overlay and a text field (or closing a surface mid-composition), clear `dispatch.setFocus(nullptr)` and reset IME state so abandoned preedit does not replay into the next surface as an unexpected `Escape` or text commit. (See `native-platform-traps` for patch details.)
 
-- In an island-style launcher, the first open focused the search box correctly.
-- The second open showed the same UI but typing no longer went into the visible input.
-- The root cause was not pointer delivery. Multiple launcher instances existed at once, and both the page wrapper and inner search field requested focus at different lifecycle moments.
-- The fix succeeded only after making the visible page the sole focus owner, clearing focus from non-current instances, and resetting page state on close so reopen started from one predictable route.
+## Anti-Pattern vs. Best Practice
 
-## The Anti-Pattern vs. Best Practice
-
-❌ **The Anti-Pattern**
-
-- Keep multiple live instances of the same inputable surface and let each decide for itself when to call focus.
-- Leave `focus: true` on dormant inputs.
-- Trigger focus from several places such as component completion, loader completion, page-change hooks, and child-local callbacks without a single winner.
-- Close the surface visually but keep the old page or old focus owner logically active for the next reopen.
-
-✅ **The Best Practice**
-
-- Derive a single ownership predicate for each instance from visibility plus current mode/page.
-- Reassign focus from one outer reopen/page-switch function that first chooses the intended owner, then asks only that owner to focus itself.
-- Explicitly clear focus when an instance loses ownership.
-- Reset close-time state that would otherwise resurrect the wrong page or stale owner on the next open.
-
-## Generalizable Rules
-
-**Agnostic Rules**
-
-- A control that can appear in more than one mounted variant must not self-elect as focus owner without checking a shared ownership rule.
-- If a wrapper may focus itself for keyboard handling, it must defer to an inner editable control when text entry is the current task.
-- Reopen behavior should be deterministic: the same visible state must map to the same focus owner every time.
-- Hidden or inactive editable controls must release focus instead of relying on visibility alone.
-- If a bug reproduces only on second open or after navigation, inspect stale owners before changing timing constants.
-
-**Warning Signs**
-
-- First open accepts typing, second open does not.
-- Cursor visibility and actual keyboard input disagree.
-- Two variants of the same search box exist in different pages or compact/detail shells.
-- Focus calls are spread across loaders, page-change handlers, and child components.
-- Closing and reopening preserves an old detail page when the user expects a fresh overview state.
-
-## Universal Verification Strategy
-
-**Agnostic Testing Logic**
-
-- Reproduce the full lifecycle, not just initial mount: first open, close, second open, page switch, close, reopen.
-- Verify both assignment and release: the intended owner gains focus, and every non-current peer drops it.
-- Test transitions where the same logical feature exists in multiple mounted variants.
-- Prefer controlled state transitions over manual clicking only, so reopen order is repeatable.
-
-**Minimal Verification Matrix**
-
-| Check | Expected signal |
+| Avoid | Do instead |
 |---|---|
-| First open | Visible editable control accepts typing immediately |
-| Second open | Same control still accepts typing without extra click |
-| Page switch | Focus follows the newly active editable control only |
-| Inactive peer | Hidden or non-current peer no longer owns focus |
-| Close and reopen | Reopen starts from the intended default state and owner |
+| Let multiple mounted `Input` widgets call `setFocus` from scattered callbacks | Derive one ownership predicate from `open` + active view (`inPreferences`, `writing`) and assign focus in one outer transition function |
+| Hide a view visually while leaving its `InputArea` focused | Call `dispatch.setFocus(nullptr)` and reset inline carets (`row.caret->reset()`) on deactivate/close |
+| Forget `wl_surface_commit` after changing `keyboard_interactivity` | Always pair `zwlr_layer_surface_v1_set_keyboard_interactivity` with `wl_surface_commit(m_surface)` and `m_connection.stopKeyRepeat()` on close |
+| Assume first-open typing proves focus works | Reset close-time page/focus state deterministically so reopen N behaves identically to reopen 1 |
 
-**Good Debug Order**
+## Debug Order & Verification Matrix
 
-1. Count all live editable instances.
-2. Define the one ownership rule.
-3. Centralize focus assignment.
-4. Add explicit focus release for non-owners.
-5. Reset stale close-time state if reopen still chooses the wrong owner.
+Walk in order: **1. Verify compositor `keyboard_interactivity` + `focus(true)` event → 2. Count live `Input` instances → 3. Define the single ownership predicate → 4. Centralize assignment + explicit `setFocus(nullptr)` release → 5. Reset close-time and IME preedit state.**
 
-If focus still fails after step 4, inspect whether the outer surface must explicitly reacquire keyboard focus before the child can do so.
+| Lifecycle step | Expected signal (verify in `isolated-niri-verify` + `shell.log`) |
+|---|---|
+| First open | `opening input=1`, visible `Input` accepts typing immediately |
+| Close & second open | Typing lands in the same visible `Input` without clicking; no leaked key repeat |
+| Launcher ↔ in-surface preferences | `showPreferences` clears launcher focus; `PreferencesPage` focuses `search` (or active `rows[i].field`); `resumeLauncher` restores `editor` |
+| Inactive peer | Non-current `Input` holds no focus and receives zero keystrokes |
+| IME composition handoff | Switching or closing mid-preedit logs `preedit active=0` and never replays `Escape` or stale text on reopen |

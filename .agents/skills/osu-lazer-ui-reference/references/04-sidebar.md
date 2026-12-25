@@ -157,21 +157,23 @@
 - 支持 `TransferValueOnCommit`（拖动中只更新 UI，松手才写入绑定值）与 `KeyboardStep`（键盘步进）
 - V2 行（SettingsItemV2）：FillFlow 包裹控件 + 底部 SettingsNote，padding 用 `CONTENT_PADDING { Left=12, Right=22 }`；恢复默认按钮锚右上，高度每帧对齐控件主区高度
 
-## 6. 值得复刻到 Quickshell 桌面 shell（Afloat）的设计决策
+## 6. 值得复刻到 Afloat Native 的设计决策
 
-1. **统一 500ms OutQuint 状态语言**：所有 hover / 选中 / 指示器动画共用同一时长和缓动，只对"弹性强调"做例外（选中指示器 OutElasticHalf、恢复按钮弹入 OutElasticQuarter）——Afloat 的 lazer 设置面板应固化这一节奏。
+在 `native/right_sidebar*.cpp`、`native/preferences.cpp` 与 `native/panel.cpp` 中按以下原则落地：
 
-2. **低透明度色罩代替背景切换**：SidebarButton 的 hover 是 `Light4 @ alpha 0.1` 罩层而非换底色，避免闪烁感；Quickshell 中可用一个覆盖 Rectangle + opacity 动画等价实现。
+1. **统一 500ms OutQuint 状态语言**：所有 hover / 选中 / 指示器动画共用同一时长和缓动，只对"弹性强调"做例外（选中指示器 OutElasticHalf、恢复按钮弹入 OutElasticQuarter）——Afloat Native 的设置面板与右侧边栏应固化这一节奏。
+
+2. **低透明度色罩代替背景切换**：SidebarButton 的 hover 是 `Light4 @ alpha 0.1` 罩层而非换底色，避免闪烁感；Afloat Native 中可用覆盖 `Box` + `setOpacity` / `lazer::Tween`（`look.hoverWash`）等价实现。
 
 3. **滚动同步高亮的三要素**：判定线放可视区顶部 10% 处、向上容差 `min(区块高/2, 可视高度×5%)`、点击后锁定选中直至用户手动滚动——这三点缺一都会导致高亮抖动或跳变。
 
 4. **压暗其它区块代替高亮当前区块**：非当前 section 盖 `Background5` Box（alpha 0.8→hover 0.5，300ms OutQuint），比给当前区块加边框/底色更安静，且天然形成视觉焦点层级。
 
-5. **侧栏与主体同底色、靠暗一档区分**：OverlaySidebar 用 Background4 贴近主体，SettingsSidebar 用 Background5 暗一档垫底——"同色系相邻色阶"是 osu!lazer 层次感的来源，符合 Afloat 的 OverlayColourProvider 用法。
+5. **侧栏与主体同底色、靠暗一档区分**：OverlaySidebar 用 Background4 贴近主体，SettingsSidebar 用 Background5 暗一档垫底——"同色系相邻色阶"是 osu!lazer 层次感的来源，对应 `NativePalette::look()`（`native/palette.cpp`）的 `railInk` / `surface` / `section` 推导。
 
-6. **滚动穿透**：侧栏滚到边界时把滚轮事件还给下层（`return false`），Quickshell 里对应 WheelHandler 边界透传/Flickable 边界处理，值得在 island/dockzone 弹出面板中采用。
+6. **滚动穿透**：侧栏滚到边界时把滚轮事件还给下层（`return false`），在 `native/right_sidebar*.cpp` 与 `native/controls.cpp` 弹层中对应边界处的滚轮透传/让位处理。
 
-7. **入场 stagger 序列**：导航按钮逐个 500ms FadeInFromZero、间隔 40ms，配合面板整体滑入——低成本高质感，适合 Afloat 面板首次展开时复刻。
+7. **入场 stagger 序列**：导航按钮逐个 500ms FadeInFromZero、间隔 40ms，配合面板整体滑入——低成本高质感，适合 `native/preferences.cpp` / `native/panel.cpp` 首次展开时复刻。
 
 8. **恢复默认按钮的弹入/快出不对称**：出现 200ms OutElasticQuarter（有存在感）、消失 120ms OutExpo 后淡出（利落收尾）——与 `lazer-ui-style` 的 `references/settings-panel.md` 中已验证的伪月牙按钮契约一致，可保留。
 

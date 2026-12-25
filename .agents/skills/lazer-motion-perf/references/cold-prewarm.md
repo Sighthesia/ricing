@@ -1,156 +1,51 @@
-> 迁移自旧 skill `first-batch-cold-path-prewarm`。
+# 一次性冷路径预热（Cold-Path Prewarm）
 
-# First-Batch Cold-Path Prewarm
+适用症状：**第一次**打开启动器或首次大范围搜索/展开明显卡顿，第二次重复同一操作流畅，且稳态滚动/动画帧率正常。这是冷初始化集中爆发，不是稳态每帧性能问题——先预热冷路径，不要贸然重写搜索或列表架构。
 
-Use this when the user-visible symptom is:
+## 判定边界
 
-- the **first** large search/result reveal stutters
-- repeating the same large match again is much smoother
-- the effect is **one-time** or strongly front-loaded
-- continuous performance after the first run is acceptable
+满足以下全部条件时优先采用预热：
 
-This pattern is different from steady-state per-frame jank. Do not jump to list-architecture rewrites or animation tuning if the evidence says the problem is mostly cold initialization.
+1. 卡顿强集中在**首次**触发；
+2. 第二次触发明显流畅；
+3. 现有查询与列表结构满足需求，无需破坏既有排序、匹配或键盘行为。
 
-## Panel readiness
+若暖态下每次大查询依然严重掉帧，则不属于冷路径问题，应转向列表/布局热路径分析（见 [surface-resize.md](surface-resize.md)）。
 
-An active nested asynchronous Loader can hold the outer Loader’s Ready signal until both finish. Let the settings frame complete first, then activate its controls with Qt.callLater. Forcing synchronous completion on a click can block the GUI thread. Preserve navigation and search while waiting, and clear pending opens on cancellation or handoff.
+## Afloat Native 中的既有预热链路
 
-Measure request return, first motion and usable content separately. Check that the frame becomes ready before its sections, an early localized query survives, and a cancelled request stays closed after loading. For the launcher, inspect the retained page itself. The default page can exist before the first open assigns a route name.
+不要另起炉灶，先复用并排查现有四条冷路径：
 
-## Trigger Signs
+1. **后台 CPU 字体/Pango 上下文预备**（`native/main.cpp` `prepareFonts()` + `native/noctalia-text.patch`）：
+   - 当环境变量 `AFLOAT_PREWARM` 未设置或为 `"1"` 且可用 CPU 数 `>= 2` 时，启动阶段起异步线程构造纯 CPU 的 `CairoTextRenderer`（不碰 GL/纹理），把 `launcher::TextPrimer::runs` 全部预测量一遍，随后通过 `RenderContext::initialize(gl, std::move(fonts))` 一次性移交渲染线程绑定 GPU 句柄。
+   - 单核环境下跳过异步线程（避免与 EGL 和首帧窗帘争核），退回到主循环空闲切片。
+2. **主循环空闲分片字体预热**（`native/launcher_prime.h` `launcher::TextPrimer` + `native/main.cpp`）：
+   - `TextPrimer::runs` 覆盖启动器 11 组代表性字体/字号/字重与 `monospace` 分类计数键（标题、副标题、中文/英文、等宽数字）。
+   - 在 `idlePrime` 且无待绘制帧时，每次空闲切片通过 `ScaledRenderer` 仅推进 1 条 `primer.step(view)`，覆盖同步回退或最终输出缩放与启动时不一致的情况。
+3. **离屏着色器与字形缓存预热**（`afloat-native warm` / `warmRenderer()`）：
+   - `TextPrimer` 跑完后调用 `warmRenderer(wayland, renderer, scale, cancelCheck)` 预热渲染管线，并通过 `poll(ipc->fd, ...)` 保证一有打开请求立刻中断让路。
+4. **应用索引与图标解析离主线程**（`native/apps.cpp` `AppIndex::refresh()` + `native/panel.cpp`）：
+   - GIO `.desktop` 枚举、搜索折叠与图标路径解析在独立工作线程执行，完成后整批发布并通过 `eventfd` 唤醒主 `poll` 循环；偏好设置打开时再按需触发 `FontCatalog`、`PresetCatalog` 与 `PaletteService::requestPreviews()`。
 
-- First hit of a broad query such as `a`, `s`, or `>clip` stalls once, but backspacing and re-entering does not.
-- Removing blur/shader work helps only partly, but the biggest improvement comes from doing the expensive first reveal once ahead of time.
-- The list may already be on a reasonable `P0+P1` baseline: debounced query, light transitions, and no heavy blur effects.
-- The work that is likely cold includes:
-  - delegate instantiation
-  - `IconImage` icon resolution/loading
-  - `Text`/`FluidText` font shaping and first measurement
-  - first row/tile layout construction
+## 通用设计原则
 
-## Non-Goals
+- **只预热小批代表性样本**：字体组合、代表性行/卡片字形与常用图标（如 8–24 项），绝不一次性全量预热整个数据集。
+- **不阻塞打开请求，取消即清状态**：
+  - 预热必须可中断，且用户发出打开/关闭/切换命令时优先响应真实交互（`main.cpp` 在 `launch()` 打开面板时置 `prewarm = false` 并清除被中断的 `interrupted` 返回态）。
+  - 面板框架先就绪，重负载区段延迟或分片就绪；等待期间保留导航与输入，取消请求后确保不会在异步完成后自行弹出。
+- **保持真实搜索语义不变**：预热只提前支付冷构建成本（Pango font map、字形纹理、shader、索引快照），不修改匹配规则、排序或焦点逻辑。
+- **离屏且不可交互**：任何隐藏预热对象都不能参与命中测试或可见布局。
 
-- Do **not** change search matching logic.
-- Do **not** change result ordering semantics.
-- Do **not** rewrite the list model structure unless evidence shows the cold-path hypothesis is wrong.
-- Do **not** restore heavy per-item blur/mask effects just to hide the symptom.
+## 量化验证（冷热对比）
 
-## Preferred Fix Shape
+分别测量三个里程碑：**请求返回耗时**、**首帧动效时间**、**可用内容呈现时间**，不要只看总耗时。
 
-### 1. Prewarm a small representative batch
-
-Instantiate a hidden batch of the first few representative delegates **before** the user triggers the heavy first match.
-
-Typical batch sizes:
-
-- app grids/lists: `8-16`
-- clipboard rows: `12-24`
-- compact mixed result lists: `12-20`
-
-The hidden prewarm should be:
-
-- offscreen or invisible
-- non-interactive
-- structurally similar to the real delegate subtree
-- started after open / on idle / after data arrives
-
-### 2. Prewarm only the expensive subtree
-
-You often do **not** need the full real delegate. A hidden prewarm item can include only the cold pieces:
-
-- icon image
-- primary and secondary text
-- representative row/tile layout containers
-
-This keeps the change small and avoids interfering with selection, hover, and navigation logic.
-
-### 3. Keep the real list logic unchanged
-
-The real list should continue to use the existing search semantics and transitions. The prewarm layer is only there to front-load cold creation cost.
-
-## Decision Rule
-
-Choose this skill before deeper structural changes when all are true:
-
-1. the stall is strongly **first-time only**
-2. subsequent large matches are significantly smoother
-3. the current structure is otherwise acceptable
-4. the user asked for a **narrow fix** or wants to preserve current behavior
-
-If the list remains bad on every large query even after one warm run, this skill is the wrong primary fix. Use model/transition architecture work instead.
-
-## Implementation Pattern
-
-### Hidden prewarm container
-
-Use an invisible item placed far offscreen:
-
-```qml
-Item {
-    visible: false
-    opacity: 0
-    x: -10000
-    y: -10000
-
-    Repeater {
-        model: prewarmArmed ? prewarmItems : []
-        delegate: Item {
-            // Only the expensive representative subtree
-        }
-    }
-}
-```
-
-### Idle/arrival trigger
-
-Use a `Timer { interval: 0 }` or a data-arrival hook:
-
-```qml
-Timer {
-    id: prewarmTimer
-    interval: 0
-    repeat: false
-    onTriggered: root.prewarmArmed = true
-}
-```
-
-Good activation moments:
-
-- `Component.onCompleted`
-- after the data source becomes non-empty
-- after the surface opens but before the user is likely to type
-
-## Validation
-
-Confirm these specifically:
-
-- The **first** broad search is smoother than before.
-- The **second** broad search is not worse.
-- Search results, ordering, and keyboard behavior are unchanged.
-- No new QML warnings/errors are introduced.
-- The hidden prewarm subtree does not affect visible layout or input.
-
-## Anti-Patterns
-
-- Prewarming the **entire** dataset when only a representative first batch is needed.
-- Prewarming by restoring the old visible list structure or hidden-item animation path.
-- Mixing this with large structural rewrites in the same pass unless the cold-path hypothesis has already failed.
-- Treating a first-time-only stall as a generic GPU problem without checking cold delegate/icon/text costs.
-
-## Afloat Case Note
-
-In afloat, this pattern was effective after reverting an overreaching `P2` structural rewrite. The stable baseline was:
-
-- debounced independent launcher/clipboard query paths
-- no per-item `MultiEffect` blur
-- existing list semantics preserved
-
-The successful narrow fix was to prewarm a small hidden batch for:
-
-- independent `AppGrid`
-- independent `ClipboardList`
-- island full-screen app list
-- island full-screen clipboard list
-- compact mixed results list
-
-That pulled `AppGridDelegate`, `ClipboardDelegate`, `IconImage`, `FluidText`, and representative row/tile layout cold costs forward so the first large match no longer paid them all at once.
+- **独立 GPU 对比工具**：使用 `scripts/native-lab/compare.py` 与 `scripts/native-lab/sample.py` 在隔离 Niri 下对比冷/热表现：
+  - `AFLOAT_PREWARM=0`（`compare.py --no-prewarm`）测纯冷启动基线；
+  - `AFLOAT_PREWARM=1` 测预热后首次打开；
+  - `--shell` 测带顶栏常驻场景，`--baseline-native <path>` 对比两个 native 构建版本；
+  - 设置 `AFLOAT_PERF_TRACE=1` 记录 `prime_text`（`run=... us=...`）及首开 `tracePolls` 帧日志。
+- **验收要点**：
+  - 首次打开/首次大搜索明显快于未预热基线，第二次不退化；
+  - 取消打开请求后，后台预热或索引完成不会把已取消的面板重新拉起；
+  - 预热前后搜索结果、排序与键盘导航完全一致。

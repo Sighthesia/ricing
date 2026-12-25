@@ -1,94 +1,48 @@
-> 迁移自旧 skill `overlay-pointer-event-starvation`。
-
 # Overlay Pointer-Event Starvation
 
-Diagnose and fix bugs where one element is *starved* of pointer/hover events because another element stacked above it consumes them. The starved element looks correct in isolation, so the bug hides in the **stacking + input-routing** relationship, not in the element itself.
+Diagnose and fix cases where a visible node receives no pointer or hover events because another layer — either a Noctalia `Node` stacked above it or a Wayland `wl_surface` input region — intercepts them first.
 
-## The Generic Pattern / Methodology
+## Two Failure Modes
 
-**Core Concept**
+Pointer delivery resolves in two stages: first the compositor picks the topmost `wl_surface` whose `wl_surface_set_input_region` contains the coordinate, then Noctalia's scene/hit-test picks the topmost interactive `Node` or `Region`.
 
-- Pointer/hover events are routed to the **topmost element that accepts them at that coordinate**. An element that visually sits "behind" or "inside" another may never see the event even though it has a correct handler.
-- Two distinct sub-cases keep recurring:
-  1. **Static starvation** — a sibling/ancestor drawn on top (a full-area `hoverEnabled` catcher, a transparent click-shield, a higher `z` layer) eats hover/move events the inner element needed. Symptom: inner hover *never* fires.
-  2. **Self-inflicted starvation (flicker loop)** — the element that triggers an overlay is then *covered* by that overlay, which steals its pointer events, which dismisses the overlay, which uncovers the element, which re-triggers it. Symptom: rapid open/close **flicker** while the pointer holds still.
-- The fix is always the same shape: **stop the upper layer from monopolizing input it does not need**, so events reach the layer that should handle them.
+1. **Static starvation**: an upper `Node` (a full-area backdrop, wash, dim layer, or outgoing transition layer) or an oversized `wl_surface` input region eats pointer motion before the inner control sees it. Symptom: inner hover never fires.
+2. **Self-inflicted flicker loop**: a hover-triggered overlay (e.g. a `Flyout` in `native/controls.cpp`) covers the bar slot that opened it. The overlay's `wl_surface` steals `wl_pointer::enter` from the bar → bar trigger loses hover → close timer dismisses the overlay → bar regains hover → overlay reopens. Symptom: rapid open/close flicker while the pointer stays completely still.
 
-**Universal Checklist** (before touching handler logic)
+## Checklist Before Touching Handler Logic
 
 | Question | Why it matters |
 |---|---|
-| At the failing coordinate, what is the **topmost** input-accepting element? | That element, not your handler, owns the event. |
-| Does an upper element capture hover/move just to detect presence or catch a click? | Presence/click detection rarely needs to *consume* hover; that is the usual culprit. |
-| When the popup is open, does it **geometrically cover** the element that opened it? | Covering the trigger creates the flicker loop. |
-| Is dismissal driven by the *trigger* losing hover while the overlay sits on top of it? | That is the self-inflicted loop; dismissal must key off the overlay/content, not the now-covered trigger. |
-| Does the upper layer span the **whole window/screen** when it only needs its own card? | Fullscreen catchers starve everything beneath them. |
+| At the failing coordinate, which `wl_surface` owns the compositor input region? | Check `niri msg -j layers` and committed `setInputRegion` rects (`event=bar_input_region` in `native/bar.cpp`, `Flyout::input` in `native/controls.cpp`). |
+| Inside that surface, what is the topmost hit-testable `Node` or `Region`? | Any upper `Node` without `setHitTestVisible(false)` (or an earlier `Region` match) consumes the event. |
+| Does an open `Flyout` geometrically cover its trigger slot? | Covering the trigger creates a stationary-pointer flicker loop unless the overlay passes through over the trigger. |
+| Does dismissal key off the trigger losing hover while the overlay sits over it? | Key hover-out dismissal off the overlay's own content region, never off the covered trigger. |
+| Does a fullscreen layer-shell surface claim fullscreen input (`wl_surface_set_input_region(m_surface, nullptr)`) when only a card is interactive? | `nullptr` claims the entire surface; constrain `setInputRegion(rects)` to the visible card(s) unless click-away modal dismissal is intended. |
 
-## The Specific Trap / Symptom (Case Study)
+## Persistent Pages Variant (`native/right_sidebar.cpp`, `native/preferences.cpp`)
 
-A Quickshell top-bar system-tray menu (hover a tray icon -> glass menu slides down) failed twice for the same underlying reason:
+Panels that keep category/tab pages or outgoing transition bodies mounted to preserve scroll offsets or slide smoothly must remove inactive nodes from **both** rendering and hit-testing.
 
-1. **Static starvation**: each bar widget was wrapped by a `BarWidgetWrapper` whose `MouseArea { anchors.fill: parent; hoverEnabled: true; acceptedButtons: RightButton }` (for a right-click context menu) sat above the tray icons. `hoverEnabled` made it consume hover-move, so the inner tray `HoverHandler` (and earlier a `MouseArea.containsMouse`) **never fired** -> "hovering does nothing". Swapping MouseArea->HoverHandler inside the icon did not help, because the event never reached that layer.
-2. **Self-inflicted flicker**: once opened, the menu lived in a **fullscreen overlay `PanelWindow`** (`anchors { top; left; right; bottom }`) layered above the bar. It covered the tray icon, so the icon lost hover -> close timer fired -> overlay vanished -> icon regained hover -> reopened -> **flicker**. Moving onto the menu card was stable only because that area set `pointerInMenu = true`.
+- Hiding a page with `setOpacity(0.f)` alone leaves it in the scene hit-test tree. Overlapping pages sharing viewport coordinates cause controls to respond only in a narrow strip or route clicks to a hidden category.
+- For every inactive persistent page, apply both:
+  ```cpp
+  page->setVisible(isActive);
+  page->setHitTestVisible(isActive);
+  ```
+- During cross-slide transitions (such as `outHeader`, `outBody`, `preservedTab` in `native/controls.cpp`, or decorative `dim` / `scrollShadow` layers in `native/preferences.cpp` and `progress*` / `bezel` nodes in `native/bar.cpp`), explicitly mark non-interactive layers `setHitTestVisible(false)` while they remain visible.
 
-### Quickshell Persistent-Page Variant
+## Anti-Pattern vs. Best Practice
 
-Settings panels commonly keep category pages mounted so each `Flickable` retains
-its scroll position. A page that is only hidden with `enabled: false` and
-`opacity: 0` can still remain in the scene graph and participate in hover
-routing. When several pages share the same viewport coordinates, the visible
-page and an inactive page may both report hover for one physical pointer
-position. Symptoms include controls responding only in a thin strip, an
-apparently dead control, or logs naming a different category than the one on
-screen.
+| Mode | Avoid | Do instead |
+|---|---|---|
+| Static overlays | Leaving decorative washes, dimmed backdrops, or outgoing slide bodies hit-testable | Call `setHitTestVisible(false)` on every decorative/outgoing `Node`; reserve hit-testing for active controls or intentional modal blockers |
+| Hover-triggered flyout | Claiming fullscreen `wl_surface_set_input_region(surface, nullptr)` over the bar trigger | Pass explicit `vector<InputRect>` to `setInputRegion(...)` matching `mainRect` (+ `subRect` + bridge) when unpinned (`native/controls.cpp`), letting the bar trigger keep pointer events |
+| Hover-out dismissal | Closing a flyout when the covered bar trigger loses hover | Drive dismissal from the flyout's own pointer/content region and explicit hover-out timer |
+| Fullscreen reveal strip | Leaving full bar height interactive while collapsed (`native/bar.cpp`) | Commit only the `FullscreenReveal::stripHeight` edge strip in `Bar::syncInputRegion()` until revealed |
 
-Use `visible: false` for every inactive page while keeping the page object
-mounted. This removes it from scene rendering and hit testing without losing
-its `contentY` or other persistent state:
+## Verification Strategy
 
-```qml
-for (var i = 0; i < pages.length; i++) {
-    pages[i].enabled = i === nextIndex && root.interactive
-    pages[i].visible = i === nextIndex
-}
-```
-
-Do not treat `enabled: false`, `opacity: 0`, or `z` alone as proof that a
-hidden QML page cannot interfere with pointer routing. Verify both `visible`
-and `enabled` in the runtime snapshot.
-
-## The Anti-Pattern vs. Best Practice
-
-- ❌ **Anti-Pattern (static)**: using a full-area, hover/pointer-*consuming* element (e.g. `MouseArea { hoverEnabled: true }`, a DOM node with `pointer-events: auto` over its children, a transparent overlay `View`) merely to detect presence or catch one button. It silently eats every event for everything beneath it.
-- ✅ **Best Practice (static)**: use **passive** detection that does not monopolize input — QML `HoverHandler` + `TapHandler` (multiple handlers can observe the same event), CSS `pointer-events: none` on decorative overlays, hit-testing that explicitly forwards/propagates. Reserve full-area event-consuming catchers for when consumption is the actual intent (modal blocker).
-- ❌ **Anti-Pattern (flicker)**: a hover-triggered popup rendered in a layer that **covers its own trigger**, with dismissal keyed to the trigger losing hover.
-- ✅ **Best Practice (flicker)**: constrain the overlay's **input region** to the popup content only (QML `PanelWindow.mask: Region { item: card }`, equivalent compositor input-region, or a non-fullscreen popup) so the area over the trigger **passes through**; the trigger keeps its hover and the loop cannot form. Drive dismissal off the *content* hover / hover-out, not the covered trigger.
-
-## Generalizable Rules (Highly Portable)
-
-- **Detect without consuming.** Presence detection (hover) and single-gesture capture (one click/tap) should use passive, observe-only handlers. Only use input-consuming full-area elements when blocking is the explicit goal.
-- **Never let a popup steal its own trigger's input.** If an overlay can geometrically cover the element that opened it, restrict the overlay's input/hit region to its content, or position it so it never overlaps the trigger.
-- **Dismissal must key off a stable owner.** Tie hover-out dismissal to the element the pointer is actually over (the popup content), never to a trigger that the popup now covers.
-- **Match input region to visual need.** A fullscreen overlay should claim fullscreen *input* only when it truly needs click-away everywhere; otherwise mask input to the visible card and let the rest pass through.
-- **Warning signs in other code**: a `hoverEnabled`/`pointer-events` element with `anchors.fill`/`absolute inset:0` whose siblings or children also need hover; any fullscreen popup window layered over the bar/toolbar that spawned it; "hover does nothing" or "popup flickers while the mouse is still" reports.
-
-## Universal Verification Strategy
-
-- **Locate the real event owner first.** Add a presence probe (log on hover-change) at *each* stacked layer from outermost to innermost; the first layer that stops firing is where the event is consumed. Do not guess from the handler code.
-- **Confirm with a controlled deactivation.** Temporarily disable the suspected upper layer's input consumption (e.g. `hoverEnabled: false`, `pointer-events: none`). If the inner layer's hover suddenly fires, the upper layer was the thief. Revert after confirming.
-- **Reproduce the flicker deterministically.** Hold the pointer still on the trigger; a correct fix shows the popup opening **once** and staying. Repeated open/close logs with a stationary pointer means the overlay is still covering the trigger.
-- **Verify pass-through.** After masking input to the popup content, confirm the area over the trigger still receives events (trigger hover stays true) and regions outside the card pass through to whatever is below.
-
-### Persistent-Page Verification
-
-- Add a unique temporary hover log at the Row and each control handler, then
-  reproduce the same screen coordinate in the active category.
-- Treat logs from multiple category pages at one coordinate as proof of
-  overlapping live hit trees, even when the inactive pages have opacity `0`.
-- Capture each page's `visible`, `enabled`, `opacity`, `contentY`, and scene
-  rect before changing control geometry or PointerHandlers.
-- After the fix, assert exactly one page is `visible=true` and
-  `enabled=true`; assert inactive pages remain mounted and retain their
-  scroll positions.
-- Remove all tagged diagnostic logs before committing and rerun the static
-  checks plus the persistent-shell snapshot.
+1. **Locate the real owner by layer-by-layer presence logging.** Add temporary `trace(...)` lines on pointer enter/move at each stacked layer (compositor surface → root → container → control). The first layer that stops firing marks the thief.
+2. **Prove with one A/B toggle.** Temporarily call `setHitTestVisible(false)` on the suspected upper `Node` or narrow one `InputRect`. If the inner control immediately responds, that exact layer was starving it. Revert if unchanged.
+3. **Stationary-pointer flicker test.** Hold the pointer still on the bar trigger in `isolated-niri-verify`; a fixed flyout opens once and stays stable with zero repeated open/close traces.
+4. **Verify pass-through and persistent pages.** Confirm coordinates outside the flyout card reach underlying surfaces, and when switching pages in `right_sidebar.cpp` / `preferences.cpp`, assert exactly one page has `visible() == true && hitTestVisible() == true` while inactive pages preserve scroll state. Remove temporary `trace(...)` probes before finalizing.

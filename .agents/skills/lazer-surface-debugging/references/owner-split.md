@@ -1,118 +1,55 @@
-> 迁移自旧 skill `surface-owner-split-debugging`。
-
 # Surface Owner Split Debugging
 
-Debug UI regressions caused by moving a surface's visible owner without fully migrating its input, content, and geometry responsibilities.
+Diagnose regressions caused by moving a surface's visible owner without migrating its input, content, editing, and geometry responsibilities.
 
-## The Generic Pattern / Methodology
+## The Five-Owner Model
 
-**Core Concept**
+Every interactive surface in Afloat Native carries five linked responsibilities:
 
-- A shell surface usually has 5 linked responsibilities:
-- visible rendering owner
-- input owner
-- real content owner
-- editing owner
-- geometry owner
-- Bugs appear when one responsibility moves to a new component or window, but the others still live in the old path.
+| Responsibility | Question to answer | Native examples |
+|---|---|---|
+| Render owner | Which `Surface` / Noctalia `Node` paints the pixels the user sees? | `BarScene` (`native/bar.cpp`), `Flyout` (`native/controls.cpp`) |
+| Input owner | Which `wl_surface` input region and `Hit`/`Region` list receive hover, clicks, drag, and focus? | `BarScene::Hit` (`native/bar.cpp`), `Flyout::Region` (`native/controls.cpp`), `Node::setHitTestVisible` |
+| Real content owner | Which path builds live managed widgets instead of a fallback placeholder? | `Slot` builders in `native/bar.cpp`, normalized widget entries in `native/layout_edit.cpp` |
+| Editing owner | Which path opens context menus, triggers layout moves, and persists changes? | `layoutActionPossible` / `applyLayoutAction` (`native/layout_edit.cpp`), `ConfigStore` |
+| Geometry owner | Which path computes width, height, radius, and hover/morph expansion from active content? | `Slot` measurement and `SlotMotion` (`native/bar.cpp`), `mainRect` (`native/controls.cpp`) |
 
-**Universal Checklist**
+When the visible owner moves, walk all five rows across **normal mode**, **editing/layout mode**, and **expanded/alternate mode** before editing code.
 
-| Responsibility | Questions to answer |
+## Failure Pattern
+
+Moving a bar widget's visual body to a new host while leaving pieces of the old pipeline behind produces staged regressions:
+- Hover expand/reset motion disappears because hover still targets the old `Hit` / `Node`.
+- Right-click editing entry stops working because the new host lacks the `Target` / `Region` wiring to `layout_edit.cpp`.
+- Layout editing shows a placeholder (`normalizeId` fallback) instead of the real managed slot chain.
+- Reconnecting real content still leaves a stale fixed minimum width in the geometry path instead of content-driven sizing.
+
+## Anti-Pattern vs. Best Practice
+
+| Avoid | Do instead |
 |---|---|
-| Visible owner | Which item/window now paints the surface the user sees? |
-| Input owner | Which item now receives hover, left click, right click, drag, and focus? |
-| Real content owner | Which path renders the actual managed widgets, not a placeholder? |
-| Editing owner | Which path now owns context menus, remove buttons, drag handles, and picker entry points? |
-| Geometry owner | Which item computes width, height, radius, and hover expansion from content? |
+| Move only the rendered `Box`/`Label` tree to the new surface | Migrate render, input (`Hit`/`Region`), real content, editing hooks, and geometry together |
+| Leave decorative or root wrappers hit-testable over real widgets | Call `setHitTestVisible(false)` on non-interactive wrappers/washes (`native/bar.cpp`, `native/controls.cpp`) so events reach the real content owner |
+| Keep display-only fallback placeholders active in editing mode | Render the real managed widget chain during layout/editing mode |
+| Retain legacy `std::max(oldMinWidth, contentWidth)` baselines after switching to content-fit | Compute target size from currently rendered content first, adding explicit min-width or hover deltas only when specified |
 
-- If the visible owner moved, re-walk all 5 responsibilities before changing code.
-- Compare normal mode, editing mode, and expanded mode separately.
-- Verify whether the new owner still uses placeholder content where the old owner used real widgets.
-- Verify whether the new owner still uses a stale width constant that should now be content-driven.
+## Rules & Warning Signs
 
-## The Specific Trap / Symptom
+- Inspect content ownership before tuning animation or input code whenever the visible owner changed.
+- Shrink or disable root-level catchers as specific interactive widgets become visible.
+- Derive geometry from the content actually rendered in the current mode, not pre-migration content.
+- **Warning signs**: a region paints visibly yet ignores right-click editing; an edit menu opens while the surface still shows placeholder content; width stays suspiciously fixed after switching to dynamic content; hover animates one owner while another owner renders.
 
-**Context**
+## Debug Order & Verification Matrix
 
-- In a top-bar center surface, the visible body moved from a bar dockzone to an island window.
-- The old dockzone stayed hidden, but still owned parts of the real widget pipeline.
-- Symptoms appeared in stages:
-- hover expand/reset motion disappeared
-- right-click editing entry disappeared
-- layout mode showed a placeholder clock instead of real center widgets
-- after reconnecting real content, the surface stayed wider than its contents because an old minimum width remained in the geometry path
-
-## The Anti-Pattern vs. Best Practice
-
-❌ **The Anti-Pattern**
-
-- Move only the visible surface.
-- Leave real widgets in the hidden owner.
-- Keep fallback content in the new owner even during editing mode.
-- Keep old geometry baselines such as `Math.max(minWidth, contentWidth)` after the product expectation becomes true content-fit sizing.
-- Leave global or root-level input catchers enabled while real editable widgets are visible.
-
-✅ **The Best Practice**
-
-- Treat owner migration as a full responsibility migration.
-- When the visible owner changes, reconnect:
-- hover and motion drivers
-- context menu and editing entry points
-- real widget rendering path
-- content-driven width and height logic
-- mode-aware input layering
-- In editing mode, render the real managed widget chain, not a display-only fallback.
-- Make geometry derive from current visible content first, then add hover lift or explicit min-width only if the product requires it.
-
-## Generalizable Rules
-
-**Agnostic Rules**
-
-- If a visible owner changes, inspect content ownership before debugging animation or input symptoms.
-- A placeholder view is acceptable only in display mode; editing mode must show the real managed content path.
-- Input catchers must shrink as more specific interactive content becomes visible.
-- Geometry must follow the content currently rendered in that mode, not the content that used to be rendered before the owner split.
-- If a surface should feel adaptive, compute `targetSize` from current content and then add state-specific deltas such as hover lift.
-
-**Warning Signs**
-
-- A region is visible but cannot be edited.
-- A region can open an edit menu but still does not show the real managed content.
-- A width or height remains suspiciously fixed after switching from placeholder content to dynamic content.
-- Right-click works only on background, not on the widgets now visible inside the surface.
-- Hover works on one owner path while rendering happens in another.
-
-## Universal Verification Strategy
-
-**Agnostic Testing Logic**
-
-- Reproduce each mode separately:
-- normal display mode
-- editing/layout mode
-- expanded or alternate content mode
-- For each mode, verify 4 things in order:
-- visible content is the intended content
-- width/height fit that content
-- hover and motion attach to the same visible object
-- right-click/drag/edit interactions reach the intended owner
-
-**Minimal Verification Matrix**
+Walk in strict order: **1. Render owner → 2. Real content owner → 3. Geometry owner → 4. Input/editing owner.** If a defect survives step 2, inspect stale width baselines before touching animation tweens.
 
 | Check | Expected signal |
 |---|---|
-| Display mode content | Placeholder or compact content appears only when intended |
-| Editing mode content | Real managed widgets appear instead of fallback content |
-| Geometry | Width and height track the currently rendered content |
-| Input | Root catchers disable themselves when widget-level interaction should take over |
-| Motion | Hover expansion and reset occur on the same visible object the user is interacting with |
+| Normal display mode | Compact or fallback content appears only when intended |
+| Editing / layout mode | Real managed widgets render and respond to `move-left` / `move-right` / `move-section` (`native/layout_edit.cpp`) |
+| Geometry | Rendered width/height tracks active content with no stale fixed floor |
+| Input | Decorative/root nodes have `setHitTestVisible(false)` where widget hits must win |
+| Motion | Hover and morph `Tween`s drive the same visible node the user interacts with |
 
-**Good Debug Order**
-
-1. Find the visible owner.
-2. Find the real content owner.
-3. Find the geometry owner.
-4. Find the editing/input owner.
-5. Fix mismatches in that order.
-
-If the bug survives step 2, inspect stale size baselines before touching animation values.
+Verify each mode separately in disposable Niri (`isolated-niri-verify`) and confirm structured `mono_us=... event=...` traces match the active owner.

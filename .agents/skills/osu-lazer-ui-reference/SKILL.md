@@ -1,11 +1,11 @@
 ---
 name: osu-lazer-ui-reference
-description: 复刻 osu!lazer 视觉与交互规格到 Afloat（Quickshell/QML）时使用。触发：为前端模块选取组件样式参数（按钮/滑条/文本框）、设计 hover/按压/弹出动画、构建顶部栏、侧边栏、设置面板、弹窗/对话框/通知、右键菜单，或需要 lazer 的颜色色阶、字号模板、时长/easing 数值基准时。源码事实来自 /home/Sighthesia/0_Files/Producing/Software/Quickshell/osu 仓库的逐文件调研。
+description: 复刻 osu!lazer 视觉与交互规格到 Afloat Native（C++23 / Noctalia）时使用。触发：为原生 UI 模块选取组件样式参数（按钮/滑条/文本框）、设计 hover/按压/弹出动画、构建顶部栏、侧边栏、设置面板、弹窗/对话框/通知、右键菜单，或需要 lazer 的颜色色阶、字号模板、时长/easing 数值基准时。源码事实来自 /home/Sighthesia/0_Files/Producing/Software/Quickshell/osu 仓库的逐文件调研。
 ---
 
 # osu!lazer UI 规格参考
 
-本 skill 是对 osu!lazer 源码（C#）的调研结晶，把它的视觉/交互规格翻译为可直接用于 QML 的数值与模式。所有数值均取自仓库 HEAD 源码并标注出处文件。
+本 skill 是对 osu!lazer 源码（C#）的调研结晶，把它的视觉/交互规格翻译为可直接用于 Afloat Native（C++23 / Noctalia）的数值与模式。所有数值均取自仓库 HEAD 源码并标注出处文件。
 
 ## 核心设计语言（先读这里）
 
@@ -32,9 +32,9 @@ description: 复刻 osu!lazer 视觉与交互规格到 Afloat（Quickshell/QML�
 | [references/05-dialogs.md](references/05-dialogs.md) | PopupDialog 卡片与弹性进场、OsuPopover、Notification toast 双段生命周期与手势、OSD 呼吸节奏、波浪 Overlay 框架、全局 dim=Gray(0.5) 染色方案 | 做任何弹层 |
 | [references/06-contextmenu.md](references/06-contextmenu.md) | 右键菜单完整视觉包（底色 #223034、hover #172023、hover 变粗双层文字、280ms 开合）、MenuItem 类型语义（Highlighted 金置顶/Destructive 红置底+spacer）、submenu 规则 | 做右键菜单/dropdown |
 
-## 移植到 QML 的映射提示
+## 移植到 Afloat Native 的映射提示
 
-- additive 白层 hover → 覆盖 Rectangle + 白色 + `Blending`/低 opacity + SequentialAnimation(40ms→800ms)
-- OutElasticHalf/Quarter → SpringAnimation 或自定义 easing 曲线；OutQuint → `Easing.OutQuint`
-- 全局 dim（无黑色遮罩）：对下层内容整体做 color 染灰（QML 可用 layer.effect 或 tint 层模拟 Gray(0.5) 染色，500ms OutQuint）
+- additive 白层 hover → 覆盖 `Box`（`native/style.h`）+ 白色/提亮层 + `lazer::Tween` / `setOpacity` 两段（40ms→800ms）；点击闪烁与外发光走 `lazer::Pulse`（`RectNode` SDF `outerShadow` + `Box` wash，`native/feedback.h`）
+- OutElasticHalf/Quarter → 自定义弹性插值或 `lazer::Ease`；OutQuint → `lazer::Ease::OutQuint`（`lazer::ease()`，`native/style.h`）
+- 全局 dim（无黑色遮罩）：对下层节点整体做 `blendColor` / 染灰（等价 `Gray(0.5)`，500ms `Ease::OutQuint`）
 - "压暗其它区块代替高亮当前区块"、"低透明度色罩代替换背景"是两个反复出现的安静反馈模式

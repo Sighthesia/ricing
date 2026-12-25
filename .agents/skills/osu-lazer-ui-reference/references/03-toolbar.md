@@ -87,18 +87,18 @@
 | logo 呼吸 | −2% 振幅缩放，beatLength×2 OutQuint 回弹 | OsuLogo.cs:321-323 |
 | 状态切换延迟 | 150ms（Initial 起始） | ButtonSystem.cs:441 |
 
-## 7. Afloat 移植映射（modules/bar，已实现）
+## 7. Afloat 移植映射（`native/bar.cpp`，已实现）
 
-Afloat 顶栏组件（`modules/bar/widgets/`）按上述规格移植，全部数值收敛在 `LazerTheme` 令牌，绑定实时栏高设置（40–64 clamp），改栏高自动缩放：
+Afloat Native 顶栏（`native/bar.cpp` 的 `Bar` / `BarScene`，配合 `native/controls.cpp` `Flyout`、`native/style.h` 与 `native/feedback.h`）按上述规格移植，几何按实时栏高配置（`config.height`，40–64 clamp）动态派生：
 
-| LazerTheme 令牌 | 定义 | osu 对应 |
+| 原生几何量 | 定义 | osu 对应 |
 |---|---|---|
-| `barWidgetGutter` = 3 | 组件上下留白 | ToolbarButton PADDING |
-| `barWidgetHeight` = 栏高−6 | 组件（pill/hover 面）高度 | 可见面 34 @40 |
-| `barGlyphSize` = round(栏高×0.5) | 标准图标尺寸 | 图标 20 @40 |
+| 上下留白（gutter） | `3px` | ToolbarButton PADDING |
+| 小组件高度（`widgetH`） | `bar.height() - 6` | 可见面 34 @40 |
+| 标准图标尺寸 | `round(height × 0.5)` | 图标 20 @40 |
 
-- **纯图标按钮为正方形**：`implicitWidth = barWidgetHeight`（SettingsButton、Notifications、Workspaces 方块）
-- 带文字的 pill（媒体/音量/亮度/时钟）图标取 `barGlyphSize − 4` 平衡文字
-- 按钮横向间隔由 `BarContent` SectionRow 的 `BarLayoutSections.widgetSpacing`(6) 提供，等效 osu 的"0 Spacing + 相邻 padding"
-- hover 面用直角色块（sharp 语言），不用 osu 的圆角 6；三态反馈沿用 IconButton 的 hover swap + click flash
+- **纯图标按钮为正方形**：宽 = `widgetH`（设置、通知、工作区方块等）
+- 带文字的 pill（媒体/音量/亮度/时钟）图标适当缩小以平衡文字高度
+- 按钮横向间隔在 `native/bar.cpp` 中统一为 `6px`，等效 osu 的"0 Spacing + 相邻 3px padding"
+- hover 面用直角色块（sharp 语言），不用 osu 的圆角 6；三态反馈统一走 `lazer::Look` hover 提亮 + `lazer::Pulse` 点击闪烁
 - 教训：图标比例以**源码核实值为准**——曾按直觉放大到栏高 71%，osu 实际是"大方块小图标"（50%），空间给 hover 表面而非字形

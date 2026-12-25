@@ -1,47 +1,49 @@
-> 迁移自旧 skill `submenu-surface-motion`。
-
 # Submenu Surface Motion（二级菜单表面运动契约）
 
-这份 skill 是 `lazer-ui-style` 在 BarTrayMenu 子菜单上的实现级沉淀。所有规则均经 E2E 探针实测验证。
+`lazer-ui-style` 在托盘弹层二级子菜单（`native/controls.cpp` 中的 `Flyout::trayPanel` / `Flyout::branch` / `Flyout::updateHover`，数据由 `native/tray.cpp` 提供）上的实现级沉淀。所有规则均经 Wayland 隔离实测验证。
 
 ## 表面层级（遮挡式揭示）
 
-子菜单必须垫在一级菜单的"脸面"之下，靠遮挡而非透明度隐藏：
+子菜单必须垫在一级菜单不透明"脸面"之下，靠遮挡而非透明度隐藏：
 
-- z 序：`submenuSurface z:1` < `menuFace z:2`（不透明重绘的一级菜单脸）< `contentFlickable z:3`（行内容）。
-- **opacity 恒为 1，不参与动画**——与宿主弹窗被顶栏遮挡同一条法则。任何让 opacity 跟随动画进度的写法都会吞掉缩放/位移，表现为"没有动效"。
-- 揭示 = 从锚定行近侧边缘的 Scale 原点 + `enterTravel = gap + width * popupFromScale + 4` 的 Translate 滑出；出生即整体藏在脸面之下。
+- **节点/绘制顺序**：`Flyout::trayPanel` 先把 `sub` 挂入 `root`，再创建一级 `face`（等价 `sub z < face z < 行内容`），保证子菜单从一级脸面背后滑出，绝不压过一级文字或命中区。
+- **opacity 恒为 1，不参与动画**：与宿主弹层被顶栏遮挡同一条法则。让 opacity 跟随展开进度会吞掉缩放与位移，读起来像"没有动效"。
+- **揭示几何**：锚在近一级菜单的一侧边缘（`setTransformOrigin(submenuLeft ? subRect.w : 0, 0)`），配合缩放 `0.7 + 0.3 * slide.current` 与水平滑出 `subRect.x + (submenuLeft ? 1 : -1) * (1 - slide.current) * subRect.w`，出生时整体藏在一级脸面之下。
 
-## 退场三定律
+## 退场三定律与中途反向
 
-1. **缓入曲线**：缩回用 `MotionTokens.inOut` + `slow(240ms)`。ease-out 会把全部位移压进前几十毫秒且随即钻入遮挡区——感知上就是瞬间消失。
-2. **数据保活**：`closeSubmenu()` 不得清空 entry/anchor。提前清空会让子项列表瞬间蒸发、高度塌成细条，动画拖的是空壳。数据在 `submenuAnimation.onFinished` 且 progress===0 时才释放。
-3. **服务关闭时折叠**：只在 `BarPopupService.visible` 真正变 false 时折叠，不在 `closePending` 意图时。穿越走廊的瞬态离开也会置位 pending，任何意图即折叠的防抖都与正常遍历竞态；两级同为 `slow(240ms) inOut` 时在服务关闭处同步收缩才是一致的离场。
+1. **缓入退出曲线**：收起时用 `InOutQuad`（基准 `slow(240ms)` 或按剩余距离缩放到 `max(fast, 500 * |Δ|)`）。单纯 ease-out 会把大部分位移压在前几十毫秒并立即钻入遮挡区，感知上就是瞬间消失。
+2. **数据保活直到归零**：开始收起（`collapsing = true`、`slide.target(0)`）时**不得**立即 `path.pop_back()` 或清空条目。提前清数据会让子菜单高度瞬间塌成细条，动画拖的只是空壳；必须在 `collapsing && slide.current == 0` 落定时才弹出 `path` 并重建。
+3. **宿主关闭时同步收起**：只在宿主真正进入关闭态（`closing`）时才联动折叠子菜单，不在指针穿越间隙的瞬态防抖期提前折叠。
+4. **中途打断原地反向**：子菜单正在收起（`collapsing == true`）时若指针重新回到原父行，不重置 `slide`、不重建节点，直接 `collapsing = false` 并 `slide.target(1)` 从当前 `slide.current` 以 `OutCubic` / `OutQuint` 原地顺滑反转展开；收起过程中扫过多个普通行也只在首次进入收起时触发一次（`if (collapsing) return;`），绝不每行重启时钟。
 
-生命周期用显式函数驱动：`openSubmenu(entry,row)` / `closeSubmenu()`，不要依赖 property change handler（重悬停同一行时属性不变、无法翻回 opening）。
+生命周期必须由显式函数 `Flyout::branch(id, level)` 驱动，不能依赖"选中 ID 变更"回调——否则重悬停同一父行时 ID 未变、无法从收起翻回展开。
 
-**共享行组件的规则必须按层级作用域化**：`MenuEntryRow` 同时服务两级菜单，"悬停普通行折叠当前子菜单"的规则若不限定 `level === 1`，指针一进入子菜单内部的任何条目就会把面板自己杀掉（症状：二级菜单"不会停留、直接消失"，且探针测不出来——无头环境没有真实 hover）。子菜单行标记 `level: 2`，折叠分支只对根级行生效。
+## 层级作用域（防自杀）
 
-## 输入与遮罩
+一级行与二级行共用 `menuRows()`，但"悬停普通行时收起当前子菜单"的规则**只对一级列生效**（`level == 1` / `!h->column`）。若不按列作用域隔离，指针一进入子菜单内的任意普通条目就会立刻把子菜单自己关掉（且无头测试若未模拟真实二级悬停很难暴露）。
 
-- **走廊桥接**：一级/二级间 4px 间隙叠加输入桥（`submenuBridge`，几何跟随面板实时更新）并入 TopBar 遮罩，否则穿越即是 Wayland leave。
-- **根菜单高度平滑**：`implicitHeight` 加 `fast` 过渡，骑过 `AboutToShow` 重取布局时一帧塌缩在遮罩上打出的空洞（实测主机在 (1484,105) 判定离开，但该点仍在菜单矩形内）。
-- **纵轴锁定**：`yLocked` 捕获落定帧，布局刷新抖动不再拖动已展开的面板把静止指针甩出边界；仅换行重定向时解锁滑移。
+## 输入区域与防抖稳定
 
-## 跨面板流转
+- **4px 走廊桥接**：一级菜单与二级子菜单之间的间隙必须合成矩形桥接并入 `wl_surface_set_input_region`（见 `native/controls.cpp` `mainRect` 与 `subRect` 间的 `InputRect` 桥），否则指针横穿间隙即触发 Wayland `wl_pointer.leave` 导致弹层意外关闭。
+- **根菜单高度平滑**：`Tray::openMenu` 触发 D-Bus `AboutToShow` 刷新条目时，根菜单高度变化需平滑过渡，避免布局重算的单帧塌缩在输入区域上打出空洞、把静止指针判定为离开表面。
+- **纵轴锁定（`yLocked`）**：子菜单落定后锁定其 `y` 坐标，防止后台刷新抖动拖移已展开面板把静止指针甩出边界；仅在切换到另一父行重定向时解锁并滑移到新行。
 
-- x/y/height 的 Behavior 门控条件是 **`submenuProgress > 0`（可见即可滑），不是 phase**。行间移动几乎总会扫过普通行触发折叠（closing）再重开（opening），按相位门控必然瞬移。
-- 重定向不重播揭示：`openSubmenu` 里 phase 已是 opening/open 时只更新锚点与 entry。
-- 异步内容高度保持：切换后新 opener 未返回条目时（column implicitHeight ≤ 20）沿用上一个高度，防止形变先塌陷再弹回。副作用写入必须放在 `onRawColumnHeightChanged` 处理器里——在自己的绑定求值内写依赖属性会被判定 binding loop。
+## 跨面板流转与异步高度保持
 
-## 一级菜单对齐
+- **按可见度门控平滑，不按 phase**：子菜单的位置与高度平滑应以 **`slide.current > 0`（可见即可滑）** 门控，而不是只对 `opening`/`open` 相位生效。指针在父行间移动常会短暂扫过普通行进入 `collapsing` 再立刻重开，按相位门控会导致瞬移。
+- **重定向不重播揭示**：已有打开分支（`!path.empty()`）时切到新父行，保留当前 `slide.current` 不归零（仅在 `!hadBranch` 时 `slide.jump(0)`），只更新锚点与条目。
+- **异步 `heldHeight` 保持**：切换父行后若 `AboutToShow` 尚未返回新条目（测量高度 `≤ 20px`），暂沿用上一子菜单高度直到数据到达，防止子菜单先塌陷再弹回。
 
-宿主关闭形变使用同一参数：`slow(240ms)` + `inOut`（BarPopupHost exit 分支），两级菜单共用一套离场语言。揭示则提速至 `medium(160ms)`：此前 600ms  slide 让可交互区长时间是一条窄条，移上去易落回根行。
+## 一级菜单与叶子项退场对齐
+
+- 宿主关闭退场与二级收起使用协调的缓入/缓出语言（宿主打开 `OutQuint`，满开退场 `InQuad` / 半开中途退场 `OutCubic`，按剩余距离缩放且不低于 `fast`；二级打开 `OutCubic`、收起 `InOutQuad`），打开响应果断（避免过慢滑入让可交互区长时间停留在窄条上）。
+- 点击二级叶子项（`level > 0`）时通过 `leafDismissPending` 先收完子菜单至 `slide.current == 0`，再调用 `host.dismiss()` 关闭宿主，确保用户完整看到收回动作。
 
 ## 诊断清单
 
-- 退场"看不见"→ 依次查：opacity 是否跟随进度、缓动是否 ease-out、数据是否提前清空、关闭意图是否有人折返。
-- 形变"瞬移"→ 查 Behavior 的 enabled 条件是否含 phase。
-- 高度"细条/塌陷"→ 查 closeSubmenu 是否清了数据源、异步加载是否有高度保持。
-- 头部无光标探针间歇失败 → 真实桌面光标扫过窗口会触发宿主 HoverHandler 的 requestClose；探针需每 tick 中和（`pointerInPopup=true` + `cancelClose`）并在意外 closing 时自愈重开。
-- 扫描交接横移抖动 → 逐字 Row 排版与单串 Text 整形宽度天然不一致（~1px）；必须用 TextMetrics 前缀偏移绝对定位。
+- **退场"看不见"** → 依次查：`opacity` 是否绑了进度；退场曲线是否误用纯 ease-out；`branch(-1, 0)` 是否提前 `path.pop_back()` 清了数据；宿主是否跳过 `leafDismissPending` 直接 `dismiss()`。
+- **变形"瞬移"** → 查位置/高度插值门控是否按 phase 过滤，或重定向时误调了 `slide.jump(0)`。
+- **高度"细条/塌陷"** → 查收起时是否提前清数据源，以及 `AboutToShow` 异步空载期是否保持 `heldHeight`。
+- **横穿间隙闪退** → 查 `wl_surface_set_input_region` 是否包含 `mainRect` 与 `subRect` 之间的走廊 `InputRect` 桥，以及 `AboutToShow` 刷新期间根菜单是否瞬间缩高。
+- **移入二级即消失** → 查 `updateHover()` 的折叠逻辑是否严格限定在主列（`!h->column`）。

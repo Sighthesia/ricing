@@ -1,66 +1,50 @@
-# 拍点时钟：aubio 的拍不是音乐
+# 进程内拍点频谱与动态宽度同步
 
-## 症状
+覆盖 Afloat Native 进程内音频频谱、节拍 wave 与顶栏 `media` 胶囊宽度联动的架构、保护护栏及已排除的替代方案。
 
-- 频谱 wave 高光/柱子闪烁“突然被打断、从头开始”，或“忽然快一下/慢一下”
-- 偶发而不持续：一段正常、一段乱，几分钟里若干次
-- BPM 数字（若显示）在无变速的歌里跳台
+## 当前实现架构（进程内，无外桥）
 
-## 先接受三个实测事实
+Afloat Native 在单进程内完成全部音频采集、FFT、节拍检测与绘制，无外部脚本桥接、无额外子进程：
 
-1. **aubio 的拍时间戳不是击打点，是它自己按周期估计排出的网格。** 间隔成串重复（`628,628,628,628,446,446,446…`），因为它是按估计周期排的相位。
-2. **那个周期在一次播放里会阶梯式漂移。** 实测《美歌 - Star Velocity》（4:57，实为 143 BPM）：全程 680 拍，中位间隔 420ms，但有三段 7–8 秒的偏离——13.7–22.1s ≈537ms（1.28×）、27.4–34.3s ≈534ms（1.27×）、82.9–91.1s ≈312ms（0.74×）。倍率**不是 2 倍关系**，所以八度折叠和“早拍丢弃”都抓不到（模拟：0 拍被丢弃）。另一首曲子上则出现过 628→291ms（2.16×）的连续下漂。
-3. **独立方法判不了对错。** 谱通量自相关在这类素材上相关峰只有 0.12–0.65，经常给次谐波（69.8 = 139.7 的一半）。不要指望“换更强的 BPM 算法”解决；换引擎（madmom/BeatNet/BeatThis）在 py3.14 + 常驻进程约束下也不可用（madmom 0.16.1 停在 2018-11-14 且只支持 py<3.10；Essentia 官方文档写明 RhythmExtractor2013 依赖整曲统计、不适合实时）。
+1. **采集与分析工作线程**（`native/spectrum.cpp`）：
+   - 通过 `libpipewire` 直连默认输出监控（`PW_KEY_STREAM_CAPTURE_SINK = "true"`，`44100 Hz` 单声道 `F32`，hop `512`，无锁单生产者/单消费者 `SampleRing`）。
+   - 监听 `pw_metadata` 的 `default.audio.sink`，切默认音频输出设备时自动重连；异常断连走 `1s → 5s` 指数退避（稳定运行超过 `5s` 重置退避）。
+   - 每 10ms 消费完整 hop，每 1/30s（30 Hz）计算 24 频段 Hann 窗基-2 FFT（`kFftSize = 2048`，`50–12000 Hz` 对数分频 + 噪声门控 + 连续 18 帧静默归零进 `idle`）。
+   - 同时把每个 512 采样 hop 喂给进程内 `aubio_tempo`（方法 `"complex"`，窗 `2048`，hop `512`，`44100 Hz`）。静默态（`idle == true`）下忽略 aubio 残余节拍，不唤醒空载 shell。
+   - 快照通过 `eventfd` 通知主 `poll` 循环；有拍点或刚进静默态后继续以 30 Hz 发布 `1.5s` 尾部快照，让主线程平滑衰减完 `m_pulse` 与淡出动画后再彻底静默。
 
-结论：**不要试图让视觉“对准下一拍”，要让视觉有自己的稳定时钟。**
+2. **直驱节拍与 wave 时长估算**（`native/spectrum.cpp` `Spectrum::Impl::recordBeat`）：
+   - 非静默态每收到一个 aubio 拍点，立即置 `m_pulse = 1.f`、递增 `m_beatSerial`、记录 `m_bpm = aubio_tempo_get_bpm(tempo)`。
+   - `waveDurationMs()` 的计算规则：累计记录 `>= 16` 个有效拍间隔（`80ms < gap < 3000ms`）后，取最近 6 个间隔的中位数并八度折叠到 `280–1000ms`；热身不足 16 拍时回退到 `foldOctave(clamp(60000.0 / bpm, 240.0, 1200.0))`。
 
-## 四类周期估计器在同一条曲子上的实测（679 个间隔）
+3. **Wave 前沿保护与零分配渲染**（`native/spectrum_view.h` `SpectrumView`）：
+   - `mount()` 一次性构建 48 根镜像 `Box` 频谱柱与 48 个 SDF `RectNode`（`outerShadow = true`）前沿光晕，`update()` 每帧只更新已有节点的位置、高度与颜色，零节点重建。
+   - **`<85%` 行程防打断护栏**：`native/bar.cpp` 在检测到 `m_beatSerial` 递增时调用 `spectrumView.triggerWave(micros(), clamp(float(sp.waveDurationMs()), 240.f, 1200.f))`；`SpectrumView::triggerWave()` 检查当前在途 wave 进度 `t`，**只要 `0 <= t < 0.85f` 就直接丢弃新拍**，保证高频抖动拍点永远不会把一条亮波从中间掐断。
 
-| 估计器 | 周期取值数 | 变化次数 | 偏离真值 ±15% 的拍 |
-|---|---|---|---|
-| 中位数 W=6 | 31 | 134/622 | 4.7% |
-| 中位数 W=24 | 16 | 55/628 | 3.7% |
-| 众数直方图 W=64（12ms 桶） | **2** | **1** | **0%** |
-| 中位数 W=6 + 新周期需持续 12s | **1** | **0** | **0%** |
+4. **动态频谱宽度随 `media` 胶囊每帧同步**（`native/bar.cpp`，commit `db8118a2`）：
+   - 切歌或播放态变化导致顶栏 `media` 槽位弹性缩放时，若频谱宽度只在布局重建时更新，频谱柱会在胶囊变形期间被硬裁或瞬跳。
+   - 布局阶段记录 `mediaBandOffsetX = textX - x` 与 `mediaBandRightPad = 12.f`；每帧槽位变形推进时，立即按胶囊实时宽度 `sw` 同步频谱根节点尺寸：
+     ```cpp
+     if (sm->key == "media" && spectrumView.mounted()) {
+         if (auto *band = spectrumView.rootNode())
+             band->setSize(std::max(1.f, sw - mediaBandOffsetX - mediaBandRightPad), band->height());
+     }
+     ```
 
-差距是数量级的：**拉长中位数窗口没用，换估计器（众数 / 持续性）才有用。**
+## 已试过且排除的路线（勿重踩）
 
-## 正确的结构：时钟归时钟，拍只用来估周期
+以下方案均在真实曲目（例如 4:57、143 BPM 实录，全程 680 拍中位 420ms，但出现三段 7–8 秒 1.27×–1.28× 与 0.74× 非倍频漂移）上实测并否决：
 
-- 脉冲与 `beat()` 由 `visualClock`（`Timer`，interval = `visualBeatIntervalMs`）驱动，**不由拍驱动**；wave 的 `triggerWave()` 也跟这个 `beat()`。这是整套改动里唯一真正解决了闪烁的部分。
-- `visualBeatIntervalMs` 取最近 6 个间隔的中位数（≥3 个才开始），按整八度折到 280–1000ms。窗口短、跟着音乐走。
-- `bpm` 读数与视觉彻底解耦：读数可以继续平滑/锁定，视觉不许从它派生时长。
+- **长窗口众数直方图（64 间隔、12ms 桶）+ 12s 持续确认**：纸面稳定，但节拍权重随配器变化时，会把过期周期死锁最多 12 秒，真实切段反而不跟音乐。
+- **独立定时器逐拍纠相（偏差超半周期即 `restart()`）**：5 分钟触发 198 次重启，tick 间隔在 255–847ms 剧烈跳变，直接制造肉眼可见的乱闪。
+- **仅 4 个样本就首锁周期**：实测把 413ms 曲目误锁成 567ms；因此当前代码要求 `intervalsSeen >= 16` 才切入中位数估算。
+- **低分辨率频谱包络自相关（24 柱 @ 30fps）**：带宽过粗，相关峰低且频繁落入次谐波（半速），配器一换同样漂移。
+- **重型离线/神经网络节拍器（madmom / BeatThis 等）**：不满足常驻桌面外壳的零外部运行时与低 CPU 约束。
 
-**长窗口没有用（试过并回退）**：众数直方图（64 间隔、12ms 桶）+ 新值需持续 12 秒，纸面上能把周期变化从 134 次降到 0–1 次，但实测下来问题是**不同配器的段落本来就会给出不同结果**——长窗口并不能修正这个，只会在真实段落变化时把一个过期的周期多保持最多 12 秒。素材的节拍权重随配器变化时，那 12 秒几乎是常态。
+## 诊断与离线重放
 
-## 三个必须避开的坑
-
-- **不要逐拍纠相。** 用“拍与当前 tick 偏差超过半周期就 `restart()` 定时器”的做法看似让时钟贴合音乐，实测 5 分钟内触发 **198 次**重启，tick 间隔 255–847ms 乱跳——正好就是原本要消除的“不规律闪烁”。只在周期被确认改变时（Timer interval 变化）重新对齐。
-- **首次锁定不能只靠少数样本。** 只等 4 个间隔就锁，实测把 413ms 的曲子锁成 567ms，而持续性规则会把这个错误值再保持 12s。要求 ≥16 个间隔。
-- **sweep 时长不要从 bpm 派生。** 曾用 `60000/bpm` 做 wave 时长：显示值一旦平滑/锁定就与真实拍率脱节（实测 439ms 的拍用 469ms 的 sweep），每拍都在 94% 行程处被下一拍掐掉。改用测得的周期后，`DockzoneSpectrum.triggerWave()` 还加了一条“行程 <85% 的拍直接丢弃”，保证 front 永不被从中间切断。
-
-## 验证手段
-
-- **离线**：`ffmpeg -f f32le -ac 1 -ar 44100` 解码整曲 → `aubio.tempo("default",1024,512,44100)` 逐 hop，收集 `get_last_s()`，再用候选估计器重放比较（取值数 / 变化次数 / 偏离真值比例）。这能一眼分清“估计器问题”还是“QML 接线问题”。
-- **在线**：临时在 `visualClock.onTriggered`、锁定/切换处打 `console.warn`，`scripts/check-shell.sh` 之外的日志里按时间戳算 tick 间隔分布。**tick 间隔在单段内应当是一个值（±几 ms）**；出现 255–847ms 这种分布就说明有东西在重启定时器。
-- Qt 6.11 实测：运行中的 `NumberAnimation` 改 `duration`/`from`/`to` **不会**重启或截断动画（离屏 `qml6` 验证），所以“参数变化打断动画”不是可用假设——时长在启动瞬间就被读取。
-
-## 后记：试过两条替代路线，都回到 aubio
-
-这段历史值得留着，因为它说明了「换掉 aubio 也解决不了」：
-
-1. 先试了「用拍间隔自己算周期 + 迟滞锁定 + 独立 Timer 时钟驱动视觉」。视觉闪烁确实消失了（tick 间隔从 255–847ms 变成单一值），但**读数与段落配器仍然对不上**，而且长窗口（64 间隔众数 + 12 秒确认）在真实段落变化时会把过期周期多保持 12 秒。
-2. 再字面回退到 aubio 之前的 `services/spectrum/BeatDetect.js`（cava 低频 onset + 8 秒包络自相关）。它靠 24 根 cava 柱、30fps 的数据，分辨率更粗，配器一换同样漂。
-
-结论：在这类「节拍权重随配器变化」的素材上，**便宜的实时检测器都不稳定**，这是素材与数据带宽的限制，不是参数问题。现状已回到 aubio 桥（`scripts/beat_tracker_bridge.py`）+ `get_bpm()` 直通，视觉每拍触发、时长按 `60000/bpm` 派生。要真正解决，只有两条路：换成对这些素材更鲁棒的模型（madmom/BeatThis 一类，代价是 py3.14 不可用或需要 torch），或者干脆不呈现 BPM 数字、只保留随频谱走的视觉。
-
-## 现状：aubio 跑在进程内
-
-`plugin/` 是一个 CMake 工程，产出 QML 模块 `Afloat.Beat`（`BeatTracker`：`bpm` / `beat(bpm)` / `active` / `start()` / `stop()`），在 shell 进程里用 libpipewire 抓默认 sink monitor、aubio `("complex", 2048, 512, 44100)` 分析，QML 侧由 `services/spectrum/BeatTrackerCpp.qml` 经 `Loader` 载入。
-
-两条必须知道的部署约束：
-
-1. **Quickshell 不把配置根当 QML import path**（配置根只合成模块 `qs` 自己）。`import Afloat.Beat` 只有在 `QML_IMPORT_PATH` 包含配置根时才能解析；本机写在 `~/.config/environment.d/60-afloat-qml.conf`（登录后生效），临时验证可用 `QML_IMPORT_PATH=<repo> qs -p <repo>`。
-2. **Loader 是安全网**：模块没构建或找不到时，`BeatTrackerCpp.qml` 单独失败，`SpectrumService` 回退到 `scripts/beat_tracker_bridge.py`，顶栏不会因此挂掉。日志里会打印走了哪条路（`beat tracking in-process` / `Afloat.Beat plugin unavailable`）。
-
-实测（同一段素材）：进程内 132 拍 / 间隔中位 420.0ms，与 python 桥逐项一致；成本从「桥 1.67% + 17.7MB + pw-record 0.27% + 5.2MB + pw-metadata」降到 shell 内一个线程 **0.6%（+ PipeWire data-loop 0.4%）**、无额外进程。
+- **离线喂入整曲 PCM 验证算法**：`native/spectrum.cpp` 内置文件模式，不依赖实时音频设备即可精准复现同一段素材：
+  1. 用 `ffmpeg -i <track> -f f32le -ac 1 -ar 44100 /tmp/track.f32` 解码单声道浮点流；
+  2. 设置 `AFLOAT_SPECTRUM_FILE=/tmp/track.f32` 与 `AFLOAT_SPECTRUM_TRACE=1` 启动隔离会话；
+  3. 检查 `spectrum_beat`（`bpm=... wave_ms=... seen=...`）与 `spectrum_idle` 日志，一眼分清是音频流/拍点问题还是顶栏布局问题。
+- **实时会话排查**：开启 `AFLOAT_SPECTRUM_TRACE=1` 后观察 `/tmp/afloat-native.log` 中的 `spectrum_source`、`spectrum_reconnect`、`spectrum_beat`、`spectrum_idle`；检查 `media` 胶囊切歌变形时频谱宽度是否随 `sm->w.current` 平滑伸缩且无 wave 截断。
