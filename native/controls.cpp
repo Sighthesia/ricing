@@ -1582,19 +1582,35 @@ class Flyout final : public Surface {
     }
     void branch(int id, int level) {
         if (id < 0 && !path.empty()) {
+            // Already retracting: never restart per row (BarTrayMenuContent.qml).
+            if (collapsing)
+                return;
             collapsing = true;
             slide.target(0);
             submenuDue = 0;
             requestUpdate();
             return;
         }
+        const bool wasCollapsing = collapsing;
+        if (wasCollapsing && id >= 0 && !path.empty() && path.back() == id) {
+            // Re-entered the retracting submenu: reverse in place from current slide.
+            collapsing = false;
+            slide.target(1);
+            submenuDue = 0;
+            trace("menu_branch", "id=%d depth=%zu resume=1", id, path.size());
+            requestUpdate();
+            return;
+        }
         collapsing = false;
+        const bool hadBranch = !path.empty();
         if (level == 0 && !path.empty())
             path.pop_back();
         if (id >= 0) {
             path.push_back(id);
             host.tray->openMenu(owner.key, id);
-            slide.jump(0);
+            // Redirecting/interrupting mid-flight keeps slide.current in place.
+            if (!hadBranch)
+                slide.jump(0);
             slide.target(1);
         }
         scroll[1].jump(0);
@@ -1786,15 +1802,20 @@ class Flyout final : public Surface {
     void prepare() {
         UiPhaseScope scope(UiPhase::Layout);
         reduce = host.hostLook ? host.hostLook->reduce : reducedMotion();
-        const float revDur = max(1.f, settingsSlide * fabsf(reveal.to - reveal.from));
-        moving = closing ? reveal.advance(revDur, reduce, Ease::InQuad)
+        // Quick BarPopupHost.qml: settingsSlide base scaled by remaining distance (min fast),
+        // OutQuint in, InQuad out from full open, OutCubic out when abandoning a partial open.
+        const float revDur = max(fast, settingsSlide * fabsf(reveal.to - reveal.from));
+        moving = closing ? reveal.advance(revDur, reduce, partialRetract ? Ease::OutCubic : Ease::InQuad)
                          : reveal.advance(revDur, reduce, Ease::OutQuint);
         for (auto &s : scroll) {
             if (s.to != s.current)
                 dirty = true;
             moving |= s.advance(scrollMs, reduce);
         }
-        moving |= collapsing ? slide.advanceInOut(slowMs, reduce) : slide.advance(travel, reduce);
+        // Quick BarTrayMenuContent.qml: settingsSidebarFade (500ms), OutCubic in, InOutQuad out.
+        const float subDur = max(fast, 500.f * fabsf(slide.to - slide.from));
+        moving |= collapsing ? slide.advance(subDur, reduce, Ease::InOutQuad)
+                             : slide.advance(subDur, reduce, Ease::OutCubic);
         if (collapsing && slide.current == 0) {
             collapsing = false;
             if (!path.empty())
@@ -2323,7 +2344,7 @@ class Flyout final : public Surface {
 
   public:
     Control owner;
-    bool pinned = false, openedAsHover = false, closing = false, finished = false;
+    bool pinned = false, openedAsHover = false, partialRetract = false, closing = false, finished = false;
     wl_output *targetOutput() const { return output; }
     Flyout(Controls &c, WaylandConnection &w, RenderContext &context, wl_output *target = nullptr)
         : Surface(w), host(c), output(target) {
@@ -2338,6 +2359,8 @@ class Flyout final : public Surface {
         setScaleChangedCallback([this](float) { refresh(); });
     }
     ~Flyout() override {
+        if (owner.type == Control::Item && host.tray)
+            host.tray->openMenu("");
         setSceneRoot(nullptr);
         m_connection.unregisterSurface(m_surface);
         if (role)
@@ -2368,6 +2391,19 @@ class Flyout final : public Surface {
         return true;
     }
     void show(Control c, float x, bool pin) {
+        if (owner == c && closing && !finished) {
+            // Interrupted close on the same popup (e.g. re-hovering tray menu):
+            // reverse in place from reveal.current (and preserve submenu state).
+            closing = false;
+            partialRetract = false;
+            reveal.target(1);
+            anchor = x + host.config.margin;
+            openedAsHover = !pin;
+            setPin(pin);
+            trace("popup_resume", "type=%d reveal=%.3f anchor=%.0f", int(owner.type), reveal.current, anchor);
+            requestUpdate();
+            return;
+        }
         if (owner != c || closing) {
             path.clear();
             regions.clear();
@@ -2415,6 +2451,7 @@ class Flyout final : public Surface {
                 handoff = false;
                 captureOutgoing = false;
                 clearOutgoing();
+                partialRetract = false;
                 reveal.jump(0);
                 reveal.target(1);
             }
@@ -2434,11 +2471,12 @@ class Flyout final : public Surface {
         submenuDue = 0;
         drag.reset();
         pressed.reset();
-        if (owner.type == Control::Item)
-            host.tray->openMenu("");
         setPin(false);
+        // Quick BarPopupHost.qml retractPartialReveal: abandoning a mid-open reveal
+        // uses OutCubic from the current progress instead of InQuad's dead head.
+        partialRetract = reveal.current > 0.001f && reveal.current < 0.999f;
         reveal.target(0);
-        trace("popup_closing");
+        trace("popup_closing", "reveal=%.3f partial=%d", reveal.current, partialRetract ? 1 : 0);
         requestUpdate();
     }
     void refresh() {
