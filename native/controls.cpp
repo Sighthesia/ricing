@@ -7,6 +7,7 @@
 #include "layout_edit.h"
 #include "style.h"
 #include "spectrum_view.h"
+#include "window_hint_view.h"
 #include "core/ui_phase.h"
 #include "ui/controls/glyph.h"
 #include <functional>
@@ -228,6 +229,15 @@ class Flyout final : public Surface {
     int column = 0;
     SpectrumView mediaSpectrum;
     uint32_t mediaSpectrumBeat = 0;
+    // Persistent Window Hint view & header state (survives in-place snapshot refreshes).
+    unique_ptr<WindowHintView> hintView;
+    Label *hintTitleLbl = nullptr;
+    Label *hintOutTitleLbl = nullptr;
+    Label *hintSummaryLbl = nullptr;
+    string hintTitleText, hintSummaryText;
+    Tween hintTitleFade;
+    Pulse hintRailPulse{};
+    int hintLastBindToken = 0;
     bool bottom() const { return host.config.bottom; }
 
     Label *line(Node &parent, Renderer &r, string_view text, float x, float cy, float maxWidth, float size = titleSize,
@@ -1128,79 +1138,89 @@ class Flyout final : public Surface {
             prevBlock = row.block;
         }
     }
-    void hintPanel(Renderer &r) {
-        const auto &h = host.hint;
-        const size_t count = h.windows.size();
-        const float cardW = 164.f, cardH = 62.f, gap = 8.f;
-        const size_t cols = count ? min<size_t>(count, 4) : 1;
-        const size_t rows = count ? (count + cols - 1) / cols : 1;
-        const float w = min(float(width()) - 24.f, max(320.f, float(cols) * cardW + float(cols - 1) * gap + 24.f));
-        const float headerH = h.summary.empty() ? 48.f : 56.f;
-        const float bodyH = count ? (float(rows) * cardH + float(rows - 1) * gap + 24.f) : 58.f;
-        rootPanel(w, min(headerH + bodyH, 360.f), false);
-
-        // Shared osu!lazer header rail: 4px accent bar, keyboard glyph, title + key sequence.
-        place(*box(*bodyLayer, look.railInk), 0, 0, w, headerH);
-        place(*box(*bodyLayer, accent), 0, 0, 4, headerH);
-        svg(*bodyLayer, r, "keyboard.svg", 20, inkColor)->setPosition(16, round(headerH / 2 - 10));
-        const float badgeReserve = (h.prevCount > 0 || h.nextCount > 0) ? 92.f : 16.f;
-        const string titleText = h.title.empty() ? "概览" : h.title;
-        if (h.summary.empty()) {
-            line(*bodyLayer, r, titleText, 46, headerH / 2, w - 46 - badgeReserve, 15, FontWeight::Bold);
-        } else {
-            line(*bodyLayer, r, titleText, 46, 20, w - 46 - badgeReserve, 15, FontWeight::Bold);
-            auto seq = label(*bodyLayer, h.summary, 11, secondary, FontWeight::SemiBold);
-            seq->setFontFamily("monospace");
-            seq->setMaxWidth(max(1.f, w - 46 - badgeReserve));
-            alignText(r, *seq, 46, 40);
-        }
-        if (h.prevCount > 0 || h.nextCount > 0) {
-            string adj;
-            if (h.prevCount > 0)
-                adj += "←" + to_string(h.prevCount);
-            if (h.nextCount > 0) {
-                if (!adj.empty())
-                    adj += "  ";
-                adj += to_string(h.nextCount) + "→";
-            }
-            auto badge = label(*bodyLayer, adj, 11, secondary, FontWeight::SemiBold);
-            badge->setFontFamily("monospace");
-            alignText(r, *badge, w - 46, headerH / 2, true);
-        }
-        place(*box(*bodyLayer, withAlpha(secondary, .18f)), 12, headerH - 1, w - 24, 1);
-
-        auto &body = pane(*bodyLayer, w, mainRect.h, headerH, bodyH, 0);
-        const Color cardBg = look.face;
-        if (!count) {
-            alignText(r, *label(body, "当前工作区无窗口", 13, secondary), w / 2, 29, true);
+    void syncHintHeaderText(Renderer &r, float w, const string &newTitle, const string &newSummary, bool allowFade) {
+        if (!headerLayer)
             return;
-        }
-        const float actualCardW = (w - 24.f - float(cols - 1) * gap) / float(cols);
-        for (size_t i = 0; i < count; ++i) {
-            const auto &win = h.windows[i];
-            const size_t col = i % cols, row = i / cols;
-            const float cx = 12.f + float(col) * (actualCardW + gap);
-            const float cy = 12.f + float(row) * (cardH + gap);
-            place(*box(body, win.focused ? selectedFill : cardBg, 6), cx, cy, actualCardW, cardH);
-            if (win.focused)
-                place(*box(body, accent), cx, cy + cardH - 3, actualCardW, 3);
-            if (win.id)
-                action(body, {cx, cy, actualCardW, cardH}, {Action::FocusWindow, 0, Audio::Output, uint32_t(win.id), to_string(win.id)});
-            string iconPath = host.index.iconPath(win.appId);
-            if (iconPath.empty() && !win.icon.empty())
-                iconPath = win.icon;
-            if (!iconPath.empty()) {
-                auto img = child<Image>(body);
-                place(*img, cx + 10, cy + 17, 26, 26);
-                img->setSourceFile(r, iconPath);
+        const float maxW = max(1.f, w - 48.f);
+        const bool hasSummary = !newSummary.empty();
+        const float titleY = hasSummary ? 17.f : 24.f;
+        const bool shouldFade = allowFade && !reduce && !hintTitleText.empty() && !newTitle.empty() &&
+                                newTitle != hintTitleText && hintTitleLbl;
+        if (shouldFade) {
+            if (!hintOutTitleLbl) {
+                hintOutTitleLbl = label(*headerLayer, hintTitleText, 13.f, inkColor, FontWeight::Bold);
+                hintOutTitleLbl->setMaxWidth(maxW);
             } else {
-                svg(body, r, "window.svg", 22, secondary)->setPosition(cx + 12, cy + 19);
+                hintOutTitleLbl->setText(hintTitleText);
+                hintOutTitleLbl->setMaxWidth(maxW);
+                hintOutTitleLbl->setColor(inkColor);
             }
-            const string mainTitle = win.title.empty() ? (win.appId.empty() ? "窗口" : win.appId) : win.title;
-            line(body, r, mainTitle, cx + 44, cy + 22, actualCardW - 54, 13, FontWeight::SemiBold);
-            if (!win.appId.empty())
-                line(body, r, win.appId, cx + 44, cy + 42, actualCardW - 54, 11, FontWeight::Normal, true);
+            alignText(r, *hintOutTitleLbl, 36.f, titleY);
+            hintOutTitleLbl->setVisible(true);
+            hintOutTitleLbl->setOpacity(1.f);
+            hintTitleFade.jump(0.f);
+            hintTitleFade.target(1.f);
+        } else if (hintOutTitleLbl) {
+            hintOutTitleLbl->setVisible(false);
+            hintTitleFade.jump(1.f);
         }
+        if (!hintTitleLbl)
+            hintTitleLbl = label(*headerLayer, newTitle, 13.f, inkColor, FontWeight::Bold);
+        else
+            hintTitleLbl->setText(newTitle);
+        hintTitleLbl->setColor(inkColor);
+        hintTitleLbl->setMaxWidth(maxW);
+        alignText(r, *hintTitleLbl, 36.f, titleY);
+        hintTitleLbl->setOpacity(shouldFade ? 0.f : 1.f);
+
+        if (!hintSummaryLbl)
+            hintSummaryLbl = label(*headerLayer, newSummary, 10.f, withAlpha(secondary, 0.92f), FontWeight::Normal);
+        else
+            hintSummaryLbl->setText(newSummary);
+        hintSummaryLbl->setColor(withAlpha(secondary, 0.92f));
+        hintSummaryLbl->setMaxWidth(maxW);
+        hintSummaryLbl->setVisible(hasSummary);
+        if (hasSummary)
+            alignText(r, *hintSummaryLbl, 36.f, 34.f);
+
+        hintTitleText = newTitle;
+        hintSummaryText = newSummary;
+    }
+    void hintPanel(Renderer &r) {
+        if (!hintView) {
+            hintView = make_unique<WindowHintView>(host.index, host.config.height, [this](uint64_t id) {
+                if (host.onFocusWindow)
+                    host.onFocusWindow(id);
+            });
+            hintView->setHint(host.hint, nullptr, look, reduce);
+        } else {
+            hintView->setBarHeight(host.config.height);
+        }
+        const float w = hintView->desiredFaceWidth(max(320.f, float(width()) - 16.f));
+        const float h = 48.f + hintView->desiredBodyHeight();
+        rootPanel(w, h, true);
+
+        // Quick BarPopupIdentity.qml: 48px settingsRail layer, 16x16 keyboard.svg tinted
+        // barIcon (inkColor), title (13px Bold) + sequence summary (10px), bindToken flash.
+        auto *hl = child<Node>(*face);
+        hl->setZIndex(2);
+        headerBaseY = bottom() ? max(0.f, mainRect.h - 48.f) : 0.f;
+        place(*hl, 0.f, headerBaseY, w, 48.f);
+        headerLayer = hl;
+        hasHeaderLayer = true;
+        place(*box(*hl, look.railInk), 0.f, 0.f, w, 48.f);
+        hintRailPulse = {};
+        hintRailPulse.mount(*hl, look, 0.f);
+        if (host.hint.bindToken > 0 && host.hint.bindToken != hintLastBindToken) {
+            hintLastBindToken = host.hint.bindToken;
+            hintRailPulse.restart(reduce);
+        }
+        svg(*hl, r, "keyboard.svg", 16.f, inkColor)->setPosition(12.f, 16.f);
+        hintTitleLbl = hintOutTitleLbl = hintSummaryLbl = nullptr;
+        const string titleText = host.hint.title.empty() ? "概览" : host.hint.title;
+        syncHintHeaderText(r, w, titleText, host.hint.summary, false);
+
+        hintView->mount(*bodyLayer, r, look, w, reduce);
     }
     void notificationCenter(Renderer &r) {
         auto &server = *host.notices;
@@ -1695,6 +1715,8 @@ class Flyout final : public Surface {
                 face->removeChild(bodyLayer);
             headerLayer = bodyLayer = bodyClip = bodyContents = nullptr;
         } else {
+            if (hintView)
+                hintView->detach();
             if (face)
                 root.removeChild(face);
             face = headerLayer = bodyLayer = bodyClip = bodyContents = outHeader = outBody = nullptr;
@@ -1702,6 +1724,8 @@ class Flyout final : public Surface {
         captureOutgoing = false;
         tabMark = nullptr;
         spinNode = nullptr;
+        hintTitleLbl = hintOutTitleLbl = hintSummaryLbl = nullptr;
+        hintRailPulse = {};
         for (auto &d : popClockDigits)
             d.strip = nullptr;
         mainRect = subRect = {};
@@ -1901,6 +1925,34 @@ class Flyout final : public Surface {
                     d.active = false;
                 } else {
                     moving = true;
+                }
+            }
+        }
+        if (owner.type == Control::Hint && hintView && hintView->mounted()) {
+            moving |= hintView->prepare(renderTarget().renderer(), look, reduce);
+            if (hintOutTitleLbl && hintOutTitleLbl->visible()) {
+                moving |= hintTitleFade.advance(windowListReveal, reduce, Ease::OutQuad);
+                const float p = hintTitleFade.current;
+                if (hintTitleLbl)
+                    hintTitleLbl->setOpacity(p);
+                hintOutTitleLbl->setOpacity(1.f - p);
+                if (p >= 1.f) {
+                    hintOutTitleLbl->setVisible(false);
+                    if (hintTitleLbl)
+                        hintTitleLbl->setOpacity(1.f);
+                }
+            }
+            moving |= hintRailPulse.draw(0.f, 0.f, mainRect.w, 48.f);
+            const float wantH = min(float(height()), 48.f + hintView->desiredBodyHeight());
+            if (fabsf(wantH - mainRect.h) > 0.5f) {
+                mainRect.h = wantH;
+                mainRect.y = bottom() ? height() - mainRect.h : 0.f;
+                if (!pinned && !closing) {
+                    vector<InputRect> next{mainRect.input()};
+                    if (next != input) {
+                        input = next;
+                        setInputRegion(input);
+                    }
                 }
             }
         }
@@ -2459,6 +2511,13 @@ class Flyout final : public Surface {
             submenuDue = 0;
             mediaSpectrum.clearWave();
             mediaSpectrumBeat = 0;
+            hintView.reset();
+            hintTitleLbl = hintOutTitleLbl = hintSummaryLbl = nullptr;
+            hintTitleText.clear();
+            hintSummaryText.clear();
+            hintTitleFade.jump(1.f);
+            hintRailPulse = {};
+            hintLastBindToken = c.type == Control::Hint && host.hint.bindToken == 0 ? 0 : hintLastBindToken;
             if (host.tray && (owner.type == Control::Item || c.type == Control::Item))
                 host.tray->openMenu(c.type == Control::Item ? c.key : "");
             const bool seamSwitch = face && !closing && owner.type != Control::None && owner != c && !reduce;
@@ -2505,6 +2564,22 @@ class Flyout final : public Surface {
     }
     void refresh() {
         dirty = true;
+        requestUpdate();
+    }
+    void updateHintInPlace(const WindowHintState &next) {
+        if (owner.type != Control::Hint || !hintView || !hintView->mounted() || dirty) {
+            refresh();
+            return;
+        }
+        auto &r = renderTarget().renderer();
+        hintView->setBarHeight(host.config.height);
+        hintView->setHint(next, &r, look, reduce);
+        if (next.bindToken > 0 && next.bindToken != hintLastBindToken) {
+            hintLastBindToken = next.bindToken;
+            hintRailPulse.restart(reduce);
+        }
+        const string titleText = next.title.empty() ? "概览" : next.title;
+        syncHintHeaderText(r, mainRect.w, titleText, next.summary, true);
         requestUpdate();
     }
     long long due() const {
@@ -2624,11 +2699,37 @@ class Flyout final : public Surface {
             drag.reset();
             submenuDue = 0;
             highlight.reset();
+            if (owner.type == Control::Hint && hintView && hintView->mounted())
+                hintView->pointerLeave();
             requestUpdate();
             return;
         }
         if (e.type == P::Enter)
             host.inside(true);
+        if (owner.type == Control::Hint && hintView && hintView->mounted()) {
+            const float bx = px - mainRect.x;
+            const float by = py - (mainRect.y + bodyBaseY);
+            bool needUpdate = false;
+            if (e.type == P::Motion || e.type == P::Enter) {
+                needUpdate = hintView->pointerMove(bx, by);
+            } else if (e.type == P::Button) {
+                if (e.pressed && !mainRect.contains(px, py)) {
+                    host.dismiss();
+                    return;
+                }
+                needUpdate = hintView->pointerButton(bx, by, e.button, e.pressed);
+            } else if (e.type == P::Axis && e.axis == WL_POINTER_AXIS_VERTICAL_SCROLL) {
+                if (e.time && e.time == lastWheel)
+                    return;
+                lastWheel = e.time;
+                const float deltaY = e.axisValue120 ? (-float(e.axisValue120) / 120.f * 40.f) : (-float(e.axisValue) * 4.f);
+                if (deltaY != 0.f)
+                    needUpdate = hintView->pointerWheel(bx, by, deltaY, reduce);
+            }
+            if (needUpdate)
+                requestUpdate();
+            return;
+        }
         auto h = hit();
         if (e.type == P::Button) {
             if (e.pressed && !mainRect.contains(px, py) && !subRect.contains(px, py)) {
@@ -3351,6 +3452,9 @@ bool Controls::updateWindowHint(string_view body, wl_output *output, float cente
     WindowHintState next;
     if (!next.parse(body))
         return false;
+    return updateWindowHint(std::move(next), output, centerX);
+}
+bool Controls::updateWindowHint(WindowHintState next, wl_output *output, float centerX) {
     hint = std::move(next);
     if (!hint.held) {
         if (flyout && flyout->owner.type == Control::Hint)
@@ -3363,11 +3467,13 @@ bool Controls::updateWindowHint(string_view body, wl_output *output, float cente
     deadline = 0;
     if (flyout && !flyout->closing && flyout->owner.type == Control::Hint &&
         (!output || flyout->targetOutput() == output)) {
-        flyout->refresh();
+        flyout->updateHintInPlace(hint);
     } else {
         show({Control::Hint}, centerX, false, output);
     }
-    trace("window_hint", "held=1 ws=%d windows=%zu", hint.workspaceIndex, hint.windows.size());
+    trace("window_hint", "held=1 ws=%d pos=%d windows=%zu prev=%zu next=%zu token=%d", hint.workspaceIndex,
+          hint.activeWorkspacePosition, hint.windows.size(), hint.previousWindows.size(), hint.nextWindows.size(),
+          hint.bindToken);
     return true;
 }
 bool Controls::updateNotices(string_view body, string &outPosition) {

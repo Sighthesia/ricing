@@ -126,6 +126,7 @@ class Controls {
     ~Controls();
     bool updateDevices(std::string_view);
     bool updateWindowHint(std::string_view, wl_output *output, float centerX);
+    bool updateWindowHint(WindowHintState next, wl_output *output, float centerX);
     bool updateNotices(std::string_view, std::string &outPosition);
     bool updateCalendar(std::string_view);
     bool updateMedia(std::string_view);

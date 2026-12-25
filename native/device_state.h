@@ -275,13 +275,28 @@ struct WindowHintState {
         std::string appId;
         std::string icon;
         bool focused = false;
+        unsigned colIdx = 0;
+        unsigned rowIdx = 0;
+        bool operator==(const Win &) const = default;
     };
     bool held = false;
+    bool ready = false;
+    uint64_t revision = 0;
+    uint64_t workspaceId = 0;
     int workspaceIndex = -1;
+    int activeWorkspacePosition = -1;
+    int previousActiveWorkspacePosition = -1;
+    int workspaceTransitionRevision = 0;
     int bindToken = 0;
+    bool bindIsNavigational = false;
+    std::string bindLabel;
     std::string title;
     std::string summary;
+    std::vector<Win> previousWindows;
     std::vector<Win> windows;
+    std::vector<Win> nextWindows;
+    // Ordered list of workspace indices on the active output (indexed by workspace position).
+    std::vector<int> workspaceIndices;
     int prevCount = 0;
     int nextCount = 0;
 
@@ -300,6 +315,8 @@ struct WindowHintState {
             return it != obj.end() && it->is_string() ? it->get<std::string>() : std::string{};
         };
         next.workspaceIndex = intOf(data, "workspaceIndex", -1);
+        next.ready = next.workspaceIndex > 0;
+        next.activeWorkspacePosition = next.workspaceIndex > 0 ? next.workspaceIndex - 1 : -1;
         next.bindToken = intOf(data, "bindToken", 0);
         next.title = strOf(data, "title");
         next.summary = strOf(data, "summary");
@@ -307,7 +324,7 @@ struct WindowHintState {
         next.nextCount = std::max(0, intOf(data, "nextCount", 0));
         if (auto list = data.find("windows"); list != data.end() && list->is_array()) {
             for (const auto &entry : *list) {
-                if (!entry.is_object() || next.windows.size() >= 12)
+                if (!entry.is_object() || next.windows.size() >= 64)
                     break;
                 uint64_t id = 0;
                 if (auto idIt = entry.find("id"); idIt != entry.end()) {
@@ -324,8 +341,14 @@ struct WindowHintState {
                     }
                 }
                 bool focused = entry.contains("focused") && entry["focused"].is_boolean() && entry["focused"].get<bool>();
-                next.windows.push_back({id, strOf(entry, "title"), strOf(entry, "appId"), strOf(entry, "icon"), focused});
+                next.windows.push_back(
+                    {id, strOf(entry, "title"), strOf(entry, "appId"), strOf(entry, "icon"), focused, 0, 0});
             }
+        }
+        if (next.workspaceIndex > 0) {
+            next.workspaceIndices.assign(size_t(next.workspaceIndex + 1), 0);
+            for (int i = 0; i < int(next.workspaceIndices.size()); ++i)
+                next.workspaceIndices[size_t(i)] = i + 1;
         }
         *this = std::move(next);
         return true;

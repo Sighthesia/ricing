@@ -14,6 +14,7 @@
 #include "ipc_protocol.h"
 #include "style.h"
 #include "wallpaper.h"
+#include "window_hint_service.h"
 #include "feedback.h"
 #include "launcher_prime.h"
 #include "core/application_identity.h"
@@ -229,6 +230,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     unique_ptr<Panel> panel;
     unique_ptr<LockClient> lockClient;
     unique_ptr<ClockPlacementService> clockPlacement;
+    unique_ptr<WindowHintService> windowHint;
     // Destroyed BEFORE panel/bars/wallpapers/barHost/lockClient/clockPlacement
     // even during exception unwind, so WaylandConnection::cleanup never calls
     // a dangling output callback (e.g. Devices::notifyOutputsChanged).
@@ -291,10 +293,13 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         const bool panelActive = panel && !panel->finished;
         const bool cover = panelActive && panel->coverActive();
         const bool lockStandby = (lockClient && lockClient->holdsDesktop()) || remoteLockStandby;
+        const bool hintHeld = windowHint && windowHint->held();
         wl_output *panelOut = panelActive ? panel->targetOutput() : nullptr;
         for (auto &b : bars) {
             const bool onThis = panelActive && (!panelOut || !b->targetOutput() || panelOut == b->targetOutput());
-            b->setLocalOverlayState(onThis && !lockStandby, (onThis && cover) || lockStandby);
+            const bool hintOnThis =
+                hintHeld && (windowHint->targetOutputName().empty() || b->outputName() == windowHint->targetOutputName());
+            b->setLocalOverlayState((onThis || hintOnThis) && !lockStandby, (onThis && cover) || lockStandby);
         }
     };
     auto syncClockPlacement = [&] {
@@ -579,7 +584,33 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     if (shell && !managed) {
         clockPlacement = make_unique<ClockPlacementService>();
         lockClient = make_unique<LockClient>();
+        windowHint = make_unique<WindowHintService>();
     }
+    auto hintSuppressed = [&]() -> bool {
+        return (panel && !panel->finished) || (lockClient && lockClient->active()) || remoteLockStandby;
+    };
+    auto publishWindowHint = [&] {
+        if (!windowHint || !barHost)
+            return;
+        wl_output *out = nullptr;
+        if (const auto &name = windowHint->targetOutputName(); !name.empty()) {
+            for (const auto &o : wayland.outputs())
+                if (o.output && o.connectorName == name) {
+                    out = o.output;
+                    break;
+                }
+        }
+        if (!out)
+            out = resolveTargetOutput();
+        float centerX = 640.f;
+        for (const auto &b : bars) {
+            if (b->targetOutput() == out && b->width() > 0) {
+                centerX = b->width() / 2.f;
+                break;
+            }
+        }
+        barHost->controls.updateWindowHint(windowHint->snapshot(), out, centerX);
+    };
     auto syncStandaloneCover = [&] {
         if (managed || !shell)
             return;
@@ -630,6 +661,11 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             return max(0LL, (barDeadline - micros() + 999) / 1000);
         }
         int t = barHost->timeoutMs();
+        if (windowHint) {
+            int limit = windowHint->timeoutMs();
+            if (limit >= 0 && (t < 0 || limit < t))
+                t = limit;
+        }
         for (const auto &b : bars) {
             int limit = b->timeoutMs();
             if (limit >= 0 && (t < 0 || limit < t))
@@ -1218,6 +1254,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                     if (syncAppThemes)
                         syncAppThemes();
                 }
+                if (windowHint && windowHint->tick(niri, index, hintSuppressed()))
+                    publishWindowHint();
                 if (barHost->tick()) {
                     for (auto &b : bars)
                         b->invalidate();
@@ -1302,6 +1340,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             fds.push_back({geocoder.fd(), POLLIN, 0});
         if (clockPlacement && clockPlacement->fd() >= 0)
             fds.push_back({clockPlacement->fd(), POLLIN, 0});
+        if (windowHint)
+            windowHint->addPoll(fds);
         if (lockClient)
             lockClient->addPoll(fds);
         auto texIdx = textures.addPollFds(fds);
@@ -1602,6 +1642,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         }
         if (fds[2].revents) {
             index.collect();
+            if (windowHint)
+                windowHint->onAppsChanged();
             trace("index", "count=%zu failed=%d", index.apps.size(), index.failed);
             if (panel)
                 panel->indexChanged();
@@ -1609,12 +1651,17 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         if (barHost) {
             niri.dispatch(fds);
             barHost->controls.dispatch(fds);
+            if (windowHint && windowHint->dispatch(fds, niri, index, hintSuppressed()))
+                publishWindowHint();
             if (syncPowerSavingState)
                 syncPowerSavingState();
             if (!managed && (fullscreenDirty || niri.revision != lastNiriRevision)) {
+                const bool niriChanged = niri.revision != lastNiriRevision;
                 fullscreenDirty = false;
                 lastNiriRevision = niri.revision;
                 recomputeStandaloneFullscreen();
+                if (niriChanged && windowHint && windowHint->onNiriChanged(niri, index, hintSuppressed()))
+                    publishWindowHint();
             }
         }
         auto polled = [&](int fd) {
