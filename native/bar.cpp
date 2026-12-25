@@ -852,7 +852,7 @@ class BarScene {
         for (auto &g : m.ghosts) {
             if (!g.node)
                 continue;
-            g.node->setPosition(g.x, round(m.baseY + g.curY));
+            g.node->setPosition(g.x, m.baseY + g.curY);
             g.node->setOpacity(g.curOp);
         }
         for (auto &e : m.enters) {
@@ -878,7 +878,7 @@ class BarScene {
             // Measure immediately so Noctalia initializes m_baselineOffset; otherwise
             // the glyph paints with its baseline at m.baseY (~13px too high).
             gl->measure(cr);
-            gl->setPosition(g.x, round(m.baseY + g.curY));
+            gl->setPosition(g.x, m.baseY + g.curY);
             gl->setOpacity(g.curOp);
             g.node = gl;
         };
@@ -953,7 +953,7 @@ class BarScene {
             const float off = marqueeOffset(m, micros());
             m.lastOffset = off;
             l->setOpacity(1.f);
-            l->setPosition(round(-off), m.baseY);
+            l->setPosition(-off, m.baseY);
         }
     }
 
@@ -3016,7 +3016,9 @@ class BarScene {
             const bool mx = sm->x.advance(medium, reduce, Ease::OutQuad);
             const bool mw = sm->w.advance(medium, reduce, Ease::OutQuad);
             moving |= mx || mw;
-            place(*sm->clip, round(sm->x.current), 0.f, max(1.f, round(sm->w.current)), float(bar.height()));
+            const float sx = mx ? sm->x.current : round(sm->x.current);
+            const float sw = mw ? sm->w.current : round(sm->w.current);
+            place(*sm->clip, sx, 0.f, max(1.f, sw), float(bar.height()));
             sm->clip->setClipChildren(sm->clipElastic && (mx || mw || slotHasSweep(sm->key)));
             sm->inner->setPosition(-round(sm->targetX), 0.f);
         }
@@ -3063,7 +3065,7 @@ class BarScene {
                 continue;
             const float off = marqueeOffset(m, nowMicros);
             m.lastOffset = off;
-            m.label->setPosition(round(-off), m.baseY);
+            m.label->setPosition(-off, m.baseY);
             moving = true;
         }
         if (underline)
