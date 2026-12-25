@@ -417,10 +417,20 @@ class BarScene {
         string current, outgoing;
         Tween t;
         bool active = false;
+        bool initialized = false;
+        bool waitingReady = false;
+        bool outPlaceholder = false;
+        float placeholderBaseOp = 1.f;
         Image *outImg = nullptr, *inImg = nullptr;
-        void reset() { outImg = inImg = nullptr; }
+        Node *placeholder = nullptr;
+        void reset() {
+            outImg = inImg = nullptr;
+            placeholder = nullptr;
+        }
     };
     CrossfadeImage activeIconFade, mediaCoverFade;
+    float mediaBandOffsetX = 0.f;
+    float mediaBandRightPad = 12.f;
     Target hoveredForLayout{};
     Node *currentSlotNode = nullptr;
     bool currentSlotIconHover = false;
@@ -2000,23 +2010,63 @@ class BarScene {
             const float progressX = coverX + coverSize + 8;
             const float textX = progressX + 3 + 8;
             const float textW = max(1.f, x + w - 12 - textX);
+            mediaBandOffsetX = textX - x;
+            mediaBandRightPad = 12.f;
             if (host.controls.spectrum && config.showAudioSpectrum && !reduce && !host.controls.suppressEffects) {
                 spectrumView.mount(*content);
-                if (auto *band = spectrumView.rootNode())
-                    place(*band, textX, 3, max(1.f, x + w - 12 - textX), max(0.f, float(config.height) - 6));
+                if (auto *band = spectrumView.rootNode()) {
+                    float slotW = w;
+                    for (const auto *sm : activeMotions)
+                        if (sm && sm->key == "media") {
+                            slotW = sm->w.current;
+                            break;
+                        }
+                    const float liveBandW = max(1.f, slotW - mediaBandOffsetX - mediaBandRightPad);
+                    place(*band, textX, 3, liveBandW, max(0.f, float(config.height) - 6));
+                }
             }
-            if (mediaCoverFade.current != art) {
-                if (!mediaCoverFade.current.empty() && !art.empty() && !reduce) {
-                    mediaCoverFade.outgoing = mediaCoverFade.current;
+            if (!mediaCoverFade.initialized) {
+                mediaCoverFade.initialized = true;
+                mediaCoverFade.current = art;
+                mediaCoverFade.outgoing.clear();
+                mediaCoverFade.outPlaceholder = false;
+                mediaCoverFade.waitingReady = false;
+                mediaCoverFade.t.jump(1.f);
+                mediaCoverFade.active = false;
+            } else if (mediaCoverFade.current != art) {
+                if (!reduce) {
+                    const bool hadCover = !mediaCoverFade.current.empty();
+                    const bool hasNewCover = !art.empty();
+                    mediaCoverFade.outgoing = hadCover ? mediaCoverFade.current : string{};
+                    mediaCoverFade.outPlaceholder = !hadCover;
+                    mediaCoverFade.waitingReady = hasNewCover;
                     mediaCoverFade.t.jump(0.f);
-                    mediaCoverFade.t.target(1.f);
-                    mediaCoverFade.active = true;
+                    if (!hasNewCover)
+                        mediaCoverFade.t.target(1.f);
+                    mediaCoverFade.active = hadCover || hasNewCover;
                 } else {
                     mediaCoverFade.outgoing.clear();
+                    mediaCoverFade.outPlaceholder = false;
+                    mediaCoverFade.waitingReady = false;
                     mediaCoverFade.t.jump(1.f);
                     mediaCoverFade.active = false;
                 }
                 mediaCoverFade.current = art;
+            }
+            const bool needMusicGlyph =
+                art.empty() || (mediaCoverFade.active && (mediaCoverFade.outPlaceholder || mediaCoverFade.waitingReady));
+            if (needMusicGlyph) {
+                auto music = svg(*content, r, "music.svg", 24, text);
+                music->setPosition(coverX + (coverSize - 24) / 2, mid - 12);
+                const float baseOp = playing ? .95f : .5f;
+                mediaCoverFade.placeholderBaseOp = baseOp;
+                if (mediaCoverFade.active) {
+                    music->setOpacity(art.empty() ? baseOp * mediaCoverFade.t.current
+                                                  : baseOp * (1.f - mediaCoverFade.t.current));
+                    mediaCoverFade.placeholder = music;
+                } else {
+                    music->setOpacity(baseOp);
+                }
             }
             if (mediaCoverFade.active && !mediaCoverFade.outgoing.empty()) {
                 auto prevCover = child<Image>(*content);
@@ -2032,15 +2082,12 @@ class BarScene {
                 place(*cover, coverX, coverY, coverSize, coverSize);
                 cover->setFit(ImageFit::Cover);
                 cover->setRadius(4.f);
+                cover->setAsyncReadyCallback([this]() { bar.requestUpdate(); });
                 cover->setSourceFile(r, art);
                 if (mediaCoverFade.active) {
-                    cover->setOpacity(mediaCoverFade.t.current);
+                    cover->setOpacity(mediaCoverFade.waitingReady ? 0.f : mediaCoverFade.t.current);
                     mediaCoverFade.inImg = cover;
                 }
-            } else {
-                auto music = svg(*content, r, "music.svg", 24, text);
-                music->setPosition(coverX + (coverSize - 24) / 2, mid - 12);
-                music->setOpacity(playing ? .95f : .5f);
             }
             const float trackH = coverSize;
             const float trackTop = mid - trackH * .5f;
@@ -2991,16 +3038,61 @@ class BarScene {
         for (auto *fade : {&activeIconFade, &mediaCoverFade}) {
             if (!fade->active)
                 continue;
+            const bool isMedia = (fade == &mediaCoverFade);
+            const bool outFailed = fade->outImg && fade->outImg->loadState() == ImageLoadState::Failed;
+            if (outFailed) {
+                fade->outImg->setVisible(false);
+                if (isMedia && fade->placeholder)
+                    fade->placeholder->setVisible(true);
+            }
+            if (fade->waitingReady) {
+                const auto st = fade->inImg ? fade->inImg->loadState() : ImageLoadState::Empty;
+                if (st == ImageLoadState::Loading) {
+                    if (fade->inImg)
+                        fade->inImg->setOpacity(0.f);
+                    if (fade->outImg && !outFailed)
+                        fade->outImg->setOpacity(1.f);
+                    if (fade->placeholder)
+                        fade->placeholder->setOpacity((fade->outPlaceholder || outFailed) ? fade->placeholderBaseOp : 0.f);
+                    continue;
+                }
+                if (st == ImageLoadState::Failed) {
+                    fade->active = false;
+                    fade->waitingReady = false;
+                    fade->outgoing.clear();
+                    fade->outPlaceholder = false;
+                    if (fade->outImg)
+                        fade->outImg->setVisible(false);
+                    if (fade->inImg)
+                        fade->inImg->setVisible(false);
+                    if (fade->placeholder)
+                        fade->placeholder->setOpacity(fade->placeholderBaseOp);
+                    continue;
+                }
+                fade->waitingReady = false;
+                fade->t.jump(0.f);
+                fade->t.target(1.f);
+            }
             const bool mf = fade->t.advance(medium, reduce, Ease::OutQuad);
-            if (fade->outImg)
+            if (fade->outImg && !outFailed)
                 fade->outImg->setOpacity(1.f - fade->t.current);
             if (fade->inImg)
                 fade->inImg->setOpacity(fade->t.current);
+            if (fade->placeholder) {
+                const bool showPlaceholder = !fade->inImg || fade->outPlaceholder || outFailed;
+                fade->placeholder->setVisible(showPlaceholder);
+                if (showPlaceholder)
+                    fade->placeholder->setOpacity(fade->placeholderBaseOp *
+                                                  (fade->inImg ? (1.f - fade->t.current) : fade->t.current));
+            }
             if (!mf) {
                 fade->active = false;
                 fade->outgoing.clear();
+                fade->outPlaceholder = false;
                 if (fade->outImg)
                     fade->outImg->setVisible(false);
+                if (fade->placeholder && fade->inImg)
+                    fade->placeholder->setVisible(false);
             } else {
                 moving = true;
             }
@@ -3021,6 +3113,10 @@ class BarScene {
             place(*sm->clip, sx, 0.f, max(1.f, sw), float(bar.height()));
             sm->clip->setClipChildren(sm->clipElastic && (mx || mw || slotHasSweep(sm->key)));
             sm->inner->setPosition(-round(sm->targetX), 0.f);
+            if (sm->key == "media" && spectrumView.mounted()) {
+                if (auto *band = spectrumView.rootNode())
+                    band->setSize(max(1.f, sw - mediaBandOffsetX - mediaBandRightPad), band->height());
+            }
         }
         for (auto &[id, st] : wsIcons) {
             if (!st.node)
