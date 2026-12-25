@@ -997,7 +997,7 @@ void RightSidebar::Impl::rebuild(Renderer &r) {
 
     // Top Close button (y: 10, h: 40, inset 12px, radius 12)
     addAction(*railNode, {12.f, 10.f, max(1.f, rw - 24.f), 40.f}, {SAction::Close}, 12.f, SRegion::Rail);
-    svg(*railNode, r, "close.svg", 20.f, secondary)->setPosition(round(10.f + 15.f + 10.f * expProg), 20.f);
+    svg(*railNode, r, "close.svg", 20.f, secondary)->setPosition(round((rw - 20.f) / 2.f), 20.f);
 
     // Live rail badges
     const int unreadCount = int(ranges::count_if(host.notices->history, &Notices::Entry::unread));
@@ -1181,7 +1181,7 @@ void RightSidebar::Impl::rebuild(Renderer &r) {
     // Always-present Collapse button at very bottom
     addAction(*railNode, {12.f, botY, max(1.f, rw - 24.f), 40.f}, {SAction::ToggleRail}, 12.f, SRegion::Rail);
     svg(*railNode, r, railExpanded ? "chevron-right.svg" : "chevron-left.svg", 20.f, secondary)
-        ->setPosition(round(10.f + 15.f + 10.f * expProg), round(botY + 10.f));
+        ->setPosition(round((rw - 20.f) / 2.f), round(botY + 10.f));
 
     // Contextual animated bottom slots stacked upward above Collapse
     if (btScanSlotT.current > 0.01f) {

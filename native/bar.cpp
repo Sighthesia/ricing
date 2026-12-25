@@ -262,6 +262,11 @@ class BarScene {
     uint32_t lastThemeRevision = 0;
     int lastBrightness = -1;
     long long brightnessReadoutUntil = 0;
+    int lastVolumePct = -1;
+    bool lastVolumeMuted = false;
+    string lastVolumeLabel;
+    long long volumeReadoutUntil = 0;
+    long long readoutArmedAt = 0;
     Box *underline = nullptr;
     bool hadFocus = false;
     string clockTime, date;
@@ -1409,12 +1414,30 @@ class BarScene {
     bool showBrightnessText() const {
         if (config.brightnessReadout == "off")
             return false;
-        if (config.brightnessReadout == "transient") {
-            if (brightnessReadoutUntil > 0 && micros() < brightnessReadoutUntil)
-                return true;
-            return hoveredForLayout.kind == Target::Popup && hoveredForLayout.control.type == Control::Brightness;
-        }
+        if (config.brightnessReadout == "transient")
+            return brightnessReadoutUntil > 0 && micros() < brightnessReadoutUntil;
         return true;
+    }
+    string volumeSinkLabel() const {
+        auto d = host.controls.sink();
+        if (!d)
+            return {};
+        return !d->title.empty() ? d->title : d->name;
+    }
+    bool showVolumeText() const {
+        if (config.volumeReadout == "off" || volumeSinkLabel().empty())
+            return false;
+        if (config.volumeReadout == "transient")
+            return volumeReadoutUntil > 0 && micros() < volumeReadoutUntil;
+        return true;
+    }
+    float volumeReadoutWidth(Renderer &r) {
+        auto d = host.controls.sink();
+        const int pct = d ? max(0, min(100, d->volume)) : 0;
+        const float percentW = measureText(r, percent(pct), mono11(), FontWeight::Bold, monoFamily().c_str());
+        const auto sinkName = volumeSinkLabel();
+        const float sinkW = measureText(r, sinkName, mono11(), kMonoSubtitleWeight, monoFamily().c_str());
+        return max(percentW, min(sinkW, max(46.f, percentW)));
     }
     string brightnessDeviceLabel() const {
         const auto &b = host.controls.devices.brightness;
@@ -1504,8 +1527,11 @@ class BarScene {
             const float textW = mediaTextWidth(r);
             return max(float(config.mediaMinWidth), coverSize + 8 + 3 + 8 + textW + 20);
         }
-        if (id == "volume")
+        if (id == "volume") {
+            if (showVolumeText())
+                return max(42.f, 24 + 5 + 2.5f + 5 + volumeReadoutWidth(r) + 10);
             return 42;
+        }
         if (id == "tray") {
             auto view = trayView();
             if (!view.drawer && view.pinned.empty())
@@ -1816,9 +1842,11 @@ class BarScene {
             });
         } else if (id == "volume") {
             auto d = host.controls.sink();
-            button({Target::Popup, 0, {Control::Volume}}, x, w);
-            const float contentW = 24 + 5 + 2.5f;
+            const bool showText = showVolumeText();
+            const float readoutW = showText ? volumeReadoutWidth(r) : 0.f;
+            const float contentW = 24 + 5 + 2.5f + (showText ? 5 + readoutW : 0.f);
             const float left = x + (w - contentW) / 2;
+            button({Target::Popup, 0, {Control::Volume}}, x, w);
             svg(*content, r, d && !d->muted ? "../../bar/icons/volume.svg" : "../../bar/icons/volume-muted.svg", 24,
                 d ? text : sub)
                 ->setPosition(left, mid - 12);
@@ -1827,6 +1855,33 @@ class BarScene {
             float level = d && !d->muted ? 20 * unit(d->volume / 100.f) : 0;
             if (level > 0)
                 place(*box(*content, accentColor, 1.25f), trackX, mid + 10 - level, 2.5f, level);
+            if (showText && d) {
+                const float textX = trackX + 2.5f + 5;
+                const int pct = max(0, min(100, d->volume));
+                const float maxLineW =
+                    max(46.f, measureText(r, percent(pct), mono11(), FontWeight::Bold, monoFamily().c_str()));
+                auto primary = label(*content, percent(pct), mono11(), d->muted ? sub : text, FontWeight::Bold);
+                primary->setFontFamily(monoFamily());
+                const auto sinkName = volumeSinkLabel();
+                Label *secondary = nullptr;
+                if (!sinkName.empty()) {
+                    secondary = mountMarquee("volume-sink", sinkName, textX, maxLineW, mono11(), sub,
+                                             kMonoSubtitleWeight, false, true);
+                    secondary->setFontFamily(monoFamily());
+                }
+                updates.emplace_back([=, this](Renderer &cr) {
+                    primary->measure(cr);
+                    if (secondary) {
+                        secondary->measure(cr);
+                        const float subH = ceil(secondary->height());
+                        const float secondTop = secondLineBandTop(subH);
+                        primary->setPosition(round(textX), round(secondTop - 1.f - primary->height()));
+                        finalizeMarquee("volume-sink", secondary, maxLineW, secondTop, cr);
+                    } else {
+                        primary->setPosition(round(textX), round(mid - primary->height() / 2));
+                    }
+                });
+            }
         } else if (id == "tray") {
             auto view = trayView();
             float cx = x;
@@ -2345,8 +2400,8 @@ class BarScene {
                 } else {
                     auto *slotClip = child<Node>(*content);
                     const bool clipElastic = (slot.key == "media" || slot.key == "active-window" ||
-                                              slot.key == "brightness" || slot.key == "notifications" ||
-                                              slot.key == "bluetooth");
+                                              slot.key == "brightness" || slot.key == "volume" ||
+                                              slot.key == "notifications" || slot.key == "bluetooth");
                     const bool morphing = fabsf(sm.w.current - sm.targetW) > .5f || fabsf(sm.x.current - sm.targetX) > .5f;
                     place(*slotClip, round(sm.x.current), 0.f, max(1.f, round(sm.w.current)), h);
                     slotClip->setTransformOrigin(max(1.f, round(sm.w.current)) / 2.f, h / 2.f);
@@ -2443,6 +2498,7 @@ class BarScene {
         : bar(owner), host(shared), config(shared.settings), index(idx),
           text(shared.settings.light ? railInk : ink), niri(n) {
         light = shared.settings.light;
+        readoutArmedAt = micros() + 800000;
         sub = subtitleTone();
         // Seed the clock so even the first layout (before the first sample tick)
         // has valid time/date geometry.
@@ -2458,6 +2514,16 @@ class BarScene {
         clockShowSeconds =
             config.clockHasSeconds ||
             (config.clockRolling && !config.clockHasSeconds && (clockMinute == 0 || clockMinute == 59));
+    }
+
+    int readoutTimeoutMs(long long nowUs) const {
+        long long next = 0;
+        if (config.brightnessReadout == "transient" && brightnessReadoutUntil > 0)
+            next = brightnessReadoutUntil;
+        if (config.volumeReadout == "transient" && volumeReadoutUntil > 0 &&
+            (!next || volumeReadoutUntil < next))
+            next = volumeReadoutUntil;
+        return next ? int(max(0LL, (next - nowUs + 999) / 1000)) : -1;
     }
 
     void forgetTargets() {
@@ -2483,17 +2549,40 @@ class BarScene {
         // for rolling HH:mm formats; a format naming seconds always shows them.
         const bool showSeconds = config.clockHasSeconds || (config.clockRolling && (minute == 0 || minute == 59));
         auto stamp = showSeconds ? now : now / 60;
+        const long long nowMicros = micros();
         const int curBright = brightnessPercent();
         if (lastBrightness >= 0 && curBright >= 0 && curBright != lastBrightness &&
-            config.brightnessReadout == "transient") {
-            brightnessReadoutUntil = micros() + 2400000;
+            config.brightnessReadout == "transient" && nowMicros >= readoutArmedAt) {
+            brightnessReadoutUntil = nowMicros + 2400000;
             dirty = true;
         }
         lastBrightness = curBright;
-        if (brightnessReadoutUntil > 0 && micros() >= brightnessReadoutUntil) {
+        if (brightnessReadoutUntil > 0 && nowMicros >= brightnessReadoutUntil) {
             brightnessReadoutUntil = 0;
             if (config.brightnessReadout == "transient")
                 dirty = true;
+        }
+        {
+            auto sinkDev = host.controls.sink();
+            const int curVol = sinkDev ? max(0, min(100, sinkDev->volume)) : -1;
+            const bool curMuted = sinkDev ? sinkDev->muted : false;
+            const string curLabel = volumeSinkLabel();
+            const bool volChanged =
+                (lastVolumePct >= 0 && curVol >= 0 && (curVol != lastVolumePct || curMuted != lastVolumeMuted)) ||
+                (!lastVolumeLabel.empty() && !curLabel.empty() && curLabel != lastVolumeLabel);
+            if (volChanged && config.volumeReadout == "transient" && nowMicros >= readoutArmedAt &&
+                !curLabel.empty()) {
+                volumeReadoutUntil = nowMicros + 2400000;
+                dirty = true;
+            }
+            lastVolumePct = curVol;
+            lastVolumeMuted = curMuted;
+            lastVolumeLabel = curLabel;
+            if (volumeReadoutUntil > 0 && nowMicros >= volumeReadoutUntil) {
+                volumeReadoutUntil = 0;
+                if (config.volumeReadout == "transient")
+                    dirty = true;
+            }
         }
         {
             const string bp = batteryPrimaryText(), bs = batterySecondaryText();
@@ -2832,12 +2921,6 @@ class BarScene {
         }
         pointerX = e.type == P::Leave ? -1 : e.sx;
         Target t = hit();
-        if (config.brightnessReadout == "transient") {
-            const bool wasBr = hoveredForLayout.kind == Target::Popup && hoveredForLayout.control.type == Control::Brightness;
-            const bool isBr = t.kind == Target::Popup && t.control.type == Control::Brightness;
-            if (wasBr != isBr)
-                dirty = true;
-        }
         if (e.type == P::Leave)
             pressed = {};
         float anchor = pointerX;
@@ -2942,6 +3025,7 @@ bool BarHost::reconfigure(string_view body, bool &moved, bool &sectionsChanged, 
     const bool oldShowActiveIcon = settings.showActiveIcon, oldShowBatteryState = settings.showBatteryState;
     const int oldActiveMaxWidth = settings.activeMaxWidth;
     const auto oldBrightnessReadout = settings.brightnessReadout;
+    const auto oldVolumeReadout = settings.volumeReadout;
     const bool oldShowSpectrum = settings.showAudioSpectrum;
     const int oldMediaMinWidth = settings.mediaMinWidth;
     const auto oldClockTimeFormat = settings.clockTimeFormat, oldClockDateFormat = settings.clockDateFormat;
@@ -2960,6 +3044,7 @@ bool BarHost::reconfigure(string_view body, bool &moved, bool &sectionsChanged, 
                     oldShowDate != settings.showDate || oldShowActiveIcon != settings.showActiveIcon ||
                     oldActiveMaxWidth != settings.activeMaxWidth || oldShowBatteryState != settings.showBatteryState ||
                     oldBrightnessReadout != settings.brightnessReadout ||
+                    oldVolumeReadout != settings.volumeReadout ||
                     oldShowSpectrum != settings.showAudioSpectrum || oldMediaMinWidth != settings.mediaMinWidth ||
                     oldClockTimeFormat != settings.clockTimeFormat || oldClockDateFormat != settings.clockDateFormat ||
                     oldClockRolling != settings.clockRolling || oldClockHasSeconds != settings.clockHasSeconds ||
@@ -3000,6 +3085,7 @@ bool BarHost::applyStandalone(const BarSettings &nextInput, bool &moved, bool &s
     const bool oldShowActiveIcon = settings.showActiveIcon, oldShowBatteryState = settings.showBatteryState;
     const int oldActiveMaxWidth = settings.activeMaxWidth;
     const auto oldBrightnessReadout = settings.brightnessReadout;
+    const auto oldVolumeReadout = settings.volumeReadout;
     const bool oldShowSpectrum = settings.showAudioSpectrum;
     const int oldMediaMinWidth = settings.mediaMinWidth;
     const auto oldClockTimeFormat = settings.clockTimeFormat, oldClockDateFormat = settings.clockDateFormat;
@@ -3018,6 +3104,7 @@ bool BarHost::applyStandalone(const BarSettings &nextInput, bool &moved, bool &s
                     oldShowDate != settings.showDate || oldShowActiveIcon != settings.showActiveIcon ||
                     oldActiveMaxWidth != settings.activeMaxWidth || oldShowBatteryState != settings.showBatteryState ||
                     oldBrightnessReadout != settings.brightnessReadout ||
+                    oldVolumeReadout != settings.volumeReadout ||
                     oldShowSpectrum != settings.showAudioSpectrum || oldMediaMinWidth != settings.mediaMinWidth ||
                     oldClockTimeFormat != settings.clockTimeFormat || oldClockDateFormat != settings.clockDateFormat ||
                     oldClockRolling != settings.clockRolling || oldClockHasSeconds != settings.clockHasSeconds ||
@@ -3353,5 +3440,12 @@ void Bar::tick() {
     scene->sync();
 }
 int Bar::timeoutMs() const {
-    return reveal.timeoutMs(micros());
+    const long long nowUs = micros();
+    const int revMs = reveal.timeoutMs(nowUs);
+    const int rdMs = scene->readoutTimeoutMs(nowUs);
+    if (revMs < 0)
+        return rdMs;
+    if (rdMs < 0)
+        return revMs;
+    return min(revMs, rdMs);
 }

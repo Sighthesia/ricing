@@ -214,6 +214,11 @@ bool BarSettings::applyLayout(string_view body) {
         if (mode == "always" || mode == "transient" || mode == "off")
             brightnessReadout = std::move(mode);
     }
+    if (data.contains("volumeReadout") && data["volumeReadout"].is_string()) {
+        auto mode = data["volumeReadout"].get<string>();
+        if (mode == "always" || mode == "transient" || mode == "off")
+            volumeReadout = std::move(mode);
+    }
     if (data.contains("showAudioSpectrum") && data["showAudioSpectrum"].is_boolean())
         showAudioSpectrum = data["showAudioSpectrum"].get<bool>();
     if (data.contains("mediaMinWidth") && data["mediaMinWidth"].is_number())
@@ -370,9 +375,14 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
     }
     auto brightCfg = instWidgets.contains("brightness:0") ? value(instWidgets, "brightness:0", Json::object())
                                                           : value(widgets, "brightness", Json::object());
-    auto brightMode = value(brightCfg, "levelReadout", "always"s);
+    auto brightMode = value(brightCfg, "levelReadout", "transient"s);
     if (brightMode == "always" || brightMode == "transient" || brightMode == "off")
         out.brightnessReadout = brightMode;
+    auto volCfg = instWidgets.contains("volume:0") ? value(instWidgets, "volume:0", Json::object())
+                                                   : value(widgets, "volume", Json::object());
+    auto volMode = value(volCfg, "deviceReadout", "transient"s);
+    if (volMode == "always" || volMode == "transient" || volMode == "off")
+        out.volumeReadout = volMode;
     Json mediaCfg = widgets.contains("media") ? value(widgets, "media", Json::object()) : Json::object();
     for (const auto &[key, entry] : instWidgets.items())
         if (key.starts_with("media:") && entry.is_object()) {

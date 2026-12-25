@@ -23,7 +23,8 @@ struct BarSettings {
     std::string reducedMotionMode = "off"; // "off", "auto", "on"
     bool reduceEffectsOnBattery = true;
     int mediaMinWidth = 180;
-    std::string brightnessReadout = "always";
+    std::string brightnessReadout = "transient";
+    std::string volumeReadout = "transient";
     std::string activeDesktopLabel = "桌面";
     bool networkShowTraffic = false;
     std::string clockTimeFormat = "%H:%M", clockDateFormat = "%Y.%m.%d";

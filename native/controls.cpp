@@ -2197,11 +2197,12 @@ class Flyout final : public Surface {
             break;
         case Action::OpenSidebar:
             if (!a.key.empty()) {
-                host.dismiss();
-                if (host.config.managed)
+                if (host.config.managed) {
+                    host.dismiss();
                     sendHost("sidebar:" + a.key);
-                else
+                } else {
                     host.openSidebar(a.key, output);
+                }
             }
             break;
         case Action::AudioTab:
@@ -2580,8 +2581,6 @@ class Flyout final : public Surface {
             if (e.button != BTN_LEFT)
                 return;
             if (e.pressed) {
-                if (!pinned && owner.type != Control::Hint)
-                    setPin(true);
                 if (h) {
                     pressed = h->action;
                     if (h->action.type == Action::Volume || h->action.type == Action::Seek ||
@@ -3244,11 +3243,8 @@ void Controls::openMusicPanel(wl_output *output, float anchorX) {
 }
 void Controls::openSidebar(string_view page, wl_output *output) {
     deadline = 0;
-    if (flyout) {
+    if (flyout)
         flyout->hide();
-        if (!flyoutDispatching)
-            flyout.reset();
-    }
     if (overlay)
         closeMusicOverlay(false);
     if (sidebar && !sidebar->isFinished() && (!output || sidebar->targetOutput() == output)) {
