@@ -10,7 +10,7 @@ class Media {
   public:
     struct Player {
         std::string key, identity, title, artist, album, art;
-        bool playing = false, canPrev = false, canNext = false, canPlay = false, canPause = false;
+        bool playing = false, paused = false, canPrev = false, canNext = false, canPlay = false, canPause = false;
         bool canSeek = false;
         int64_t length = 0, position = 0; // Microseconds; art is an absolute local path or empty.
         bool operator==(const Player &) const = default;
@@ -27,7 +27,8 @@ class Media {
     uint64_t revision = 0;
 
     void drain();
-    void select(std::string key); // Empty key restores automatic selection.
+    void select(std::string key); // Soft switch; clears explicit pin. Empty key restores automatic selection.
+    void pin(std::string key);    // Explicit pin (holds while playing or paused). Empty key unpins.
     void playPause();
     void next();
     void previous();

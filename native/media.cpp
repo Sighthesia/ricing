@@ -82,12 +82,16 @@ struct Snapshot {
     bool operator==(const Snapshot &) const = default;
 };
 
-enum class Op { Select, PlayPause, Next, Previous, Seek };
+enum class Op { Select, Pin, PlayPause, Next, Previous, Seek };
 struct Command {
     Op op;
     std::string key = {};
     int64_t position = 0;
 };
+
+bool isPlayerCtld(std::string_view key) {
+    return key.find("playerctld") != std::string_view::npos;
+}
 } // namespace
 
 struct Media::Worker {
@@ -190,6 +194,7 @@ struct Media::Worker {
             else if (state == "Stopped")
                 status = Playback::Stopped;
             player.playing = status == Playback::Playing;
+            player.paused = status == Playback::Paused;
             if (player.playing && (oldStatus != status || trackChanged))
                 activity = now;
 
@@ -227,7 +232,7 @@ struct Media::Worker {
     std::vector<Command> commands;
     std::shared_ptr<const Snapshot> latest = std::make_shared<Snapshot>();
     std::map<std::string, Peer> peers;
-    std::string manual, selected;
+    std::string manual, softPreferred, selected;
     uint64_t generation = 0;
     bool tickDue = false;
     size_t outstanding = 0;
@@ -268,6 +273,19 @@ struct Media::Worker {
                                                  timeoutMs, cancel, nullptr));
     }
 
+    void onPeerPlaybackUpdated(const Peer &peer, Playback oldStatus, bool trackChanged) {
+        if (oldStatus == Playback::Playing && peer.status != Playback::Playing) {
+            if (softPreferred == peer.player.key)
+                softPreferred.clear();
+        } else if (peer.player.playing && (oldStatus != Playback::Playing || trackChanged)) {
+            if (!softPreferred.empty() && softPreferred != peer.player.key) {
+                auto it = peers.find(softPreferred);
+                if (it == peers.end() || !it->second.player.playing)
+                    softPreferred.clear();
+            }
+        }
+    }
+
     void readProperties(Peer &peer, bool isRoot) {
         struct Request {
             Worker &worker;
@@ -304,10 +322,14 @@ struct Media::Worker {
                 if (!reply)
                     return;
                 cache.properties.reset(g_variant_get_child_value(reply.get(), 0));
-                if (req->isRoot)
+                if (req->isRoot) {
                     peer.readIdentity();
-                else
+                } else {
+                    const auto oldStatus = peer.status;
+                    const auto oldActivity = peer.activity;
                     peer.readPlayback(true, true);
+                    self.onPeerPlaybackUpdated(peer, oldStatus, peer.activity != oldActivity);
+                }
             },
             new Request{*this, peer.player.key, peer.generation, cache.revision, isRoot});
     }
@@ -341,10 +363,14 @@ struct Media::Worker {
         }
         if (updated) {
             cache.properties.reset(g_variant_ref_sink(g_variant_dict_end(&merged)));
-            if (isRoot)
+            if (isRoot) {
                 peer.readIdentity();
-            else
+            } else {
+                const auto oldStatus = peer.status;
+                const auto oldActivity = peer.activity;
                 peer.readPlayback(metadata, position);
+                onPeerPlaybackUpdated(peer, oldStatus, peer.activity != oldActivity);
+            }
         } else {
             g_variant_dict_clear(&merged);
         }
@@ -396,6 +422,8 @@ struct Media::Worker {
     }
 
     void ownerChanged(const std::string &key, const char *owner) {
+        if (isPlayerCtld(key))
+            return;
         auto it = peers.find(key);
         if (it != peers.end()) {
             if (it->second.owner == owner)
@@ -405,6 +433,8 @@ struct Media::Worker {
         if (!*owner) {
             if (manual == key)
                 manual.clear();
+            if (softPreferred == key)
+                softPreferred.clear();
             return;
         }
         auto &peer = peers.try_emplace(key, ++generation, owner, key).first->second;
@@ -443,9 +473,17 @@ struct Media::Worker {
     }
 
     void choosePlayer() {
+        auto usable = [](const Peer &p) {
+            return p.status == Playback::Playing || p.status == Playback::Paused;
+        };
         auto pinned = peers.find(manual);
-        if (pinned != peers.end() && pinned->second.status != Playback::Unknown) {
+        if (pinned != peers.end() && usable(pinned->second)) {
             selected = manual;
+            return;
+        }
+        auto preferred = peers.find(softPreferred);
+        if (preferred != peers.end() && usable(preferred->second)) {
+            selected = softPreferred;
             return;
         }
         const Peer *first = nullptr, *paused = nullptr, *playing = nullptr, *current = nullptr;
@@ -468,8 +506,23 @@ struct Media::Worker {
 
     void execute(const Command &command) {
         if (command.op == Op::Select) {
-            if (command.key.empty() || peers.contains(command.key))
+            if (command.key.empty()) {
+                manual.clear();
+                softPreferred.clear();
+            } else if (peers.contains(command.key)) {
+                softPreferred = command.key;
+                if (!manual.empty() && manual != command.key)
+                    manual.clear();
+            }
+            return;
+        }
+        if (command.op == Op::Pin) {
+            if (command.key.empty()) {
+                manual.clear();
+            } else if (peers.contains(command.key)) {
                 manual = command.key;
+                softPreferred.clear();
+            }
             return;
         }
         choosePlayer();
@@ -482,6 +535,7 @@ struct Media::Worker {
         GVariant *args = nullptr;
         switch (command.op) {
         case Op::Select:
+        case Op::Pin:
             break;
         case Op::PlayPause:
             if (player.playing ? player.canPause : player.canPlay)
@@ -658,6 +712,7 @@ void Media::drain() {
 }
 
 void Media::select(std::string key) { worker->send({Op::Select, std::move(key)}); }
+void Media::pin(std::string key) { worker->send({Op::Pin, std::move(key)}); }
 void Media::playPause() { worker->send({Op::PlayPause}); }
 void Media::next() { worker->send({Op::Next}); }
 void Media::previous() { worker->send({Op::Previous}); }

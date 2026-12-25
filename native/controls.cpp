@@ -1268,16 +1268,12 @@ class Flyout final : public Surface {
         const string &art = view.art;
         const string &identity = view.identity;
         const bool hasLyric = view.hasLyric;
-        const float lyricH = hasLyric
-                                 ? 10.f + (view.lyric.empty() ? 0.f : 18.f) + (view.nextLyric.empty() ? 0.f : 16.f) +
-                                       6.f
-                                 : 0.f;
         const size_t rows = p && host.media->players.size() > 1 ? host.media->players.size() : 0;
         const bool spectrumBand = has && host.spectrum && host.config.showAudioSpectrum && !reduce;
         const float sourcesH = rows ? float(rows) * 28.f + 4.f : 0.f;
-        const float cardInnerH = has ? (180.f + sourcesH + lyricH) : 72.f;
+        const float cardInnerH = has ? (180.f + sourcesH) : 72.f;
         const float length = 16.f + cardInnerH;
-        const float w = 420.f;
+        const float w = hasLyric ? 480.f : 420.f;
         const float inW = w - 32.f;
         rootPanel(w, min(558.f, 48.f + length));
         header(r, "媒体", "music", w);
@@ -1299,9 +1295,43 @@ class Flyout final : public Surface {
         }
         const float rightX = 128.f;
         const float rightW = w - 16.f - rightX;
-        line(area, r, title.empty() ? identity : title, rightX, 26.f, rightW, 13.f, FontWeight::Bold);
-        if (!artist.empty())
-            line(area, r, artist, rightX, 44.f, rightW, 11.f, FontWeight::Normal, true);
+        const string shownTitle = title.empty() ? identity : title;
+        if (hasLyric) {
+            // Place original + translated lyrics beside the title/artist block so the
+            // spectrum stays full-width underneath without adding a bottom lyric strip.
+            auto measureOne = [&](const string &s, float sz, FontWeight fw) {
+                if (s.empty())
+                    return 0.f;
+                auto *probe = label(area, s, sz, inkColor, fw);
+                probe->setMaxLines(1);
+                probe->measure(r);
+                const float pw = probe->width();
+                area.removeChild(probe);
+                return pw;
+            };
+            const float natInfoW = max(measureOne(shownTitle, 13.f, FontWeight::Bold),
+                                       measureOne(artist, 11.f, FontWeight::Normal));
+            const float infoW = clamp(natInfoW, 116.f, 160.f);
+            line(area, r, shownTitle, rightX, 26.f, infoW, 13.f, FontWeight::Bold);
+            if (!artist.empty())
+                line(area, r, artist, rightX, 44.f, infoW, 11.f, FontWeight::Normal, true);
+            const float lyricBarX = round(rightX + infoW + 10.f);
+            const float lyricX = lyricBarX + 9.f;
+            const float lyricW = max(1.f, w - 16.f - lyricX);
+            place(*box(area, accent, 1.5f), lyricBarX, 18.f, 3.f, 35.f);
+            if (!view.lyric.empty() && !view.nextLyric.empty()) {
+                line(area, r, view.lyric, lyricX, 26.f, lyricW, 12.f, FontWeight::SemiBold);
+                line(area, r, view.nextLyric, lyricX, 44.f, lyricW, 11.f, FontWeight::Normal, true);
+            } else if (!view.lyric.empty()) {
+                line(area, r, view.lyric, lyricX, 35.f, lyricW, 12.f, FontWeight::SemiBold);
+            } else if (!view.nextLyric.empty()) {
+                line(area, r, view.nextLyric, lyricX, 35.f, lyricW, 11.f, FontWeight::Normal, true);
+            }
+        } else {
+            line(area, r, shownTitle, rightX, 26.f, rightW, 13.f, FontWeight::Bold);
+            if (!artist.empty())
+                line(area, r, artist, rightX, 44.f, rightW, 11.f, FontWeight::Normal, true);
+        }
         if (spectrumBand) {
             mediaSpectrum.mount(area);
             if (auto *band = mediaSpectrum.rootNode())
@@ -1361,7 +1391,11 @@ class Flyout final : public Surface {
                 auto *idLbl = label(area, item.identity, 11.f, inkColor, FontWeight::Bold);
                 idLbl->setMaxWidth(126.f);
                 alignText(r, *idLbl, 26.f, curY + 13.f);
-                const string summary = !item.title.empty() ? item.title : item.artist;
+                const string summary = !item.title.empty() ? item.title
+                                       : !item.artist.empty() ? item.artist
+                                       : item.playing         ? "播放中"
+                                       : item.paused          ? "已暂停"
+                                                              : "已停止";
                 const float sumX = round(26.f + idLbl->width() + 10.f);
                 const float sumW = w - 48.f - sumX;
                 if (!summary.empty() && sumW > 12.f)
@@ -1385,16 +1419,6 @@ class Flyout final : public Surface {
                 curY += 28.f;
             }
             curY += 2.f;
-        }
-        if (hasLyric) {
-            place(*box(area, accent, 2.f), 16.f, curY + 4.f, 3.f, max(12.f, lyricH - 12.f));
-            float ty = curY + 4.f;
-            if (!view.lyric.empty()) {
-                line(area, r, view.lyric, 26.f, ty + 8.f, w - 48.f, 12.f, FontWeight::SemiBold);
-                ty += 18.f;
-            }
-            if (!view.nextLyric.empty())
-                line(area, r, view.nextLyric, 26.f, ty + 7.f, w - 48.f, 11.f, FontWeight::Normal, true);
         }
     }
     void syncPopClock(bool snap = false) {
@@ -2077,7 +2101,7 @@ class Flyout final : public Surface {
             break;
         case Action::MediaPin: {
             const bool unpin = a.id != 0 || (!host.media->pinned.empty() && host.media->pinned == a.key);
-            host.media->select(unpin ? "" : a.key);
+            host.media->pin(unpin ? "" : a.key);
             break;
         }
         case Action::Dismiss:
