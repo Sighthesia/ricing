@@ -9,6 +9,7 @@
 #include "lyrics.h"
 #include "bar_state.h"
 #include "panel.h"
+#include "ripple.h"
 #include "spectrum.h"
 #include "tray.h"
 #include <poll.h>
@@ -110,6 +111,7 @@ class Controls {
     uint32_t themeRevision = 0;
     bool light = false;
     bool suppressEffects = false;
+    RipplePulseService ripple;
     int bluetoothState = 0, bluetoothSignal = 0, bluetoothCharge = -1;
     bool remoteDnd = false, remoteUnread = false, remoteNotices = false;
     bool musicShuffle = false;

@@ -1,4 +1,5 @@
 #include "bar.h"
+#include "cards.h"
 #include "app_theme.h"
 #include "appearance_sources.h"
 #include "bridge.h"
@@ -458,6 +459,14 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     bool lastEffectiveEffectsSuppressed = false;
     if (shell) {
         barHost = make_unique<BarHost>(wayland, renderer, index, managed);
+        barHost->controls.ripple.setEnabled(barHost->settings.ripplePulse);
+        barHost->controls.ripple.setStartupMuted(true);
+        barHost->controls.ripple.onChanged = [&] {
+            for (auto &b : bars)
+                b->wakeRipple();
+            if (barHost && barHost->controls.toasts)
+                barHost->controls.toasts->wakeRipple();
+        };
         barHost->controls.onFocusWindow = [&](uint64_t id) { niri.focusWindow(id); };
         barHost->controls.onOpenPreferences = [&] {
             if (togglePreferences)
@@ -871,6 +880,9 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         lastEffectiveEffectsSuppressed = nextSuppress;
         lazer::setReducedMotion(nextReduce);
         barHost->controls.suppressEffects = nextSuppress;
+        barHost->controls.ripple.setSuppressEffects(nextSuppress);
+        if (nextReduce)
+            barHost->controls.ripple.clear();
         if (wallpaperConfig.reducedMotion != nextReduce) {
             wallpaperConfig.reducedMotion = nextReduce;
             for (auto &w : wallpapers)
@@ -992,6 +1004,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             barHost->controls.standalone->syncPowerSettings();
         if (syncPowerSavingState)
             syncPowerSavingState();
+        barHost->controls.ripple.setEnabled(next.ripplePulse);
         if (palettes && palettes->valid())
             applyPalette();
         for (auto &b : bars) {
@@ -1255,6 +1268,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 if (poll(&pending, 1, 0) == 0) {
                     barsStarted = true;
                     outputsDirty = true;
+                    barHost->controls.ripple.setStartupMuted(false);
                 }
             }
             if (outputsDirty || ranges::any_of(bars, [](const unique_ptr<Bar> &b) { return b->finished; }) ||
@@ -1457,6 +1471,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                     look = lazer::Look(string_view(cmd).substr(5));
                     if (barHost) {
                         barHost->controls.hostLook = look;
+                        if (look.reduce)
+                            barHost->controls.ripple.clear();
                         barHost->controls.refresh();
                         for (auto &b : bars)
                             b->invalidate();
@@ -1776,6 +1792,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     }
     wayland.setOutputLifecycleCallbacks({}, {});
     wayland.setOutputChangeCallback({});
+    if (barHost)
+        barHost->controls.ripple.onChanged = {};
     panel.reset();
     bars.clear();
     wallpapers.clear();

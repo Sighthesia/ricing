@@ -456,6 +456,7 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look,
     toggle(0, "syncSystemTheme", "同步系统亮暗", "appearance.syncSystemTheme", true);
     toggle(0, "syncAppThemes", "同步应用主题", "appearance.syncAppThemes", false);
     toggle(0, "terminalClearText", "透明终端清晰字", "appearance.terminalClearText", true);
+    toggle(0, "ripplePulseEnabled", "辉光脉冲", "appearance.ripplePulseEnabled", true);
     toggle(0, "flashGlowEnabled", "闪烁光晕", "appearance.flashGlowEnabled", true);
     choice(0, "reducedMotionMode", "减弱动效", "appearance.reducedMotionMode", {"off", "auto", "on"},
            {"关闭", "电池自动", "始终开启"}, "off", true, "", "省电 动效 reduced motion power save");

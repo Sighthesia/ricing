@@ -74,7 +74,7 @@ struct BarSettings {
     }
     std::vector<std::string> pinnedTrayKeys;
     bool managed = false;
-    bool layoutValid = true, flashGlow = true;
+    bool layoutValid = true, flashGlow = true, ripplePulse = true;
     unsigned unsupported = 0;
     bool applyLayout(std::string_view);
     bool contains(std::string_view key) const;

@@ -1,4 +1,5 @@
 #include "bar.h"
+#include "ripple.h"
 #include "widget_settings.h"
 #include "launcher_motion.h"
 #include "style.h"
@@ -240,6 +241,7 @@ class BarScene {
     AppIndex &index;
     Color text, sub, accentColor = accent, inactiveColor = inactive;
     Node *content = nullptr;
+    RippleNode *rippleNode = nullptr;
     Box *edgeHint = nullptr;
     Node *bezel = nullptr;
     struct WedgeCache {
@@ -293,6 +295,8 @@ class BarScene {
     string lastVolumeLabel;
     long long volumeReadoutUntil = 0;
     long long readoutArmedAt = 0;
+    int lastRippleVolume = -1, lastRippleBrightness = -1, lastRippleBluetooth = -1, lastRippleBattery = -1,
+        lastRippleNetwork = -1;
     Box *underline = nullptr;
     bool hadFocus = false;
     string clockTime, date;
@@ -2645,6 +2649,7 @@ class BarScene {
         clockDialHand = nullptr;
         spaces.clear();
         activeFill = underline = nullptr;
+        rippleNode = nullptr;
         if (content)
             root.removeChild(content);
         if (edgeHint)
@@ -2670,6 +2675,10 @@ class BarScene {
         auto bg = surface;
         bg.a = config.opacity;
         place(*box(*content, bg), 0, 0, w, h);
+        rippleNode = child<RippleNode>(*content);
+        place(*rippleNode, 0.f, 0.f, w, h);
+        rippleNode->setHitTestVisible(false);
+        rippleNode->setVisible(false);
         edgeHint = box(root, surface, 0);
         place(*edgeHint, 0, config.bottom ? max(0.f, h - float(FullscreenReveal::stripHeight)) : 0.f, w,
               min(float(FullscreenReveal::stripHeight), h));
@@ -2947,6 +2956,13 @@ class BarScene {
         layoutDrag = {};
     }
 
+    float widgetCenterX(string_view key) const {
+        for (const auto &sb : slotBounds)
+            if (sb.key == key && sb.width > 0.f)
+                return sb.x + sb.width * 0.5f;
+        return -1.f;
+    }
+
     int sectionAtX(float px) const {
         for (int i = 0; i < 3; ++i) {
             if (px >= sectionBounds[i].left - 6.f && px <= sectionBounds[i].right + 6.f)
@@ -3017,6 +3033,52 @@ class BarScene {
         const bool showSeconds = config.clockHasSeconds || (config.clockRolling && (minute == 0 || minute == 59));
         auto stamp = showSeconds ? now : now / 60;
         const long long nowMicros = micros();
+        {
+            auto sinkDev = host.controls.sink();
+            const int volStep = sinkDev ? (sinkDev->muted ? 0 : clamp(sinkDev->volume, 0, 100)) : -1;
+            const auto &bd = host.controls.devices.brightness;
+            const int brightStep = bd.known && bd.percent >= 0 ? bd.percent : next.brightness;
+            const auto &bt = host.controls.devices.bluetooth;
+            const int btStep = bt.known ? (bt.available ? (bt.enabled ? 1 : 0) : -1)
+                                        : (host.controls.bluetoothState > 0 ? (host.controls.bluetoothState == 2 ? 1 : 0)
+                                                                            : -1);
+            const auto &bat = host.controls.devices.battery;
+            const int batStep = bat.known && bat.ready ? bat.percent : next.battery;
+            const auto &nd = host.controls.devices.network;
+            const bool nEth = nd.known ? nd.ethernetConnected : next.network == "ethernet";
+            const bool nWifiUp = nd.known ? nd.wifiConnected : next.network == "wifi";
+            const bool nConn = nd.known && nd.connecting;
+            const int netStep = nEth ? 100
+                              : nConn ? 100
+                              : nWifiUp ? clamp(nd.known ? nd.signal : 100, 0, 100)
+                                        : ((nd.known || !next.network.empty()) ? 0 : -1);
+            auto noteRipple = [&](const char *id, int &prev, int cur) {
+                if (cur < 0)
+                    return;
+                if (prev < 0) {
+                    prev = cur;
+                    return;
+                }
+                if (cur == prev)
+                    return;
+                prev = cur;
+                if (nowMicros < readoutArmedAt || bar.reduceMotion())
+                    return;
+                const float cx = widgetCenterX(id);
+                if (cx < 0.f)
+                    return;
+                auto [sw, sh] = bar.outputExtent();
+                const float ox = float(config.margin) + cx;
+                const float oy = (config.bottom ? float(sh - config.margin - bar.height()) : float(config.margin)) +
+                                 float(bar.height()) * 0.5f;
+                host.controls.ripple.trigger(bar.outputName(), ox, oy);
+            };
+            noteRipple("volume", lastRippleVolume, volStep);
+            noteRipple("brightness", lastRippleBrightness, brightStep);
+            noteRipple("bluetooth", lastRippleBluetooth, btStep);
+            noteRipple("battery", lastRippleBattery, batStep);
+            noteRipple("network", lastRippleNetwork, netStep);
+        }
         const int curBright = brightnessPercent();
         if (lastBrightness >= 0 && curBright >= 0 && curBright != lastBrightness &&
             config.brightnessReadout == "transient" && nowMicros >= readoutArmedAt) {
@@ -3177,6 +3239,14 @@ class BarScene {
         }
         if (content)
             content->setPosition(0, round((1.f - bar.reveal.progress) * (config.bottom ? bar.height() : -float(bar.height()))));
+        if (rippleNode) {
+            auto [sw, sh] = bar.outputExtent();
+            const float ox = float(config.margin);
+            const float oy = (config.bottom ? float(sh - config.margin - bar.height()) : float(config.margin)) +
+                             (content ? content->y() : 0.f);
+            moving |= rippleNode->sync(host.controls.ripple, bar.outputName(), ox, oy, float(sw), float(sh), 0.f,
+                                       light, accentColor, micros());
+        }
         if (edgeHint)
             edgeHint->setOpacity(bar.reveal.hintOpacity);
         auto selected = bar.revealed() ? hit() : Target{};
@@ -3712,6 +3782,7 @@ bool BarHost::applyStandalone(const BarSettings &nextInput, bool &moved, bool &s
     const bool oldTranslated = settings.preferTranslatedLyrics;
     const auto oldDesktopLabel = settings.activeDesktopLabel;
     const auto oldNotifications = settings.notifications;
+    const bool oldRipplePulse = settings.ripplePulse;
     settings = std::move(next);
     moved = oldHeight != settings.height || oldBottom != settings.bottom || oldMargin != settings.margin;
     sectionsChanged = oldSections != settings.sections || oldInstanceKeys != settings.instanceKeys;
@@ -3732,7 +3803,8 @@ bool BarHost::applyStandalone(const BarSettings &nextInput, bool &moved, bool &s
                     oldMonoFontFamily != settings.monoFontFamily ||
                     fabs(oldMonoFontScale - settings.monoFontScale) > 0.001f ||
                     oldUiFontFamily != settings.uiFontFamily ||
-                    fabs(oldUiFontScale - settings.uiFontScale) > 0.001f;
+                    fabs(oldUiFontScale - settings.uiFontScale) > 0.001f ||
+                    oldRipplePulse != settings.ripplePulse;
     const auto &n = settings.notifications;
     if (oldNotifications.dnd != n.dnd || oldNotifications.maxVisible != n.maxVisible ||
         oldNotifications.timeoutLow != n.timeoutLow || oldNotifications.timeout != n.timeout ||
@@ -3963,6 +4035,7 @@ void Bar::invalidate() {
     scene->dirty = true;
     requestUpdate();
 }
+void Bar::wakeRipple() { requestUpdate(); }
 Bar::Bar(WaylandConnection &w, RenderContext &r, Niri &state, AppIndex &apps, BarHost &shared, wl_output *targetOutput,
          string outputName)
     : Surface(w), host(shared), targetOutput_(targetOutput), output_(std::move(outputName)),

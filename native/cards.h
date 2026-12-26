@@ -28,7 +28,9 @@ class ToastStack final : public Surface {
     ToastStack(Controls &, WaylandConnection &, RenderContext &, wl_output *targetOutput = nullptr);
     ~ToastStack() override;
     wl_output *targetOutput() const { return output; }
+    std::pair<int, int> outputExtent() const;
     bool initialize() override;
     void refresh();
+    void wakeRipple();
     void pointer(const PointerEvent &);
 };

@@ -307,6 +307,7 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
     };
     out.sunrise = minutes("autoSunrise", out.sunrise);
     out.sunset = minutes("autoSunset", out.sunset);
+    out.ripplePulse = value(appearance, "ripplePulseEnabled", true);
     out.flashGlow = value(appearance, "flashGlowEnabled", true);
     out.opacity = clamp(value(appearance, "panelOpacity", .9f), .35f, 1.f);
     out.wallpaperPath = value(appearance, "wallpaperPath", ""s);

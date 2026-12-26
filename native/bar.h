@@ -80,6 +80,7 @@ class Bar final : public Surface {
     void onLayoutChanged(bool moved);
     bool revealed() const { return reveal.revealed; }
     void invalidate();
+    void wakeRipple();
     ~Bar() override;
     bool initialize() override;
     void pointer(const PointerEvent &);

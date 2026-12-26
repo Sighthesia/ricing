@@ -4265,6 +4265,7 @@ Controls::Controls(WaylandConnection &w, RenderContext &r, const BarSettings &se
         notices->onHostIntent = [](string line) { sendHost(line); };
     }
     media = make_unique<Media>();
+    ripple.durationMs = lazer::glowSweep;
     syncSources();
     syncSpectrum();
 }
@@ -5047,6 +5048,7 @@ void Controls::dispatch(const vector<pollfd> &fds) {
 }
 bool Controls::tick() {
     bool changed = false;
+    ripple.prune(micros());
     syncSpectrum();
     if (lyrics)
         lyrics->update(lyricsPlayback(player()), micros() / 1000, config.preferTranslatedLyrics);
