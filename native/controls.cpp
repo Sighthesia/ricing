@@ -279,7 +279,13 @@ class Flyout final : public Surface {
     Rect mainRect{}, subRect{};
     Tween reveal, slide, handoffT, scroll[2];
     bool handoff = false;
-    float fromX = 0, fromW = 0, fromH = 0, handoffDir = 1.f;
+    float fromX = 0, fromW = 0, fromH = 0, handoffDir = 1.f, handoffDur = page, handoffBaseDur = page;
+    bool handoffShortened = false;
+    float handoffStartP = 0.f, handoffShortDur = page, handoffShortRatio = 1.f;
+    long long handoffShortStart = 0;
+    Control pendingOwner{};
+    float pendingAnchor = 0.f;
+    bool pendingPin = false, hasPending = false;
     float maxScroll[2]{};
     float px = -1, py = -1, anchor;
     int monthOffset = 0;
@@ -2394,6 +2400,9 @@ class Flyout final : public Surface {
         } else if (handoff && face && (outHeader || outBody)) {
             // Live refresh of the arriving panel while an exchange is in flight:
             // keep `face` and the departing layers intact, only rebuild incoming.
+            if (hintView)
+                hintView->detach();
+            clearCtxHandles();
             if (headerLayer)
                 face->removeChild(headerLayer);
             if (bodyLayer)
@@ -2783,7 +2792,14 @@ class Flyout final : public Surface {
         float frameH = mainRect.h;
         float inX = 0.f, outX = 0.f;
         if (handoff) {
-            moving |= handoffT.advance(page, reduce, Ease::OutCubic);
+            if (handoffShortened) {
+                const float t =
+                    reduce || handoffShortDur <= 0.f ? 1.f : unit(elapsed(handoffShortStart) / handoffShortDur);
+                handoffT.current = lerp(handoffStartP, 1.f, evalShortCurve(t, handoffShortRatio));
+                moving |= t < 1.f;
+            } else {
+                moving |= handoffT.advance(handoffDur, reduce, Ease::OutCubic);
+            }
             const float p = handoffT.current;
             const float cx = lerp(fromX, mainRect.x, p);
             const float cw = lerp(fromW, mainRect.w, p);
@@ -2794,9 +2810,9 @@ class Flyout final : public Surface {
             // Quick BarPopupMotion.exchangeGeometry: one seam shared by both faces
             // so the outgoing panel pushes out as the incoming panel slides in.
             const float outW = fromFaceW > 0.f ? fromFaceW : fromW;
-            const float seam = handoffDir > 0.f ? (1.f - p) * fromW : p * mainRect.w;
-            inX = handoffDir > 0.f ? seam : seam - mainRect.w;
-            outX = handoffDir > 0.f ? seam - outW : seam;
+            const float seamPx = round(handoffDir > 0.f ? (1.f - p) * fromW : p * mainRect.w);
+            inX = handoffDir > 0.f ? seamPx : seamPx - mainRect.w;
+            outX = handoffDir > 0.f ? seamPx - outW : seamPx;
             if (outBody) {
                 const float needH = max(fromBodyH, ch - (fromHasHeader ? 47.f : 0.f));
                 outBody->setSize(outW, max(1.f, needH));
@@ -2807,10 +2823,22 @@ class Flyout final : public Surface {
             }
             if (p >= 1.f) {
                 handoff = false;
+                handoffShortened = false;
+                handoffStartP = 0.f;
                 clearOutgoing();
                 if (bodyLayer)
                     bodyLayer->setSize(mainRect.w, bodyHeight());
                 inX = 0.f;
+                if (hasPending) {
+                    Control next = std::move(pendingOwner);
+                    const float nextX = pendingAnchor;
+                    const bool nextPin = pendingPin;
+                    clearPendingHandoff();
+                    if (!closing && !finished) {
+                        show(std::move(next), nextX, nextPin);
+                        moving = true;
+                    }
+                }
             }
         } else if (tabSwapping && tabFromH > 0.f) {
             const float ch = lerp(tabFromH, mainRect.h, tabSlide.current);
@@ -3391,10 +3419,42 @@ class Flyout final : public Surface {
         setRunning(true);
         return true;
     }
+    static float evalShortCurve(float t, float ratio) {
+        t = unit(t);
+        const float mt = 1.f - t;
+        return 3.f * mt * mt * t * ratio + 3.f * mt * t * t + t * t * t;
+    }
+    void clearPendingHandoff() {
+        hasPending = false;
+        pendingOwner = {};
+    }
+    void restoreHandoffClock() {
+        if (!handoffShortened)
+            return;
+        const float p = unit(handoffT.current);
+        handoffShortened = false;
+        handoffStartP = 0.f;
+        handoffDur = max(1.f, handoffBaseDur * cbrtf(max(0.f, 1.f - p)));
+        handoffT.from = p;
+        handoffT.to = 1.f;
+        handoffT.start = micros();
+    }
+    void cancelPending() {
+        if (!hasPending)
+            return;
+        clearPendingHandoff();
+        restoreHandoffClock();
+        requestUpdate();
+    }
+    bool isPendingHint() const { return hasPending && pendingOwner.type == Control::Hint; }
     void show(Control c, float x, bool pin) {
         if (owner == c && closing && !finished) {
             // Interrupted close on the same popup (e.g. re-hovering tray menu):
             // reverse in place from reveal.current (and preserve submenu state).
+            if (hasPending) {
+                clearPendingHandoff();
+                restoreHandoffClock();
+            }
             closing = false;
             partialRetract = false;
             reveal.target(1);
@@ -3404,6 +3464,53 @@ class Flyout final : public Surface {
             trace("popup_resume", "type=%d reveal=%.3f anchor=%.0f", int(owner.type), reveal.current, anchor);
             requestUpdate();
             return;
+        }
+        if (owner == c && !closing && !finished && hasPending) {
+            clearPendingHandoff();
+            restoreHandoffClock();
+            trace("popup_handoff_cancel", "type=%d", int(owner.type));
+        }
+        const bool reviveClosing = closing && !finished && reveal.current > 0.001f;
+        if (owner != c && handoff && !finished && !reduce && (!closing || reviveClosing)) {
+            const float p = unit(handoffT.current);
+            const float rem = max(0.f, 1.f - p);
+            if (rem > 0.001f) {
+                // Quick BarPopupHost.qml: while an exchange is already in flight,
+                // keep both faces intact, shorten the active leg ONCE with
+                // continuous velocity, and queue the latest target to glide next.
+                if (hasPending && pendingOwner == c) {
+                    pendingAnchor = x;
+                    pendingPin = pin;
+                } else {
+                    pendingOwner = std::move(c);
+                    pendingAnchor = x;
+                    pendingPin = pin;
+                    hasPending = true;
+                }
+                if (reviveClosing) {
+                    closing = false;
+                    partialRetract = false;
+                    reveal.target(1);
+                }
+                if (!handoffShortened) {
+                    const float outgoing = handoffBaseDur * cbrtf(rem);
+                    const float dur = max(1.f, min(outgoing, fast * rem));
+                    handoffShortened = true;
+                    handoffStartP = p;
+                    handoffShortDur = dur;
+                    handoffShortRatio = outgoing > 0.f ? min(1.f, dur / outgoing) : 1.f;
+                    handoffShortStart = micros();
+                }
+                trace("popup_handoff_queue", "type=%d p=%.3f dur=%.0f revive=%d", int(pendingOwner.type), p,
+                      handoffShortDur, reviveClosing ? 1 : 0);
+                requestUpdate();
+                return;
+            }
+            handoff = false;
+            handoffShortened = false;
+            handoffStartP = 0.f;
+            clearPendingHandoff();
+            clearOutgoing();
         }
         if (owner != c || closing) {
             path.clear();
@@ -3447,18 +3554,44 @@ class Flyout final : public Surface {
             resetCtxMenuState();
             if (host.tray && (owner.type == Control::Item || c.type == Control::Item))
                 host.tray->openMenu(c.type == Control::Item ? c.key : "");
-            const bool seamSwitch = face && !closing && owner.type != Control::None && owner != c && !reduce;
+            // A far hover hop outlives the 100ms leave grace, so the old panel
+            // is already retracting when the new target lands. While it is
+            // still visible, exchange into the new panel (QML isExiting
+            // replacement) instead of jump(0)-recreating it at the new anchor.
+            const bool seamSwitch = face && owner.type != Control::None && owner != c && !reduce
+                                    && (!closing || reviveClosing);
             if (seamSwitch) {
                 fromX = handoff ? face->x() : mainRect.x;
                 fromW = handoff ? face->width() : mainRect.w;
                 fromH = handoff ? face->height() : mainRect.h;
-                handoffDir = (x + host.config.margin >= anchor) ? 1.f : -1.f;
+                const float nextAnchor = x + host.config.margin;
+                const float fromCenter = fromX + fromW * 0.5f;
+                handoffDir = nextAnchor >= fromCenter ? 1.f : -1.f;
+                // Far hops must glide, not streak: stretch the seam clock with
+                // anchor travel, capped so the arriving panel stays responsive.
+                handoffBaseDur = clamp(page + fabsf(nextAnchor - fromCenter) * 0.25f, page, 2.f * page);
+                handoffDur = handoffBaseDur;
+                handoffShortened = false;
+                handoffStartP = 0.f;
+                clearPendingHandoff();
                 handoff = true;
                 captureOutgoing = true;
                 handoffT.jump(0);
                 handoffT.target(1);
+                if (reviveClosing) {
+                    partialRetract = false;
+                    reveal.target(1);
+                    trace("popup_handoff_revive", "type=%d reveal=%.3f from_x=%.0f to_anchor=%.0f dur=%.0f",
+                          int(c.type), reveal.current, fromX, nextAnchor, handoffDur);
+                } else {
+                    trace("popup_handoff", "from=%d to=%d from_x=%.0f to_anchor=%.0f dur=%.0f", int(owner.type),
+                          int(c.type), fromX, nextAnchor, handoffDur);
+                }
             } else {
                 handoff = false;
+                handoffShortened = false;
+                handoffStartP = 0.f;
+                clearPendingHandoff();
                 captureOutgoing = false;
                 clearOutgoing();
                 partialRetract = false;
@@ -3477,6 +3610,10 @@ class Flyout final : public Surface {
     void hide() {
         if (closing)
             return;
+        if (hasPending) {
+            clearPendingHandoff();
+            restoreHandoffClock();
+        }
         closing = true;
         submenuDue = 0;
         drag.reset();
@@ -4397,6 +4534,8 @@ bool Controls::updateWindowHint(WindowHintState next, wl_output *output, float c
     if (!hint.held) {
         if (flyout && flyout->owner.type == Control::Hint)
             dismiss(false);
+        else if (flyout && flyout->isPendingHint())
+            flyout->cancelPending();
         trace("window_hint", "held=0");
         return true;
     }
@@ -4497,7 +4636,7 @@ void Controls::setBrightnessPercent(int pct) {
 void Controls::hover(Control c, float x, wl_output *output) {
     if (suppressed)
         return;
-    if (flyout && !flyout->closing && flyout->owner.type == Control::Hint && hint.held)
+    if (flyout && !flyout->closing && (flyout->owner.type == Control::Hint || flyout->isPendingHint()) && hint.held)
         return;
     if (overlay) {
         musicAnchor = x;
