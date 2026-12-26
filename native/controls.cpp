@@ -3782,7 +3782,7 @@ class Flyout final : public Surface {
             requestUpdate();
             return;
         }
-        if (e.type == P::Enter)
+        if (e.type == P::Enter || (e.type == P::Motion && owner.type != Control::Hint))
             host.inside(true);
         if (owner.type == Control::Hint && hintView && hintView->mounted()) {
             const float bx = px - mainRect.x;
@@ -4552,12 +4552,19 @@ bool Controls::updateWindowHint(WindowHintState next, wl_output *output, float c
                         }
                     }
                 }
-                if (!suppressed && itemOk && drawerOk && outputOk && ret.control.type != Control::None &&
-                    ret.control.type != Control::Hint) {
-                    trace("window_hint_restore", "type=%d anchor=%.0f pinned=%d", int(ret.control.type), ret.x,
-                          ret.pinned ? 1 : 0);
+                const bool stillOnWidget = hovered == ret.control && hoverOutput == ret.output;
+                const bool verifyInside = !ret.pinned && !stillOnWidget && !ret.fromWidget && hovered.type == Control::None;
+                const bool shouldRestore = ret.pinned || stillOnWidget || verifyInside;
+                if (!suppressed && shouldRestore && itemOk && drawerOk && outputOk &&
+                    ret.control.type != Control::None && ret.control.type != Control::Hint) {
+                    trace("window_hint_restore", "type=%d anchor=%.0f pinned=%d verify=%d", int(ret.control.type),
+                          ret.x, ret.pinned ? 1 : 0, verifyInside ? 1 : 0);
                     show(ret.control, ret.x, ret.pinned, ret.output);
+                    if (verifyInside)
+                        deadline = micros() + 150000;
                 } else {
+                    trace("window_hint_restore_skip", "type=%d hovered=%d from_widget=%d", int(ret.control.type),
+                          int(hovered.type), ret.fromWidget ? 1 : 0);
                     dismiss(false);
                 }
             } else {
@@ -4582,9 +4589,11 @@ bool Controls::updateWindowHint(WindowHintState next, wl_output *output, float c
         if (flyout && !flyout->closing && flyout->owner.type != Control::None &&
             flyout->owner.type != Control::Hint && flyout->owner.type != Control::Context &&
             !flyout->isPendingHint()) {
-            hintReturn = {true, flyout->owner, flyout->anchorX(), flyout->pinned, flyout->targetOutput()};
-            trace("window_hint_save", "type=%d anchor=%.0f pinned=%d", int(hintReturn.control.type), hintReturn.x,
-                  hintReturn.pinned ? 1 : 0);
+            const bool fromWidget = hovered == flyout->owner && hoverOutput == flyout->targetOutput();
+            hintReturn = {true, flyout->owner, flyout->anchorX(), flyout->pinned, fromWidget,
+                          flyout->targetOutput()};
+            trace("window_hint_save", "type=%d anchor=%.0f pinned=%d from_widget=%d", int(hintReturn.control.type),
+                  hintReturn.x, hintReturn.pinned ? 1 : 0, fromWidget ? 1 : 0);
         }
         show({Control::Hint}, centerX, false, output);
     }
@@ -4676,8 +4685,6 @@ void Controls::setBrightnessPercent(int pct) {
 void Controls::hover(Control c, float x, wl_output *output) {
     if (suppressed)
         return;
-    if (flyout && !flyout->closing && (flyout->owner.type == Control::Hint || flyout->isPendingHint()) && hint.held)
-        return;
     if (overlay) {
         musicAnchor = x;
         if (c.type == Control::Music)
@@ -4691,6 +4698,8 @@ void Controls::hover(Control c, float x, wl_output *output) {
         if (!p || !p->hasMenu)
             c = {};
     }
+    const bool hintActive =
+        flyout && !flyout->closing && (flyout->owner.type == Control::Hint || flyout->isPendingHint()) && hint.held;
     if (hovered == c && hoverOutput == output) {
         anchor = x;
         return;
@@ -4698,6 +4707,8 @@ void Controls::hover(Control c, float x, wl_output *output) {
     hovered = c;
     hoverOutput = output;
     anchor = x;
+    if (hintActive)
+        return;
     if (flyout && flyout->pinned)
         return;
     if (c.type == Control::None)

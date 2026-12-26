@@ -66,6 +66,7 @@ class Controls {
         Control control{};
         float x = 0.f;
         bool pinned = false;
+        bool fromWidget = false;
         wl_output *output = nullptr;
     } hintReturn;
     std::string displayedTrack;
