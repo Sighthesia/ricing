@@ -3375,6 +3375,7 @@ class Flyout final : public Surface {
     Control owner;
     bool pinned = false, openedAsHover = false, partialRetract = false, closing = false, finished = false;
     wl_output *targetOutput() const { return output; }
+    float anchorX() const { return anchor - host.config.margin; }
     Flyout(Controls &c, WaylandConnection &w, RenderContext &context, wl_output *target = nullptr)
         : Surface(w), host(c), output(target) {
         setRenderContext(&context);
@@ -3398,8 +3399,10 @@ class Flyout final : public Surface {
     bool initialize() override {
         if (!createWlSurface())
             return false;
+        // Keep popup/window-hint below the bar and launcher (LAYER_OVERLAY), matching
+        // Quick BarPopupHost.qml (WlrLayer.Top). Per-output on Niri.
         role = zwlr_layer_shell_v1_get_layer_surface(m_connection.extension<LayerShell>().shell, m_surface, output,
-                                                     ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "afloat-native-controls");
+                                                     ZWLR_LAYER_SHELL_V1_LAYER_TOP, "afloat-native-controls");
         if (!role)
             return false;
         static const zwlr_layer_surface_v1_listener listener{
@@ -4473,6 +4476,7 @@ void Controls::closeMusicOverlay(bool immediate) {
 }
 void Controls::openMusicPanel(wl_output *output, float anchorX) {
     deadline = 0;
+    hintReturn = {};
     if (overlay)
         closeMusicOverlay(false);
     if (sidebar)
@@ -4481,6 +4485,7 @@ void Controls::openMusicPanel(wl_output *output, float anchorX) {
 }
 void Controls::openSidebar(string_view page, wl_output *output) {
     deadline = 0;
+    hintReturn = {};
     if (flyout)
         flyout->hide();
     if (overlay)
@@ -4532,10 +4537,38 @@ bool Controls::updateWindowHint(string_view body, wl_output *output, float cente
 bool Controls::updateWindowHint(WindowHintState next, wl_output *output, float centerX) {
     hint = std::move(next);
     if (!hint.held) {
-        if (flyout && flyout->owner.type == Control::Hint)
-            dismiss(false);
-        else if (flyout && flyout->isPendingHint())
+        if (flyout && flyout->owner.type == Control::Hint) {
+            if (hintReturn.valid) {
+                HintReturn ret = std::move(hintReturn);
+                hintReturn = {};
+                const bool itemOk = ret.control.type != Control::Item || item(ret.control.key) != nullptr;
+                const bool drawerOk = ret.control.type != Control::Drawer || (tray && !tray->items.empty());
+                bool outputOk = !ret.output;
+                if (ret.output) {
+                    for (const auto &o : wayland.outputs()) {
+                        if (o.output == ret.output) {
+                            outputOk = true;
+                            break;
+                        }
+                    }
+                }
+                if (!suppressed && itemOk && drawerOk && outputOk && ret.control.type != Control::None &&
+                    ret.control.type != Control::Hint) {
+                    trace("window_hint_restore", "type=%d anchor=%.0f pinned=%d", int(ret.control.type), ret.x,
+                          ret.pinned ? 1 : 0);
+                    show(ret.control, ret.x, ret.pinned, ret.output);
+                } else {
+                    dismiss(false);
+                }
+            } else {
+                dismiss(false);
+            }
+        } else if (flyout && flyout->isPendingHint()) {
+            hintReturn = {};
             flyout->cancelPending();
+        } else {
+            hintReturn = {};
+        }
         trace("window_hint", "held=0");
         return true;
     }
@@ -4546,6 +4579,13 @@ bool Controls::updateWindowHint(WindowHintState next, wl_output *output, float c
         (!output || flyout->targetOutput() == output)) {
         flyout->updateHintInPlace(hint);
     } else {
+        if (flyout && !flyout->closing && flyout->owner.type != Control::None &&
+            flyout->owner.type != Control::Hint && flyout->owner.type != Control::Context &&
+            !flyout->isPendingHint()) {
+            hintReturn = {true, flyout->owner, flyout->anchorX(), flyout->pinned, flyout->targetOutput()};
+            trace("window_hint_save", "type=%d anchor=%.0f pinned=%d", int(hintReturn.control.type), hintReturn.x,
+                  hintReturn.pinned ? 1 : 0);
+        }
         show({Control::Hint}, centerX, false, output);
     }
     trace("window_hint", "held=1 ws=%d pos=%d windows=%zu prev=%zu next=%zu token=%d", hint.workspaceIndex,
@@ -4675,6 +4715,7 @@ void Controls::inside(bool entered) {
 }
 void Controls::click(Control c, float x, uint32_t button, wl_output *output) {
     deadline = 0;
+    hintReturn = {};
     if (c.type == Control::Context) {
         show(c, x, true, output);
         return;
@@ -4799,6 +4840,7 @@ void Controls::wheel(Control c, const PointerEvent &e) {
 }
 void Controls::dismiss(bool immediate) {
     deadline = 0;
+    hintReturn = {};
     if (immediate) {
         hovered = {};
         hoverOutput = nullptr;
@@ -4813,9 +4855,29 @@ void Controls::dismiss(bool immediate) {
     if (sidebar)
         closeSidebar(immediate);
 }
+void Controls::dismissForOverlay() {
+    deadline = 0;
+    hintReturn = {};
+    hovered = {};
+    hoverOutput = nullptr;
+    if (flyout && flyout->owner.type == Control::Hint) {
+        // Let the window hint play its normal retract underneath the launcher overlay.
+        flyout->hide();
+    } else if (flyout) {
+        flyout->hide();
+        if (!flyoutDispatching)
+            flyout.reset();
+    }
+    if (overlay)
+        closeMusicOverlay(true);
+    if (sidebar)
+        closeSidebar(true);
+}
 void Controls::outputRemoved(wl_output *output) {
     if (!output)
         return;
+    if (hintReturn.valid && hintReturn.output == output)
+        hintReturn = {};
     if (hoverOutput == output) {
         hoverOutput = nullptr;
         hovered = {};

@@ -61,6 +61,13 @@ class Controls {
     uint32_t lastAxis = 0;
     uint64_t mediaRevision = 0, noticeRevision = 0;
     bool holding = false;
+    struct HintReturn {
+        bool valid = false;
+        Control control{};
+        float x = 0.f;
+        bool pinned = false;
+        wl_output *output = nullptr;
+    } hintReturn;
     std::string displayedTrack;
     void show(Control, float x, bool pin, wl_output *output = nullptr);
 
@@ -148,6 +155,7 @@ class Controls {
     void closeSidebar(bool immediate = false);
     void wheel(Control, const PointerEvent &);
     void dismiss(bool immediate = false);
+    void dismissForOverlay();
     void outputRemoved(wl_output *output);
     void inside(bool entered);
     void pointer(const PointerEvent &);

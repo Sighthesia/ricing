@@ -717,7 +717,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             }
             prewarm = false;
             if (barHost) {
-                barHost->controls.dismiss(true);
+                barHost->controls.dismissForOverlay();
                 barHost->controls.suppressed = true;
             }
         }
