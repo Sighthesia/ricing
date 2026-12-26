@@ -5096,8 +5096,12 @@ bool Controls::tick() {
             }
         }
     }
-    bool center = (flyout && !flyout->closing && flyout->owner.type == Control::Center) ||
-                  (sidebar && !sidebar->isClosing());
+    const bool centerOpen = flyout && !flyout->finished && flyout->owner.type == Control::Center;
+    const bool sidebarCovers = sidebar && !sidebar->isFinished() &&
+                               (!config.noticePosition.ends_with("left") || sidebar->activePage() == "notifications");
+    const bool center = (flyout && !flyout->closing && flyout->owner.type == Control::Center) ||
+                        (sidebar && !sidebar->isClosing() &&
+                         (!config.noticePosition.ends_with("left") || sidebar->activePage() == "notifications"));
     if (holding != center) {
         holding = center;
         notices->suppress(center);
@@ -5110,11 +5114,10 @@ bool Controls::tick() {
         refresh(Control::Center);
         changed = true;
     }
-    if (suppressed || (flyout && !flyout->finished) || (sidebar && !sidebar->isFinished()) || notices->dnd ||
-        (toasts && toasts->finished))
+    const bool hideToasts = suppressed || centerOpen || sidebarCovers || notices->dnd;
+    if (hideToasts || (toasts && toasts->finished))
         toasts.reset();
-    if (!suppressed && !flyout && !sidebar && !notices->dnd && !toasts &&
-        ranges::any_of(notices->history, &Notices::Entry::popup)) {
+    if (!hideToasts && !toasts && ranges::any_of(notices->history, &Notices::Entry::popup)) {
         wl_output *primary = wayland.outputs().empty() ? nullptr : wayland.outputs().front().output;
         toasts = make_unique<ToastStack>(*this, wayland, context, primary);
         if (!toasts->initialize())

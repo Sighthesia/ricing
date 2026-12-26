@@ -450,6 +450,7 @@ struct RightSidebar::Impl {
     // Notifications fling & staggered clear state
     vector<FlingCard> flingingCards;
     set<uint32_t> flingingIds;
+    set<uint32_t> pendingRemoveIds;
     vector<pair<Notices::Entry, float>> clearQueue;
     long long clearNextUs = 0;
     long long clearTailUs = 0;

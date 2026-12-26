@@ -738,7 +738,7 @@ float RightSidebar::Impl::buildNotifications(Node &body, Renderer &r, float view
     notifCardY.clear();
     vector<const Notices::Entry *> rows;
     for (const auto &n : host.notices->history) {
-        if (flingingIds.contains(n.id))
+        if (flingingIds.contains(n.id) || pendingRemoveIds.contains(n.id))
             continue;
         if (stickyOnly && !n.sticky)
             continue;
@@ -1352,6 +1352,15 @@ void RightSidebar::Impl::prepare() {
         }
     }
 
+    if (!pendingRemoveIds.empty()) {
+        const size_t before = pendingRemoveIds.size();
+        erase_if(pendingRemoveIds, [&](uint32_t id) {
+            return ranges::none_of(host.notices->history, [&](const Notices::Entry &n) { return n.id == id; });
+        });
+        if (pendingRemoveIds.size() != before)
+            dirty = true;
+    }
+
     if (dirty)
         rebuild(self.renderTarget().renderer());
     if (!contentNode || !railNode)
@@ -1435,19 +1444,15 @@ void RightSidebar::Impl::prepare() {
                 anyFinished = true;
         }
         if (anyFinished) {
-            vector<uint32_t> removeIds;
             erase_if(flingingCards, [&](const FlingCard &fc) {
                 const float age = float(nowUs - fc.startUs) * 0.001f;
                 if (reduce || age >= notificationFlingFade) {
-                    if (!fc.fromClearAll)
-                        removeIds.push_back(fc.entry.id);
+                    // Keep the id in pendingRemoveIds until the async Notices worker drops it.
                     flingingIds.erase(fc.entry.id);
                     return true;
                 }
                 return false;
             });
-            for (uint32_t id : removeIds)
-                host.notices->remove(id);
             dirty = true;
         }
         moving = true;
@@ -1561,9 +1566,10 @@ void RightSidebar::Impl::closeDrawer() {
 }
 
 void RightSidebar::Impl::startNotificationFling(const Notices::Entry &entry, float startY, bool fromClearAll) {
-    if (flingingIds.contains(entry.id))
+    if (flingingIds.contains(entry.id) || pendingRemoveIds.contains(entry.id))
         return;
     flingingIds.insert(entry.id);
+    pendingRemoveIds.insert(entry.id);
     FlingCard fc;
     fc.entry = entry;
     fc.startX = 20.f;
@@ -1788,10 +1794,9 @@ void RightSidebar::Impl::invoke(const SAction &a) {
         auto it = ranges::find(host.notices->history, a.device, &Notices::Entry::id);
         if (it != host.notices->history.end()) {
             const float sy = notifCardY.contains(a.device) ? notifCardY[a.device] : 6.f;
-            if (reduce)
-                host.notices->remove(a.device);
-            else
+            if (!reduce)
                 startNotificationFling(*it, sy, false);
+            host.notices->remove(a.device);
         }
         break;
     }
@@ -2530,6 +2535,12 @@ void RightSidebar::selectPage(string_view page) {
 void RightSidebar::hide() {
     if (d->closing)
         return;
+    if (d->clearingAll) {
+        d->clearingAll = false;
+        d->clearQueue.clear();
+        d->clearTailUs = 0;
+        d->host.notices->clear();
+    }
     d->closing = true;
     d->dragAction.reset();
     d->pressed.reset();
