@@ -747,11 +747,13 @@ float RightSidebar::Impl::buildNotifications(Node &body, Renderer &r, float view
     ranges::stable_sort(rows, [](const auto *a, const auto *b) { return a->timestamp > b->timestamp; });
 
     if (rows.empty()) {
-        auto *emptyLbl = label(body, stickyOnly ? "暂无置顶通知" : (host.notices->connected ? "暂无通知" : "通知服务不可用"),
-                               15.f, secondary, FontWeight::Normal);
-        emptyLbl->setMaxWidth(kContentW - 48.f);
-        alignText(r, *emptyLbl, kContentW / 2.f, max(80.f, viewH / 2.f), true);
-        registerWave(emptyLbl, emptyLbl->x(), emptyLbl->y());
+        if (clearQueue.empty() && flingingCards.empty()) {
+            auto *emptyLbl = label(body, stickyOnly ? "暂无置顶通知" : (host.notices->connected ? "暂无通知" : "通知服务不可用"),
+                                   15.f, secondary, FontWeight::Normal);
+            emptyLbl->setMaxWidth(kContentW - 48.f);
+            alignText(r, *emptyLbl, kContentW / 2.f, max(80.f, viewH / 2.f), true);
+            registerWave(emptyLbl, emptyLbl->x(), emptyLbl->y());
+        }
         return viewH;
     }
 
@@ -930,16 +932,24 @@ void RightSidebar::Impl::rebuild(Renderer &r) {
         place(*scrollThumb, kContentW - 3.f, (viewH - thumbH) * scrollT.current / maxScroll, 3.f, thumbH);
     }
 
-    // Active parabolic-flinging notification cards (z = 3, unclipped across left 360px reserve!)
-    if (!flingingCards.empty()) {
+    // Active parabolic-flinging & staggered-clear cards (z = 3, unclipped across left 360px reserve!)
+    // Positions are viewport-local inside flingLayer so scroll resets and card removals never shift waiting cards.
+    if (!flingingCards.empty() || !clearQueue.empty()) {
         flingLayer = child<Node>(*contentNode);
         flingLayer->setZIndex(3);
         place(*flingLayer, 0.f, kTitleBandH, kContentW, viewH);
         flingLayer->setClipChildren(false);
+        for (const auto &[entry, screenY] : clearQueue) {
+            const float ch = notifCardHeight(entry);
+            auto *waitNode = child<Node>(*flingLayer);
+            place(*waitNode, 20.f, round(screenY), 360.f, ch);
+            renderHistoryCard(*waitNode, r, host.index, entry, 360.f, look, inkColor, secondary, accent, notifRailBg,
+                              [](SAction, SRect, float) {});
+        }
         for (auto &fc : flingingCards) {
             const float ch = notifCardHeight(fc.entry);
             fc.node = child<Node>(*flingLayer);
-            place(*fc.node, fc.startX + fc.dragX, fc.startY - scrollT.current + fc.dragY, 360.f, ch);
+            place(*fc.node, round(fc.startX + fc.dragX), round(fc.startY + fc.dragY), 360.f, ch);
             fc.node->setTransformOrigin(180.f, ch / 2.f);
             renderHistoryCard(*fc.node, r, host.index, fc.entry, 360.f, look, inkColor, secondary, accent, notifRailBg,
                               [](SAction, SRect, float) {});
@@ -1318,23 +1328,19 @@ void RightSidebar::Impl::prepare() {
         }
     }
 
-    // Staggered Clear-All fling dispatch (40ms step)
+    // Staggered Clear-All fling dispatch (40ms step). Notices were already cleared on click;
+    // waiting cards stay frozen at their original viewport-local Y until their turn to drop.
     const long long nowUs = micros();
     if (clearingAll) {
         if (!clearQueue.empty() && nowUs >= clearNextUs) {
-            auto [entry, sy] = std::move(clearQueue.front());
+            auto [entry, screenY] = std::move(clearQueue.front());
             clearQueue.erase(clearQueue.begin());
-            startNotificationFling(entry, sy, true);
+            startNotificationFling(entry, screenY, true);
             clearNextUs = nowUs + 40000LL; // 40ms settingsSidebarStagger
-            if (clearQueue.empty())
-                clearTailUs = nowUs + 700000LL;
         }
-        if (clearQueue.empty() && clearTailUs > 0 && nowUs >= clearTailUs) {
+        if (clearQueue.empty() && flingingCards.empty()) {
             clearingAll = false;
             clearTailUs = 0;
-            flingingCards.clear();
-            flingingIds.clear();
-            host.notices->clear();
             dirty = true;
         } else {
             moving = true;
@@ -1436,7 +1442,7 @@ void RightSidebar::Impl::prepare() {
             const float fadeT = reduce ? 1.f : unit(age / notificationFlingFade);
             const float alpha = 1.f - easeInQuad(fadeT);
             if (fc.node) {
-                fc.node->setPosition(round(fc.startX + fc.dragX), round(fc.startY - scrollT.current + fc.dragY));
+                fc.node->setPosition(round(fc.startX + fc.dragX), round(fc.startY + fc.dragY));
                 fc.node->setRotation(reduce ? 0.f : min(0.f, fc.dragX * 0.1f * 0.01745329f));
                 fc.node->setOpacity(alpha);
             }
@@ -1566,7 +1572,7 @@ void RightSidebar::Impl::closeDrawer() {
 }
 
 void RightSidebar::Impl::startNotificationFling(const Notices::Entry &entry, float startY, bool fromClearAll) {
-    if (flingingIds.contains(entry.id) || pendingRemoveIds.contains(entry.id))
+    if (flingingIds.contains(entry.id) || (!fromClearAll && pendingRemoveIds.contains(entry.id)))
         return;
     flingingIds.insert(entry.id);
     pendingRemoveIds.insert(entry.id);
@@ -1590,23 +1596,31 @@ void RightSidebar::Impl::startClearAllAnimated() {
     vector<pair<Notices::Entry, float>> vis;
     const float viewH = max(1.f, float(self.height()) - kTitleBandH);
     for (const auto &n : host.notices->history) {
+        if (flingingIds.contains(n.id) || pendingRemoveIds.contains(n.id))
+            continue;
+        pendingRemoveIds.insert(n.id);
         if (stickyOnly && !n.sticky)
             continue;
         if (auto it = notifCardY.find(n.id); it != notifCardY.end()) {
             const float y = it->second;
-            if (y + 140.f >= scrollT.current && y <= scrollT.current + viewH)
-                vis.push_back({n, y});
+            const float ch = notifCardHeight(n);
+            if (y + ch > scrollT.current && y < scrollT.current + viewH)
+                vis.push_back({n, y - scrollT.current});
         }
     }
     ranges::sort(vis, [](const auto &a, const auto &b) { return a.second < b.second; });
+    // Clear immediately so offscreen cards vanish at once, while visible cards drop in place.
+    host.notices->clear();
     if (vis.empty() || reduce) {
-        host.notices->clear();
+        dirty = true;
+        self.requestUpdate();
         return;
     }
     clearingAll = true;
     clearQueue = std::move(vis);
     clearNextUs = micros();
     clearTailUs = 0;
+    dirty = true;
     self.requestUpdate();
 }
 
@@ -1795,7 +1809,7 @@ void RightSidebar::Impl::invoke(const SAction &a) {
         if (it != host.notices->history.end()) {
             const float sy = notifCardY.contains(a.device) ? notifCardY[a.device] : 6.f;
             if (!reduce)
-                startNotificationFling(*it, sy, false);
+                startNotificationFling(*it, sy - scrollT.current, false);
             host.notices->remove(a.device);
         }
         break;
@@ -2539,7 +2553,6 @@ void RightSidebar::hide() {
         d->clearingAll = false;
         d->clearQueue.clear();
         d->clearTailUs = 0;
-        d->host.notices->clear();
     }
     d->closing = true;
     d->dragAction.reset();
