@@ -766,30 +766,33 @@ float RightSidebar::Impl::buildBattery(Node &body, Renderer &r, float viewH) {
                 cy += 54.f;
             }
 
-            // System power profile (independent of AC state)
-            if (b.powerProfileAvailable) {
+            // apu-ac-cap governor mode: auto follows AC state, forced modes pin the profile
+            {
                 const float profH = 66.f;
                 place(*box(*sb.body, cardBg, 6.f), 0.f, cy, innerW, profH);
-                const string profLabel = b.powerProfile == "power-saver"   ? "节能"
-                                         : b.powerProfile == "performance" ? "性能"
-                                                                           : "平衡";
-                line(*sb.body, r, "系统电源模式", 12.f, cy + 16.f, innerW - 96.f, 12.f, FontWeight::Normal);
-                auto *st = label(*sb.body, profLabel, 10.f,
+                const string profLabel = !b.powerProfileAvailable              ? "未知"
+                                         : b.powerProfile == "power-saver"    ? "节能"
+                                         : b.powerProfile == "performance"    ? "性能"
+                                                                               : "平衡";
+                const string statusLabel =
+                    b.powerGovernorMode == "auto" ? profLabel + "·跟随电源" : profLabel;
+                line(*sb.body, r, "电源模式", 12.f, cy + 16.f, innerW - 96.f, 12.f, FontWeight::Normal);
+                auto *st = label(*sb.body, statusLabel, 10.f,
                                  b.powerProfile == "power-saver" ? accent : secondary, FontWeight::SemiBold);
                 st->measure(r);
                 st->setPosition(round(innerW - 12.f - st->width()), round(cy + 16.f - st->height() / 2.f));
-                static constexpr pair<const char *, const char *> profs[3] = {
-                    {"power-saver", "节能"}, {"balanced", "平衡"}, {"performance", "性能"}};
+                static constexpr pair<const char *, const char *> modes[3] = {
+                    {"power-saver", "省电"}, {"auto", "自动"}, {"performance", "高性能"}};
                 const float gap = 6.f;
                 const float pillW = (innerW - 24.f - 2.f * gap) / 3.f;
                 for (int i = 0; i < 3; ++i) {
-                    const bool sel = (b.powerProfile == profs[i].first);
+                    const bool sel = (b.powerGovernorMode == modes[i].first);
                     const float px0 = 12.f + float(i) * (pillW + gap);
                     const float py0 = cy + 30.f;
                     place(*box(*sb.body, sel ? selectedFill : look.track, 4.f), px0, py0, pillW, 26.f);
                     addAction(*sb.body, {px0, py0, pillW, 26.f},
-                              {SAction::PowerProfileSet, i, Audio::Output, 0, profs[i].first}, 4.f);
-                    auto *pl = label(*sb.body, profs[i].second, 11.f, sel ? inkColor : secondary,
+                              {SAction::PowerProfileSet, i, Audio::Output, 0, modes[i].first}, 4.f);
+                    auto *pl = label(*sb.body, modes[i].second, 11.f, sel ? inkColor : secondary,
                                      sel ? FontWeight::Bold : FontWeight::Normal);
                     alignText(r, *pl, px0 + pillW / 2.f, py0 + 13.f, true);
                 }

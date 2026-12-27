@@ -1495,12 +1495,11 @@ class Flyout final : public Surface {
         const bool showTime = avail && ready && !full && b.timeSec > 0;
         const float cardH = 68.f + (showRate ? 18.f : 0.f) + (showTime ? 18.f : 0.f) + ((showRate || showTime) ? 12.f : 0.f);
         const float modeCardH = 56.f;
-        const float profileCardH = b.powerProfileAvailable ? 56.f : 0.f;
+        const float profileCardH = 56.f;
         const float lidH = 44.f;
         const float w = 260.f;
         const float innerW = w - 16.f;
-        const float totalBodyH = 8.f + cardH + 8.f + modeCardH + 8.f +
-                                 (b.powerProfileAvailable ? profileCardH + 8.f : 0.f) + lidH + 8.f;
+        const float totalBodyH = 8.f + cardH + 8.f + modeCardH + 8.f + profileCardH + 8.f + lidH + 8.f;
         rootPanel(w, 48.f + totalBodyH);
         header(r, "电池", charging ? "battery-charging" : "battery-3", w, false, "battery");
         float y = 8.f;
@@ -1575,29 +1574,31 @@ class Flyout final : public Surface {
             y += modeCardH + 8.f;
         }
 
-        // System power-profiles-daemon switch (works on AC too).
-        if (b.powerProfileAvailable) {
+        // apu-ac-cap governor mode: auto follows AC state, forced modes pin the profile.
+        {
             place(*box(*bodyLayer, look.face, 6.f), 8.f, y, innerW, profileCardH);
-            const string profLabel = b.powerProfile == "power-saver"   ? "节能"
-                                     : b.powerProfile == "performance" ? "性能"
-                                                                       : "平衡";
-            line(*bodyLayer, r, "系统电源模式", 20.f, y + 14.f, 130.f, 12.f, FontWeight::Normal);
-            auto *st = label(*bodyLayer, profLabel, 10.f,
+            const string profLabel = !b.powerProfileAvailable            ? "未知"
+                                     : b.powerProfile == "power-saver"   ? "节能"
+                                     : b.powerProfile == "performance"   ? "性能"
+                                                                         : "平衡";
+            const string statusLabel = b.powerGovernorMode == "auto" ? profLabel + "·跟随电源" : profLabel;
+            line(*bodyLayer, r, "电源模式", 20.f, y + 14.f, 130.f, 12.f, FontWeight::Normal);
+            auto *st = label(*bodyLayer, statusLabel, 10.f,
                              b.powerProfile == "power-saver" ? accent : secondary, FontWeight::SemiBold);
             st->measure(r);
             st->setPosition(round(w - 20.f - st->width()), round(y + 14.f - st->height() / 2.f));
-            static constexpr pair<const char *, const char *> profs[3] = {
-                {"power-saver", "节能"}, {"balanced", "平衡"}, {"performance", "性能"}};
+            static constexpr pair<const char *, const char *> modes[3] = {
+                {"power-saver", "省电"}, {"auto", "自动"}, {"performance", "高性能"}};
             const float gap = 6.f;
             const float pillW = (innerW - 24.f - 2.f * gap) / 3.f;
             for (int i = 0; i < 3; ++i) {
-                const bool sel = (b.powerProfile == profs[i].first);
+                const bool sel = (b.powerGovernorMode == modes[i].first);
                 const float px0 = 20.f + float(i) * (pillW + gap);
                 const float py0 = y + 26.f;
                 place(*box(*bodyLayer, sel ? selectedFill : look.track, 4.f), px0, py0, pillW, 22.f);
                 action(*bodyLayer, {px0, py0, pillW, 22.f},
-                       {Action::PowerProfileSet, i, Audio::Output, 0, profs[i].first}, 4.f);
-                auto *pl = label(*bodyLayer, profs[i].second, 10.f, sel ? inkColor : secondary,
+                       {Action::PowerProfileSet, i, Audio::Output, 0, modes[i].first}, 4.f);
+                auto *pl = label(*bodyLayer, modes[i].second, 10.f, sel ? inkColor : secondary,
                                  sel ? FontWeight::Bold : FontWeight::Normal);
                 alignText(r, *pl, px0 + pillW / 2.f, py0 + 11.f, true);
             }

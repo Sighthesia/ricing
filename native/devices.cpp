@@ -1289,13 +1289,32 @@ struct Devices::Backend {
         state.battery.powerProfile.clear();
     }
 
+    void pollPowerGovernor() {
+        // apu-ac-cap governor mode file (user-writable; the system watcher
+        // applies the matching PPD profile and tunables).
+        std::ifstream f("/home/Sighthesia/.local/state/apu-ac-cap/mode");
+        std::string m;
+        if (f)
+            std::getline(f, m);
+        m = trim(m);
+        if (m != "performance" && m != "power-saver" && m != "auto")
+            m = "auto";
+        state.battery.powerGovernorMode = m;
+    }
+
     void actionPowerProfileSet(const string &profile) {
-        if (profile != "power-saver" && profile != "balanced" && profile != "performance")
+        // Set the apu-ac-cap governor mode. Truncate write only: a rename would
+        // break the watcher's FileMonitor on the mode file. Never write PPD
+        // directly here - the watcher owns profile application.
+        if (profile != "auto" && profile != "performance" && profile != "power-saver")
             return;
-        runCommand({"busctl", "--system", "set-property", "net.hadess.PowerProfiles", "/net/hadess/PowerProfiles",
-                    "net.hadess.PowerProfiles", "ActiveProfile", "s", profile},
-                   2000);
-        pollPowerProfile();
+        std::error_code ec;
+        std::filesystem::create_directories("/home/Sighthesia/.local/state/apu-ac-cap", ec);
+        std::ofstream f("/home/Sighthesia/.local/state/apu-ac-cap/mode", std::ios::trunc);
+        if (!f)
+            return;
+        f << profile;
+        pollPowerGovernor();
         publishSnapshot();
     }
 
@@ -1489,6 +1508,7 @@ struct Devices::Backend {
             next.lidReason = state.battery.lidReason;
             next.powerProfileAvailable = state.battery.powerProfileAvailable;
             next.powerProfile = state.battery.powerProfile;
+            next.powerGovernorMode = state.battery.powerGovernorMode;
             next.chargeLimitPercent = state.battery.chargeLimitPercent;
             next.chargeScheduleEnabled = state.battery.chargeScheduleEnabled;
             next.chargeScheduleStart = state.battery.chargeScheduleStart;
@@ -1511,6 +1531,7 @@ struct Devices::Backend {
             }
         }
         pollPowerProfile();
+        pollPowerGovernor();
         refreshLidState();
     }
 

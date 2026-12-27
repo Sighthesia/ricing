@@ -46,6 +46,8 @@ struct DeviceState {
         // System power-profiles-daemon active profile ("power-saver" | "balanced" | "performance").
         bool powerProfileAvailable = false;
         std::string powerProfile;
+        // apu-ac-cap governor mode ("auto" | "power-saver" | "performance"); auto follows AC state.
+        std::string powerGovernorMode = "auto";
         // Extended UPower health & charge-limit telemetry
         std::string upowerPath;
         std::string vendor, model, technology;
