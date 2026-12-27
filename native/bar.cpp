@@ -295,8 +295,18 @@ class BarScene {
     string lastVolumeLabel;
     long long volumeReadoutUntil = 0;
     long long readoutArmedAt = 0;
-    int lastRippleVolume = -1, lastRippleBrightness = -1, lastRippleBluetooth = -1, lastRippleBattery = -1,
-        lastRippleNetwork = -1;
+    struct RippleGate {
+        int lastValue = -1;
+        long long lastChangeUs = 0;
+        long long lastFireUs = 0;
+    };
+    RippleGate rippleVol, rippleBright;
+    bool rippleMuteInit = false, lastRippleMuted = false;
+    int lastRippleBluetooth = -1;
+    long long lastRippleBtUs = 0;
+    int lastRippleAcPlugged = -1, lastRippleBatBand = -1;
+    int lastRippleNetMode = -1;
+    string lastRippleSsid;
     Box *underline = nullptr;
     bool hadFocus = false;
     string clockTime, date;
@@ -3034,34 +3044,10 @@ class BarScene {
         auto stamp = showSeconds ? now : now / 60;
         const long long nowMicros = micros();
         {
-            auto sinkDev = host.controls.sink();
-            const int volStep = sinkDev ? (sinkDev->muted ? 0 : clamp(sinkDev->volume, 0, 100)) : -1;
-            const auto &bd = host.controls.devices.brightness;
-            const int brightStep = bd.known && bd.percent >= 0 ? bd.percent : next.brightness;
-            const auto &bt = host.controls.devices.bluetooth;
-            const int btStep = bt.known ? (bt.available ? (bt.enabled ? 1 : 0) : -1)
-                                        : (host.controls.bluetoothState > 0 ? (host.controls.bluetoothState == 2 ? 1 : 0)
-                                                                            : -1);
-            const auto &bat = host.controls.devices.battery;
-            const int batStep = bat.known && bat.ready ? bat.percent : next.battery;
-            const auto &nd = host.controls.devices.network;
-            const bool nEth = nd.known ? nd.ethernetConnected : next.network == "ethernet";
-            const bool nWifiUp = nd.known ? nd.wifiConnected : next.network == "wifi";
-            const bool nConn = nd.known && nd.connecting;
-            const int netStep = nEth ? 100
-                              : nConn ? 100
-                              : nWifiUp ? clamp(nd.known ? nd.signal : 100, 0, 100)
-                                        : ((nd.known || !next.network.empty()) ? 0 : -1);
-            auto noteRipple = [&](const char *id, int &prev, int cur) {
-                if (cur < 0)
-                    return;
-                if (prev < 0) {
-                    prev = cur;
-                    return;
-                }
-                if (cur == prev)
-                    return;
-                prev = cur;
+            constexpr long long kBurstIdleUs = 1200000;
+            constexpr long long kBurstCooldownUs = 1800000;
+            constexpr long long kToggleDebounceUs = 450000;
+            auto fireRipple = [&](const char *id) {
                 if (nowMicros < readoutArmedAt || bar.reduceMotion())
                     return;
                 const float cx = widgetCenterX(id);
@@ -3073,11 +3059,128 @@ class BarScene {
                                  float(bar.height()) * 0.5f;
                 host.controls.ripple.trigger(bar.outputName(), ox, oy);
             };
-            noteRipple("volume", lastRippleVolume, volStep);
-            noteRipple("brightness", lastRippleBrightness, brightStep);
-            noteRipple("bluetooth", lastRippleBluetooth, btStep);
-            noteRipple("battery", lastRippleBattery, batStep);
-            noteRipple("network", lastRippleNetwork, netStep);
+            auto noteBurstRipple = [&](const char *id, RippleGate &gate, int cur) {
+                if (cur < 0)
+                    return;
+                if (gate.lastValue < 0) {
+                    gate.lastValue = cur;
+                    return;
+                }
+                if (cur == gate.lastValue)
+                    return;
+                const long long sinceChange = nowMicros - gate.lastChangeUs;
+                const long long sinceFire = nowMicros - gate.lastFireUs;
+                gate.lastValue = cur;
+                gate.lastChangeUs = nowMicros;
+                if (gate.lastFireUs == 0 || (sinceChange >= kBurstIdleUs && sinceFire >= kBurstCooldownUs)) {
+                    gate.lastFireUs = nowMicros;
+                    fireRipple(id);
+                }
+            };
+
+            auto sinkDev = host.controls.sink();
+            if (sinkDev) {
+                const int volPct = clamp(sinkDev->volume, 0, 100);
+                const bool volMuted = sinkDev->muted;
+                if (!rippleMuteInit) {
+                    rippleMuteInit = true;
+                    lastRippleMuted = volMuted;
+                    rippleVol.lastValue = volPct;
+                } else if (volMuted != lastRippleMuted) {
+                    lastRippleMuted = volMuted;
+                    rippleVol.lastValue = volPct;
+                    rippleVol.lastChangeUs = nowMicros;
+                    if (rippleVol.lastFireUs == 0 || (nowMicros - rippleVol.lastFireUs) >= kToggleDebounceUs) {
+                        rippleVol.lastFireUs = nowMicros;
+                        fireRipple("volume");
+                    }
+                } else if (!volMuted) {
+                    noteBurstRipple("volume", rippleVol, volPct);
+                } else {
+                    rippleVol.lastValue = volPct;
+                }
+            }
+
+            const auto &bd = host.controls.devices.brightness;
+            const int brightStep = bd.known && bd.percent >= 0 ? bd.percent : next.brightness;
+            noteBurstRipple("brightness", rippleBright, brightStep);
+
+            const auto &bt = host.controls.devices.bluetooth;
+            const int btStep = bt.known ? (bt.available ? (bt.enabled ? 1 : 0) : -1)
+                                        : (host.controls.bluetoothState > 0 ? (host.controls.bluetoothState == 2 ? 1 : 0)
+                                                                            : -1);
+            if (btStep >= 0) {
+                if (lastRippleBluetooth < 0) {
+                    lastRippleBluetooth = btStep;
+                } else if (btStep != lastRippleBluetooth) {
+                    lastRippleBluetooth = btStep;
+                    if (lastRippleBtUs == 0 || (nowMicros - lastRippleBtUs) >= kToggleDebounceUs) {
+                        lastRippleBtUs = nowMicros;
+                        fireRipple("bluetooth");
+                    }
+                }
+            }
+
+            // Battery: trigger only on AC plug/unplug or notable charge thresholds
+            // (<=20% low, <=10% critical, 100% full), never on routine 1% steps.
+            const auto &bat = host.controls.devices.battery;
+            const bool batReady = bat.known && bat.ready;
+            const int batPct = batReady ? bat.percent : next.battery;
+            const int acPlugged = batReady ? ((bat.onAcPower || bat.charging || bat.full || bat.pluggedIn) ? 1 : 0)
+                                           : (next.battery >= 0 ? (next.charging ? 1 : 0) : -1);
+            const int batBand = batPct < 0 ? -1 : (batPct <= 10 ? 2 : (batPct <= 20 ? 1 : (batPct >= 100 ? 3 : 0)));
+            bool batTrigger = false;
+            if (acPlugged >= 0) {
+                if (lastRippleAcPlugged < 0)
+                    lastRippleAcPlugged = acPlugged;
+                else if (acPlugged != lastRippleAcPlugged) {
+                    lastRippleAcPlugged = acPlugged;
+                    batTrigger = true;
+                }
+            }
+            if (batBand >= 0) {
+                if (lastRippleBatBand < 0) {
+                    lastRippleBatBand = batBand;
+                } else if (batBand != lastRippleBatBand) {
+                    const bool crossedLow = (batBand == 1 && lastRippleBatBand == 0) ||
+                                            (batBand == 2 && lastRippleBatBand < 2);
+                    const bool reachedFull = (batBand == 3 && lastRippleBatBand < 3);
+                    lastRippleBatBand = batBand;
+                    if (crossedLow || reachedFull)
+                        batTrigger = true;
+                }
+            }
+            if (batTrigger)
+                fireRipple("battery");
+
+            // Network: ignore Wi-Fi rescans, signal fluctuations, and transient connecting states.
+            // Trigger only when link mode changes or when switching between two Wi-Fi SSIDs.
+            const auto &nd = host.controls.devices.network;
+            const bool nEth = nd.known ? nd.ethernetConnected : next.network == "ethernet";
+            const bool nWifiUp = nd.known ? nd.wifiConnected : next.network == "wifi";
+            const bool nConn = nd.known && nd.connecting;
+            const int netMode = nEth ? 2
+                              : nWifiUp ? 1
+                              : (nConn && lastRippleNetMode >= 0) ? lastRippleNetMode
+                              : ((nd.known || !next.network.empty()) ? 0 : -1);
+            const string curSsid = (nWifiUp && nd.known) ? nd.activeSsid : string{};
+            if (netMode >= 0) {
+                if (lastRippleNetMode < 0) {
+                    lastRippleNetMode = netMode;
+                    lastRippleSsid = curSsid;
+                } else if (netMode != lastRippleNetMode) {
+                    lastRippleNetMode = netMode;
+                    lastRippleSsid = curSsid;
+                    fireRipple("network");
+                } else if (netMode == 1 && !curSsid.empty() && !lastRippleSsid.empty() && curSsid != lastRippleSsid) {
+                    lastRippleSsid = curSsid;
+                    fireRipple("network");
+                } else if (!curSsid.empty()) {
+                    lastRippleSsid = curSsid;
+                } else if (netMode != 1) {
+                    lastRippleSsid.clear();
+                }
+            }
         }
         const int curBright = brightnessPercent();
         if (lastBrightness >= 0 && curBright >= 0 && curBright != lastBrightness &&
@@ -3245,7 +3348,7 @@ class BarScene {
             const float oy = (config.bottom ? float(sh - config.margin - bar.height()) : float(config.margin)) +
                              (content ? content->y() : 0.f);
             moving |= rippleNode->sync(host.controls.ripple, bar.outputName(), ox, oy, float(sw), float(sh), 0.f,
-                                       light, accentColor, micros());
+                                       light, accentColor, micros(), 1.f, 1.f);
         }
         if (edgeHint)
             edgeHint->setOpacity(bar.reveal.hintOpacity);

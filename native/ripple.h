@@ -8,38 +8,47 @@
 #include <string_view>
 #include <vector>
 
-// Screen-space glow pulse ported from Quickshell's RipplePulseService.qml,
-// RippleGlowLogic.js, and RippleGlow.qml. Rings live in output-local logical
-// coordinates so every surface on that output reveals the exact slice of the
-// same travelling ring at the same instant.
+// Screen-space glow pulse in output-local logical coordinates so every surface
+// on that output reveals the exact slice of the same travelling wave at the
+// same instant. Features a dynamic wide-to-narrow ring, flash crest + origin
+// burst, soft atmospheric halo, and lingering edge afterglow on crossed rims.
 class RipplePulseService {
   public:
     static constexpr int kMaxRings = 10;
-    static constexpr float kSeedDiameter = 12.f;
-    static constexpr float kMaxRingStroke = 26.f;
-    static constexpr float kRadiusCurve = 1.5f;
-    static constexpr float kBleed = 0.22f;
-    static constexpr float kBleedAlpha = 0.13f;
+    static constexpr float kSeedDiameter = 32.f;
+    static constexpr float kPeakStroke = 92.f;
+    static constexpr float kMinStroke = 18.f;
+    static constexpr float kRadiusCurve = 1.25f;
+    static constexpr float kEdgeTailRatio = 0.88f;
 
     struct Ring {
         std::string outputName; // empty means every output answers
         float originX = 0.f;
         float originY = 0.f;
         long long startedAtUs = 0;
-        float durationMs = 700.f;
+        float durationMs = 920.f;
     };
 
     struct Sample {
         float originX = 0.f;
         float originY = 0.f;
-        float diameter = 0.f;
+        float outerRadius = 0.f;
         float stroke = 0.f;
+        float elapsedRatio = 0.f;
+        float travelRadius = 0.f;
+        float progress = 0.f;
+    };
+
+    struct Palette {
+        Color ring{};
+        Color glow{};
+        Color flash{};
     };
 
     bool enabled = true;
     bool suppressEffects = false;
     bool startupMuted = true;
-    float durationMs = 700.f;
+    float durationMs = 920.f;
     std::function<void()> onChanged;
 
     bool trigger(std::string_view outputName, float originX, float originY);
@@ -53,24 +62,27 @@ class RipplePulseService {
     int collect(std::string_view outputName, float screenWidth, float screenHeight, long long nowUs,
                 std::array<Sample, kMaxRings> &out) const;
 
+    static float totalLifeMs(float ringDurationMs);
     static bool matchesOutput(const Ring &ring, std::string_view outputName);
     static float coverRadius(float originX, float originY, float width, float height);
-    static float travelRadius(float cover, float stroke = kMaxRingStroke);
+    static float travelRadius(float cover, float stroke = kPeakStroke);
     static float ringDiameter(float progress, float travelRadiusValue, float seedDiameter = kSeedDiameter);
-    static float ringWidth(float diameter);
+    static float ringWidth(float progress);
     static Color ringColor(bool light, Color accent);
+    static Palette paletteFor(bool light, Color accent);
 
   private:
     std::vector<Ring> rings;
 };
 
-// Renders up to RipplePulseService::kMaxRings simultaneous rings + radial
-// bleed in one premultiplied-alpha GLES2 pass, optionally clipped to a rounded
-// rectangle matching the host surface.
+// Renders up to RipplePulseService::kMaxRings simultaneous dynamic rings,
+// flash crests, atmospheric glow, and lingering edge afterglow in one
+// premultiplied-alpha GLES2 pass, optionally clipped to a rounded rectangle.
 class RippleNode final : public CustomDrawNode {
   public:
     bool sync(const RipplePulseService &service, std::string_view outputName, float hostOriginX, float hostOriginY,
-              float screenWidth, float screenHeight, float cornerRadius, bool light, Color accent, long long nowUs);
+              float screenWidth, float screenHeight, float cornerRadius, bool light, Color accent, long long nowUs,
+              float intensity = 1.f, float edgeStrength = 1.f);
     void clear();
     bool hasRings() const noexcept { return ringCount > 0; }
     void draw(RenderBackend &backend, const CustomDrawContext &context) const override;
@@ -81,5 +93,8 @@ class RippleNode final : public CustomDrawNode {
     float hostOriginX = 0.f;
     float hostOriginY = 0.f;
     float cornerRadius = 0.f;
-    Color color{};
+    float intensity = 1.f;
+    float edgeStrength = 1.f;
+    bool light = false;
+    RipplePulseService::Palette palette{};
 };

@@ -670,7 +670,7 @@ struct ToastStack::Impl {
                 const float cardScreenX = winX + restX + c.x;
                 const float cardScreenY = winY + c.y;
                 moving |= c.rippleNode->sync(host.ripple, outputName, cardScreenX, cardScreenY, sw, sh,
-                                             kCardRadius, look.light, look.accent, nowUs);
+                                             kCardRadius, look.light, look.accent, nowUs, 0.72f, 0.55f);
             }
 
             if (!c.leaving)
