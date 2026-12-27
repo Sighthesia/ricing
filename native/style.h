@@ -139,4 +139,137 @@ struct Tween {
     bool advanceInOut(float duration, bool reduce) { return advance(duration, reduce, Ease::InOutQuad); }
 };
 
+struct SpringSpec {
+    float dampingRatio = 0.77f;
+    float stiffness = 250.f;
+    float epsilon = 0.0005f;
+};
+
+// Harmonic spring presets matching Niri's unified spring physics (v0=0 curved
+// launch with immediate acceleration, velvety overshoot, 0.1px harmonic settle).
+constexpr SpringSpec springPop{0.77f, 250.f, 0.0005f};   // floating popups & overlays (~243ms arrival, +2.3%)
+constexpr SpringSpec springToast{0.77f, 280.f, 0.0005f}; // notification card entry (~230ms arrival, +2.3%)
+constexpr SpringSpec springCrisp{0.78f, 340.f, 0.0005f}; // launcher selection & toast stack reflow (~210ms, +2.0%)
+constexpr SpringSpec springDrag{0.72f, 260.f, 0.0005f};  // interactive drag release spring-back
+
+// Closed-form damped harmonic oscillator (framerate-independent, C1 velocity-preserving
+// on mid-flight retargeting). `current` carries elastic overshoot for geometry/scale;
+// `clamped()` stops monotonically on first arrival for opacity/sheen.
+struct Spring {
+    float current = 0.f, from = 0.f, to = 0.f;
+    float velocity = 0.f, v0 = 0.f;
+    long long start = 0;
+    float span = 0.f;
+    float clampedValue = 0.f;
+    bool active = false;
+    bool crossed = true;
+    SpringSpec spec = springPop;
+
+    void jump(float value) {
+        current = from = to = clampedValue = value;
+        velocity = v0 = span = 0.f;
+        start = 0;
+        active = false;
+        crossed = true;
+    }
+
+    void target(float value, SpringSpec nextSpec, float initialVelocity = NAN) {
+        if (!active && current == value && std::isnan(initialVelocity))
+            return;
+        if (active && to == value && std::isnan(initialVelocity))
+            return;
+        const long long now = micros();
+        if (active)
+            sampleAt(now);
+        spec = nextSpec;
+        from = current;
+        to = value;
+        v0 = std::isnan(initialVelocity) ? velocity : initialVelocity;
+        velocity = v0;
+        if (from == to && v0 == 0.f) {
+            jump(to);
+            return;
+        }
+        span = std::max(std::fabs(to - from), std::fabs(v0) / std::sqrt(std::max(1.f, spec.stiffness)));
+        start = now;
+        active = true;
+        crossed = false;
+        clampedValue = current;
+    }
+
+    void target(float value) { target(value, spec); }
+
+    float clamped() const { return crossed ? to : clampedValue; }
+
+    bool advance(bool reduce, SpringSpec nextSpec) {
+        spec = nextSpec;
+        return advance(reduce);
+    }
+
+    bool advance(bool reduce) {
+        if (!active)
+            return false;
+        if (reduce || spec.stiffness <= 0.f) {
+            jump(to);
+            return false;
+        }
+        sampleAt(micros());
+        const float wn = std::sqrt(std::max(1.f, spec.stiffness));
+        const float tol = std::max(spec.epsilon, span * spec.epsilon);
+        const float vTol = tol * wn * 2.f;
+        if (std::fabs(current - to) <= tol && std::fabs(velocity) <= vTol) {
+            jump(to);
+            return false;
+        }
+        return true;
+    }
+
+  private:
+    void sampleAt(long long now) {
+        const float t = std::max(0.f, float(now - start) * 1e-6f);
+        const float wn = std::sqrt(std::max(1.f, spec.stiffness));
+        const float z = std::clamp(spec.dampingRatio, 0.1f, 10.f);
+        const float x0 = from - to;
+        float x = 0.f, v = 0.f;
+        if (z < 0.9995f) {
+            const float wd = wn * std::sqrt(1.f - z * z);
+            const float env = std::exp(-z * wn * t);
+            const float a = x0;
+            const float b = (v0 + z * wn * x0) / wd;
+            const float c = std::cos(wd * t);
+            const float s = std::sin(wd * t);
+            x = env * (a * c + b * s);
+            v = env * ((-z * wn * a + wd * b) * c + (-z * wn * b - wd * a) * s);
+        } else if (z <= 1.0005f) {
+            const float env = std::exp(-wn * t);
+            const float a = x0;
+            const float b = v0 + wn * x0;
+            x = env * (a + b * t);
+            v = env * (b - wn * (a + b * t));
+        } else {
+            const float g = wn * std::sqrt(z * z - 1.f);
+            const float r1 = -z * wn + g;
+            const float r2 = -z * wn - g;
+            const float c1 = (v0 - r2 * x0) / (r1 - r2);
+            const float c2 = x0 - c1;
+            const float e1 = std::exp(r1 * t);
+            const float e2 = std::exp(r2 * t);
+            x = c1 * e1 + c2 * e2;
+            v = c1 * r1 * e1 + c2 * r2 * e2;
+        }
+        current = to + x;
+        velocity = v;
+        if (!crossed) {
+            const float dir = to - from;
+            if ((dir > 0.f && current >= to) || (dir < 0.f && current <= to) || dir == 0.f) {
+                crossed = true;
+                clampedValue = to;
+            } else {
+                const float lo = std::min(from, to), hi = std::max(from, to);
+                clampedValue = std::clamp(current, lo, hi);
+            }
+        }
+    }
+};
+
 } // namespace lazer

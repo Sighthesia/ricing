@@ -263,13 +263,15 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
     Box *plate = nullptr;
     Ring *arc = nullptr;
     Node *resultClip = nullptr;
+    Node *focusClip = nullptr;
     VirtualListView *list = nullptr;
     Box *focusFrame = nullptr;
     vector<Slot *> pool;
     vector<App *> matches;
     int counts[10]{}, selected = 0, category = 0;
     float baseBody = 0, baseWave = 0, progress = 0, wave = 0, w = 0, h = 0, railW = 170;
-    Tween sidebar, selection, scroll, closeHover, frameFade;
+    Tween sidebar, scroll, closeHover, frameFade;
+    Spring selection{.spec = springCrisp};
     launcher::Trail tabTrail, railTrail;
     lazer::Pulse navFlash[3], closeFlash, collapseFlash, retryFlash;
     vector<launcher::Arrival> arrivals;
@@ -387,7 +389,10 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         resultClip->setClipChildren(true);
         list = child<VirtualListView>(*resultClip);
         foldLayer = child<Node>(*resultClip);
-        focusFrame = box(*resultClip, transparent, 6);
+        focusClip = child<Node>(*body);
+        focusClip->setClipChildren(true);
+        focusClip->setHitTestVisible(false);
+        focusFrame = box(*focusClip, transparent, 6);
         list->setAdapter(this);
         list->setItemGap(pitch - rowHeight);
         list->setOverscanItems(2);
@@ -866,7 +871,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         if (matches.empty())
             return;
         selected = clamp(n, 0, int(matches.size() - 1));
-        selection.target(selected * pitch);
+        selection.target(selected * pitch, springCrisp);
         // Center the destination row; a wheel gesture can take over immediately.
         edgeSince = 0;
         rebounding = false;
@@ -1252,6 +1257,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         const float paneWidth = split ? column * .5f : 0;
         const float listWidth = column - 16 - (split ? paneWidth + 12 : 0);
         place(*resultClip, railW + 8, resultsY, listWidth, h - resultsY);
+        place(*focusClip, railW + 8, resultsY - 8.f, listWidth, h - resultsY + 8.f);
         place(*list, 0, 0, listWidth + gutter, h - resultsY);
         if (split)
             preview.layout(w - 8 - paneWidth, resultsY, paneWidth, h - resultsY);
@@ -1410,7 +1416,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             moving |= scroll.advance(scrollDuration, reduce);
             moving |= edgeSince != 0;
         }
-        moving |= selection.advance(scrollMs, reduce);
+        moving |= selection.advance(reduce);
         const auto listStart = profile ? micros() : 0;
         list->scrollView().setScrollOffset(scroll.current);
         list->layout(r);
@@ -1479,7 +1485,10 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             frameFade.jump(0);
         frameFade.target(anchorShown);
         moving |= frameFade.advance(fast, reduce);
-        place(*focusFrame, anchorX, selection.current + anchorY - scroll.current, resultClip->width(), rowHeight);
+        const float focusOverhang = max(0.f, 8.f - max(0.f, scroll.current));
+        place(*focusClip, resultClip->x(), resultsY - focusOverhang, resultClip->width(), h - resultsY + focusOverhang);
+        place(*focusFrame, anchorX, focusOverhang + selection.current + anchorY - scroll.current,
+              resultClip->width(), rowHeight);
         focusFrame->setVisible(itemCount() && frameFade.current > 0 && fling.index < 0);
         focusFrame->setOpacity(frameFade.current);
         if (profile) {

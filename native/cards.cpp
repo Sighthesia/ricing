@@ -95,15 +95,6 @@ float easeInOutQuart(float t) {
     return t < 0.5f ? 8.f * t * t * t * t : 1.f - powf(-2.f * t + 2.f, 4.f) * 0.5f;
 }
 
-float easeOutElastic(float t) {
-    t = unit(t);
-    if (t <= 0.f || t >= 1.f)
-        return t;
-    constexpr float p = 0.3f;
-    constexpr float s = p * 0.25f;
-    return powf(2.f, -10.f * t) * sinf((t - s) * (2.f * kPi) / p) + 1.f;
-}
-
 float dampValue(float current, float target, float lambda, float dt) {
     return target + (current - target) * expf(-lambda * dt);
 }
@@ -381,15 +372,15 @@ struct ToastStack::Impl {
         Box *entryWash = nullptr;
         RippleNode *rippleNode = nullptr;
         vector<CardHit> hits;
-        Tween reveal, fade, position, cardHover, closeHover;
+        Spring reveal{.spec = springToast}, position{.spec = springCrisp};
+        Spring dragSpringX{.spec = springDrag}, dragSpringY{.spec = springDrag};
+        Tween fade, cardHover, closeHover;
         long long entryFlashStart = 0;
         long long lastFlingUs = 0;
         long long lastDragUs = 0;
-        long long springStartUs = 0;
         float height = kMinCardHeight;
         float x = 0.f, y = 0.f;
         float dragX = 0.f, dragY = 0.f;
-        float springFromX = 0.f, springFromY = 0.f;
         bool springing = false;
         float vx = 0.f, vy = 0.f;
         float rawPressX = 0.f, rawPressY = 0.f;
@@ -574,18 +565,14 @@ struct ToastStack::Impl {
         vector<InputRect> regions;
         moving = false;
         for (auto &c : cards) {
-            moving |= c.position.advance(travel, reduce, Ease::OutCubic);
+            moving |= c.position.advance(reduce);
             if (c.springing) {
-                const float t = reduce ? 1.f : unit(elapsed(c.springStartUs) / notificationSpringBack);
-                const float e = easeOutElastic(t);
-                c.dragX = std::lerp(c.springFromX, 0.f, e);
-                c.dragY = std::lerp(c.springFromY, 0.f, e);
-                if (t >= 1.f) {
-                    c.dragX = c.dragY = 0.f;
-                    c.springing = false;
-                } else {
-                    moving = true;
-                }
+                const bool sx = c.dragSpringX.advance(reduce);
+                const bool sy = c.dragSpringY.advance(reduce);
+                c.dragX = c.dragSpringX.current;
+                c.dragY = c.dragSpringY.current;
+                c.springing = sx || sy;
+                moving |= c.springing;
             }
             const bool isCardHovered = !c.leaving && hoveredCard == c.entry.id;
             const bool isCloseHovered =
@@ -622,14 +609,18 @@ struct ToastStack::Impl {
             }
 
             if (!c.leaving) {
-                moving |= c.reveal.advance(notificationEntrySlide, reduce, Ease::OutQuint);
-                moving |= c.fade.advance(notificationEntryFade, reduce, Ease::OutQuad);
-                const float slideX = (left ? -1.f : 1.f) * (center ? 0.f : float(kCardWidth)) * (1.f - c.reveal.current);
+                moving |= c.reveal.advance(reduce);
+                moving |= c.fade.advance(notificationEntryFade, reduce, Ease::OutQuint);
+                const float p = c.reveal.current;
+                const float slideX = (left ? -1.f : 1.f) * (center ? 0.f : float(kCardWidth)) * (1.f - p);
+                const float slideY = center ? (bottom ? 24.f : -24.f) * (1.f - p) : 0.f;
                 c.x = slideX + c.dragX;
-                c.y = c.position.current + c.dragY;
+                c.y = c.position.current + slideY + c.dragY;
+                c.node->setScale((center && !reduce) ? max(0.01f, std::lerp(0.86f, 1.f, p)) : 1.f);
             } else {
                 const float fadeDur = c.quickFade ? kQuickFadeMs : notificationFlingFade;
                 moving |= c.fade.advance(fadeDur, reduce, c.quickFade ? Ease::OutQuad : Ease::InQuad);
+                c.node->setScale(1.f);
                 if (!c.quickFade && !reduce) {
                     const float dt = clamp(float(nowUs - c.lastFlingUs) * 0.001f, 0.f, 50.f);
                     c.lastFlingUs = nowUs;
@@ -754,9 +745,10 @@ struct ToastStack::Impl {
                         pressedCard = 0;
                         pressedHit.reset();
                     } else if (c.dragged) {
-                        c.springFromX = c.dragX;
-                        c.springFromY = c.dragY;
-                        c.springStartUs = micros();
+                        c.dragSpringX.jump(c.dragX);
+                        c.dragSpringY.jump(c.dragY);
+                        c.dragSpringX.target(0.f, springDrag, c.vx * 1000.f);
+                        c.dragSpringY.target(0.f, springDrag, c.vy * 1000.f);
                         c.springing = !reduce;
                         if (reduce)
                             c.dragX = c.dragY = 0.f;
@@ -783,6 +775,8 @@ struct ToastStack::Impl {
                         c.vx = c.vy = 0.f;
                         c.lastDragUs = micros();
                         c.springing = false;
+                        c.dragSpringX.jump(c.dragX);
+                        c.dragSpringY.jump(c.dragY);
                         c.dragged = false;
                         break;
                     }

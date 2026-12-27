@@ -3883,10 +3883,12 @@ class MusicOverlay final : public Surface {
         float seenBorderW = -1.f;
     };
     vector<Button> buttons;
+    static constexpr float kCardW = 340.f, kCardH = 130.f, kPadX = 12.f, kPadY = 20.f;
     Look look;
     bool interactive = false, closing = false, finished = false;
     bool reduce = reducedMotion(), dirty = true, moving = false, keyboardMode = false;
-    Tween reveal;
+    Spring popSpring{.spec = springPop};
+    Tween closeFade;
     int focusIndex = 0, hovered = -1, pressed = -1, flashIndex = -1;
     long long flashStart = 0;
     float px = -1, py = -1, anchorX = 0;
@@ -3925,7 +3927,7 @@ class MusicOverlay final : public Surface {
         if (!m_surface)
             return;
         if (active)
-            setInputRegion({{0, 0, 340, 130}});
+            setInputRegion({{int(kPadX), int(kPadY), int(kCardW), int(kCardH)}});
         else
             setInputRegion({});
     }
@@ -3979,7 +3981,7 @@ class MusicOverlay final : public Surface {
         card = nullptr;
         progressFill = nullptr;
         buttons.clear();
-        root.setSize(340, 130);
+        root.setSize(kCardW + kPadX * 2.f, kCardH + kPadY * 2.f);
         look = host.hostLook.value_or(Look{});
         if (!host.hostLook) {
             look.light = host.light;
@@ -3994,7 +3996,8 @@ class MusicOverlay final : public Surface {
         reduce = look.reduce;
         auto s = state();
         card = child<Node>(root);
-        place(*card, 0, 0, 340, 130);
+        place(*card, kPadX, kPadY, kCardW, kCardH);
+        card->setTransformOrigin(kCardW * 0.5f, bottom() ? kCardH * 0.78f : kCardH * 0.22f);
         place(*box(*card, hex("#191A20F0"), 4), 0, 0, 340, 130);
         place(*box(*card, look.accent, 0), 0, 0, 92, 126);
         alignText(r, *label(*card, "osu!", 22, hex("#FFFFFF"), FontWeight::Bold), 46, 63, true);
@@ -4072,11 +4075,31 @@ class MusicOverlay final : public Surface {
         UiPhaseScope scope(UiPhase::Layout);
         if (dirty)
             rebuild(renderTarget().renderer());
-        moving = reveal.advance(closing ? fast : medium, reduce);
+        if (!closing) {
+            moving = popSpring.advance(reduce);
+            const float p = popSpring.current;
+            const float cp = popSpring.clamped();
+            const float alpha = reduce ? cp : ease(unit(cp / 0.55f));
+            if (card) {
+                card->setOpacity(alpha);
+                card->setScale(reduce ? 1.f : max(0.01f, std::lerp(0.86f, 1.f, p)));
+                const float dy = reduce ? 0.f : (bottom() ? 16.f : -16.f) * (1.f - p);
+                card->setPosition(kPadX, kPadY + dy);
+            }
+        } else {
+            moving = closeFade.advance(fast, reduce, Ease::InQuad);
+            const float p = closeFade.current;
+            if (card) {
+                card->setOpacity(p);
+                card->setScale(reduce ? 1.f : std::lerp(0.92f, 1.f, p));
+                const float dy = reduce ? 0.f : (bottom() ? 10.f : -10.f) * (1.f - p);
+                card->setPosition(kPadX, kPadY + dy);
+            }
+            if (p <= 0.f && !moving)
+                finished = true;
+        }
         if (!card)
             return;
-        card->setOpacity(reveal.current);
-        card->setPosition(0, reduce ? 0.f : -4.f * (1.f - reveal.current));
         if (progressFill) {
             const float value = progress();
             place(*progressFill, 0, 126, 340 * value, 4);
@@ -4107,7 +4130,7 @@ class MusicOverlay final : public Surface {
                 moving = true;
             }
         }
-        if (closing && reveal.current <= 0.f && !moving)
+        if (closing && closeFade.current <= 0.f && !moving)
             finished = true;
         requestRedraw();
     }
@@ -4153,13 +4176,13 @@ class MusicOverlay final : public Surface {
             },
             [](void *p, zwlr_layer_surface_v1 *) { static_cast<MusicOverlay *>(p)->finished = true; }};
         zwlr_layer_surface_v1_add_listener(role, &listener, this);
-        zwlr_layer_surface_v1_set_size(role, 340, 130);
+        zwlr_layer_surface_v1_set_size(role, uint32_t(kCardW + kPadX * 2.f), uint32_t(kCardH + kPadY * 2.f));
         zwlr_layer_surface_v1_set_anchor(role, ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT |
                                                    (bottom() ? ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM
                                                              : ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP));
         zwlr_layer_surface_v1_set_exclusive_zone(role, -1);
-        const int edge = host.config.margin + host.config.height + 4;
-        const int right = host.config.margin + 12;
+        const int edge = max(0, host.config.margin + host.config.height + 4 - int(kPadY));
+        const int right = max(0, host.config.margin + 12 - int(kPadX));
         zwlr_layer_surface_v1_set_margin(role, bottom() ? 0 : edge, right, bottom() ? edge : 0, 0);
         zwlr_layer_surface_v1_set_keyboard_interactivity(role, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
         setInputRegion({});
@@ -4173,8 +4196,9 @@ class MusicOverlay final : public Surface {
         anchorX = anchor;
         interactive = true;
         closing = finished = false;
-        reveal.jump(0);
-        reveal.target(1);
+        popSpring.jump(reduce ? 1.f : 0.f);
+        popSpring.target(1.f, springPop);
+        closeFade.jump(1.f);
         keyboardMode = false;
         hovered = pressed = -1;
         flashIndex = -1;
@@ -4198,7 +4222,9 @@ class MusicOverlay final : public Surface {
         setCardInput(false);
         wl_surface_commit(m_surface);
         hovered = pressed = -1;
-        reveal.target(0);
+        popSpring.jump(popSpring.current);
+        closeFade.jump(popSpring.clamped());
+        closeFade.target(0.f);
         trace("music_overlay_close");
         requestUpdate();
     }
@@ -4243,7 +4269,7 @@ class MusicOverlay final : public Surface {
             requestUpdate();
             return;
         }
-        const int h = hit(px, py);
+        const int h = hit(px - kPadX, py - kPadY);
         hovered = h >= 0 && buttons[h].enabled ? h : -1;
         if (e.type == P::Button && e.button == BTN_LEFT) {
             if (e.pressed) {
