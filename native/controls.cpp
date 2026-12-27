@@ -946,6 +946,10 @@ class Flyout final : public Surface {
             if (!isTrayPinned(it))
                 out.push_back(&it);
         }
+        for (const auto &it : host.tray->items) {
+            if (isTrayPinned(it) && host.isTrayElided(output, it.key))
+                out.push_back(&it);
+        }
         return out;
     }
     float measureDrawerListHeight(const vector<const Tray::Item *> &items) const {
@@ -5665,9 +5669,45 @@ void Controls::dismissForOverlay() {
     if (sidebar)
         closeSidebar(true);
 }
+void Controls::setElidedTrayKeys(wl_output *output, vector<string> keys) {
+    ranges::sort(keys);
+    keys.erase(ranges::unique(keys).begin(), keys.end());
+    auto it = elidedTrayKeys_.find(output);
+    const bool hadElided = (it != elidedTrayKeys_.end());
+    if (keys.empty()) {
+        if (!hadElided)
+            return;
+        elidedTrayKeys_.erase(it);
+    } else if (hadElided && it->second == keys) {
+        return;
+    } else {
+        elidedTrayKeys_[output] = std::move(keys);
+    }
+    if (flyout && !flyout->closing && flyout->owner.type == Control::Drawer &&
+        (!output || !flyout->targetOutput() || flyout->targetOutput() == output)) {
+        if (elidedTrayKeys_.find(output) == elidedTrayKeys_.end() && tray) {
+            const bool hasUnpinned = ranges::any_of(tray->items, [&](const Tray::Item &item) {
+                const string pk = trayPinKey(item);
+                return pk.empty() || ranges::find(config.pinnedTrayKeys, pk) == config.pinnedTrayKeys.end();
+            });
+            if (!hasUnpinned) {
+                dismiss();
+                return;
+            }
+        }
+        refresh(Control::Drawer);
+    }
+}
+bool Controls::isTrayElided(wl_output *output, const string &key) const {
+    auto it = elidedTrayKeys_.find(output);
+    if (it == elidedTrayKeys_.end())
+        return false;
+    return ranges::find(it->second, key) != it->second.end();
+}
 void Controls::outputRemoved(wl_output *output) {
     if (!output)
         return;
+    elidedTrayKeys_.erase(output);
     if (hintReturn.valid && hintReturn.output == output)
         hintReturn = {};
     if (hoverOutput == output) {

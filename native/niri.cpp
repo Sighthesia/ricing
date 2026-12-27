@@ -131,6 +131,9 @@ void Niri::disconnect() {
     actionQueue.clear();
     refresh = fetching = false;
     retry = Clock::now() + 2s;
+    focusSeq = 0;
+    windowFocusSeq.clear();
+    workspaceFocusSeq.clear();
     if (connected) {
         connected = false;
         windows.clear();
@@ -221,6 +224,16 @@ void Niri::closeOverview() {
         actionQueue.push_back(Json{{"Action", {{"CloseOverview", Json::object()}}}}.dump());
 }
 
+uint64_t Niri::windowRecency(uint64_t id) const {
+    auto it = windowFocusSeq.find(id);
+    return it == windowFocusSeq.end() ? 0 : it->second;
+}
+
+uint64_t Niri::workspaceRecency(uint64_t id) const {
+    auto it = workspaceFocusSeq.find(id);
+    return it == workspaceFocusSeq.end() ? 0 : it->second;
+}
+
 namespace {
 std::string text(const Json &row, const char *key) {
     auto p = row.find(key);
@@ -255,10 +268,21 @@ Niri::Window window(const Json &row) {
             text(row, "app_id"), row.at("is_focused").get<bool>(), position(layout), tileWidth, tileHeight};
 }
 
-void replaceWindows(Niri &state, const Json &rows) {
+void replaceWindows(Niri &state, const Json &rows, uint64_t &focusSeq,
+                    std::unordered_map<uint64_t, uint64_t> &windowFocusSeq) {
     std::vector<Niri::Window> next;
     for (const auto &row : rows.get_ref<const Json::array_t &>())
         next.push_back(window(row));
+    for (auto it = windowFocusSeq.begin(); it != windowFocusSeq.end();) {
+        if (std::ranges::find(next, it->first, &Niri::Window::id) == next.end())
+            it = windowFocusSeq.erase(it);
+        else
+            ++it;
+    }
+    for (const auto &win : next) {
+        if (win.focused && (!windowFocusSeq.contains(win.id) || windowFocusSeq[win.id] < focusSeq))
+            windowFocusSeq[win.id] = ++focusSeq;
+    }
     if (next != state.windows) {
         state.windows = std::move(next);
         ++state.revision;
@@ -276,7 +300,7 @@ bool Niri::receive(Channel &ch) try {
             // Activation can arrive without a focus event. Never overwrite
             // newer stream data with a snapshot from the second socket.
             if (fetching && requestedEpoch == windowEpoch && msg.contains("Ok"))
-                replaceWindows(*this, msg.at("Ok").at("Windows"));
+                replaceWindows(*this, msg.at("Ok").at("Windows"), focusSeq, windowFocusSeq);
             return false;
         }
         if (!connected) {
@@ -293,6 +317,20 @@ bool Niri::receive(Channel &ch) try {
                                 text(ws, "output"), ws.at("is_active").get<bool>(),
                                 ws.at("is_focused").get<bool>(), activeWindow(ws)});
             std::ranges::stable_sort(next, {}, &Workspace::index);
+            for (auto it = workspaceFocusSeq.begin(); it != workspaceFocusSeq.end();) {
+                if (std::ranges::find(next, it->first, &Workspace::id) == next.end())
+                    it = workspaceFocusSeq.erase(it);
+                else
+                    ++it;
+            }
+            for (const auto &ws : next) {
+                if (ws.activeWindow && !windowFocusSeq.contains(ws.activeWindow))
+                    windowFocusSeq[ws.activeWindow] = ++focusSeq;
+                if (ws.active && !workspaceFocusSeq.contains(ws.id))
+                    workspaceFocusSeq[ws.id] = ++focusSeq;
+                if (ws.focused && (!workspaceFocusSeq.contains(ws.id) || workspaceFocusSeq[ws.id] < focusSeq))
+                    workspaceFocusSeq[ws.id] = ++focusSeq;
+            }
             if (workspaces == next)
                 continue;
             workspaces = std::move(next);
@@ -302,6 +340,8 @@ bool Niri::receive(Channel &ch) try {
             if (it == workspaces.end())
                 continue;
             it->activeWindow = activeWindow(event);
+            if (it->activeWindow && (it->active || !windowFocusSeq.contains(it->activeWindow)))
+                windowFocusSeq[it->activeWindow] = ++focusSeq;
         } else if (msg.contains("WindowLayoutsChanged")) {
             bool moved = false;
             for (auto &change : msg.at("WindowLayoutsChanged").at("changes")) {
@@ -333,10 +373,13 @@ bool Niri::receive(Channel &ch) try {
                 if (focused)
                     ws.focused = ws.id == id;
             }
+            workspaceFocusSeq[id] = ++focusSeq;
+            if (active->activeWindow && !windowFocusSeq.contains(active->activeWindow))
+                windowFocusSeq[active->activeWindow] = ++focusSeq;
             ++windowEpoch;
             refresh = true;
         } else if (msg.contains("WindowsChanged")) {
-            replaceWindows(*this, msg.at("WindowsChanged").at("windows"));
+            replaceWindows(*this, msg.at("WindowsChanged").at("windows"), focusSeq, windowFocusSeq);
             ++windowEpoch;
             refresh = false;
             continue;
@@ -344,6 +387,8 @@ bool Niri::receive(Channel &ch) try {
             auto next = window(msg.at("WindowOpenedOrChanged").at("window"));
             ++windowEpoch;
             auto it = std::ranges::find(windows, next.id, &Window::id);
+            if (next.focused)
+                windowFocusSeq[next.id] = ++focusSeq;
             if (it != windows.end() && *it == next)
                 continue;
             if (next.focused)
@@ -356,10 +401,13 @@ bool Niri::receive(Channel &ch) try {
         } else if (msg.contains("WindowClosed")) {
             auto id = msg.at("WindowClosed").at("id").get<uint64_t>();
             ++windowEpoch;
+            windowFocusSeq.erase(id);
             std::erase_if(windows, [id](const auto &w) { return w.id == id; });
         } else if (msg.contains("WindowFocusChanged")) {
             const auto &id = msg.at("WindowFocusChanged").at("id");
             ++windowEpoch;
+            if (!id.is_null())
+                windowFocusSeq[id.get<uint64_t>()] = ++focusSeq;
             for (auto &win : windows)
                 win.focused = id == win.id;
         } else {

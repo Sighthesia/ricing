@@ -5,6 +5,7 @@
 #include "devices.h"
 #include "feedback.h"
 #include <optional>
+#include <unordered_map>
 #include "media.h"
 #include "lyrics.h"
 #include "bar_state.h"
@@ -71,6 +72,7 @@ class Controls {
         wl_output *output = nullptr;
     } hintReturn;
     std::string displayedTrack;
+    std::unordered_map<wl_output *, std::vector<std::string>> elidedTrayKeys_;
     void show(Control, float x, bool pin, wl_output *output = nullptr);
 
   public:
@@ -149,6 +151,8 @@ class Controls {
     void setBrightnessPercent(int pct);
     const Audio::Device *sink() const;
     const Tray::Item *item(const std::string &key) const;
+    void setElidedTrayKeys(wl_output *output, std::vector<std::string> keys);
+    bool isTrayElided(wl_output *output, const std::string &key) const;
     void hover(Control, float x, wl_output *output = nullptr);
     void click(Control, float x, uint32_t button, wl_output *output = nullptr);
     void showMusicOverlay(wl_output *output, float anchorX);

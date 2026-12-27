@@ -19,7 +19,7 @@ using namespace lazer;
 
 namespace {
 struct Target {
-    enum Kind { None, Launcher, Workspace, Window, Popup } kind = None;
+    enum Kind { None, Launcher, Workspace, Window, Popup, WsScroll } kind = None;
     uint64_t id = 0;
     Control control{};
     unsigned instance = 0;
@@ -35,6 +35,8 @@ struct Hit {
     Tween scaleT{};
     bool iconHoverScale = false;
     float pulseX = 0.f, pulseW = 0.f;
+    bool inWsViewport = false;
+    float wsLocalX = 0.f, wsLocalW = 0.f;
 };
 struct Slot {
     string key;
@@ -45,6 +47,12 @@ struct Slot {
     int index = -1;
     float dividerAlpha = 0.14f;
     string dividerColor = "default";
+    bool trayHasUnpinned = false;
+    bool trayShowDrawer = false;
+    int trayTotalPinned = 0;
+    int trayShownPinned = 0;
+    float wsSoftFloor = 0.f;
+    float wsHardFloor = 0.f;
 };
 struct SlotBounds {
     string key;
@@ -59,40 +67,19 @@ float spanWidth(const Group &group) {
         w += slot.width + 6;
     return max(0.f, w - 6);
 }
-bool fit(Group &group, float budget, bool framed = false) {
-    // Shrink elastic titles before dropping telemetry, preserve input controls last.
-    for (auto name : {"active-window", "workspaces"}) {
-        for (auto &slot : group)
-            if (slot.key == name)
-                slot.width = max(40.f, slot.width - max(0.f, spanWidth(group) - budget));
-    }
-    for (auto &slot : group)
-        if (slot.key == "tray" && spanWidth(group) > budget)
-            slot.width = 42;
-    bool overflowed = false;
-    auto dropTo = [&](float limit) {
-        for (auto name : {"brightness", "network", "battery", "bluetooth", "divider", "active-window",
-                          "clock", "tray", "volume", "launcher", "workspaces"}) {
-            while (spanWidth(group) > limit) {
-                auto it = ranges::find(group, name, &Slot::key);
-                if (it == group.end())
-                    break;
-                if (it->key != "divider")
-                    overflowed = true;
-                group.erase(it);
-            }
-        }
-    };
-    dropTo(budget);
-    if (overflowed && budget > 42.f && spanWidth(group) > budget - 42.f)
-        dropTo(max(0.f, budget - 42.f));
+void trimDividers(Group &group, bool framed = false) {
     if (!framed || group.size() <= 2) {
         while (!group.empty() && group.front().key == "divider")
             group.erase(group.begin());
         while (!group.empty() && group.back().key == "divider")
             group.pop_back();
     }
-    return overflowed;
+    for (size_t i = 1; i < group.size();) {
+        if (group[i].key == "divider" && group[i - 1].key == "divider")
+            group.erase(group.begin() + long(i));
+        else
+            ++i;
+    }
 }
 string percent(int value) { return value < 0 ? "—" : to_string(value) + "%"; }
 
@@ -382,11 +369,25 @@ class BarScene {
     unordered_map<string, MarqueeState> marquees;
     unordered_map<string, SlotMotion> slotMotions;
     vector<SlotMotion *> activeMotions;
+    bool buildingWsViewport = false;
+    Node *wsViewportNode = nullptr, *wsScrollInner = nullptr;
+    Node *wsLeftCueNode = nullptr, *wsRightCueNode = nullptr;
+    RectNode *wsLeftCueGrad = nullptr, *wsRightCueGrad = nullptr;
+    Image *wsLeftChevron = nullptr, *wsRightChevron = nullptr;
+    SlotMotion *wsSlotMotion = nullptr;
+    size_t wsLeftCueHitIdx = string::npos, wsRightCueHitIdx = string::npos;
+    Tween wsScrollX{}, wsLeftCueT{}, wsRightCueT{};
+    float wsScrollTarget = 0.f, wsActiveScrollTarget = 0.f, wsManualScrollDelta = 0.f;
+    float wsStripW = 0.f, wsAllocatedW = 0.f;
+    bool wsScrollReady = false, wsOverflow = false;
+    uint64_t wsLastActiveId = 0, wsLastFocusedWinId = 0;
+    string lastFitTrace;
     struct WsIconState {
         Tween x, scale, opacity;
         string appId, iconPath;
         bool seen = false;
         Node *node = nullptr;
+        Node *parent = nullptr;
     };
     unordered_map<uint64_t, WsIconState> wsIcons;
     vector<WsIconState> retiringWsIcons;
@@ -451,7 +452,7 @@ class BarScene {
         Tween sc;
         sc.jump(1.f);
         hits.push_back({t, x, width, hover, pulse, {}, currentSlotNode, sc, currentSlotIconHover,
-                        pulseX >= 0.f ? pulseX : x, pulseW >= 0.f ? pulseW : width});
+                        pulseX >= 0.f ? pulseX : x, pulseW >= 0.f ? pulseW : width, buildingWsViewport, x, width});
     }
     void button(Target t, float x, float width) { buttonRect(std::move(t), x, width, true); }
 
@@ -1180,90 +1181,99 @@ class BarScene {
         }
         return w + 6.f * max(0, int(spaces.size()) - 1);
     }
-    void drawSpaces(Renderer &r, float x, float width) {
-        // Allocate exact base workspace widths first, then reserve active icons and
-        // round-robin remaining icon slots so 1-window workspaces never lose icons
-        // to rounding against widgetH (65 - 42 = 23 < 25).
+    void nudgeWorkspaceScroll(int dir) {
+        if (!wsOverflow)
+            return;
+        const float vpW = max(1.f, wsAllocatedW);
+        const float maxScroll = max(0.f, wsStripW - vpW);
+        const float step = max(80.f, round(vpW * 0.5f));
+        const float next = clamp(wsScrollTarget + float(dir) * step, 0.f, maxScroll);
+        wsManualScrollDelta = next - wsActiveScrollTarget;
+        wsScrollTarget = next;
+        wsScrollX.target(wsScrollTarget);
+        bar.requestUpdate();
+    }
+    void drawSpaces(Renderer &r, Node &viewportNode, float vpW, float h, const Color &fadeBg) {
+        // Keep the full workspace strip inside a clipped scrolling viewport.
+        // On overflow, prioritize keeping the active workspace and most recently
+        // focused window content visible, with edge gradient cues for navigation.
+        wsViewportNode = &viewportNode;
+        wsAllocatedW = max(1.f, vpW);
+        wsStripW = workspaceWidth(r);
+        wsScrollInner = child<Node>(viewportNode);
+        place(*wsScrollInner, -round(wsScrollX.current), 0.f, max(wsStripW, wsAllocatedW), h);
+        wsScrollInner->setClipChildren(false);
+        wsLeftCueHitIdx = wsRightCueHitIdx = string::npos;
+
         const int nSpaces = int(spaces.size());
-        if (!nSpaces)
+        if (!nSpaces) {
+            wsOverflow = false;
+            wsActiveScrollTarget = wsManualScrollDelta = wsScrollTarget = 0.f;
+            wsScrollX.jump(0.f);
             return;
-        vector<vector<const Niri::Window *>> allWins(nSpaces);
-        vector<float> curW(nSpaces, 0.f);
-        for (int i = 0; i < nSpaces; ++i) {
-            allWins[i] = windows(spaces[i]->id);
-            curW[i] = wsCellMetrics(r, *spaces[i], 0).width;
         }
-        int current = 0;
-        for (int i = 0; i < nSpaces; ++i)
-            if (spaces[i]->active)
-                current = i;
-        int first = current, last = current;
-        float used = curW[current];
-        if (used > width + 0.5f)
-            return;
-        while ((last - first + 1) < nSpaces) {
-            bool added = false;
-            const bool tryLeftFirst = (current - first) <= (last - current);
-            for (int pass = 0; pass < 2 && !added; ++pass) {
-                const bool pickLeft = (pass == 0) ? tryLeftFirst : !tryLeftFirst;
-                if (pickLeft && first > 0) {
-                    const float nextW = used + 6.f + curW[first - 1];
-                    if (nextW <= width + 0.5f) {
-                        used = nextW;
-                        --first;
-                        added = true;
-                    }
-                } else if (!pickLeft && last + 1 < nSpaces) {
-                    const float nextW = used + 6.f + curW[last + 1];
-                    if (nextW <= width + 0.5f) {
-                        used = nextW;
-                        ++last;
-                        added = true;
-                    }
-                }
-            }
-            if (!added)
-                break;
-        }
-        float rem = max(0.f, width + 0.5f - used);
-        vector<int> shown(nSpaces, 0);
-        auto tryAddIcon = [&](int idx) -> bool {
-            if (shown[idx] >= int(allWins[idx].size()))
-                return false;
-            const float nextW = wsCellMetrics(r, *spaces[idx], shown[idx] + 1).width;
-            const float delta = nextW - curW[idx];
-            if (delta > rem)
-                return false;
-            curW[idx] = nextW;
-            rem -= delta;
-            ++shown[idx];
-            return true;
+        // Register scroll chevron hits before clipped workspace/window hits so
+        // visible edge cues intercept clicks cleanly without hitting hidden items.
+        auto addCueHit = [&](uint64_t dirId) -> size_t {
+            lazer::Pulse pulse;
+            Tween sc;
+            sc.jump(1.f);
+            hits.push_back({{Target::WsScroll, dirId}, 0.f, 0.f, nullptr, pulse, {}, nullptr, sc, false, 0.f, 0.f,
+                            false, 0.f, 0.f});
+            return hits.size() - 1;
         };
-        while (tryAddIcon(current)) {}
-        bool progress = true;
-        while (progress) {
-            progress = false;
-            for (int i = first; i <= last; ++i) {
-                if (i != current && tryAddIcon(i))
-                    progress = true;
+        wsLeftCueHitIdx = addCueHit(0);
+        wsRightCueHitIdx = addCueHit(1);
+
+        struct WsSpan {
+            float cellL = 0.f, cellR = 0.f, badgeL = 0.f, badgeR = 0.f;
+        };
+        struct WinSpan {
+            uint64_t id = 0;
+            int wsIdx = 0;
+            float l = 0.f, r = 0.f;
+            uint64_t recency = 0;
+            uint64_t wsRecency = 0;
+            bool isFocused = false;
+            bool isWsActive = false;
+        };
+        vector<WsSpan> wsSpans(nSpaces);
+        vector<WinSpan> winSpans;
+        int activeIdx = 0;
+        uint64_t curActiveId = 0;
+        for (int i = 0; i < nSpaces; ++i) {
+            if (spaces[i]->active) {
+                activeIdx = i;
+                curActiveId = spaces[i]->id;
+                break;
             }
         }
+        if (!curActiveId)
+            curActiveId = spaces[0]->id;
+
+        Node *savedContent = content;
+        content = wsScrollInner;
+        const bool savedInWs = buildingWsViewport;
+        buildingWsViewport = true;
+
+        float sx = 0.f;
         const auto badgeLook = host.controls.hostLook ? *host.controls.hostLook : lazer::Look{};
-        for (int i = first; i <= last; ++i) {
+        for (int i = 0; i < nSpaces; ++i) {
             auto &ws = *spaces[i];
-            const auto &wins = allWins[i];
-            const int icons = shown[i];
-            const auto cm = wsCellMetrics(r, ws, icons, x);
+            const auto wins = windows(ws.id);
+            const int icons = int(wins.size());
+            const auto cm = wsCellMetrics(r, ws, icons, sx);
             const float slot = cm.slot;
             const float w = cm.width;
             const float contentX = cm.contentX;
+            wsSpans[i] = {sx, sx + w, contentX, contentX + slot};
             if (ws.active) {
                 activeFill = box(*content, withAlpha(accentColor, light ? .14f : .11f));
                 if (hadActive) {
-                    activeX.target(x);
+                    activeX.target(sx);
                     activeWidth.target(w);
                 } else {
-                    activeX.jump(x);
+                    activeX.jump(sx);
                     activeWidth.jump(w);
                 }
             }
@@ -1271,11 +1281,11 @@ class BarScene {
             if (!ws.active) {
                 const float bh = max(16.f, float(config.height) - 10);
                 cellHover = box(*content, text);
-                place(*cellHover, x, 5, w, bh);
+                place(*cellHover, sx, 5, w, bh);
                 cellHover->setOpacity(0.f);
             }
-            const float numHitW = icons > 0 ? (contentX - x) + slot + 2.5f : w;
-            buttonRect({Target::Workspace, ws.id}, x, numHitW, false, x, w);
+            const float numHitW = icons > 0 ? (contentX - sx) + slot + 2.5f : w;
+            buttonRect({Target::Workspace, ws.id}, sx, numHitW, false, sx, w);
             auto [bit, bInserted] = wsBadges.try_emplace(ws.id);
             auto &ba = bit->second;
             ba.seen = true;
@@ -1306,16 +1316,17 @@ class BarScene {
             alignText(r, *badge, contentX + slot / 2.f, mid, true);
             wsCells.push_back({ws.id, cellHover, activeBox, badge, contentX, slot, ws.active, inactiveDigit,
                                activeDigit, {}});
-            auto focused = ranges::find_if(wins, [this](auto win) { return win->id == activeWindow; });
-            int start = focused == wins.end() ? 0 : max(0, int(focused - wins.begin()) + 1 - icons);
             bool focusedIconShown = false;
+            const uint64_t wsRec = niri.workspaceRecency(ws.id);
             for (int k = 0; k < icons; ++k) {
-                auto win = wins[start + k];
+                auto win = wins[k];
                 const float ix = contentX + slot + 5.f + 25.f * k;
                 const float winHitStart = k == 0 ? contentX + slot + 2.5f : ix - 2.5f;
-                const float winHitEnd = k + 1 == icons ? x + w : ix + 22.5f;
-                buttonRect({Target::Window, win->id}, winHitStart, max(1.f, winHitEnd - winHitStart), false, x, w);
+                const float winHitEnd = k + 1 == icons ? sx + w : ix + 22.5f;
+                buttonRect({Target::Window, win->id}, winHitStart, max(1.f, winHitEnd - winHitStart), false, sx, w);
                 winToWs[win->id] = ws.id;
+                winSpans.push_back({win->id, i, ix, ix + 20.f, niri.windowRecency(win->id), wsRec,
+                                    win->id == activeWindow, win->id == ws.activeWindow});
                 auto [it, inserted] = wsIcons.try_emplace(win->id);
                 auto &st = it->second;
                 st.seen = true;
@@ -1347,30 +1358,29 @@ class BarScene {
                 holder->setScale(st.scale.current);
                 holder->setOpacity(st.opacity.current);
                 holder->setHitTestVisible(false);
-                Node *saved = content;
+                Node *savedInner = content;
                 content = holder;
                 const float savedMid = mid;
                 mid = 10;
                 icon(r, win, 0, 20);
                 mid = savedMid;
-                content = saved;
+                content = savedInner;
                 st.node = holder;
+                st.parent = wsScrollInner;
                 if (win->id == activeWindow) {
                     focusedIconShown = true;
                     underline = box(*content, accentColor);
-                    marker.pulse.mount(*content, host.controls.hostLook ? *host.controls.hostLook : lazer::Look{}, 0.f, true);
+                    marker.pulse.mount(*content, badgeLook, 0.f, true);
                     marker.target(int(win->id & 0x7fffffff), ix - 3, reduce || !marker.placed);
                 }
             }
             if (ws.active && !focusedIconShown) {
-                // Quick TrailIndicator: a workspace with no focused app icon carries
-                // the indicator bar centred under its numeral badge.
                 underline = box(*content, accentColor);
-                marker.pulse.mount(*content, host.controls.hostLook ? *host.controls.hostLook : lazer::Look{}, 0.f, true);
+                marker.pulse.mount(*content, badgeLook, 0.f, true);
                 const float target = contentX + slot / 2.f - 10.f;
                 marker.target(-int(ws.index) - 1, target - 3, reduce || !marker.placed);
             }
-            x += w + 6.f;
+            sx += w + 6.f;
         }
         for (auto it = wsBadges.begin(); it != wsBadges.end();) {
             if (!it->second.seen)
@@ -1386,6 +1396,7 @@ class BarScene {
                     ghost.scale.target(.55f);
                     ghost.opacity.target(0.f);
                     ghost.node = nullptr;
+                    ghost.parent = wsScrollInner;
                     retiringWsIcons.push_back(std::move(ghost));
                 }
                 it = wsIcons.erase(it);
@@ -1404,6 +1415,156 @@ class BarScene {
             place(*img, 0, 0, 20, 20);
             img->setSourceFile(r, g.iconPath);
             g.node = holder;
+            g.parent = wsScrollInner;
+        }
+
+        buildingWsViewport = savedInWs;
+        content = savedContent;
+
+        // Compute smart sliding-window scroll target prioritizing active workspace
+        // and most recently focused window content.
+        wsOverflow = wsStripW > wsAllocatedW + 0.5f;
+        const float maxScrollX = max(0.f, wsStripW - wsAllocatedW);
+        if (!wsOverflow) {
+            wsActiveScrollTarget = 0.f;
+            wsManualScrollDelta = 0.f;
+            wsScrollTarget = 0.f;
+        } else {
+            const auto &aws = wsSpans[activeIdx];
+            const float awsW = aws.cellR - aws.cellL;
+            if (awsW <= wsAllocatedW) {
+                float spanL = aws.cellL, spanR = aws.cellR;
+                vector<const WinSpan *> others;
+                for (const auto &wi : winSpans)
+                    if (wi.wsIdx != activeIdx)
+                        others.push_back(&wi);
+                ranges::sort(others, [&](const WinSpan *a, const WinSpan *b) {
+                    const int da = abs(a->wsIdx - activeIdx), db = abs(b->wsIdx - activeIdx);
+                    if (a->recency != b->recency)
+                        return a->recency > b->recency;
+                    if (a->isWsActive != b->isWsActive)
+                        return a->isWsActive > b->isWsActive;
+                    if (a->wsRecency != b->wsRecency)
+                        return a->wsRecency > b->wsRecency;
+                    if (da != db)
+                        return da < db;
+                    return a->l < b->l;
+                });
+                for (const auto *wi : others) {
+                    const float wsNextL = min(spanL, wsSpans[wi->wsIdx].cellL);
+                    const float wsNextR = max(spanR, wsSpans[wi->wsIdx].cellR);
+                    if (wsNextR - wsNextL <= wsAllocatedW) {
+                        spanL = wsNextL;
+                        spanR = wsNextR;
+                        continue;
+                    }
+                    const float iconNextL = min(spanL, wi->l);
+                    const float iconNextR = max(spanR, wi->r);
+                    if (iconNextR - iconNextL <= wsAllocatedW) {
+                        spanL = iconNextL;
+                        spanR = iconNextR;
+                    }
+                }
+                wsActiveScrollTarget = clamp((spanL + spanR - wsAllocatedW) * 0.5f, 0.f, maxScrollX);
+            } else {
+                vector<const WinSpan *> local;
+                for (const auto &wi : winSpans)
+                    if (wi.wsIdx == activeIdx)
+                        local.push_back(&wi);
+                if (!local.empty()) {
+                    auto bestIt = ranges::max_element(local, [](const WinSpan *a, const WinSpan *b) {
+                        if (a->isFocused != b->isFocused)
+                            return a->isFocused < b->isFocused;
+                        if (a->isWsActive != b->isWsActive)
+                            return a->isWsActive < b->isWsActive;
+                        if (a->recency != b->recency)
+                            return a->recency < b->recency;
+                        return a->l > b->l;
+                    });
+                    const WinSpan *anchor = *bestIt;
+                    float spanL = max(aws.cellL, anchor->l - 4.f);
+                    float spanR = min(aws.cellR, anchor->r + 4.f);
+                    const float badgeL = max(aws.cellL, aws.badgeL - 4.f);
+                    const float badgeR = min(aws.cellR, aws.badgeR + 2.f);
+                    if (max(spanR, badgeR) - min(spanL, badgeL) <= wsAllocatedW) {
+                        spanL = min(spanL, badgeL);
+                        spanR = max(spanR, badgeR);
+                    }
+                    ranges::sort(local, [&](const WinSpan *a, const WinSpan *b) {
+                        if (a->recency != b->recency)
+                            return a->recency > b->recency;
+                        return fabsf(a->l - anchor->l) < fabsf(b->l - anchor->l);
+                    });
+                    for (const auto *wi : local) {
+                        const float nextL = min(spanL, max(aws.cellL, wi->l - 2.f));
+                        const float nextR = max(spanR, min(aws.cellR, wi->r + 2.f));
+                        if (nextR - nextL <= wsAllocatedW) {
+                            spanL = nextL;
+                            spanR = nextR;
+                        }
+                    }
+                    wsActiveScrollTarget = clamp((spanL + spanR - wsAllocatedW) * 0.5f, aws.cellL,
+                                                 max(aws.cellL, aws.cellR - wsAllocatedW));
+                } else {
+                    wsActiveScrollTarget = clamp(aws.cellL, 0.f, maxScrollX);
+                }
+            }
+            if (curActiveId != wsLastActiveId || activeWindow != wsLastFocusedWinId)
+                wsManualScrollDelta = 0.f;
+            wsScrollTarget = clamp(wsActiveScrollTarget + wsManualScrollDelta, 0.f, maxScrollX);
+        }
+        const bool firstScroll = !wsScrollReady;
+        wsLastActiveId = curActiveId;
+        wsLastFocusedWinId = activeWindow;
+        if (firstScroll || reduce) {
+            wsScrollX.jump(wsScrollTarget);
+            wsScrollReady = true;
+        } else {
+            wsScrollX.target(wsScrollTarget);
+        }
+        wsScrollInner->setPosition(-round(wsScrollX.current), 0.f);
+
+        // Edge gradient fade + clickable chevrons (mirrors Workspaces.qml).
+        const float cueW = wsAllocatedW < 96.f ? 12.f : 18.f;
+        const float chevSz = wsAllocatedW < 96.f ? 10.f : 12.f;
+        auto mountCue = [&](bool isLeft, Node *&cueNode, RectNode *&grad, Image *&chev) {
+            cueNode = child<Node>(viewportNode);
+            cueNode->setZIndex(20);
+            cueNode->setHitTestVisible(false);
+            place(*cueNode, isLeft ? 0.f : max(0.f, wsAllocatedW - cueW), 0.f, cueW, h);
+            grad = child<RectNode>(*cueNode);
+            grad->setHitTestVisible(false);
+            place(*grad, 0.f, 0.f, cueW, h);
+            RoundedRectStyle st{};
+            st.fillMode = FillMode::LinearGradient;
+            st.gradientDirection = GradientDirection::Horizontal;
+            const Color cMid = withAlpha(fadeBg, fadeBg.a * 0.82f);
+            const Color cClear = withAlpha(fadeBg, 0.f);
+            st.gradientStops = isLeft ? array<GradientStop, 4>{{{0.f, fadeBg}, {0.55f, cMid}, {1.f, cClear}, {1.f, cClear}}}
+                                      : array<GradientStop, 4>{{{0.f, cClear}, {0.45f, cMid}, {1.f, fadeBg}, {1.f, fadeBg}}};
+            grad->setStyle(st);
+            chev = svg(*cueNode, r, isLeft ? "chevron-left.svg" : "chevron-right.svg", chevSz, sub);
+            chev->setPosition(round(isLeft ? 1.f : max(0.f, cueW - chevSz - 1.f)), round(mid - chevSz * 0.5f));
+            const bool show = wsOverflow && (isLeft ? wsScrollX.current > 1.f : wsScrollX.current < maxScrollX - 1.f);
+            if (firstScroll || reduce)
+                (isLeft ? wsLeftCueT : wsRightCueT).jump(show ? 1.f : 0.f);
+            else
+                (isLeft ? wsLeftCueT : wsRightCueT).target(show ? 1.f : 0.f);
+            cueNode->setOpacity((isLeft ? wsLeftCueT : wsRightCueT).current);
+            cueNode->setVisible((isLeft ? wsLeftCueT : wsRightCueT).current > 0.01f);
+        };
+        mountCue(true, wsLeftCueNode, wsLeftCueGrad, wsLeftChevron);
+        mountCue(false, wsRightCueNode, wsRightCueGrad, wsRightChevron);
+        const float initVpX = wsSlotMotion ? wsSlotMotion->x.current : viewportNode.x();
+        const float initVpW = wsSlotMotion ? max(1.f, wsSlotMotion->w.current) : wsAllocatedW;
+        const float initScroll = wsScrollX.current;
+        for (auto &h : hits) {
+            if (!h.inWsViewport)
+                continue;
+            const float l = max(initVpX, initVpX + h.wsLocalX - initScroll);
+            const float ri = min(initVpX + initVpW, initVpX + h.wsLocalX + h.wsLocalW - initScroll);
+            h.x = l;
+            h.width = max(0.f, ri - l);
         }
     }
 
@@ -2168,11 +2329,12 @@ class BarScene {
             }
         } else if (id == "tray") {
             auto view = trayView();
+            const bool showDrawer = slot.trayShowDrawer || view.drawer || slot.trayShownPinned < int(view.pinned.size());
+            const int maxPinned = slot.trayTotalPinned > 0 ? clamp(slot.trayShownPinned, 0, int(view.pinned.size()))
+                                                           : int(view.pinned.size());
             const float limit = x + w + 0.5f;
             float cx = x;
-            const bool needElide =
-                !view.drawer && !view.pinned.empty() && float(view.pinned.size()) * 44.f - 2.f > w + 0.5f;
-            if (view.drawer || needElide) {
+            if (showDrawer && w > 0.f) {
                 const float dw = min(42.f, max(0.f, w));
                 button({Target::Popup, 0, {Control::Drawer}}, cx, dw);
                 auto chevron = svg(*content, r, config.bottom ? "chevron-up.svg" : "chevron-down.svg", 24, text);
@@ -2180,7 +2342,8 @@ class BarScene {
                 chevron->setOpacity(.85f);
                 cx += dw;
             }
-            for (auto *item : view.pinned) {
+            for (int pi = 0; pi < maxPinned; ++pi) {
+                auto *item = view.pinned[pi];
                 if (cx + 42.f > limit)
                     break;
                 button({Target::Popup, 0, {Control::Item, item->key}}, cx, 42);
@@ -2207,7 +2370,7 @@ class BarScene {
                 cx += 44;
             }
         } else if (id == "workspaces") {
-            drawSpaces(r, x, w);
+            // Workspaces mount via drawSpaces() inside their viewport node in layout().
         } else if (id == "launcher") {
             button({Target::Launcher}, x, w);
             auto search = svg(*content, r, "search.svg", 24, text);
@@ -2612,6 +2775,12 @@ class BarScene {
         spaces.clear();
         activeFill = underline = nullptr;
         rippleNode = nullptr;
+        wsViewportNode = wsScrollInner = wsLeftCueNode = wsRightCueNode = nullptr;
+        wsLeftCueGrad = wsRightCueGrad = nullptr;
+        wsLeftChevron = wsRightChevron = nullptr;
+        wsSlotMotion = nullptr;
+        wsLeftCueHitIdx = wsRightCueHitIdx = string::npos;
+        wsOverflow = false;
         if (content)
             root.removeChild(content);
         if (edgeHint)
@@ -2673,6 +2842,18 @@ class BarScene {
                        : win != niri.windows.end() && !matchOutput ? win->id
                                                                    : 0;
         const bool editing = host.layoutMode;
+        const auto tv = trayView();
+        float wsSoftFloor = 0.f, wsHardFloor = 0.f;
+        if (!spaces.empty()) {
+            const Niri::Workspace *aws = spaces.front();
+            for (auto *ws : spaces)
+                if (ws->active) {
+                    aws = ws;
+                    break;
+                }
+            wsHardFloor = wsCellMetrics(r, *aws, 0).width;
+            wsSoftFloor = windows(aws->id).empty() ? wsHardFloor : wsCellMetrics(r, *aws, 1).width;
+        }
         Group groups[3];
         unordered_map<string, unsigned> occurrences;
         for (int i = 0; i < 3; ++i) {
@@ -2693,20 +2874,161 @@ class BarScene {
                     alpha = config.dividerAlphas[i][currentIdx];
                 if (i >= 0 && i < 3 && currentIdx >= 0 && size_t(currentIdx) < config.dividerColors[i].size())
                     colName = config.dividerColors[i][currentIdx];
-                g.push_back({key, std::move(instKey), width, occurrence, i, currentIdx, alpha, std::move(colName)});
+                Slot slot{key, std::move(instKey), width, occurrence, i, currentIdx, alpha, std::move(colName)};
+                if (slot.key == "tray") {
+                    slot.trayHasUnpinned = tv.drawer;
+                    slot.trayShowDrawer = tv.drawer;
+                    slot.trayTotalPinned = int(tv.pinned.size());
+                    slot.trayShownPinned = int(tv.pinned.size());
+                } else if (slot.key == "workspaces") {
+                    slot.wsSoftFloor = min(width, wsSoftFloor);
+                    slot.wsHardFloor = min(width, wsHardFloor);
+                }
+                g.push_back(std::move(slot));
             }
         }
+        constexpr float kLeftPad = 15.f, kRightPad = 18.f, kSectionGap = 16.f;
         bool overflowed[3]{};
+        auto sectionSpan = [&](int i) {
+            return groups[i].empty() ? 0.f : (spanWidth(groups[i]) + (overflowed[i] ? 42.f : 0.f));
+        };
+        auto gapCost = [&]() {
+            const bool hasL = !groups[0].empty(), hasC = !groups[1].empty(), hasR = !groups[2].empty();
+            if (hasC)
+                return (hasL ? kSectionGap : 0.f) + (hasR ? kSectionGap : 0.f);
+            return (hasL && hasR) ? kSectionGap : 0.f;
+        };
+        auto deficit = [&]() {
+            return max(0.f, kLeftPad + kRightPad + gapCost() + sectionSpan(0) + sectionSpan(1) + sectionSpan(2) - w);
+        };
         if (!editing) {
-            overflowed[1] = fit(groups[1], max(40.f, w * .48f), true);
-            float center = spanWidth(groups[1]) + (overflowed[1] ? 42.f : 0.f);
-            float side = max(0.f, (w - center) / 2 - (center ? 34 : 18));
-            overflowed[0] = fit(groups[0], side);
-            overflowed[2] = fit(groups[2], side);
+            // Priority order when horizontal space is tight:
+            // 1. Push the center region away from the crowded side (zero shrinkage).
+            // 2. Shorten workspaces first (scrolling window prioritizes active ws + recent wins).
+            // 3. Fold pinned tray icons one by one into the tray drawer.
+            // 4. Fallback: further shrink workspaces/active-window/media, then drop widgets.
+            for (auto &g : groups) {
+                for (auto &slot : g) {
+                    if (slot.key != "workspaces")
+                        continue;
+                    const float cut = min(deficit(), max(0.f, slot.width - slot.wsSoftFloor));
+                    slot.width -= cut;
+                }
+            }
+            bool foldedTray = true;
+            while (deficit() > 0.f && foldedTray) {
+                foldedTray = false;
+                for (auto &g : groups) {
+                    for (auto &slot : g) {
+                        if (slot.key != "tray" || slot.trayShownPinned <= 0)
+                            continue;
+                        --slot.trayShownPinned;
+                        slot.trayShowDrawer = slot.trayHasUnpinned || slot.trayShownPinned < slot.trayTotalPinned;
+                        slot.width = (slot.trayShowDrawer ? 42.f : 0.f) +
+                                     (slot.trayShownPinned > 0 ? float(slot.trayShownPinned) * 44.f - 2.f : 0.f);
+                        foldedTray = true;
+                        break;
+                    }
+                    if (deficit() <= 0.f)
+                        break;
+                }
+            }
+            if (deficit() > 0.f) {
+                for (auto &g : groups) {
+                    for (auto &slot : g) {
+                        if (slot.key == "workspaces")
+                            slot.width = max(min(slot.width, slot.wsHardFloor), slot.width - deficit());
+                    }
+                }
+            }
+            for (auto name : {"active-window", "media"}) {
+                const float floorW = string_view(name) == "media" ? 100.f : 40.f;
+                for (auto &g : groups) {
+                    for (auto &slot : g) {
+                        if (slot.key == name && deficit() > 0.f)
+                            slot.width = max(min(slot.width, floorW), slot.width - deficit());
+                    }
+                }
+            }
+            for (auto name : {"brightness", "network", "battery", "bluetooth", "divider", "active-window",
+                              "media", "clock", "volume", "launcher", "workspaces", "tray"}) {
+                while (deficit() > 0.f) {
+                    int dropSec = -1;
+                    float bestSpan = -1.f;
+                    for (int i = 0; i < 3; ++i) {
+                        if (ranges::find(groups[i], name, &Slot::key) == groups[i].end())
+                            continue;
+                        const float s = sectionSpan(i);
+                        if (s > bestSpan) {
+                            bestSpan = s;
+                            dropSec = i;
+                        }
+                    }
+                    if (dropSec < 0)
+                        break;
+                    auto &dg = groups[dropSec];
+                    auto it = ranges::find(dg, name, &Slot::key);
+                    if (it->key != "divider")
+                        overflowed[dropSec] = true;
+                    dg.erase(it);
+                    trimDividers(dg, dropSec == 1);
+                }
+            }
+            for (int i = 0; i < 3; ++i)
+                if (overflowed[i])
+                    trimDividers(groups[i], i == 1);
         }
-        float center = spanWidth(groups[1]) + (overflowed[1] ? 42.f : 0.f);
-        float rightSpan = spanWidth(groups[2]) + (overflowed[2] ? 42.f : 0.f);
-        float start[]{15, round((w - center) / 2), w - 18 - rightSpan};
+        // Sync elided pinned tray icons to Controls so they remain accessible in the drawer.
+        vector<string> elidedKeys;
+        if (!editing && !tv.pinned.empty()) {
+            const Slot *traySlot = nullptr;
+            for (const auto &g : groups) {
+                for (const auto &slot : g) {
+                    if (slot.key == "tray") {
+                        traySlot = &slot;
+                        break;
+                    }
+                }
+                if (traySlot)
+                    break;
+            }
+            const int keptPinned = traySlot ? clamp(traySlot->trayShownPinned, 0, int(tv.pinned.size())) : 0;
+            for (int k = keptPinned; k < int(tv.pinned.size()); ++k)
+                elidedKeys.push_back(tv.pinned[k]->key);
+        }
+        host.controls.setElidedTrayKeys(bar.targetOutput(), std::move(elidedKeys));
+
+        const float lSpan = sectionSpan(0);
+        const float cSpan = sectionSpan(1);
+        const float rSpan = sectionSpan(2);
+        const bool hasL = !groups[0].empty(), hasC = !groups[1].empty(), hasR = !groups[2].empty();
+        float start[3]{kLeftPad, 0.f, w - kRightPad - rSpan};
+        if (hasC) {
+            const float minCX = kLeftPad + (hasL ? lSpan + kSectionGap : 0.f);
+            const float maxCX = w - kRightPad - (hasR ? rSpan + kSectionGap : 0.f) - cSpan;
+            start[1] = minCX <= maxCX ? round(clamp((w - cSpan) * 0.5f, minCX, maxCX))
+                                      : round((minCX + maxCX) * 0.5f);
+        }
+        {
+            float wsVpTrace = 0.f;
+            int trayShownTrace = int(tv.pinned.size());
+            for (const auto &g : groups) {
+                for (const auto &slot : g) {
+                    if (slot.key == "workspaces")
+                        wsVpTrace = slot.width;
+                    else if (slot.key == "tray")
+                        trayShownTrace = slot.trayShownPinned;
+                }
+            }
+            char fbuf[192];
+            snprintf(fbuf, sizeof(fbuf), "w=%.0f x=%.0f/%.0f/%.0f span=%.0f/%.0f/%.0f ws=%.0f/%.0f tray=%d/%zu ov=%d%d%d",
+                     w, start[0], start[1], start[2], lSpan, cSpan, rSpan, wsVpTrace, workspaceWidth(r),
+                     trayShownTrace, tv.pinned.size(), overflowed[0], overflowed[1], overflowed[2]);
+            if (lastFitTrace != fbuf) {
+                lastFitTrace = fbuf;
+                trace("bar_fit", "%s", fbuf);
+            }
+        }
         auto drawOverflow = [&](float ox) {
             auto mark = label(*content, "…", uiSize(24), text, FontWeight::Normal);
             applyUiFont(mark);
@@ -2737,18 +3059,18 @@ class BarScene {
                     sm.w.target(slot.width);
                 }
                 if (slot.key == "workspaces") {
-                    // Workspaces own activeFill/underline animated directly in bar coords.
-                    if (editing) {
-                        auto *wsWrap = child<Node>(*content);
-                        place(*wsWrap, 0.f, 0.f, w, h);
-                        Node *savedContent = content;
-                        content = wsWrap;
-                        draw(r, slot, x);
-                        content = savedContent;
-                        dragFadeTargets.push_back({slot.instanceKey, wsWrap});
-                    } else {
-                        draw(r, slot, x);
-                    }
+                    auto *wsWrap = child<Node>(*content);
+                    const bool morphing = fabsf(sm.w.current - sm.targetW) > .5f || fabsf(sm.x.current - sm.targetX) > .5f;
+                    sm.key = slot.key;
+                    sm.clipElastic = true;
+                    place(*wsWrap, round(sm.x.current), 0.f, max(1.f, round(sm.w.current)), h);
+                    sm.clip = wsWrap;
+                    sm.inner = nullptr;
+                    activeMotions.push_back(&sm);
+                    wsSlotMotion = &sm;
+                    drawSpaces(r, *wsWrap, slot.width, h, bg);
+                    wsWrap->setClipChildren(wsOverflow || morphing);
+                    dragFadeTargets.push_back({slot.instanceKey, wsWrap});
                 } else {
                     auto *slotClip = child<Node>(*content);
                     const bool clipElastic = (slot.key == "media" || slot.key == "active-window" ||
@@ -3435,7 +3757,7 @@ class BarScene {
             place(*activeFill, activeX.current, 5, activeWidth.current, bar.barHeight() - 10);
         }
         for (auto *sm : activeMotions) {
-            if (!sm->clip || !sm->inner)
+            if (!sm->clip)
                 continue;
             const bool mx = sm->x.advance(medium, reduce, Ease::OutQuad);
             const bool mw = sm->w.advance(medium, reduce, Ease::OutQuad);
@@ -3443,11 +3765,79 @@ class BarScene {
             const float sx = mx ? sm->x.current : round(sm->x.current);
             const float sw = mw ? sm->w.current : round(sm->w.current);
             place(*sm->clip, sx, 0.f, max(1.f, sw), float(bar.barHeight()));
+            if (!sm->inner) {
+                sm->clip->setClipChildren(wsOverflow || mx || mw);
+                continue;
+            }
             sm->clip->setClipChildren(sm->clipElastic && (mx || mw || slotHasSweep(sm->key)));
             sm->inner->setPosition(-round(sm->targetX), 0.f);
             if (sm->key == "media" && spectrumView.mounted()) {
                 if (auto *band = spectrumView.rootNode())
                     band->setSize(max(1.f, sw - mediaBandOffsetX - mediaBandRightPad), band->height());
+            }
+        }
+        if (wsViewportNode && wsScrollInner) {
+            // Note: keep clipped hit rects in sync with the animated scroll offset.
+            const float curVpX = wsSlotMotion ? wsSlotMotion->x.current : wsViewportNode->x();
+            const float curVpW = max(1.f, wsSlotMotion ? wsSlotMotion->w.current : wsAllocatedW);
+            const float maxScrollX = max(0.f, wsStripW - curVpW);
+            wsScrollTarget = wsOverflow ? clamp(wsActiveScrollTarget + wsManualScrollDelta, 0.f, maxScrollX) : 0.f;
+            wsScrollX.target(wsScrollTarget);
+            moving |= wsScrollX.advance(medium, reduce, Ease::OutQuint);
+            const float curScroll = wsScrollX.current;
+            wsScrollInner->setPosition(-round(curScroll), 0.f);
+            const float cueW = curVpW < 96.f ? 12.f : 18.f;
+            const float chevSz = curVpW < 96.f ? 10.f : 12.f;
+            const bool showLeft = wsOverflow && curScroll > 1.f;
+            const bool showRight = wsOverflow && curScroll < maxScrollX - 1.f;
+            wsLeftCueT.target(showLeft ? 1.f : 0.f);
+            wsRightCueT.target(showRight ? 1.f : 0.f);
+            moving |= wsLeftCueT.advance(fast, reduce, Ease::OutQuad);
+            moving |= wsRightCueT.advance(fast, reduce, Ease::OutQuad);
+            if (wsLeftCueNode) {
+                place(*wsLeftCueNode, 0.f, 0.f, cueW, float(bar.barHeight()));
+                if (wsLeftCueGrad)
+                    wsLeftCueGrad->setSize(cueW, float(bar.barHeight()));
+                if (wsLeftChevron) {
+                    wsLeftChevron->setSize(chevSz, chevSz);
+                    wsLeftChevron->setPosition(1.f, round(mid - chevSz * 0.5f));
+                }
+                wsLeftCueNode->setOpacity(wsLeftCueT.current);
+                wsLeftCueNode->setVisible(wsLeftCueT.current > 0.01f);
+            }
+            if (wsRightCueNode) {
+                const float rx = max(0.f, curVpW - cueW);
+                place(*wsRightCueNode, rx, 0.f, cueW, float(bar.barHeight()));
+                if (wsRightCueGrad)
+                    wsRightCueGrad->setSize(cueW, float(bar.barHeight()));
+                if (wsRightChevron) {
+                    wsRightChevron->setSize(chevSz, chevSz);
+                    wsRightChevron->setPosition(round(max(0.f, cueW - chevSz - 1.f)), round(mid - chevSz * 0.5f));
+                }
+                wsRightCueNode->setOpacity(wsRightCueT.current);
+                wsRightCueNode->setVisible(wsRightCueT.current > 0.01f);
+            }
+            if (wsLeftCueHitIdx != string::npos && wsLeftCueHitIdx < hits.size()) {
+                hits[wsLeftCueHitIdx].x = curVpX;
+                hits[wsLeftCueHitIdx].width = showLeft ? cueW : 0.f;
+                const bool hov = selected.kind == Target::WsScroll && selected.id == 0;
+                if (wsLeftChevron)
+                    wsLeftChevron->setForegroundTint(fixedColorSpec(hov ? accentColor : sub));
+            }
+            if (wsRightCueHitIdx != string::npos && wsRightCueHitIdx < hits.size()) {
+                hits[wsRightCueHitIdx].x = curVpX + max(0.f, curVpW - cueW);
+                hits[wsRightCueHitIdx].width = showRight ? cueW : 0.f;
+                const bool hov = selected.kind == Target::WsScroll && selected.id == 1;
+                if (wsRightChevron)
+                    wsRightChevron->setForegroundTint(fixedColorSpec(hov ? accentColor : sub));
+            }
+            for (auto &h : hits) {
+                if (!h.inWsViewport)
+                    continue;
+                const float l = max(curVpX, curVpX + h.wsLocalX - curScroll);
+                const float ri = min(curVpX + curVpW, curVpX + h.wsLocalX + h.wsLocalW - curScroll);
+                h.x = l;
+                h.width = max(0.f, ri - l);
             }
         }
         for (auto &[id, st] : wsIcons) {
@@ -3472,8 +3862,11 @@ class BarScene {
                 it->node->setOpacity(it->opacity.current);
             }
             if (!ms && !mo) {
-                if (it->node && content)
-                    content->removeChild(it->node);
+                if (it->node) {
+                    Node *owner = it->parent ? it->parent : content;
+                    if (owner)
+                        owner->removeChild(it->node);
+                }
                 it = retiringWsIcons.erase(it);
             } else {
                 moving = true;
@@ -3682,17 +4075,29 @@ class BarScene {
                 if (pressed == t && t.kind != Target::None) {
                     flash = t;
                     flashStart = micros();
-                    for (auto &h : hits)
-                        if (h.target == t)
-                            h.pulse.restart(reduce);
+                    if (t.kind != Target::WsScroll)
+                        for (auto &h : hits)
+                            if (h.target == t)
+                                h.pulse.restart(reduce);
                     if (t.kind == Target::Launcher)
                         bar.toggle = true;
+                    if (t.kind == Target::WsScroll)
+                        nudgeWorkspaceScroll(t.id ? 1 : -1);
                     if (t.kind == Target::Workspace)
                         niri.focusWorkspace(t.id);
                     if (t.kind == Target::Window)
                         niri.focusWindow(t.id);
                 }
                 pressed = {};
+            }
+        }
+        if (e.type == P::Axis && wsOverflow &&
+            (t.kind == Target::Workspace || t.kind == Target::Window || t.kind == Target::WsScroll) &&
+            elapsed(wheel) >= 120) {
+            const auto delta = e.axisValue120 ? e.axisValue120 : e.axisValue;
+            if (delta && (e.axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL || t.kind == Target::WsScroll)) {
+                wheel = micros();
+                nudgeWorkspaceScroll(delta > 0 ? 1 : -1);
             }
         }
         if (e.type == P::Axis && e.axis == WL_POINTER_AXIS_VERTICAL_SCROLL &&

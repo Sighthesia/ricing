@@ -82,8 +82,10 @@ struct Pulse {
         }
     }
     bool draw(float x, float y, float width, float height, bool mark = false, bool light = false) {
-        if (!start)
+        if (!start || !bleed || !wash) {
+            start = 0;
             return false;
+        }
         float t = lazer::unit(lazer::elapsed(start) / (mark ? 2 * slow : clickFlashDuration));
         float level = mark ? 1 - sine(t) : 1 - lazer::ease(t);
         if (level <= 0) {

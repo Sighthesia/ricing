@@ -4,6 +4,7 @@
 #include <deque>
 #include <poll.h>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 class Niri {
@@ -40,6 +41,8 @@ class Niri {
     void focusWorkspace(uint64_t id);
     void focusWindow(uint64_t id);
     void closeOverview();
+    uint64_t windowRecency(uint64_t id) const;
+    uint64_t workspaceRecency(uint64_t id) const;
 
   private:
     using Clock = std::chrono::steady_clock;
@@ -58,7 +61,8 @@ class Niri {
     Channel stream, request;
     Clock::time_point retry{};
     bool refresh = false, fetching = false;
-    uint64_t windowEpoch = 0, requestedEpoch = 0;
+    uint64_t windowEpoch = 0, requestedEpoch = 0, focusSeq = 0;
+    std::unordered_map<uint64_t, uint64_t> windowFocusSeq, workspaceFocusSeq;
     void disconnect();
     bool receive(Channel &channel);
 };
