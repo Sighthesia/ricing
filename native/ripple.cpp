@@ -147,12 +147,25 @@ void main() {
         float dist = length(screenPos - origin);
 
         if (elapsedMs < durationMs) {
-            // Brief bright flash at spawn, then smoothly settle into normal accent color.
-            float birthFlash = exp(-pow(max(progress / 0.16, 0.0001), 1.35));
-            float birthBoost = 1.0 + mix(0.32, 0.28, isLight) * birthFlash;
-            vec3 hotRing = mix(u_flash_color.rgb, vec3(1.0), mix(0.78, 0.22, isLight));
-            vec3 liveRingRgb = mix(u_ring_color.rgb, hotRing, birthFlash * mix(0.92, 0.68, isLight));
-            vec3 liveGlowRgb = mix(u_glow_color.rgb, u_flash_color.rgb, birthFlash * mix(0.86, 0.56, isLight));
+            // Hold the opening flash brightly through launch (0..0.14) so it clears widget icons
+            // and reaches the bar from toast cards, then smoothly cool into normal accent by 0.46.
+            float birthFlash = pow(max(1.0 - smoothstep(0.14, 0.46, progress), 0.0001), 1.35);
+            float birthBoost = 1.0 + mix(0.45, 0.52, isLight) * birthFlash;
+
+            // Dark mode flashes incandescent white -> normal accent.
+            // Light mode cannot flash white on a white bar; instead it flashes a deep,
+            // ultra-saturated electric accent (plus a crisp inner white crest spark) -> normal accent.
+            float ringLuma = dot(u_ring_color.rgb, vec3(0.299, 0.587, 0.114));
+            vec3 vividAccent = clamp(mix(vec3(ringLuma), u_ring_color.rgb, 1.85), 0.0, 1.0);
+            vec3 lightFlashBody = clamp(vividAccent * 0.78, 0.0, 1.0);
+            vec3 lightFlashGlow = clamp(vividAccent * 0.90, 0.0, 1.0);
+
+            vec3 hotRing = mix(vec3(1.0), lightFlashBody, isLight);
+            vec3 hotGlow = mix(mix(u_flash_color.rgb, vec3(1.0), 0.72), lightFlashGlow, isLight);
+            vec3 crestRgb = mix(vec3(1.0), mix(vividAccent, vec3(1.0), 0.35), isLight);
+
+            vec3 liveRingRgb = mix(u_ring_color.rgb, hotRing, birthFlash * mix(0.95, 0.90, isLight));
+            vec3 liveGlowRgb = mix(u_glow_color.rgb, hotGlow, birthFlash * mix(0.90, 0.85, isLight));
 
             // Keep wave crisp all the way to the accelerating far edge exit.
             float lifeFade = 1.0 - smoothstep(0.86, 1.0, progress);
@@ -180,15 +193,15 @@ void main() {
                 compositeOver(accRgb, accA, liveRingRgb, bodyA * u_ring_color.a);
             }
 
-            // 3. Flash highlight crest + tight forward bloom + dazzling spawn burst.
-            float crestW = mix(15.0, 4.5, progress);
+            // 3. Flash highlight crest + tight forward bloom + wide spawn flash burst.
+            float crestW = mix(17.0, 4.5, progress);
             float backDist = max(outerR - dist, 0.0);
             float crest = outerCov * exp(-pow(max(backDist / crestW, 0.0001), 1.55));
-            float fwdRim = exp(-abs(delta) / (crestW * 0.85)) * 0.48;
-            float burst = birthFlash * exp(-dist / mix(175.0, 75.0, progress)) * 0.90;
-            float flashA = clamp(crest + fwdRim + burst, 0.0, 1.0) * flashScale * bodyFade;
+            float fwdRim = exp(-abs(delta) / (crestW * 0.85)) * 0.50;
+            float burst = birthFlash * exp(-dist / mix(250.0, 110.0, progress)) * 0.95;
+            float flashA = clamp(crest + fwdRim + burst, 0.0, 1.0) * flashScale * bodyFade * (1.0 + 0.18 * birthFlash);
             if (flashA > 0.001) {
-                compositeOver(accRgb, accA, hotRing, flashA * u_flash_color.a);
+                compositeOver(accRgb, accA, crestRgb, flashA * u_flash_color.a);
             }
         }
 
@@ -413,7 +426,7 @@ RipplePulseService::Palette RipplePulseService::paletteFor(bool light, Color acc
         return {
             .ring = accent,
             .glow = blendColor(accent, hex("#000000"), 0.08f),
-            .flash = blendColor(accent, hex("#FFFFFF"), 0.62f),
+            .flash = blendColor(accent, hex("#FFFFFF"), 0.25f),
         };
     }
     return {
