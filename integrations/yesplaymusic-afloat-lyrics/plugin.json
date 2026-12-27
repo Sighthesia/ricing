@@ -1,0 +1,12 @@
+{
+  "id": "afloat.lyrics",
+  "name": "Afloat 歌词桥",
+  "version": "1.0.0",
+  "description": "把当前播放曲目的歌词与低频播放状态转发给 Afloat 桌面壳的媒体组件。",
+  "minAppVersion": "3.1.0",
+  "main": "index.js",
+  "permissions": {
+    "player": ["state", "lyrics"],
+    "ipc": ["afloat-lyrics"]
+  }
+}
