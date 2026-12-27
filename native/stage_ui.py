@@ -1,8 +1,26 @@
 """Prepare a private Noctalia tree. Never patch either source checkout."""
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+
+
+def stage_tracked(upstream: Path, root: Path, paths: list[str]) -> None:
+    # Avoid `git archive` triggering a promisor fetch of excluded blobs on
+    # blobless sparse checkouts when all needed tracked files are clean on disk.
+    dirty = subprocess.check_output(["git", "-C", upstream, "status", "--porcelain", "--", *paths])
+    if not dirty:
+        raw = subprocess.check_output(["git", "-C", upstream, "ls-tree", "-r", "--name-only", "-z", "HEAD", "--", *paths])
+        tracked = [p for p in raw.decode().split("\0") if p]
+        if tracked and all((upstream / p).exists() and not (upstream / p).is_symlink() for p in tracked):
+            for rel in tracked:
+                dst = root / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(upstream / rel, dst)
+            return
+    archive = subprocess.check_output(["git", "-C", upstream, "archive", "HEAD", *paths])
+    subprocess.run(["tar", "-xC", root], input=archive, check=True)
 
 
 upstream = Path(sys.argv[1])
@@ -13,8 +31,7 @@ with TemporaryDirectory(dir=".") as tmp:
     # Stage just its translation units under the library's include root.
     resolver = [f"src/system/{name}.{ext}" for name in ("icon_resolver", "freedesktop_key_file")
                 for ext in ("h", "cpp")]
-    archive = subprocess.check_output(["git", "-C", upstream, "archive", "HEAD", "lib", *resolver])
-    subprocess.run(["tar", "-xC", root], input=archive, check=True)
+    stage_tracked(upstream, root, ["lib", *resolver])
     (root / "src/system").rename(root / "lib/system")
     (root / "src").rmdir()
     # Permit upgrading an existing build only from the pinned, unmodified
