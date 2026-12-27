@@ -60,8 +60,11 @@ class Bar final : public Surface {
     void logReveal(const char *reason) const;
 
   public:
+    static constexpr int kOuterGlowBleed = 40;
     Bar(WaylandConnection &, RenderContext &, Niri &, AppIndex &, BarHost &, wl_output *targetOutput = nullptr,
         std::string outputName = {});
+    int barHeight() const { return host.settings.height; }
+    int outerGlowOffsetY() const { return host.settings.bottom ? kOuterGlowBleed : 0; }
     BarHost &sharedHost() { return host; }
     const BarHost &sharedHost() const { return host; }
     wl_output *targetOutput() const { return targetOutput_; }

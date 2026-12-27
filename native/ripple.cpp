@@ -43,6 +43,8 @@ constexpr char kFragmentShader[] = R"(
 precision highp float;
 uniform vec2 u_host_origin;
 uniform vec2 u_node_size;
+uniform vec4 u_host_rect; // xy=bar/card origin inside node quad, zw=bar/card size
+uniform float u_out_bleed; // outward glow spillover past host edge (0 = clipped)
 uniform float u_corner_radius;
 uniform vec4 u_ring_color;
 uniform vec4 u_glow_color;
@@ -107,17 +109,43 @@ void edgeContribution(float edgeDist, float dEdge, float outerR, float seedR, fl
 }
 
 void main() {
-    float clipCov = 1.0;
+    vec2 hostSize = (u_host_rect.z > 0.0 && u_host_rect.w > 0.0) ? u_host_rect.zw : u_node_size;
+    vec2 p = v_local - u_host_rect.xy;
+    float outBleed = max(u_out_bleed, 0.0);
+
+    float inCov = 1.0;
+    float outEnv = 0.0;
     float cardSdf = -1000.0;
-    if (u_corner_radius > 0.0) {
-        vec2 halfSize = u_node_size * 0.5;
+    bool isRounded = u_corner_radius > 0.0;
+    if (isRounded) {
+        vec2 halfSize = hostSize * 0.5;
         float r = min(u_corner_radius, min(halfSize.x, halfSize.y));
-        vec2 q = abs(v_local - halfSize) - (halfSize - vec2(r));
+        vec2 q = abs(p - halfSize) - (halfSize - vec2(r));
         cardSdf = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
-        clipCov = 1.0 - smoothstep(-u_aa, u_aa, cardSdf);
-        if (clipCov <= 0.0005) {
+        inCov = 1.0 - smoothstep(-u_aa, u_aa, cardSdf);
+        if (cardSdf > 0.0) {
+            if (outBleed <= 0.0 || cardSdf >= outBleed) {
+                discard;
+            }
+            outEnv = 1.0 - smoothstep(outBleed * 0.35, outBleed, cardSdf);
+        }
+    } else {
+        float yDistOut = max(0.0, max(-p.y, p.y - hostSize.y));
+        float ySdf = max(-p.y, p.y - hostSize.y);
+        inCov = 1.0 - smoothstep(-u_aa, u_aa, ySdf);
+        if (yDistOut > 0.0) {
+            if (outBleed <= 0.0 || yDistOut >= outBleed) {
+                discard;
+            }
+            outEnv = 1.0 - smoothstep(outBleed * 0.35, outBleed, yDistOut);
+        }
+        // Keep horizontal clip tight for rectangular hosts.
+        if (p.x < -u_aa || p.x > hostSize.x + u_aa) {
             discard;
         }
+    }
+    if (inCov <= 0.0005 && outEnv <= 0.0005) {
+        discard;
     }
 
     float seedR = u_params.x;
@@ -132,7 +160,7 @@ void main() {
     float edgeGlowScale = mix(0.78, 0.66, isLight) * edgeStrength;
     float edgeFlashScale = mix(0.88, 0.68, isLight) * edgeStrength;
 
-    vec2 screenPos = u_host_origin + v_local;
+    vec2 screenPos = u_host_origin + p;
     vec3 accRgb = vec3(0.0);
     float accA = 0.0;
 
@@ -151,7 +179,7 @@ void main() {
         float durationMs = max(meta.w, 1.0);
         float dist = length(screenPos - origin);
 
-        if (elapsedMs < durationMs) {
+        if (elapsedMs < durationMs && inCov > 0.0005) {
             // Hold the opening flash brightly through launch (0..0.14) so it clears widget icons
             // and reaches the bar from toast cards, then smoothly cool into normal accent by 0.46.
             float birthFlash = pow(max(1.0 - smoothstep(0.14, 0.46, progress), 0.0001), 1.35);
@@ -182,7 +210,7 @@ void main() {
             float delta = dist - outerR;
             float normD = delta >= 0.0 ? (delta / fwdSpread) : (-delta / backSpread);
             float glowShape = normD < 1.0 ? pow(max(1.0 - normD, 0.0001), delta >= 0.0 ? 2.1 : 1.85) : 0.0;
-            float haloA = glowShape * glowScale * mix(1.0, 0.72, progress) * birthBoost * lifeFade;
+            float haloA = glowShape * glowScale * mix(1.0, 0.72, progress) * birthBoost * lifeFade * inCov;
             if (haloA > 0.001) {
                 compositeOver(accRgb, accA, liveGlowRgb, haloA * u_glow_color.a);
             }
@@ -193,7 +221,7 @@ void main() {
             float bandU = clamp((outerR - dist) / max(stroke, 1.0), 0.0, 1.0);
             float innerCov = innerR > 0.0 ? smoothstep(innerR - u_aa, innerR + u_aa, dist) : 1.0;
             float wakeProfile = pow(max(1.0 - bandU, 0.0001), 1.45);
-            float bodyA = outerCov * innerCov * wakeProfile * bodyScale * bodyFade * birthBoost;
+            float bodyA = outerCov * innerCov * wakeProfile * bodyScale * bodyFade * birthBoost * inCov;
             if (bodyA > 0.001) {
                 compositeOver(accRgb, accA, liveRingRgb, bodyA * u_ring_color.a);
             }
@@ -204,54 +232,70 @@ void main() {
             float crest = outerCov * exp(-pow(max(backDist / crestW, 0.0001), 1.55));
             float fwdRim = exp(-abs(delta) / (crestW * 0.85)) * 0.50;
             float burst = birthFlash * exp(-dist / mix(250.0, 110.0, progress)) * 0.95;
-            float flashA = clamp(crest + fwdRim + burst, 0.0, 1.0) * flashScale * bodyFade * (1.0 + 0.18 * birthFlash);
+            float flashA = clamp(crest + fwdRim + burst, 0.0, 1.0) * flashScale * bodyFade * (1.0 + 0.18 * birthFlash) * inCov;
             if (flashA > 0.001) {
                 compositeOver(accRgb, accA, crestRgb, flashA * u_flash_color.a);
             }
         }
 
-        // 4. Fixed-duration wide edge afterglow across ALL edges (horizontal, vertical, rounded).
+        // 4. Fixed-duration bidirectional edge afterglow across ALL edges (inward + outward bleed).
         if (edgeStrength > 0.001) {
             float eGlow = 0.0;
             float eFlash = 0.0;
-            if (u_corner_radius > 0.0) {
-                float eDist = max(0.0, -cardSdf);
-                edgeContribution(eDist, dist, outerR, seedR, travelR, invCurve, elapsedMs, durationMs, u_aa,
-                                 36.0, 4.0, 16.0, 0.78, 0.46, eGlow, eFlash);
-            } else {
-                float dTop = v_local.y;
-                float dBot = u_node_size.y - v_local.y;
-                float dLeft = v_local.x;
-                float dRight = u_node_size.x - v_local.x;
-                edgeContribution(dTop, length(u_host_origin + vec2(v_local.x, 0.0) - origin),
+            float sideMask = 1.0;
+            if (isRounded) {
+                float eDist = abs(cardSdf);
+                vec2 closestP = clamp(p, vec2(0.0), hostSize);
+                float dBorder = length(u_host_origin + closestP - origin);
+                if (cardSdf <= 0.0) {
+                    edgeContribution(eDist, dist, outerR, seedR, travelR, invCurve, elapsedMs, durationMs, u_aa,
+                                     36.0, 4.0, 16.0, 0.78, 0.46, eGlow, eFlash);
+                } else {
+                    edgeContribution(eDist, dBorder, outerR, seedR, travelR, invCurve, elapsedMs, durationMs, u_aa,
+                                     outBleed, 4.5, 10.0, 0.82, 0.50, eGlow, eFlash);
+                    sideMask = outEnv * 0.92;
+                }
+            } else if (p.y >= 0.0 && p.y <= hostSize.y) {
+                float dTop = p.y;
+                float dBot = hostSize.y - p.y;
+                float dLeft = p.x;
+                float dRight = hostSize.x - p.x;
+                edgeContribution(dTop, length(u_host_origin + vec2(p.x, 0.0) - origin),
                                  outerR, seedR, travelR, invCurve, elapsedMs, durationMs, u_aa,
                                  36.0, 4.2, 18.0, 0.78, 0.48, eGlow, eFlash);
-                edgeContribution(dBot, length(u_host_origin + vec2(v_local.x, u_node_size.y) - origin),
+                edgeContribution(dBot, length(u_host_origin + vec2(p.x, hostSize.y) - origin),
                                  outerR, seedR, travelR, invCurve, elapsedMs, durationMs, u_aa,
                                  36.0, 4.2, 18.0, 0.78, 0.48, eGlow, eFlash);
                 // Wider reach on left/right ends so glow clearly pours past bar end accent rules.
-                edgeContribution(dLeft, length(u_host_origin + vec2(0.0, v_local.y) - origin),
+                edgeContribution(dLeft, length(u_host_origin + vec2(0.0, p.y) - origin),
                                  outerR, seedR, travelR, invCurve, elapsedMs, durationMs, u_aa,
                                  72.0, 6.0, 28.0, 0.86, 0.54, eGlow, eFlash);
-                edgeContribution(dRight, length(u_host_origin + vec2(u_node_size.x, v_local.y) - origin),
+                edgeContribution(dRight, length(u_host_origin + vec2(hostSize.x, p.y) - origin),
                                  outerR, seedR, travelR, invCurve, elapsedMs, durationMs, u_aa,
                                  72.0, 6.0, 28.0, 0.86, 0.54, eGlow, eFlash);
+            } else {
+                // Volumetric outward glow spilling off the crossed free edge onto the desktop/windows.
+                float edgeY = p.y > hostSize.y ? hostSize.y : 0.0;
+                float outDist = abs(p.y - edgeY);
+                float dFreeEdge = length(u_host_origin + vec2(p.x, edgeY) - origin);
+                edgeContribution(outDist, dFreeEdge, outerR, seedR, travelR, invCurve, elapsedMs, durationMs, u_aa,
+                                 outBleed, 4.6, 15.0, 0.80, 0.52, eGlow, eFlash);
+                sideMask = outEnv * mix(0.92, 0.86, isLight);
             }
             if (eGlow > 0.001) {
-                compositeOver(accRgb, accA, u_glow_color.rgb, eGlow * edgeGlowScale * u_glow_color.a);
+                compositeOver(accRgb, accA, u_glow_color.rgb, eGlow * sideMask * edgeGlowScale * u_glow_color.a);
             }
             if (eFlash > 0.001) {
-                compositeOver(accRgb, accA, u_flash_color.rgb, eFlash * edgeFlashScale * u_flash_color.a);
+                compositeOver(accRgb, accA, u_flash_color.rgb, eFlash * sideMask * edgeFlashScale * u_flash_color.a);
             }
         }
     }
 
-    float outScale = clipCov * u_opacity;
-    float finalA = accA * outScale;
+    float finalA = accA * u_opacity;
     if (finalA <= 0.0005) {
         discard;
     }
-    gl_FragColor = vec4(accRgb * outScale, finalA);
+    gl_FragColor = vec4(accRgb * u_opacity, finalA);
 }
 )";
 
@@ -262,8 +306,9 @@ class RippleProgram final : public RenderExtension {
     void abandon() noexcept override;
     void draw(const CustomDrawContext &context,
               const array<RipplePulseService::Sample, RipplePulseService::kMaxRings> &rings, int count,
-              float hostOriginX, float hostOriginY, float cornerRadius, bool light, float intensity,
-              float edgeStrength, const RipplePulseService::Palette &palette) const;
+              float hostOriginX, float hostOriginY, float hostRectX, float hostRectY, float hostRectW, float hostRectH,
+              float outBleed, float cornerRadius, bool light, float intensity, float edgeStrength,
+              const RipplePulseService::Palette &palette) const;
 
   private:
     ShaderProgram m_program;
@@ -274,6 +319,8 @@ class RippleProgram final : public RenderExtension {
     GLint m_transform = -1;
     GLint m_hostOrigin = -1;
     GLint m_nodeSize = -1;
+    GLint m_hostRect = -1;
+    GLint m_outBleed = -1;
     GLint m_cornerRadius = -1;
     GLint m_ringColor = -1;
     GLint m_glowColor = -1;
@@ -298,6 +345,8 @@ void RippleProgram::ensureInitialized() {
         m_transform = glGetUniformLocation(m_program.id(), "u_transform");
         m_hostOrigin = glGetUniformLocation(m_program.id(), "u_host_origin");
         m_nodeSize = glGetUniformLocation(m_program.id(), "u_node_size");
+        m_hostRect = glGetUniformLocation(m_program.id(), "u_host_rect");
+        m_outBleed = glGetUniformLocation(m_program.id(), "u_out_bleed");
         m_cornerRadius = glGetUniformLocation(m_program.id(), "u_corner_radius");
         m_ringColor = glGetUniformLocation(m_program.id(), "u_ring_color");
         m_glowColor = glGetUniformLocation(m_program.id(), "u_glow_color");
@@ -310,9 +359,9 @@ void RippleProgram::ensureInitialized() {
         m_aa = glGetUniformLocation(m_program.id(), "u_aa");
         m_opacity = glGetUniformLocation(m_program.id(), "u_opacity");
         if (m_position < 0 || m_surfaceSize < 0 || m_quadSize < 0 || m_transform < 0 || m_hostOrigin < 0 ||
-            m_nodeSize < 0 || m_cornerRadius < 0 || m_ringColor < 0 || m_glowColor < 0 || m_flashColor < 0 ||
-            m_params < 0 || m_light < 0 || m_ringCount < 0 || m_rings < 0 || m_ringMeta < 0 || m_aa < 0 ||
-            m_opacity < 0)
+            m_nodeSize < 0 || m_hostRect < 0 || m_outBleed < 0 || m_cornerRadius < 0 || m_ringColor < 0 ||
+            m_glowColor < 0 || m_flashColor < 0 || m_params < 0 || m_light < 0 || m_ringCount < 0 || m_rings < 0 ||
+            m_ringMeta < 0 || m_aa < 0 || m_opacity < 0)
             throw runtime_error("missing ripple shader location");
     } catch (const exception &error) {
         fprintf(stderr, "mono_us=%lld event=ripple_shader_failed reason=%s\n", micros(), error.what());
@@ -325,7 +374,7 @@ void RippleProgram::ensureInitialized() {
 void RippleProgram::destroy() {
     m_program.destroy();
     m_position = m_surfaceSize = m_quadSize = m_transform = -1;
-    m_hostOrigin = m_nodeSize = m_cornerRadius = -1;
+    m_hostOrigin = m_nodeSize = m_hostRect = m_outBleed = m_cornerRadius = -1;
     m_ringColor = m_glowColor = m_flashColor = m_params = m_light = -1;
     m_ringCount = m_rings = m_ringMeta = m_aa = m_opacity = -1;
 }
@@ -334,7 +383,8 @@ void RippleProgram::abandon() noexcept { m_program.abandon(); }
 
 void RippleProgram::draw(const CustomDrawContext &context,
                          const array<RipplePulseService::Sample, RipplePulseService::kMaxRings> &rings, int count,
-                         float hostOriginX, float hostOriginY, float cornerRadius, bool light, float intensity,
+                         float hostOriginX, float hostOriginY, float hostRectX, float hostRectY, float hostRectW,
+                         float hostRectH, float outBleed, float cornerRadius, bool light, float intensity,
                          float edgeStrength, const RipplePulseService::Palette &palette) const {
     if (!m_program.isValid() || count <= 0 || context.width <= 0.f || context.height <= 0.f ||
         context.surfaceWidth <= 0.f || context.surfaceHeight <= 0.f || context.opacity <= 0.f)
@@ -364,6 +414,8 @@ void RippleProgram::draw(const CustomDrawContext &context,
     glUniformMatrix3fv(m_transform, 1, GL_FALSE, context.transform.m.data());
     glUniform2f(m_hostOrigin, hostOriginX, hostOriginY);
     glUniform2f(m_nodeSize, context.width, context.height);
+    glUniform4f(m_hostRect, hostRectX, hostRectY, hostRectW, hostRectH);
+    glUniform1f(m_outBleed, max(0.f, outBleed));
     glUniform1f(m_cornerRadius, max(0.f, cornerRadius));
     glUniform4f(m_ringColor, palette.ring.r, palette.ring.g, palette.ring.b, palette.ring.a);
     glUniform4f(m_glowColor, palette.glow.r, palette.glow.g, palette.glow.b, palette.glow.a);
@@ -523,12 +575,15 @@ int RipplePulseService::collect(string_view outputName, float screenWidth, float
 
 bool RippleNode::sync(const RipplePulseService &service, string_view outputName, float ox, float oy,
                       float screenWidth, float screenHeight, float radius, bool nextLight, Color accent,
-                      long long nowUs, float nextIntensity, float nextEdgeStrength) {
+                      long long nowUs, float nextIntensity, float nextEdgeStrength,
+                      float rx, float ry, float rw, float rh, float nextOutBleed) {
     array<RipplePulseService::Sample, RipplePulseService::kMaxRings> next{};
     const int n = service.collect(outputName, screenWidth, screenHeight, nowUs, next);
     const auto nextPalette = RipplePulseService::paletteFor(nextLight, accent);
     bool changed = n != ringCount || ox != hostOriginX || oy != hostOriginY || radius != cornerRadius ||
                    nextLight != light || nextIntensity != intensity || nextEdgeStrength != edgeStrength ||
+                   rx != hostRectX || ry != hostRectY || rw != hostRectW || rh != hostRectH ||
+                   nextOutBleed != outBleed ||
                    !(nextPalette.ring == palette.ring) || !(nextPalette.glow == palette.glow) ||
                    !(nextPalette.flash == palette.flash);
     if (!changed) {
@@ -552,6 +607,11 @@ bool RippleNode::sync(const RipplePulseService &service, string_view outputName,
         light = nextLight;
         intensity = nextIntensity;
         edgeStrength = nextEdgeStrength;
+        hostRectX = rx;
+        hostRectY = ry;
+        hostRectW = rw;
+        hostRectH = rh;
+        outBleed = nextOutBleed;
         palette = nextPalette;
         markPaintDirty();
     }
@@ -572,6 +632,6 @@ void RippleNode::draw(RenderBackend &backend, const CustomDrawContext &context) 
         return;
     auto &program = backend.extension<RippleProgram>();
     program.ensureInitialized();
-    program.draw(context, samples, ringCount, hostOriginX, hostOriginY, cornerRadius, light, intensity, edgeStrength,
-                 palette);
+    program.draw(context, samples, ringCount, hostOriginX, hostOriginY, hostRectX, hostRectY, hostRectW, hostRectH,
+                 outBleed, cornerRadius, light, intensity, edgeStrength, palette);
 }

@@ -83,7 +83,9 @@ class RippleNode final : public CustomDrawNode {
   public:
     bool sync(const RipplePulseService &service, std::string_view outputName, float hostOriginX, float hostOriginY,
               float screenWidth, float screenHeight, float cornerRadius, bool light, Color accent, long long nowUs,
-              float intensity = 1.f, float edgeStrength = 1.f);
+              float intensity = 1.f, float edgeStrength = 1.f,
+              float hostRectX = 0.f, float hostRectY = 0.f, float hostRectW = 0.f, float hostRectH = 0.f,
+              float outBleed = 0.f);
     void clear();
     bool hasRings() const noexcept { return ringCount > 0; }
     void draw(RenderBackend &backend, const CustomDrawContext &context) const override;
@@ -96,6 +98,11 @@ class RippleNode final : public CustomDrawNode {
     float cornerRadius = 0.f;
     float intensity = 1.f;
     float edgeStrength = 1.f;
+    float hostRectX = 0.f;
+    float hostRectY = 0.f;
+    float hostRectW = 0.f;
+    float hostRectH = 0.f;
+    float outBleed = 0.f;
     bool light = false;
     RipplePulseService::Palette palette{};
 };

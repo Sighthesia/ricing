@@ -533,7 +533,7 @@ class BarScene {
     }
     // Shared second-line vertical band matching ActiveWindow/Media/Clock/Network QML.
     float secondLineBandTop(float subLineH) const {
-        const float widgetH = max(1.f, float(bar.height()) - 6.f);
+        const float widgetH = max(1.f, float(bar.barHeight()) - 6.f);
         return 3.f + (widgetH - (2.f * subLineH + 1.f)) / 2.f + subLineH + 1.f;
     }
     // MarqueeLabel.qml ping-pong scrolling: hold 1400ms, linear 18ms/px (min 2000ms).
@@ -771,12 +771,12 @@ class BarScene {
         // disappearing on frame 0 at the new shorter text width.
         auto *ghostHost = child<Node>(*content);
         const float ghostW = max(1.f, max(slotW, m.ghostSpan));
-        place(*ghostHost, round(x), 0.f, ghostW, float(bar.height()));
+        place(*ghostHost, round(x), 0.f, ghostW, float(bar.barHeight()));
         ghostHost->setClipChildren(true);
         ghostHost->setHitTestVisible(false);
         auto *clip = child<Node>(*content);
         const float lineH = max(1.f, ceil(size * 1.45f));
-        place(*clip, round(x), 0.f, max(1.f, slotW), float(bar.height()));
+        place(*clip, round(x), 0.f, max(1.f, slotW), float(bar.barHeight()));
         clip->setClipChildren(true);
         clip->setHitTestVisible(false);
         auto *l = label(*clip, value, size, color, weight);
@@ -894,7 +894,7 @@ class BarScene {
             ++created;
         }
         if (m.ghostHost)
-            place(*m.ghostHost, m.baseX, 0.f, max(1.f, max(slotW, m.ghostSpan)), float(bar.height()));
+            place(*m.ghostHost, m.baseX, 0.f, max(1.f, max(slotW, m.ghostSpan)), float(bar.barHeight()));
         m.pendingSweep = false;
         m.sweeping = !m.ghosts.empty() || !m.enters.empty();
     }
@@ -1227,7 +1227,7 @@ class BarScene {
         float slot = 22.f, contentW = 22.f, width = 42.f, contentX = 0.f;
     };
     WsCellMetrics wsCellMetrics(Renderer &r, const Niri::Workspace &ws, int icons, float cellX = 0.f) {
-        const float widgetH = max(16.f, float(bar.height() > 0 ? bar.height() : config.height) - 6.f);
+        const float widgetH = max(16.f, float(bar.barHeight() > 0 ? bar.barHeight() : config.height) - 6.f);
         const float textW = measureText(r, to_string(ws.index), uiSize(12), FontWeight::Bold, uiFamilyArg());
         const float slot = max(22.f, ceil(textW) + 12.f);
         const float contentW = icons > 0 ? slot + float(icons) * 25.f : slot;
@@ -2299,7 +2299,7 @@ class BarScene {
             const float timeSize = clockTimeSize();
             const float dateSize = clockDateSize();
             const float dialSize = clockDialSize();
-            const float widgetH = max(1.f, float(bar.height()) - 6.f);
+            const float widgetH = max(1.f, float(bar.barHeight()) - 6.f);
             const float right = x + w - 5.f;
             if (config.clockRolling) {
                 const float cellW = ceil(measureText(r, "8", timeSize, FontWeight::Bold, family.c_str()));
@@ -2411,7 +2411,7 @@ class BarScene {
                     const float cellH = round(timeSize * 1.35f);
                     top->setText(clockTime);
                     top->measure(cr);
-                    const float widgetNow = max(1.f, float(bar.height()) - 6.f);
+                    const float widgetNow = max(1.f, float(bar.barHeight()) - 6.f);
                     const float timeRowTop =
                         bottom ? 3.f + (widgetNow - max(cellH, top->height()) - dateRowH) / 2.f
                                : 3.f + (widgetNow - max(cellH, top->height())) / 2.f;
@@ -2669,10 +2669,15 @@ class BarScene {
         bezel = nullptr;
         root.setClipChildren(true);
         content = child<Node>(root);
-        float w = bar.width(), h = bar.height();
+        content->setClipChildren(false);
+        const float w = bar.width();
+        const float surfH = float(bar.height());
+        const float h = float(bar.barHeight());
+        const float glowBleed = float(Bar::kOuterGlowBleed);
         mid = round(h / 2);
-        root.setSize(w, h);
+        root.setSize(w, surfH);
         content->setSize(w, h);
+        content->setPosition(0.f, float(bar.outerGlowOffsetY()));
         if (host.controls.themeAdapt && host.controls.hostLook) {
             text = host.controls.hostLook->ink;
             sub = subtitleTone();
@@ -2686,11 +2691,11 @@ class BarScene {
         bg.a = config.opacity;
         place(*box(*content, bg), 0, 0, w, h);
         rippleNode = child<RippleNode>(*content);
-        place(*rippleNode, 0.f, 0.f, w, h);
+        place(*rippleNode, 0.f, config.bottom ? -glowBleed : 0.f, w, h + glowBleed);
         rippleNode->setHitTestVisible(false);
         rippleNode->setVisible(false);
         edgeHint = box(root, surface, 0);
-        place(*edgeHint, 0, config.bottom ? max(0.f, h - float(FullscreenReveal::stripHeight)) : 0.f, w,
+        place(*edgeHint, 0, config.bottom ? max(0.f, surfH - float(FullscreenReveal::stripHeight)) : 0.f, w,
               min(float(FullscreenReveal::stripHeight), h));
         edgeHint->setOpacity(bar.reveal.hintOpacity);
         auto focused = ranges::find(niri.workspaces, true, &Niri::Workspace::focused);
@@ -2883,10 +2888,10 @@ class BarScene {
                     wedgeCache.bottom = config.bottom;
                 }
                 bezel = child<Node>(root);
-                bezel->setSize(w, h);
+                bezel->setSize(w, surfH);
                 bezel->setHitTestVisible(false);
                 const float boxSize = effR + bleed;
-                const float wy = top ? -bleed : (h - effR);
+                const float wy = top ? -bleed : (surfH - effR);
                 auto mountWedge = [&](float wx, const vector<uint8_t> &buf) {
                     auto img = child<Image>(*bezel);
                     img->setHitTestVisible(false);
@@ -3055,8 +3060,8 @@ class BarScene {
                     return;
                 auto [sw, sh] = bar.outputExtent();
                 const float ox = float(config.margin) + cx;
-                const float oy = (config.bottom ? float(sh - config.margin - bar.height()) : float(config.margin)) +
-                                 float(bar.height()) * 0.5f;
+                const float oy = (config.bottom ? float(sh - config.margin - bar.barHeight()) : float(config.margin)) +
+                                 float(bar.barHeight()) * 0.5f;
                 host.controls.ripple.trigger(bar.outputName(), ox, oy);
             };
             auto noteBurstRipple = [&](const char *id, RippleGate &gate, int cur) {
@@ -3341,14 +3346,23 @@ class BarScene {
             node->setOpacity(dimmed ? 0.3f : 1.f);
         }
         if (content)
-            content->setPosition(0, round((1.f - bar.reveal.progress) * (config.bottom ? bar.height() : -float(bar.height()))));
+            content->setPosition(0, round((1.f - bar.reveal.progress) *
+                                          (config.bottom ? float(bar.barHeight()) : -float(bar.barHeight()))) +
+                                        float(bar.outerGlowOffsetY()));
         if (rippleNode) {
-            auto [sw, sh] = bar.outputExtent();
-            const float ox = float(config.margin);
-            const float oy = (config.bottom ? float(sh - config.margin - bar.height()) : float(config.margin)) +
-                             (content ? content->y() : 0.f);
-            moving |= rippleNode->sync(host.controls.ripple, bar.outputName(), ox, oy, float(sw), float(sh), 0.f,
-                                       light, accentColor, micros(), 1.f, 1.f);
+            if (bar.reveal.progress <= 0.01f) {
+                rippleNode->clear();
+            } else {
+                auto [sw, sh] = bar.outputExtent();
+                const float barH = float(bar.barHeight());
+                const float bleed = float(Bar::kOuterGlowBleed);
+                const float ox = float(config.margin);
+                const float oy = (config.bottom ? float(sh - config.margin - bar.barHeight()) : float(config.margin)) +
+                                 (content ? content->y() - float(bar.outerGlowOffsetY()) : 0.f);
+                moving |= rippleNode->sync(host.controls.ripple, bar.outputName(), ox, oy, float(sw), float(sh), 0.f,
+                                           light, accentColor, micros(), 1.f, 1.f,
+                                           0.f, config.bottom ? bleed : 0.f, float(bar.width()), barH, bleed);
+            }
         }
         if (edgeHint)
             edgeHint->setOpacity(bar.reveal.hintOpacity);
@@ -3466,7 +3480,7 @@ class BarScene {
         if (activeFill) {
             moving |= activeX.advance(medium, reduce, Ease::OutQuad);
             moving |= activeWidth.advance(medium, reduce, Ease::OutQuad);
-            place(*activeFill, activeX.current, 5, activeWidth.current, bar.height() - 10);
+            place(*activeFill, activeX.current, 5, activeWidth.current, bar.barHeight() - 10);
         }
         for (auto *sm : activeMotions) {
             if (!sm->clip || !sm->inner)
@@ -3476,7 +3490,7 @@ class BarScene {
             moving |= mx || mw;
             const float sx = mx ? sm->x.current : round(sm->x.current);
             const float sw = mw ? sm->w.current : round(sm->w.current);
-            place(*sm->clip, sx, 0.f, max(1.f, sw), float(bar.height()));
+            place(*sm->clip, sx, 0.f, max(1.f, sw), float(bar.barHeight()));
             sm->clip->setClipChildren(sm->clipElastic && (mx || mw || slotHasSweep(sm->key)));
             sm->inner->setPosition(-round(sm->targetX), 0.f);
             if (sm->key == "media" && spectrumView.mounted()) {
@@ -3531,7 +3545,7 @@ class BarScene {
             moving = true;
         }
         if (underline)
-            moving |= marker.paint(*underline, bar.height() - 9, 26, 3, false, light);
+            moving |= marker.paint(*underline, bar.barHeight() - 9, 26, 3, false, light);
         auto &controls = host.controls;
         if (controls.spectrum) {
             auto &sp = *controls.spectrum;
@@ -3994,12 +4008,14 @@ void Bar::syncInputRegion(bool force) {
     inputRegion = next;
     vector<InputRect> rects;
     if (!next.owned) {
-        int w = int(next.width), h = int(next.height);
+        int w = int(next.width);
+        int barH = min(int(next.height), host.settings.height);
+        int barY = next.bottom ? max(0, int(next.height) - barH) : 0;
         if (next.full) {
-            rects.push_back({0, 0, w, h});
+            rects.push_back({0, barY, w, barH});
         } else {
-            int strip = min(FullscreenReveal::stripHeight, h);
-            rects.push_back({0, next.bottom ? max(0, h - strip) : 0, w, strip});
+            int strip = min(FullscreenReveal::stripHeight, barH);
+            rects.push_back({0, next.bottom ? max(0, int(next.height) - strip) : 0, w, strip});
         }
     }
     setInputRegion(rects);
@@ -4200,7 +4216,7 @@ void Bar::applyGeometry() {
     if (!role)
         return;
     const auto &settings = host.settings;
-    zwlr_layer_surface_v1_set_size(role, 0, settings.height);
+    zwlr_layer_surface_v1_set_size(role, 0, settings.height + kOuterGlowBleed);
     zwlr_layer_surface_v1_set_anchor(
         role, ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT |
                   (settings.bottom ? ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM : ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP));

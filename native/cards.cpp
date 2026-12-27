@@ -501,7 +501,8 @@ struct ToastStack::Impl {
             t.rippleNode = child<RippleNode>(*t.node);
             t.rippleNode->setHitTestVisible(false);
             t.rippleNode->setZIndex(11);
-            place(*t.rippleNode, 0.f, 0.f, float(kCardWidth), h);
+            place(*t.rippleNode, -kGlowInset, -kGlowInset, float(kCardWidth) + kGlowInset * 2.f,
+                  h + kGlowInset * 2.f);
             t.rippleNode->setVisible(false);
 
             if (bottom)
@@ -670,7 +671,8 @@ struct ToastStack::Impl {
                 const float cardScreenX = winX + restX + c.x;
                 const float cardScreenY = winY + c.y;
                 moving |= c.rippleNode->sync(host.ripple, outputName, cardScreenX, cardScreenY, sw, sh,
-                                             kCardRadius, look.light, look.accent, nowUs, 0.78f, 0.72f);
+                                             kCardRadius, look.light, look.accent, nowUs, 0.78f, 0.72f,
+                                             kGlowInset, kGlowInset, float(kCardWidth), c.height, kGlowInset);
             }
 
             if (!c.leaving)
