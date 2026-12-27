@@ -11,6 +11,7 @@
 #include "widget_settings.h"
 #include "window_hint_view.h"
 #include "core/ui_phase.h"
+#include "render/core/texture_manager.h"
 #include "ui/controls/glyph.h"
 #include <functional>
 #include <linux/input-event-codes.h>
@@ -37,6 +38,10 @@ struct Action {
         Volume,
         TrayIcon,
         TrayMenu,
+        TrayPin,
+        DrawerRow,
+        DrawerOpenMenu,
+        DrawerBack,
         Prev,
         Today,
         Next,
@@ -237,7 +242,7 @@ class Flyout final : public Surface {
     zwlr_layer_surface_v1 *role = nullptr;
     wl_output *output = nullptr;
     Node root;
-    Node *face = nullptr, *sub = nullptr;
+    Node *face = nullptr, *subClip = nullptr, *sub = nullptr, *subHeader = nullptr, *subBodyLayer = nullptr;
     Node *headerLayer = nullptr, *bodyLayer = nullptr, *bodyClip = nullptr, *bodyContents = nullptr;
     Node *outHeader = nullptr, *outBody = nullptr, *outTabContents = nullptr;
     float headerBaseY = 0.f, bodyBaseY = 0.f, bodyClipTop = 0.f;
@@ -296,6 +301,26 @@ class Flyout final : public Surface {
     bool keyboardMode = false, submenuLeft = false, collapsing = false;
     int hoveredParent = -1;
     long long submenuDue = 0;
+    // Tray menu / submenu morph & async loading state (BarTrayMenuContent.qml).
+    static constexpr float kMenuW = 260.f, kMenuPad = 8.f, kMenuContentW = 244.f;
+    static constexpr float kMenuRowH = 32.f, kMenuBlockGap = 6.f, kMenuCardR = 6.f;
+    static constexpr float kSubmenuGap = 8.f, kSubmenuHeaderH = 48.f;
+    string heldTrayKey;
+    float heldTrayHeight = 0.f;
+    bool subShownValid = false, subDataStale = false, subGeomInit = false, subGeomAnimating = false;
+    int subShownId = -1;
+    string subShownTitle;
+    vector<Tray::Entry> subShownEntries;
+    Tween subGeomT{};
+    float subFromY = 0.f, subFromH = 0.f, subTargetY = 0.f, subTargetH = 0.f, subCurrY = 0.f, subCurrH = 0.f;
+    Rect subEnvRect{}, bridgeRect{};
+    vector<pair<Image *, Color>> trayImages;
+    // Paged tray drawer state (BarTrayDrawerContent.qml).
+    string drawerPage, drawerOutgoingPage, drawerMenuKey;
+    Tween drawerSlide{};
+    float drawerSlideSign = 1.f, drawerFromH = 0.f, drawerTargetH = 0.f;
+    bool drawerSwapActive = false;
+    Node *drawerHeaderNode = nullptr, *drawerPageClip = nullptr, *drawerListNode = nullptr, *drawerMenuNode = nullptr;
     uint32_t lastWheel = 0;
     vector<InputRect> input;
     float originX = 0, originY = 0;
@@ -723,40 +748,429 @@ class Flyout final : public Surface {
     }
 
     using Entries = vector<Tray::Entry>;
-    float menuHeight(const Entries &entries) const {
-        float h = 12;
-        for (auto &e : entries)
-            h += e.separator ? 9 : 34;
-        return entries.empty() ? 54 : h;
-    }
-    void menuRows(Node &n, Renderer &r, const Entries &entries, float w) {
-        if (entries.empty())
-            line(n, r, "暂无菜单项", 20, 26, w - 32, 13, FontWeight::Normal, true);
-        float y = 6;
-        for (auto &e : entries) {
+    static vector<vector<const Tray::Entry *>> sectionizeEntries(const Entries &entries) {
+        vector<vector<const Tray::Entry *>> sections;
+        for (const auto &e : entries) {
             if (e.separator) {
-                place(*box(n, withAlpha(secondary, .23f)), 18, y + 4, w - 36, 1);
-                y += 9;
+                if (!sections.empty() && !sections.back().empty())
+                    sections.emplace_back();
                 continue;
             }
-            // ContextMenuRow.qml: 6px-rounded card surface behind each row.
-            place(*box(n, look.face, 6.f), 6, y + 1, w - 12, 32);
-            if (e.enabled)
-                action(n, {6, y + 1, w - 12, 32}, {e.submenu ? Action::Submenu : Action::Menu, e.id}, 6.f);
-            if (e.checked)
-                glyph(n, r, "check", 22, y + 17, 16, accent);
-            else if (!e.iconName.empty()) {
-                auto icon = host.index.iconPath(e.iconName);
-                if (!icon.empty()) {
-                    auto image = child<Image>(n);
-                    place(*image, 14, y + 9, 16, 16);
-                    image->setSourceFile(r, icon);
+            if (sections.empty())
+                sections.emplace_back();
+            sections.back().push_back(&e);
+        }
+        if (!sections.empty() && sections.back().empty())
+            sections.pop_back();
+        return sections;
+    }
+    static float measureMenuHeight(const Entries &entries) {
+        const auto sections = sectionizeEntries(entries);
+        if (sections.empty())
+            return 48.f;
+        float h = kMenuPad * 2.f;
+        for (size_t s = 0; s < sections.size(); ++s) {
+            if (s > 0)
+                h += kMenuBlockGap;
+            h += float(sections[s].size()) * kMenuRowH;
+        }
+        return h;
+    }
+    bool isTrayPinned(const Tray::Item &item) const {
+        const string key = trayPinKey(item);
+        return !key.empty() && ranges::find(host.config.pinnedTrayKeys, key) != host.config.pinnedTrayKeys.end();
+    }
+    void toggleTrayPinned(const string &pinKey) {
+        if (pinKey.empty())
+            return;
+        auto mutate = [pinKey](nlohmann::ordered_json &doc) {
+            if (!doc.is_object())
+                doc = nlohmann::ordered_json::object();
+            if (!doc.contains("tray") || !doc["tray"].is_object())
+                doc["tray"] = nlohmann::ordered_json::object();
+            string current;
+            if (auto it = doc["tray"].find("pinnedIds"); it != doc["tray"].end() && it->is_string())
+                current = it->get<string>();
+            vector<string> keys;
+            bool removed = false;
+            size_t start = 0;
+            while (start <= current.size()) {
+                size_t end = current.find('\n', start);
+                if (end == string::npos)
+                    end = current.size();
+                string tok = current.substr(start, end - start);
+                auto first = tok.find_first_not_of(" \t\r");
+                if (first != string::npos) {
+                    auto last = tok.find_last_not_of(" \t\r");
+                    tok = tok.substr(first, last - first + 1);
+                    if (tok == pinKey)
+                        removed = true;
+                    else
+                        keys.push_back(std::move(tok));
+                }
+                start = end + 1;
+            }
+            if (!removed)
+                keys.push_back(pinKey);
+            string joined;
+            for (size_t i = 0; i < keys.size(); ++i) {
+                if (i > 0)
+                    joined.push_back('\n');
+                joined += keys[i];
+            }
+            doc["tray"]["pinnedIds"] = std::move(joined);
+        };
+        if (host.config.managed) {
+            if (host.configLease && host.configLease->ready()) {
+                host.configLease->request(
+                    ConfigLease::Domain::Settings,
+                    [mutate] {
+                        const auto written = ConfigStore::update("settings", mutate);
+                        if (written.ok)
+                            trace("config_write", "domain=settings ok=1 key=tray.pinnedIds");
+                        return written.ok;
+                    },
+                    [] {});
+            }
+            return;
+        }
+        const auto written = ConfigStore::update("settings", mutate);
+        if (written.ok) {
+            trace("config_write", "domain=settings ok=1 key=tray.pinnedIds via=standalone");
+            if (host.onStandaloneConfigChanged)
+                host.onStandaloneConfigChanged();
+        } else {
+            trace("config_write_failed", "domain=settings error=%s key=tray.pinnedIds", written.error.c_str());
+        }
+    }
+    Image *drawTrayIcon(Node &parent, Renderer &r, const Tray::Item &item, float x, float y, float size, Color tint) {
+        auto *image = child<Image>(parent);
+        image->setFit(ImageFit::Contain);
+        image->setHitTestVisible(false);
+        place(*image, round(x), round(y), size, size);
+        if (!item.rgba.empty() && item.width > 0 && item.height > 0) {
+            image->setSourceRaw(r, item.rgba.data(), item.rgba.size(), item.width, item.height, item.width * 4,
+                                PixmapFormat::RGBA);
+            return image;
+        }
+        const string path = !item.resolvedIcon.empty() ? item.resolvedIcon : host.index.iconPath(item.iconName);
+        if (path.empty() || path.contains("-symbolic."))
+            image->setForegroundTint(fixedColorSpec(tint));
+        image->setAsyncReadyCallback([this]() { requestUpdate(); });
+        image->setSourceFile(r, path.empty() ? iconRoot() + "/apps.svg" : path, {.targetSize = int(ceil(size))});
+        trayImages.emplace_back(image, tint);
+        return image;
+    }
+    string activeTrayKey() const {
+        if (owner.type == Control::Item)
+            return owner.key;
+        if (owner.type == Control::Drawer && (drawerPage == "menu" || drawerOutgoingPage == "menu"))
+            return drawerMenuKey;
+        return {};
+    }
+    bool isTrayMenuSurface() const {
+        return owner.type == Control::Item || (owner.type == Control::Drawer && drawerPage == "menu");
+    }
+    bool subInteractable() const {
+        return sub && !collapsing && !subDataStale && slide.current >= 0.99f && subGeomT.current >= 0.95f;
+    }
+    void resetDrawerState() {
+        drawerPage.clear();
+        drawerOutgoingPage.clear();
+        drawerMenuKey.clear();
+        drawerSlide.jump(1.f);
+        drawerFromH = drawerTargetH = 0.f;
+        drawerSwapActive = false;
+        drawerHeaderNode = drawerPageClip = drawerListNode = drawerMenuNode = nullptr;
+    }
+    void resetSubmenuState() {
+        path.clear();
+        collapsing = false;
+        slide.jump(0.f);
+        subShownValid = false;
+        subDataStale = false;
+        subShownId = -1;
+        subShownTitle.clear();
+        subShownEntries.clear();
+        subGeomInit = false;
+        subGeomAnimating = false;
+        subGeomT.jump(1.f);
+        subEnvRect = bridgeRect = {};
+        hoveredParent = -1;
+        submenuDue = 0;
+        leafDismissPending = false;
+        scroll[1].jump(0.f);
+    }
+    void beginDrawerPageSwap(const string &next, float sign, float curH) {
+        if (next == drawerPage && drawerOutgoingPage.empty())
+            return;
+        drawerFromH = curH > 0.f ? curH : drawerTargetH;
+        drawerSlideSign = sign < 0.f ? -1.f : 1.f;
+        if (reduce) {
+            drawerSwapActive = false;
+            drawerOutgoingPage.clear();
+            drawerPage = next;
+            drawerSlide.jump(1.f);
+            if (next.empty())
+                drawerMenuKey.clear();
+            refresh();
+            return;
+        }
+        drawerSwapActive = true;
+        drawerSlide.jump(0.f);
+        drawerSlide.target(1.f);
+        drawerOutgoingPage = drawerPage;
+        drawerPage = next;
+        refresh();
+    }
+    float drawerHeaderWeight() const {
+        if (!drawerSwapActive)
+            return drawerPage.empty() ? 0.f : 1.f;
+        if (drawerOutgoingPage.empty())
+            return drawerPage.empty() ? 0.f : drawerSlide.current;
+        if (drawerPage.empty())
+            return 1.f - drawerSlide.current;
+        return 1.f;
+    }
+    vector<const Tray::Item *> drawerItems() const {
+        vector<const Tray::Item *> out;
+        if (!host.tray)
+            return out;
+        for (const auto &it : host.tray->items) {
+            if (!isTrayPinned(it))
+                out.push_back(&it);
+        }
+        return out;
+    }
+    float measureDrawerListHeight(const vector<const Tray::Item *> &items) const {
+        if (items.empty())
+            return 36.f;
+        return float(items.size()) * 36.f + float(items.size() - 1) * 4.f;
+    }
+    float menuRowOffsetY(const Entries &entries, int targetId) const {
+        const auto sections = sectionizeEntries(entries);
+        float y = kMenuPad;
+        for (size_t s = 0; s < sections.size(); ++s) {
+            if (s > 0)
+                y += kMenuBlockGap;
+            for (const auto *e : sections[s]) {
+                if (e->id == targetId)
+                    return y;
+                y += kMenuRowH;
+            }
+        }
+        return kMenuPad;
+    }
+    // Render grouped menu rows matching BarContextPopupActions / ContextMenuRow:
+    // separator-delimited 6px-rounded `look.face` blocks separated by 6px gaps,
+    // no hairline dividers, shared leading icon/toggle rail, and subtle press scale.
+    void renderMenuBody(Node &n, Renderer &r, const Entries &entries, bool loading, bool allowHit, float padX = kMenuPad,
+                        float padY = kMenuPad) {
+        if (loading) {
+            place(*box(n, look.face, kMenuCardR), padX, padY, kMenuContentW, 56.f);
+            alignText(r, *label(n, "正在加载菜单…", 12.f, secondary), padX + kMenuContentW * 0.5f, padY + 28.f, true);
+            return;
+        }
+        const auto sections = sectionizeEntries(entries);
+        if (sections.empty()) {
+            place(*box(n, look.face, kMenuCardR), padX, padY, kMenuContentW, 32.f);
+            alignText(r, *label(n, "暂无菜单项", 12.f, secondary), padX + kMenuContentW * 0.5f, padY + 16.f, true);
+            return;
+        }
+        bool hasRail = false;
+        for (const auto &sec : sections) {
+            for (const auto *e : sec) {
+                if (e->isToggle() || e->checked || !e->iconName.empty()) {
+                    hasRail = true;
+                    break;
                 }
             }
-            line(n, r, e.label, 38, y + 17, w - 74, titleSize, FontWeight::Normal, !e.enabled);
-            if (e.submenu)
-                glyph(n, r, submenuLeft ? "chevron-left" : "chevron-right", w - 22, y + 17, 16, secondary);
-            y += 34;
+            if (hasRail)
+                break;
+        }
+        const float labelX = hasRail ? 36.f : 12.f;
+        const float baseOx = originX, baseOy = originY;
+        float y = padY;
+        for (size_t s = 0; s < sections.size(); ++s) {
+            if (s > 0)
+                y += kMenuBlockGap;
+            const auto &sec = sections[s];
+            const float bh = float(sec.size()) * kMenuRowH;
+            place(*box(n, look.face, kMenuCardR), padX, y, kMenuContentW, bh);
+            for (size_t i = 0; i < sec.size(); ++i) {
+                const auto &e = *sec[i];
+                const float ry = y + float(i) * kMenuRowH;
+                auto *rn = child<Node>(n);
+                place(*rn, padX, ry, kMenuContentW, kMenuRowH);
+                rn->setTransformOrigin(kMenuContentW * 0.5f, kMenuRowH * 0.5f);
+                rn->setOpacity(e.enabled ? 1.f : 0.42f);
+                if (allowHit && e.enabled) {
+                    originX = baseOx + padX;
+                    originY = baseOy + ry;
+                    action(*rn, {0.f, 0.f, kMenuContentW, kMenuRowH},
+                           {e.submenu ? Action::Submenu : Action::Menu, e.id}, kMenuCardR);
+                    regions.back().pressNode = rn;
+                }
+                if (e.toggle == Tray::Entry::Toggle::Radio) {
+                    auto *ring = box(*rn, transparent, 6.f);
+                    ring->setBorder(e.checked ? accent : withAlpha(secondary, 0.7f), 1.5f);
+                    place(*ring, 12.f, 10.f, 12.f, 12.f);
+                    if (e.checked)
+                        place(*box(*rn, accent, 3.f), 15.f, 13.f, 6.f, 6.f);
+                } else if (e.checked) {
+                    glyph(*rn, r, "check", 18.f, kMenuRowH * 0.5f, 14.f, accent);
+                } else if (e.toggle == Tray::Entry::Toggle::Check) {
+                    auto *sq = box(*rn, transparent, 3.f);
+                    sq->setBorder(withAlpha(secondary, 0.45f), 1.25f);
+                    place(*sq, 12.f, 10.f, 12.f, 12.f);
+                } else if (!e.iconName.empty()) {
+                    const string icon = host.index.iconPath(e.iconName);
+                    if (!icon.empty()) {
+                        auto *img = child<Image>(*rn);
+                        img->setFit(ImageFit::Contain);
+                        img->setHitTestVisible(false);
+                        place(*img, 10.f, 8.f, 16.f, 16.f);
+                        if (icon.contains("-symbolic."))
+                            img->setForegroundTint(fixedColorSpec(secondary));
+                        img->setAsyncReadyCallback([this]() { requestUpdate(); });
+                        img->setSourceFile(r, icon, {.targetSize = 16});
+                    }
+                }
+                const float trailReserve = e.submenu ? 28.f : 10.f;
+                line(*rn, r, e.label, labelX, kMenuRowH * 0.5f, kMenuContentW - labelX - trailReserve, 13.f,
+                     FontWeight::Normal, !e.enabled);
+                if (e.submenu)
+                    drawIconSpec(*rn, r, submenuLeft ? "lazer:chevron-left.svg" : "lazer:chevron-right.svg",
+                                 kMenuContentW - 15.f, kMenuRowH * 0.5f, 14.f, secondary);
+            }
+            y += bh;
+        }
+        originX = baseOx;
+        originY = baseOy;
+    }
+    void mountSubmenu(Renderer &r, const Entries &rootEntries, float triggerLocalY) {
+        if (path.empty())
+            return;
+        const Tray::Entry *liveSub = findTrayEntry(rootEntries, path.back());
+        if (!collapsing && liveSub) {
+            if (!liveSub->children.empty()) {
+                if (subShownId != liveSub->id)
+                    scroll[1].jump(0.f);
+                subShownId = liveSub->id;
+                subShownTitle = liveSub->label;
+                subShownEntries = liveSub->children;
+                subShownValid = true;
+                subDataStale = false;
+            } else if (subShownValid && subShownId != liveSub->id) {
+                subDataStale = true;
+            } else if (!subShownValid) {
+                subShownId = liveSub->id;
+                subShownTitle = liveSub->label;
+                subShownEntries.clear();
+                subDataStale = true;
+            }
+        }
+        if (!subShownValid && subShownEntries.empty() && !subDataStale)
+            return;
+
+        const float rightSpace = float(width()) - (mainRect.x + mainRect.w);
+        const float leftSpace = mainRect.x;
+        submenuLeft = rightSpace < (kMenuW + kSubmenuGap) && leftSpace >= (kMenuW + kSubmenuGap);
+
+        const float subContentLen = subShownEntries.empty() ? (subDataStale ? 72.f : 48.f) : measureMenuHeight(subShownEntries);
+        const float maxMenuH = max(180.f, float(height()) * 0.7f);
+        const float targetH = min(float(height()), min(maxMenuH, kSubmenuHeaderH + subContentLen));
+        const float clampedTriggerY = clamp(mainRect.y + triggerLocalY, mainRect.y + bodyBaseY,
+                                            max(mainRect.y + bodyBaseY, mainRect.y + mainRect.h - kMenuRowH));
+        const float firstRowOff = bottom() ? kMenuPad : (47.f + kMenuPad);
+        const float targetY = clamp(clampedTriggerY - firstRowOff, 0.f, max(0.f, float(height()) - targetH));
+        const float targetX = submenuLeft ? (mainRect.x - kSubmenuGap - kMenuW) : (mainRect.x + mainRect.w + kSubmenuGap);
+
+        if (!subGeomInit || reduce) {
+            subFromY = subTargetY = subCurrY = targetY;
+            subFromH = subTargetH = subCurrH = targetH;
+            subGeomT.jump(1.f);
+            subGeomInit = true;
+            subGeomAnimating = false;
+        } else if (fabsf(targetY - subTargetY) > 0.5f || fabsf(targetH - subTargetH) > 0.5f) {
+            subFromY = subCurrY;
+            subFromH = subCurrH;
+            subTargetY = targetY;
+            subTargetH = targetH;
+            subGeomT.jump(0.f);
+            subGeomT.target(1.f);
+            subGeomAnimating = true;
+        }
+
+        const float envY = min(subCurrY, subTargetY);
+        const float envBottom = max(subCurrY + subCurrH, subTargetY + subTargetH);
+        subRect = {targetX, subCurrY, kMenuW, subCurrH};
+        subEnvRect = {targetX, envY, kMenuW, max(1.f, envBottom - envY)};
+        const float bx = submenuLeft ? (targetX + kMenuW) : (mainRect.x + mainRect.w);
+        const float bw = submenuLeft ? max(0.f, mainRect.x - bx) : max(0.f, targetX - bx);
+        const float by = min(mainRect.y, subEnvRect.y);
+        const float bh = max(mainRect.y + mainRect.h, subEnvRect.y + subEnvRect.h) - by;
+        bridgeRect = bw > 0.f && bh > 0.f ? Rect{bx, by, bw, bh} : Rect{};
+
+        // Stationary clip frame flush with mainRect's outer vertical edge so a
+        // submenu taller than mainRect never leaks above/below while sliding.
+        subClip = child<Node>(root);
+        subClip->setZIndex(0);
+        subClip->setClipChildren(true);
+        if (submenuLeft)
+            place(*subClip, 0.f, 0.f, max(1.f, mainRect.x), float(height()));
+        else
+            place(*subClip, mainRect.x + mainRect.w, 0.f, max(1.f, float(width()) - (mainRect.x + mainRect.w)),
+                  float(height()));
+
+        sub = box(*subClip, paper);
+        sub->setOpacity(1.f);
+        sub->setClipChildren(true);
+        const float restLocalX = submenuLeft ? (mainRect.x - kSubmenuGap - kMenuW) : kSubmenuGap;
+        const float hiddenLocalX = submenuLeft ? mainRect.x : -kMenuW;
+        place(*sub, round(lerp(hiddenLocalX, restLocalX, slide.current)), round(subCurrY), kMenuW, subCurrH);
+
+        // Submenu 48px rail header matching BarTrayMenuContent.qml + BarPopupIdentity.
+        const float subHdrY = bottom() ? max(0.f, subCurrH - kSubmenuHeaderH) : 0.f;
+        const float subBodyY = bottom() ? 0.f : 47.f;
+        const float subBodyVisH = max(1.f, subCurrH - 47.f);
+        subHeader = child<Node>(*sub);
+        subHeader->setZIndex(2);
+        place(*subHeader, 0.f, subHdrY, kMenuW, kSubmenuHeaderH);
+        place(*box(*subHeader, look.railInk), 0.f, 0.f, kMenuW, kSubmenuHeaderH);
+        place(*box(*subHeader, accent, 1.75f), 8.f, 13.f, 3.5f, 22.f);
+        line(*subHeader, r, subShownTitle, 18.f, 24.f, kMenuW - 28.f, 13.f, FontWeight::Bold);
+
+        subBodyLayer = box(*sub, paper);
+        subBodyLayer->setZIndex(1);
+        place(*subBodyLayer, 0.f, subBodyY, kMenuW, subBodyVisH);
+        subBodyLayer->setClipChildren(true);
+        column = 1;
+        originX = targetX;
+        originY = subCurrY + subBodyY;
+        auto &nested = pane(*subBodyLayer, kMenuW, subBodyVisH, 0.f, subContentLen, 1);
+        renderMenuBody(nested, r, subShownEntries, subDataStale && subShownEntries.empty(), true);
+        column = 0;
+    }
+    void trayHeader(Renderer &r, const Tray::Item &item, float w) {
+        auto *hl = child<Node>(*face);
+        hl->setZIndex(2);
+        headerBaseY = bottom() ? max(0.f, mainRect.h - 48.f) : 0.f;
+        place(*hl, 0.f, headerBaseY, w, 48.f);
+        headerLayer = hl;
+        hasHeaderLayer = true;
+        place(*box(*hl, look.railInk), 0.f, 0.f, w, 48.f);
+        drawTrayIcon(*hl, r, item, 12.f, 16.f, 16.f, inkColor);
+        const string pinKey = trayPinKey(item);
+        const bool hasPin = !pinKey.empty();
+        line(*hl, r, trayDisplayTitle(item), 36.f, 24.f, w - (hasPin ? 84.f : 48.f), 13.f, FontWeight::Bold);
+        if (hasPin) {
+            const bool isPinned = isTrayPinned(item);
+            const float savedY = originY;
+            originY = mainRect.y + headerBaseY;
+            action(*hl, {w - 40.f, 8.f, 32.f, 32.f}, {Action::TrayPin, 0, Audio::Output, 0, pinKey}, 6.f);
+            originY = savedY;
+            drawIconSpec(*hl, r, "lazer:pin.svg", w - 24.f, 24.f, 14.f, isPinned ? accent : withAlpha(secondary, 0.72f));
         }
     }
     void trayPanel(Renderer &r) {
@@ -764,76 +1178,226 @@ class Flyout final : public Surface {
         if (!item)
             return;
         auto &tray = *host.tray;
+        if (heldTrayKey != owner.key) {
+            heldTrayKey = owner.key;
+            heldTrayHeight = 0.f;
+            resetSubmenuState();
+        }
         static const Entries empty;
-        auto entries = tray.menuKey == owner.key ? &tray.menu : &empty;
-        auto parent = entries;
-        float parentY = 0;
-        string title = item->title;
-        for (size_t i = 0; i < path.size(); ++i) {
-            auto it = ranges::find(*entries, path[i], &Tray::Entry::id);
-            if (it == entries->end() || !it->enabled || !it->submenu) {
-                path.resize(i);
-                break;
-            }
-            parentY = 6;
-            for (auto row = entries->begin(); row != it; ++row)
-                parentY += row->separator ? 9 : 34;
-            parent = entries;
-            entries = &it->children;
-            if (i + 1 < path.size())
-                title = it->label;
+        const bool loaded = tray.menuKey == owner.key && tray.menuLoadedKey == owner.key;
+        const Entries &entries = loaded ? tray.menu : empty;
+        float bodyLen = loaded ? measureMenuHeight(entries) : max(72.f, heldTrayHeight);
+        if (loaded && bodyLen > 20.f)
+            heldTrayHeight = bodyLen;
+        const float maxMenuH = max(180.f, float(height()) * 0.7f);
+        rootPanel(kMenuW, min(maxMenuH, 48.f + bodyLen));
+        submenuLeft = (float(width()) - (mainRect.x + mainRect.w)) < (kMenuW + kSubmenuGap) &&
+                      mainRect.x >= (kMenuW + kSubmenuGap);
+        face->setZIndex(1);
+        trayHeader(r, *item, kMenuW);
+        auto &body = pane(*bodyLayer, kMenuW, bodyHeight(), 0.f, bodyLen, 0);
+        renderMenuBody(body, r, entries, !loaded, true);
+        if (!path.empty()) {
+            const float triggerLocalY =
+                bodyBaseY + menuRowOffsetY(entries, path.back()) - scroll[0].current;
+            mountSubmenu(r, entries, triggerLocalY);
         }
-        float w = min(272.f, float(width()) / 2);
-        // Create the secondary face first so that it slides out from behind
-        // the opaque primary face, not across its text or its input region.
-        if (!path.empty())
-            sub = box(root, paper);
-        else
-            parent = entries;
-        rootPanel(w, 48 + menuHeight(*parent));
-        submenuLeft = mainRect.x >= w;
-        if (!path.empty() && !submenuLeft && mainRect.x + 2 * w > width()) {
-            mainRect.x = width() - 2 * w;
-            originX = mainRect.x;
-            face->setPosition(originX, originY);
-        }
-        header(r, title, "apps", w);
-        auto &body = pane(*bodyLayer, w, bodyHeight(), 0, menuHeight(*parent), 0);
-        menuRows(body, r, *parent, w);
-        if (!sub)
-            return;
-        float h = min(menuHeight(*entries), float(height()));
-        subRect = {mainRect.x + (submenuLeft ? -w : w), clamp(originY + parentY - 6, 0.f, height() - h), w, h};
-        column = 1;
-        originX = subRect.x;
-        originY = subRect.y;
-        place(*sub, originX, originY, w, h);
-        sub->setClipChildren(true);
-        auto &nested = pane(*sub, w, h, 0, menuHeight(*entries), 1);
-        menuRows(nested, r, *entries, w);
     }
     void drawer(Renderer &r) {
-        float h = host.tray->items.size() * 40 + 12;
-        rootPanel(260, h + 48);
-        header(r, "系统托盘", "apps", mainRect.w);
-        auto &n = pane(*bodyLayer, mainRect.w, bodyHeight(), 0, h, 0);
-        float y = 6;
-        const float rowW = mainRect.w - 12;
-        for (auto &item : host.tray->items) {
-            const bool menu = item.hasMenu;
-            const float mainW = menu ? rowW - 34 : rowW;
-            place(*box(n, look.face, 6.f), 6, y + 2, rowW, 36);
-            action(n, {6, y + 2, mainW, 36}, {Action::TrayIcon, 0, Audio::Output, 0, item.key}, 6.f);
-            glyph(n, r, "app-window", 26, y + 20, 18, secondary);
-            line(n, r, item.title.empty() ? item.key : item.title, 46, y + 20, mainW - 52);
-            if (menu) {
-                // Dedicated menu affordance (Quick's drawer chevron button):
-                // a row without ItemIsMenu activates the app on left click, so
-                // this button is the only pointer path into its DBusMenu.
-                action(n, {6 + rowW - 34, y + 2, 34, 36}, {Action::TrayMenu, 0, Audio::Output, 0, item.key}, 6.f);
-                glyph(n, r, "chevron-right", 6 + rowW - 20, y + 20, 16, secondary);
+        auto &tray = *host.tray;
+        const auto items = drawerItems();
+        if (drawerPage == "menu" && !host.item(drawerMenuKey)) {
+            resetSubmenuState();
+            drawerPage.clear();
+            drawerOutgoingPage.clear();
+            drawerMenuKey.clear();
+            drawerSwapActive = false;
+        }
+        const Tray::Item *selected = drawerPage == "menu" || drawerOutgoingPage == "menu"
+                                         ? host.item(drawerMenuKey)
+                                         : nullptr;
+        const bool loaded = selected && tray.menuKey == drawerMenuKey && tray.menuLoadedKey == drawerMenuKey;
+        static const Entries empty;
+        const Entries &entries = loaded ? tray.menu : empty;
+        if (!drawerMenuKey.empty() && heldTrayKey != drawerMenuKey) {
+            heldTrayKey = drawerMenuKey;
+            heldTrayHeight = 0.f;
+        }
+        const float maxMenuH = max(180.f, float(height()) * 0.7f);
+        const float listNatH = min(360.f, measureDrawerListHeight(items));
+        const float rawMenuH = selected ? (loaded ? measureMenuHeight(entries) : max(72.f, heldTrayHeight)) : 48.f;
+        if (selected && loaded && rawMenuH > 20.f)
+            heldTrayHeight = rawMenuH;
+        const float menuNatH = min(max(180.f, maxMenuH - 48.f - 46.f), rawMenuH);
+        const float curPageH = drawerPage == "menu" ? menuNatH : listNatH;
+        drawerTargetH = curPageH;
+        const float hw = drawerHeaderWeight();
+        const float subHdrH = 32.f * hw;
+        const float subHdrGap = 6.f * hw;
+        const float clipH = drawerSwapActive ? lerp(drawerFromH, drawerTargetH, drawerSlide.current) : drawerTargetH;
+        const float totalBodyH = kMenuPad * 2.f + subHdrH + subHdrGap + clipH;
+
+        rootPanel(kMenuW, 48.f + totalBodyH);
+        submenuLeft = (float(width()) - (mainRect.x + mainRect.w)) < (kMenuW + kSubmenuGap) &&
+                      mainRect.x >= (kMenuW + kSubmenuGap);
+        face->setZIndex(1);
+        header(r, "系统托盘", "apps", kMenuW);
+
+        auto *body = bodyLayer;
+        const float baseOx = originX, baseOy = originY;
+        const bool regEnabled = !drawerSwapActive;
+
+        // Collapsible subpage header (chevron-left + app icon + title + pin),
+        // matching BarTrayDrawerContent.qml & BarContextPopupActions.qml.
+        drawerHeaderNode = child<Node>(*body);
+        place(*drawerHeaderNode, kMenuPad, kMenuPad, kMenuContentW, max(1.f, subHdrH));
+        drawerHeaderNode->setVisible(subHdrH > 0.5f);
+        drawerHeaderNode->setClipChildren(true);
+        place(*box(*drawerHeaderNode, look.face, kMenuCardR), 0.f, 0.f, kMenuContentW, 32.f);
+        if (regEnabled && drawerPage == "menu") {
+            originX = baseOx + kMenuPad;
+            originY = baseOy + kMenuPad;
+            action(*drawerHeaderNode, {0.f, 0.f, 32.f, 32.f}, {Action::DrawerBack}, kMenuCardR);
+        }
+        drawIconSpec(*drawerHeaderNode, r, "lazer:chevron-left.svg", 16.f, 16.f, 14.f, inkColor);
+        if (selected) {
+            const string pinKey = trayPinKey(*selected);
+            const bool hasPin = !pinKey.empty();
+            drawTrayIcon(*drawerHeaderNode, r, *selected, 36.f, 8.f, 16.f, inkColor);
+            line(*drawerHeaderNode, r, trayDisplayTitle(*selected), 58.f, 16.f,
+                 kMenuContentW - 58.f - (hasPin ? 36.f : 8.f), 12.f, FontWeight::Bold);
+            if (hasPin) {
+                const bool isPinned = isTrayPinned(*selected);
+                if (regEnabled && drawerPage == "menu") {
+                    originX = baseOx + kMenuPad;
+                    originY = baseOy + kMenuPad;
+                    action(*drawerHeaderNode, {kMenuContentW - 32.f, 0.f, 32.f, 32.f},
+                           {Action::TrayPin, 0, Audio::Output, 0, pinKey}, kMenuCardR);
+                }
+                drawIconSpec(*drawerHeaderNode, r, "lazer:pin.svg", kMenuContentW - 16.f, 16.f, 14.f,
+                             isPinned ? accent : withAlpha(secondary, 0.72f));
             }
-            y += 40;
+        }
+
+        const float clipTop = kMenuPad + subHdrH + subHdrGap;
+        drawerPageClip = child<Node>(*body);
+        place(*drawerPageClip, kMenuPad, clipTop, kMenuContentW, max(1.f, clipH));
+        drawerPageClip->setClipChildren(true);
+        drawerListNode = drawerMenuNode = nullptr;
+
+        if (drawerPage.empty() || (drawerSwapActive && drawerOutgoingPage.empty())) {
+            const bool isIn = drawerPage.empty();
+            const float contentLen = measureDrawerListHeight(items);
+            auto *pg = child<Node>(*drawerPageClip);
+            place(*pg, 0.f, 0.f, kMenuContentW, listNatH);
+            drawerListNode = pg;
+            originX = baseOx + kMenuPad;
+            originY = baseOy + clipTop;
+            auto &list = pane(*pg, kMenuContentW, listNatH, 0.f, contentLen, 0);
+            if (items.empty()) {
+                place(*box(list, look.face, kMenuCardR), 0.f, 0.f, kMenuContentW, 36.f);
+                alignText(r, *label(list, "没有隐藏的托盘图标", 11.f, secondary), kMenuContentW * 0.5f, 18.f, true);
+            } else {
+                float y = 0.f;
+                const float listOx = originX, listOy = originY;
+                for (const auto *item : items) {
+                    const string pinKey = trayPinKey(*item);
+                    const bool hasPin = !pinKey.empty();
+                    const bool hasMenu = item->hasMenu;
+                    const float btnW = (hasPin ? 28.f : 0.f) + (hasMenu ? 28.f : 0.f) + (hasPin && hasMenu ? 2.f : 0.f);
+                    const float rowMainW = kMenuContentW - (btnW > 0.f ? btnW + 6.f : 0.f);
+                    auto *rn = child<Node>(list);
+                    place(*rn, 0.f, y, kMenuContentW, 36.f);
+                    rn->setTransformOrigin(kMenuContentW * 0.5f, 18.f);
+                    place(*box(*rn, look.face, kMenuCardR), 0.f, 0.f, kMenuContentW, 36.f);
+                    if (isIn && regEnabled) {
+                        originX = listOx;
+                        originY = listOy + y;
+                        action(*rn, {0.f, 0.f, rowMainW, 36.f},
+                               {Action::DrawerRow, 0, Audio::Output, 0, item->key}, kMenuCardR);
+                        regions.back().pressNode = rn;
+                    }
+                    drawTrayIcon(*rn, r, *item, 10.f, 9.f, 18.f, secondary);
+                    line(*rn, r, trayDisplayTitle(*item), 36.f, 18.f, max(1.f, rowMainW - 42.f), 12.f);
+                    float bx = kMenuContentW - 4.f;
+                    if (hasMenu) {
+                        bx -= 28.f;
+                        if (isIn && regEnabled) {
+                            originX = listOx;
+                            originY = listOy + y;
+                            action(*rn, {bx, 4.f, 28.f, 28.f},
+                                   {Action::DrawerOpenMenu, 0, Audio::Output, 0, item->key}, 6.f);
+                        }
+                        drawIconSpec(*rn, r, "lazer:chevron-right.svg", bx + 14.f, 18.f, 14.f, secondary);
+                        bx -= 2.f;
+                    }
+                    if (hasPin) {
+                        bx -= 28.f;
+                        const bool isPinned = isTrayPinned(*item);
+                        if (isIn && regEnabled) {
+                            originX = listOx;
+                            originY = listOy + y;
+                            action(*rn, {bx, 4.f, 28.f, 28.f},
+                                   {Action::TrayPin, 0, Audio::Output, 0, pinKey}, 6.f);
+                        }
+                        drawIconSpec(*rn, r, "lazer:pin.svg", bx + 14.f, 18.f, 14.f,
+                                     isPinned ? accent : withAlpha(secondary, 0.72f));
+                    }
+                    y += 40.f;
+                }
+            }
+        }
+
+        if (drawerPage == "menu" || (drawerSwapActive && drawerOutgoingPage == "menu")) {
+            const bool isIn = drawerPage == "menu";
+            auto *pg = child<Node>(*drawerPageClip);
+            place(*pg, 0.f, 0.f, kMenuContentW, menuNatH);
+            drawerMenuNode = pg;
+            originX = baseOx + kMenuPad;
+            originY = baseOy + clipTop;
+            auto &menuPane = pane(*pg, kMenuContentW, menuNatH, 0.f, rawMenuH, 0);
+            renderMenuBody(menuPane, r, entries, selected && !loaded, isIn && regEnabled, 0.f, kMenuPad);
+            if (isIn && regEnabled && !path.empty()) {
+                const float triggerLocalY = bodyBaseY + clipTop + menuRowOffsetY(entries, path.back()) - scroll[0].current;
+                mountSubmenu(r, entries, triggerLocalY);
+            }
+        }
+
+        originX = baseOx;
+        originY = baseOy;
+        const float dist = max(kMenuContentW, 260.f);
+        const float p = drawerSlide.current;
+        if (drawerHeaderNode) {
+            float hx = 0.f, hop = drawerPage.empty() ? 0.f : 1.f;
+            if (drawerSwapActive) {
+                if (drawerPage.empty() && !drawerOutgoingPage.empty()) {
+                    hx = -drawerSlideSign * dist * p;
+                    hop = 1.f - p;
+                } else if (!drawerPage.empty() && drawerOutgoingPage.empty()) {
+                    hx = drawerSlideSign * dist * (1.f - p);
+                    hop = p;
+                } else {
+                    hop = 1.f;
+                }
+            }
+            drawerHeaderNode->setPosition(kMenuPad + round(hx), kMenuPad);
+            drawerHeaderNode->setOpacity(hop);
+        }
+        if (drawerListNode) {
+            drawerListNode->setPosition(
+                round(drawerPage.empty() ? (drawerSwapActive ? drawerSlideSign * dist * (1.f - p) : 0.f)
+                                         : (-drawerSlideSign * dist * p)),
+                0.f);
+            drawerListNode->setOpacity(drawerPage.empty() ? (drawerSwapActive ? p : 1.f)
+                                                          : (drawerSwapActive ? 1.f - p : 0.f));
+        }
+        if (drawerMenuNode) {
+            drawerMenuNode->setPosition(
+                round(drawerPage == "menu" ? (drawerSwapActive ? drawerSlideSign * dist * (1.f - p) : 0.f)
+                                           : (-drawerSlideSign * dist * p)),
+                0.f);
+            drawerMenuNode->setOpacity(drawerPage == "menu" ? (drawerSwapActive ? p : 1.f)
+                                                            : (drawerSwapActive ? 1.f - p : 0.f));
         }
     }
     void systemPanel(Renderer &r) {
@@ -2275,15 +2839,28 @@ class Flyout final : public Surface {
 
     const Region *hit() const {
         for (auto &r : regions) {
-            if (r.column && collapsing)
+            if (r.column && !subInteractable())
                 continue;
-            const bool headerAct = r.action.type == Action::Dismiss || r.action.type == Action::OpenSidebar;
+            const bool headerAct = r.action.type == Action::Dismiss || r.action.type == Action::OpenSidebar ||
+                                   r.action.type == Action::TrayPin;
             if (r.action.type == Action::Notice && py < mainRect.y + bodyBaseY + 46.f)
                 continue;
             if (r.column == 0 && hasHeaderLayer && !headerAct) {
                 if (bottom() && py >= mainRect.y + mainRect.h - 48.f)
                     continue;
                 if (!bottom() && py < mainRect.y + 48.f)
+                    continue;
+            }
+            if (r.column == 0 && owner.type == Control::Drawer && drawerPage == "menu" &&
+                r.action.type != Action::DrawerBack && r.action.type != Action::TrayPin && !headerAct) {
+                const float minPy = mainRect.y + bodyBaseY + kMenuPad + 32.f + 6.f;
+                if (py < minPy)
+                    continue;
+            }
+            if (r.column == 1) {
+                if (bottom() && py >= subRect.y + subRect.h - kSubmenuHeaderH)
+                    continue;
+                if (!bottom() && py < subRect.y + kSubmenuHeaderH)
                     continue;
             }
             if (r.action.type == Action::CtxSettingReset) {
@@ -2302,13 +2879,23 @@ class Flyout final : public Surface {
     void updateHover() {
         auto h = hit();
         highlight = h ? optional(h->action) : nullopt;
+        if (leafDismissPending) {
+            hoveredParent = -2;
+            submenuDue = 0;
+            return;
+        }
         // Retain the parent while traversing its submenu. Only a deliberate
         // dwell on another primary row changes the open branch.
-        if (owner.type == Control::Item && h && !h->column) {
+        if (isTrayMenuSurface() && h && !h->column) {
             int next = h->action.type == Action::Submenu ? h->action.id : -1;
+            if (collapsing && next >= 0 && !path.empty() && path.back() == next) {
+                hoveredParent = next;
+                branch(next, 0);
+                return;
+            }
             if (next != hoveredParent || (collapsing && next >= 0)) {
                 hoveredParent = next;
-                submenuDue = micros() + 160000;
+                submenuDue = micros() + 120000;
             }
         } else {
             hoveredParent = -2;
@@ -2316,6 +2903,9 @@ class Flyout final : public Surface {
         }
     }
     void branch(int id, int level) {
+        const string key = activeTrayKey();
+        if (key.empty() || !host.tray)
+            return;
         if (id < 0 && !path.empty()) {
             // Already retracting: never restart per row (BarTrayMenuContent.qml).
             if (collapsing)
@@ -2326,6 +2916,8 @@ class Flyout final : public Surface {
             requestUpdate();
             return;
         }
+        if (leafDismissPending)
+            return;
         const bool wasCollapsing = collapsing;
         if (wasCollapsing && id >= 0 && !path.empty() && path.back() == id) {
             // Re-entered the retracting submenu: reverse in place from current slide.
@@ -2342,24 +2934,29 @@ class Flyout final : public Surface {
             path.pop_back();
         if (id >= 0) {
             path.push_back(id);
-            host.tray->openMenu(owner.key, id);
+            host.tray->openMenu(key, id);
             // Redirecting/interrupting mid-flight keeps slide.current in place.
             if (!hadBranch)
                 slide.jump(0);
             slide.target(1);
         }
         scroll[1].jump(0);
+        hoveredParent = id;
         submenuDue = 0;
         trace("menu_branch", "id=%d depth=%zu", id, path.size());
         refresh();
     }
     void rebuild(Renderer &r) {
         dirty = false;
+        trayImages.clear();
         auto previous = std::move(regions);
         regions.clear();
-        if (sub) {
+        if (subClip) {
+            root.removeChild(subClip);
+            subClip = sub = subHeader = subBodyLayer = nullptr;
+        } else if (sub) {
             root.removeChild(sub);
-            sub = nullptr;
+            sub = subHeader = subBodyLayer = nullptr;
         }
         // Detach outgoing tab page before tearing down the body so both pages
         // slide across the full panel width with synchronized height morphing
@@ -2423,7 +3020,8 @@ class Flyout final : public Surface {
         hintRailPulse = {};
         for (auto &d : popClockDigits)
             d.strip = nullptr;
-        mainRect = subRect = {};
+        mainRect = subRect = subEnvRect = bridgeRect = {};
+        drawerHeaderNode = drawerPageClip = drawerListNode = drawerMenuNode = nullptr;
         root.setSize(width(), height());
         look = host.hostLook.value_or(Look{});
         if (!host.hostLook) {
@@ -2526,15 +3124,9 @@ class Flyout final : public Surface {
         if (!pinned && !closing) {
             vector<InputRect> next{mainRect.input()};
             if (sub) {
-                next.push_back(subRect.input());
-                // 4px corridor bridge between primary menu and submenu so pointer traversal
-                // never drops off the wl_surface and triggers a spurious Leave (submenu-motion.md).
-                float bx = submenuLeft ? (subRect.x + subRect.w) : (mainRect.x + mainRect.w);
-                float bw = submenuLeft ? max(0.f, mainRect.x - bx) : max(0.f, subRect.x - bx);
-                float by = min(mainRect.y, subRect.y);
-                float bh = max(mainRect.y + mainRect.h, subRect.y + subRect.h) - by;
-                if (bw > 0.f && bh > 0.f)
-                    next.push_back(Rect{bx, by, bw, bh}.input());
+                next.push_back(subEnvRect.input());
+                if (bridgeRect.w > 0.f && bridgeRect.h > 0.f)
+                    next.push_back(bridgeRect.input());
             }
             if (next != input) {
                 input = next;
@@ -2559,13 +3151,22 @@ class Flyout final : public Surface {
         const float subDur = max(fast, 500.f * fabsf(slide.to - slide.from));
         moving |= collapsing ? slide.advance(subDur, reduce, Ease::InOutQuad)
                              : slide.advance(subDur, reduce, Ease::OutCubic);
+        if (subGeomAnimating) {
+            const bool more = subGeomT.advance(medium, reduce, Ease::OutCubic);
+            subCurrY = lerp(subFromY, subTargetY, subGeomT.current);
+            subCurrH = lerp(subFromH, subTargetH, subGeomT.current);
+            moving |= more;
+            if (!more) {
+                subGeomAnimating = false;
+                subCurrY = subTargetY;
+                subCurrH = subTargetH;
+                dirty = true;
+            }
+        }
         if (collapsing && slide.current == 0) {
-            collapsing = false;
-            if (!path.empty())
-                path.pop_back();
-            scroll[1].jump(0);
-            if (leafDismissPending) {
-                leafDismissPending = false;
+            const bool dismissAfter = leafDismissPending;
+            resetSubmenuState();
+            if (dismissAfter) {
                 host.dismiss();
                 return;
             }
@@ -2575,6 +3176,12 @@ class Flyout final : public Surface {
             rebuild(renderTarget().renderer());
         if (!face)
             return;
+        for (auto &[img, tint] : trayImages) {
+            if (img && img->loadState() == ImageLoadState::Failed && img->sourcePath() != iconRoot() + "/apps.svg") {
+                img->setForegroundTint(fixedColorSpec(tint));
+                img->setSourceFile(renderTarget().renderer(), iconRoot() + "/apps.svg");
+            }
+        }
         if (tabMark)
             moving |= tabTrail.paint(*tabMark, tabBarY, tabMarkW, 3.f, false, look.light);
         if (tabSwapping) {
@@ -2621,6 +3228,50 @@ class Flyout final : public Surface {
                 } else {
                     moving = true;
                 }
+            }
+        }
+        if (owner.type == Control::Drawer && drawerHeaderNode && drawerPageClip && drawerSwapActive) {
+            moving |= drawerSlide.advance(slowMs, reduce, Ease::OutCubic);
+            const float p = drawerSlide.current;
+            const float hw = drawerHeaderWeight();
+            const float subHdrH = 32.f * hw;
+            const float subHdrGap = 6.f * hw;
+            const float clipH = lerp(drawerFromH, drawerTargetH, p);
+            const float totalBodyH = kMenuPad * 2.f + subHdrH + subHdrGap + clipH;
+            const float frameH = min(float(height()), 48.f + totalBodyH);
+            mainRect.h = frameH;
+            mainRect.y = bottom() ? height() - frameH : 0.f;
+            const float dist = max(kMenuContentW, 260.f);
+            drawerHeaderNode->setVisible(subHdrH > 0.5f);
+            drawerHeaderNode->setSize(kMenuContentW, max(1.f, subHdrH));
+            float hx = 0.f, hop = 1.f;
+            if (drawerPage.empty() && !drawerOutgoingPage.empty()) {
+                hx = -drawerSlideSign * dist * p;
+                hop = 1.f - p;
+            } else if (!drawerPage.empty() && drawerOutgoingPage.empty()) {
+                hx = drawerSlideSign * dist * (1.f - p);
+                hop = p;
+            }
+            drawerHeaderNode->setPosition(kMenuPad + round(hx), kMenuPad);
+            drawerHeaderNode->setOpacity(hop);
+            drawerPageClip->setPosition(kMenuPad, kMenuPad + subHdrH + subHdrGap);
+            drawerPageClip->setSize(kMenuContentW, max(1.f, clipH));
+            if (drawerListNode) {
+                drawerListNode->setPosition(
+                    round(drawerPage.empty() ? drawerSlideSign * dist * (1.f - p) : -drawerSlideSign * dist * p), 0.f);
+                drawerListNode->setOpacity(drawerPage.empty() ? p : 1.f - p);
+            }
+            if (drawerMenuNode) {
+                drawerMenuNode->setPosition(
+                    round(drawerPage == "menu" ? drawerSlideSign * dist * (1.f - p) : -drawerSlideSign * dist * p), 0.f);
+                drawerMenuNode->setOpacity(drawerPage == "menu" ? p : 1.f - p);
+            }
+            if (p >= 1.f) {
+                drawerOutgoingPage.clear();
+                drawerSwapActive = false;
+                if (drawerPage.empty())
+                    drawerMenuKey.clear();
+                refresh();
             }
         }
         if (owner.type == Control::Context && ctxHeaderNode && ctxPageClip) {
@@ -2752,7 +3403,8 @@ class Flyout final : public Surface {
             }
         }
         for (auto &h : regions) {
-            bool parent = !h.column && h.action.type == Action::Submenu && !path.empty() && path.back() == h.action.id;
+            bool parent = !collapsing && !h.column && h.action.type == Action::Submenu && !path.empty() &&
+                          path.back() == h.action.id;
             h.level.target(highlight == h.action || parent ? 1 : 0);
             moving |= h.level.advance(fast, reduce);
             h.hover->setOpacity(h.level.current);
@@ -2869,12 +3521,19 @@ class Flyout final : public Surface {
         if (outBody)
             outBody->setPosition(round(outX), round(fromBodyY + bodyDy));
         if (sub) {
-            float extent = bottom() ? height() - subRect.y : subRect.y + subRect.h;
-            float subDy = reduce ? 0.f : sign * max(mainRect.h, extent) * (1.f - revP);
-            float scale = .7f + .3f * slide.current;
-            sub->setScale(scale);
-            sub->setTransformOrigin(submenuLeft ? subRect.w : 0, 0);
-            sub->setPosition(subRect.x + (submenuLeft ? 1 : -1) * (1 - slide.current) * subRect.w, subRect.y + subDy);
+            const float extent = bottom() ? height() - subCurrY : subCurrY + subCurrH;
+            const float subDy = reduce ? 0.f : sign * max(mainRect.h, extent) * (1.f - revP);
+            const float restLocalX = submenuLeft ? (mainRect.x - kSubmenuGap - kMenuW) : kSubmenuGap;
+            const float hiddenLocalX = submenuLeft ? mainRect.x : -kMenuW;
+            sub->setOpacity(1.f);
+            sub->setSize(kMenuW, max(1.f, subCurrH));
+            sub->setPosition(round(lerp(hiddenLocalX, restLocalX, slide.current)), round(subCurrY + subDy));
+            if (subHeader)
+                subHeader->setPosition(0.f, bottom() ? max(0.f, subCurrH - kSubmenuHeaderH) : 0.f);
+            if (subBodyLayer)
+                subBodyLayer->setSize(kMenuW, max(1.f, subCurrH - 47.f));
+            subRect.y = subCurrY;
+            subRect.h = subCurrH;
         }
         if (closing && !moving)
             finished = true;
@@ -3040,22 +3699,64 @@ class Flyout final : public Surface {
         case Action::Submenu:
             branch(a.id, level);
             break;
-        case Action::Menu:
-            host.tray->click(owner.key, a.id);
+        case Action::Menu: {
+            const string key = activeTrayKey();
+            if (key.empty() || !host.tray)
+                break;
+            const Tray::Entry *entry = findTrayEntry(host.tray->menu, a.id);
+            host.tray->click(key, a.id);
             if (level > 0 && !path.empty() && !reduce) {
                 // Quick BarTrayMenuContent leafDismissPending: retract submenu first, then close host.
                 leafDismissPending = true;
                 branch(-1, 0);
+            } else if (level == 0 && entry && entry->isToggle()) {
+                // Root toggle keeps the menu open so multiple flags can be flipped.
+                break;
             } else {
                 host.dismiss();
             }
             break;
+        }
         case Action::TrayIcon:
             host.click({Control::Item, a.key}, anchor, BTN_LEFT);
             break;
         case Action::TrayMenu:
             trace("tray_menu", "key=%s", a.key.c_str());
             host.click({Control::Item, a.key}, anchor, BTN_RIGHT);
+            break;
+        case Action::TrayPin:
+            toggleTrayPinned(a.key);
+            break;
+        case Action::DrawerRow:
+            if (auto *it = host.item(a.key)) {
+                if (it->menuOnly && it->hasMenu) {
+                    invoke({Action::DrawerOpenMenu, 0, Audio::Output, 0, a.key}, 0);
+                } else if (host.tray) {
+                    host.tray->activate(a.key, false);
+                    host.dismiss();
+                }
+            }
+            break;
+        case Action::DrawerOpenMenu:
+            if (auto *it = host.item(a.key); it && it->hasMenu) {
+                drawerMenuKey = a.key;
+                heldTrayKey.clear();
+                heldTrayHeight = 0.f;
+                resetSubmenuState();
+                scroll[0].jump(0.f);
+                if (host.tray)
+                    host.tray->openMenu(a.key, 0);
+                setPin(true);
+                beginDrawerPageSwap("menu", 1.f, drawerTargetH);
+            }
+            break;
+        case Action::DrawerBack:
+            resetSubmenuState();
+            scroll[0].jump(0.f);
+            if (host.tray)
+                host.tray->openMenu("");
+            setPin(!openedAsHover);
+            beginDrawerPageSwap("", -1.f, drawerTargetH);
             break;
         case Action::Device:
             host.audio->setDefault(a.kind, a.device);
@@ -3389,7 +4090,7 @@ class Flyout final : public Surface {
         setScaleChangedCallback([this](float) { refresh(); });
     }
     ~Flyout() override {
-        if (owner.type == Control::Item && host.tray)
+        if ((owner.type == Control::Item || (owner.type == Control::Drawer && !drawerMenuKey.empty())) && host.tray)
             host.tray->openMenu("");
         setSceneRoot(nullptr);
         m_connection.unregisterSurface(m_surface);
@@ -3553,9 +4254,13 @@ class Flyout final : public Surface {
             hintTitleFade.jump(1.f);
             hintRailPulse = {};
             hintLastBindToken = c.type == Control::Hint && host.hint.bindToken == 0 ? 0 : hintLastBindToken;
+            resetSubmenuState();
+            resetDrawerState();
+            heldTrayKey.clear();
+            heldTrayHeight = 0.f;
             ctxTargetKey.clear();
             resetCtxMenuState();
-            if (host.tray && (owner.type == Control::Item || c.type == Control::Item))
+            if (host.tray && (owner.type == Control::Item || owner.type == Control::Drawer || c.type == Control::Item))
                 host.tray->openMenu(c.type == Control::Item ? c.key : "");
             // A far hover hop outlives the 100ms leave grace, so the old panel
             // is already retracting when the new target lands. While it is
@@ -3726,6 +4431,8 @@ class Flyout final : public Surface {
             } else if (!path.empty() && !collapsing) {
                 hoveredParent = -1;
                 branch(-1, 0);
+            } else if (owner.type == Control::Drawer && drawerPage == "menu") {
+                invoke({Action::DrawerBack}, 0);
             } else
                 host.dismiss();
             return;
@@ -3810,13 +4517,27 @@ class Flyout final : public Surface {
         }
         auto h = hit();
         if (e.type == P::Button) {
-            if (e.pressed && !mainRect.contains(px, py) && !subRect.contains(px, py)) {
+            if (e.pressed && !mainRect.contains(px, py) && !subRect.contains(px, py) && !bridgeRect.contains(px, py)) {
                 host.dismiss();
                 return;
             }
             if (e.button == BTN_RIGHT) {
-                if (e.pressed && h && (h->action.type == Action::TrayIcon || h->action.type == Action::TrayMenu))
-                    invoke({Action::TrayMenu, 0, Audio::Output, 0, h->action.key}, h->column);
+                if (e.pressed && h) {
+                    if (h->action.type == Action::DrawerRow || h->action.type == Action::DrawerOpenMenu) {
+                        if (auto *it = host.item(h->action.key); it && it->hasMenu)
+                            invoke({Action::DrawerOpenMenu, 0, Audio::Output, 0, h->action.key}, h->column);
+                    } else if (h->action.type == Action::TrayIcon || h->action.type == Action::TrayMenu) {
+                        invoke({Action::TrayMenu, 0, Audio::Output, 0, h->action.key}, h->column);
+                    }
+                }
+                return;
+            }
+            if (e.button == BTN_MIDDLE) {
+                if (e.pressed && h && (h->action.type == Action::TrayIcon || h->action.type == Action::DrawerRow) &&
+                    host.tray) {
+                    host.tray->activate(h->action.key, true);
+                    host.dismiss();
+                }
                 return;
             }
             if (e.button != BTN_LEFT)
@@ -5171,6 +5892,8 @@ bool Controls::tick() {
             refresh(Control::Drawer);
         }
         refresh(Control::Item);
+        if (flyout && flyout->owner.type == Control::Drawer)
+            refresh(Control::Drawer);
     }
     if (flyout && flyout->finished) {
         flyout.reset();

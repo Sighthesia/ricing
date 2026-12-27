@@ -68,7 +68,7 @@ bool fit(Group &group, float budget, bool framed = false) {
     }
     for (auto &slot : group)
         if (slot.key == "tray" && spanWidth(group) > budget)
-            slot.width = 32;
+            slot.width = 42;
     bool overflowed = false;
     auto dropTo = [&](float limit) {
         for (auto name : {"brightness", "network", "battery", "bluetooth", "divider", "active-window",
@@ -132,69 +132,6 @@ string durationCompact(int seconds) {
     }
     snprintf(buf, sizeof(buf), "%.1fd", hours / 24.0);
     return buf;
-}
-
-// Quick TraySlotLogic.pinKeyForItem: SNI Id first (generic placeholders fall
-// back to the icon basename), normalized to the "id:" / "icon:" key used by
-// settings.tray.pinnedIds.
-string trayPinKey(const Tray::Item &item) {
-    auto trim = [](string s) {
-        s.erase(0, s.find_first_not_of(" \t\r\n"));
-        auto last = s.find_last_not_of(" \t\r\n");
-        if (last != string::npos)
-            s.erase(last + 1);
-        return s;
-    };
-    auto lower = [](string s) {
-        for (auto &c : s)
-            if (c >= 'A' && c <= 'Z')
-                c = char(c - 'A' + 'a');
-        return s;
-    };
-    string rawId = trim(item.id);
-    if (!rawId.empty()) {
-        string low = lower(rawId);
-        bool generic = false;
-        if (low.starts_with("chrome_status_icon_")) {
-            generic = true;
-            for (size_t i = 19; i < low.size(); ++i)
-                if (low[i] < '0' || low[i] > '9')
-                    generic = false;
-        } else if (low.starts_with("status_icon_")) {
-            generic = true;
-            for (size_t i = 12; i < low.size(); ++i)
-                if (low[i] < '0' || low[i] > '9')
-                    generic = false;
-        }
-        if (!generic) {
-            // Strip a trailing -NNN / _NNN numeric suffix.
-            if (low.size() > 4) {
-                size_t suffix = low.size();
-                while (suffix > 0 && low[suffix - 1] >= '0' && low[suffix - 1] <= '9')
-                    --suffix;
-                if (low.size() - suffix >= 3 && suffix > 1 && (low[suffix - 1] == '-' || low[suffix - 1] == '_'))
-                    low.erase(suffix - 1);
-            }
-            if (!low.empty())
-                return "id:" + low;
-        }
-    }
-    string rawIcon = trim(item.iconName);
-    if (!rawIcon.empty()) {
-        if (rawIcon.starts_with("image://icon/"))
-            rawIcon.erase(0, 13);
-        if (auto q = rawIcon.find('?'); q != string::npos)
-            rawIcon.erase(q);
-        auto slash = rawIcon.rfind('/');
-        string base = slash == string::npos ? rawIcon : rawIcon.substr(slash + 1);
-        for (auto ext : {".svg", ".png", ".xpm", ".ico"})
-            if (base.size() > strlen(ext) && lower(base.substr(base.size() - strlen(ext))) == ext)
-                base.resize(base.size() - strlen(ext));
-        base = lower(trim(base));
-        if (!base.empty())
-            return "icon:" + base;
-    }
-    return "";
 }
 
 // 4x4 supersampled opaque-black quarter-circle wedge matching ScreenCornerMask.js.
@@ -2231,26 +2168,41 @@ class BarScene {
             }
         } else if (id == "tray") {
             auto view = trayView();
+            const float limit = x + w + 0.5f;
             float cx = x;
-            if (view.drawer) {
-                button({Target::Popup, 0, {Control::Drawer}}, cx, 42);
-                auto chevron = svg(*content, r, "chevron-down.svg", 24, text);
-                chevron->setPosition(cx + 9, mid - 12);
+            const bool needElide =
+                !view.drawer && !view.pinned.empty() && float(view.pinned.size()) * 44.f - 2.f > w + 0.5f;
+            if (view.drawer || needElide) {
+                const float dw = min(42.f, max(0.f, w));
+                button({Target::Popup, 0, {Control::Drawer}}, cx, dw);
+                auto chevron = svg(*content, r, config.bottom ? "chevron-up.svg" : "chevron-down.svg", 24, text);
+                chevron->setPosition(round(cx + (dw - 24.f) / 2.f), mid - 12);
                 chevron->setOpacity(.85f);
-                cx += 42;
+                cx += dw;
             }
             for (auto *item : view.pinned) {
+                if (cx + 42.f > limit)
+                    break;
                 button({Target::Popup, 0, {Control::Item, item->key}}, cx, 42);
-                auto path = index.iconPath(item->iconName);
                 auto image = child<Image>(*content);
+                image->setFit(ImageFit::Contain);
                 place(*image, cx + 9, mid - 12, 24, 24);
-                if (!item->rgba.empty())
+                if (!item->rgba.empty()) {
                     image->setSourceRaw(r, item->rgba.data(), item->rgba.size(), item->width, item->height,
                                         item->width * 4, PixmapFormat::RGBA);
-                else {
+                } else {
+                    const string path = !item->resolvedIcon.empty() ? item->resolvedIcon : index.iconPath(item->iconName);
                     if (path.empty() || path.contains("-symbolic."))
                         image->setForegroundTint(fixedColorSpec(text));
-                    image->setSourceFile(r, path.empty() ? iconRoot() + "/apps.svg" : path);
+                    image->setAsyncReadyCallback([this]() { bar.requestUpdate(); });
+                    image->setSourceFile(r, path.empty() ? iconRoot() + "/apps.svg" : path, {.targetSize = 24});
+                    updates.emplace_back([image, tint = text](Renderer &cr) {
+                        if (image->loadState() == ImageLoadState::Failed &&
+                            image->sourcePath() != iconRoot() + "/apps.svg") {
+                            image->setForegroundTint(fixedColorSpec(tint));
+                            image->setSourceFile(cr, iconRoot() + "/apps.svg", {.targetSize = 24});
+                        }
+                    });
                 }
                 cx += 44;
             }
@@ -3899,6 +3851,7 @@ bool BarHost::applyStandalone(const BarSettings &nextInput, bool &moved, bool &s
     const bool oldTranslated = settings.preferTranslatedLyrics;
     const auto oldDesktopLabel = settings.activeDesktopLabel;
     const auto oldNotifications = settings.notifications;
+    const auto oldPinnedTrayKeys = settings.pinnedTrayKeys;
     const bool oldRipplePulse = settings.ripplePulse;
     settings = std::move(next);
     moved = oldHeight != settings.height || oldBottom != settings.bottom || oldMargin != settings.margin;
@@ -3921,7 +3874,8 @@ bool BarHost::applyStandalone(const BarSettings &nextInput, bool &moved, bool &s
                     fabs(oldMonoFontScale - settings.monoFontScale) > 0.001f ||
                     oldUiFontFamily != settings.uiFontFamily ||
                     fabs(oldUiFontScale - settings.uiFontScale) > 0.001f ||
-                    oldRipplePulse != settings.ripplePulse;
+                    oldRipplePulse != settings.ripplePulse ||
+                    oldPinnedTrayKeys != settings.pinnedTrayKeys;
     const auto &n = settings.notifications;
     if (oldNotifications.dnd != n.dnd || oldNotifications.maxVisible != n.maxVisible ||
         oldNotifications.timeoutLow != n.timeoutLow || oldNotifications.timeout != n.timeout ||

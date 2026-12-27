@@ -1,5 +1,7 @@
 #include "tray.h"
 #include <algorithm>
+#include <cstring>
+#include <filesystem>
 #include <gio/gio.h>
 #include <mutex>
 #include <stdexcept>
@@ -7,6 +9,8 @@
 #include <sys/eventfd.h>
 #include <thread>
 #include <unistd.h>
+
+namespace fs = std::filesystem;
 
 namespace {
 constexpr auto watcher = "org.kde.StatusNotifierWatcher";
@@ -41,11 +45,12 @@ bool flag(GVariant *dict, const char *key, bool fallback) {
 }
 
 // SNI encodes pixels as network-order ARGB regardless of host endianness.
+// Prefer 48px for sharp rendering under 1.25x-2x HiDPI fractional scaling.
 void pixmap(Tray::Item &item, GVariant *dict, const char *key) {
     Value sizes(g_variant_lookup_value(dict, key, G_VARIANT_TYPE("a(iiay)")));
     if (!sizes)
         return;
-    int best = 10000;
+    int best = 100000;
     GVariantIter iter;
     g_variant_iter_init(&iter, sizes.get());
     int w, h;
@@ -54,7 +59,7 @@ void pixmap(Tray::Item &item, GVariant *dict, const char *key) {
         Value data(bytes);
         if (w < 1 || w > 512 || h < 1 || h > 512)
             continue;
-        auto score = std::abs(w - 32) + std::abs(h - 32);
+        auto score = std::abs(w - 48) + std::abs(h - 48);
         gsize len;
         auto p = static_cast<const uint8_t *>(g_variant_get_fixed_array(bytes, &len, 1));
         if (score >= best || len != size_t(w * h * 4))
@@ -72,14 +77,98 @@ void pixmap(Tray::Item &item, GVariant *dict, const char *key) {
     }
 }
 
+std::string trimAscii(std::string s) {
+    auto first = s.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos)
+        return {};
+    auto last = s.find_last_not_of(" \t\r\n");
+    return s.substr(first, last - first + 1);
+}
+
+std::string lowerAscii(std::string s) {
+    for (auto &c : s)
+        if (c >= 'A' && c <= 'Z')
+            c = char(c - 'A' + 'a');
+    return s;
+}
+
+std::string firstLine(std::string s) {
+    auto nl = s.find_first_of("\r\n");
+    if (nl != std::string::npos)
+        s.resize(nl);
+    return trimAscii(std::move(s));
+}
+
+bool isRegular(const fs::path &p) {
+    std::error_code ec;
+    return fs::is_regular_file(p, ec);
+}
+
+std::string resolveTrayIconOnWorker(const std::string &iconName, const std::string &themePath) {
+    std::string raw = trimAscii(iconName);
+    if (raw.empty())
+        return {};
+    if (raw.starts_with("file://")) {
+        g_autofree gchar *decoded = g_filename_from_uri(raw.c_str(), nullptr, nullptr);
+        if (decoded && isRegular(decoded))
+            return decoded;
+        return {};
+    }
+    if (auto q = raw.find("?path="); q != std::string::npos) {
+        std::string name = raw.substr(0, q);
+        std::string dir = raw.substr(q + 6);
+        if (auto slash = name.rfind('/'); slash != std::string::npos)
+            name = name.substr(slash + 1);
+        fs::path candidate = fs::path(dir) / name;
+        if (isRegular(candidate))
+            return candidate.string();
+    }
+    if (raw.starts_with('/'))
+        return isRegular(raw) ? raw : std::string{};
+    if (themePath.empty())
+        return {};
+    std::string name = raw;
+    if (name.starts_with("image://icon/"))
+        name.erase(0, 13);
+    if (auto q = name.find('?'); q != std::string::npos)
+        name.erase(q);
+    if (name.empty())
+        return {};
+    fs::path root(themePath);
+    static constexpr const char *exts[] = {"", ".svg", ".png", ".xpm", ".ico"};
+    for (auto ext : exts) {
+        fs::path candidate = root / (name + ext);
+        if (isRegular(candidate))
+            return candidate.string();
+    }
+    static constexpr const char *sizes[] = {"scalable", "48x48", "32x32", "64x64", "24x24", "22x22", "128x128", "16x16"};
+    static constexpr const char *groups[] = {"apps", "status", "actions", "panel"};
+    for (auto sz : sizes) {
+        for (auto grp : groups) {
+            for (auto ext : exts) {
+                fs::path candidate = root / sz / grp / (name + ext);
+                if (isRegular(candidate))
+                    return candidate.string();
+            }
+        }
+    }
+    return {};
+}
+
 std::string label(std::string s) {
     std::string clean;
+    clean.reserve(s.size());
     for (size_t i = 0; i < s.size(); i++) {
+        if (s[i] == '\r' || s[i] == '\n') {
+            if (!clean.empty() && clean.back() != ' ')
+                clean += ' ';
+            continue;
+        }
         if (s[i] == '_' && i + 1 < s.size())
             ++i;
         clean += s[i];
     }
-    return clean;
+    return trimAscii(std::move(clean));
 }
 
 std::vector<Tray::Entry> children(GVariant *node, int depth = 0) {
@@ -104,7 +193,12 @@ std::vector<Tray::Entry> children(GVariant *node, int depth = 0) {
         e.iconName = text(d, "icon-name");
         e.separator = text(d, "type") == "separator";
         e.enabled = flag(d, "enabled", true) && !e.separator;
-        int checked;
+        std::string toggleType = text(d, "toggle-type");
+        if (toggleType == "checkmark")
+            e.toggle = Tray::Entry::Toggle::Check;
+        else if (toggleType == "radio")
+            e.toggle = Tray::Entry::Toggle::Radio;
+        int checked = 0;
         e.checked = g_variant_lookup(d, "toggle-state", "i", &checked) && checked == 1;
         e.children = children(raw, depth + 1);
         e.submenu = !e.children.empty() || text(d, "children-display") == "submenu";
@@ -130,7 +224,7 @@ struct Peer {
 };
 struct Snapshot {
     std::vector<Tray::Item> items;
-    std::string key;
+    std::string key, loadedKey;
     std::vector<Tray::Entry> menu;
     bool operator==(const Snapshot &) const = default;
 };
@@ -152,7 +246,7 @@ struct Tray::Worker {
     std::shared_ptr<const Snapshot> latest;
     std::vector<Peer> peers;
     std::string host = "org.kde.StatusNotifierHost-" + std::to_string(getpid());
-    std::string external, active;
+    std::string external, active, loadedKey;
     std::vector<Entry> menu;
     bool own = false, rebuild = true, menuDirty = false;
     int submenu = 0;
@@ -238,7 +332,9 @@ struct Tray::Worker {
             emit("StatusNotifierItemUnregistered", g_variant_new("(s)", key.c_str()));
         if (active == key) {
             active.clear();
+            loadedKey.clear();
             menu.clear();
+            submenu = 0;
         }
         std::erase_if(peers, [&](auto &p) { return p.item.key == key; });
     }
@@ -281,7 +377,9 @@ struct Tray::Worker {
         external.clear();
         peers.clear();
         active.clear();
+        loadedKey.clear();
         menu.clear();
+        submenu = 0;
         if (own) {
             emit("StatusNotifierHostRegistered");
             return;
@@ -396,9 +494,13 @@ struct Tray::Worker {
         p.visible = status != "Passive";
         auto &item = p.item;
         item.id = text(d, "Id");
-        item.title = text(d, "Title");
-        if (item.title.empty())
-            item.title = item.id;
+        item.title = trimAscii(text(d, "Title"));
+        item.tooltipTitle.clear();
+        if (Value tip{g_variant_lookup_value(d, "ToolTip", G_VARIANT_TYPE("(sa(iiay)ss)"))}) {
+            const char *tipTitle = "";
+            g_variant_get_child(tip.get(), 2, "&s", &tipTitle);
+            item.tooltipTitle = firstLine(tipTitle ? tipTitle : "");
+        }
         item.menuOnly = flag(d, "ItemIsMenu", false);
         const char *menuPath;
         std::string path = g_variant_lookup(d, "Menu", "&o", &menuPath) ? menuPath : "";
@@ -407,13 +509,18 @@ struct Tray::Worker {
         item.hasMenu = !path.empty();
         if (active == item.key && (path != p.menuPath || !p.visible)) {
             menu.clear();
-            if (path.empty() || !p.visible)
+            loadedKey.clear();
+            if (path.empty() || !p.visible) {
                 active.clear();
-            else
+                submenu = 0;
+            } else {
                 menuDirty = true;
+            }
         }
         p.menuPath = path;
+        item.iconThemePath = trimAscii(text(d, "IconThemePath"));
         item.iconName.clear();
+        item.resolvedIcon.clear();
         item.rgba.clear();
         item.width = item.height = 0;
         if (status == "NeedsAttention") {
@@ -424,29 +531,38 @@ struct Tray::Worker {
             item.iconName = text(d, "IconName");
             pixmap(item, d, "IconPixmap");
         }
+        if (!item.iconName.empty())
+            item.resolvedIcon = resolveTrayIconOnWorker(item.iconName, item.iconThemePath);
     }
 
-    void layout(Peer &p, int parent = 0) {
+    bool layout(Peer &p, int parent = 0) {
         auto result =
             call(p.owner, p.menuPath, dbusMenu, "GetLayout",
                  g_variant_new("(ii@as)", parent, -1, g_variant_new_strv(nullptr, 0)), "(u(ia{sv}av))");
         if (!result)
-            return;
+            return false;
         Value node(g_variant_get_child_value(result.get(), 1));
         auto rows = children(node.get());
-        if (parent == 0)
+        if (parent == 0) {
             menu = std::move(rows);
-        else if (auto *entry = findEntry(menu, parent))
+            loadedKey = p.item.key;
+        } else if (auto *entry = findEntry(menu, parent)) {
             entry->children = std::move(rows);
+        }
+        return true;
     }
 
-    void reloadMenu(Peer &p) {
+    void reloadMenu(Peer &p, bool needSubUpdate = false, bool onlySubmenu = false) {
         // Exporters may inline children or populate them lazily after AboutToShow.
-        // Always refresh the root and refill the current lazy branch if necessary.
-        layout(p);
+        if (!onlySubmenu)
+            layout(p);
         if (submenu) {
             auto *row = findEntry(menu, submenu);
-            if (row && row->children.empty())
+            if (!row && onlySubmenu) {
+                layout(p);
+                row = findEntry(menu, submenu);
+            }
+            if (row && (row->children.empty() || needSubUpdate))
                 layout(p, submenu);
         }
     }
@@ -455,21 +571,33 @@ struct Tray::Worker {
         auto *p = find(cmd.key);
         if (cmd.op == Op::Open && active != cmd.key) {
             active.clear();
+            loadedKey.clear();
             menu.clear();
+            submenu = 0;
             menuDirty = false;
         }
         if (!p || !p->visible)
             return;
         switch (cmd.op) {
-        case Op::Open:
+        case Op::Open: {
             if (!p->item.hasMenu)
                 break;
+            const bool sameLoaded = active == cmd.key && loadedKey == cmd.key && !menu.empty();
             active = cmd.key;
-            call(p->owner, p->menuPath, dbusMenu, "AboutToShow", g_variant_new("(i)", cmd.arg), "(b)");
+            bool needUpdate = false;
+            if (auto shown = call(p->owner, p->menuPath, dbusMenu, "AboutToShow", g_variant_new("(i)", cmd.arg), "(b)")) {
+                gboolean b = FALSE;
+                g_variant_get(shown.get(), "(b)", &b);
+                needUpdate = b != FALSE;
+            }
             submenu = cmd.arg;
+            const bool onlySub = sameLoaded && cmd.arg != 0 && !menuDirty && !needUpdate;
             menuDirty = false;
-            reloadMenu(*p);
+            reloadMenu(*p, needUpdate, onlySub);
+            if (loadedKey != p->item.key)
+                loadedKey = p->item.key;
             break;
+        }
         case Op::Click:
             if (p->item.hasMenu)
                 call(p->owner, p->menuPath, dbusMenu, "Event",
@@ -493,6 +621,7 @@ struct Tray::Worker {
             if (p.visible)
                 state->items.push_back(p.item);
         state->key = active;
+        state->loadedKey = loadedKey;
         state->menu = menu;
         if (latest && *state == *latest)
             return;
@@ -549,7 +678,9 @@ struct Tray::Worker {
             if (g_dbus_connection_is_closed(bus)) {
                 peers.clear();
                 active.clear();
+                loadedKey.clear();
                 menu.clear();
+                submenu = 0;
                 publish();
                 break;
             }
@@ -611,9 +742,10 @@ void Tray::drain() {
     if (items != snapshot->items) {
         items = snapshot->items;
         ++itemsRevision;
-    } else if (menuKey == snapshot->key && menu == snapshot->menu)
+    } else if (menuKey == snapshot->key && menuLoadedKey == snapshot->loadedKey && menu == snapshot->menu)
         return;
     menuKey = snapshot->key;
+    menuLoadedKey = snapshot->loadedKey;
     menu = snapshot->menu;
     ++revision;
 }
@@ -623,3 +755,83 @@ void Tray::activate(std::string key, bool secondary) {
     worker->send({secondary ? Op::Secondary : Op::Activate, std::move(key), 0});
 }
 void Tray::scroll(std::string key, int delta) { worker->send({Op::Scroll, std::move(key), delta}); }
+
+std::string trayPinKey(const Tray::Item &item) {
+    std::string rawId = trimAscii(item.id);
+    if (!rawId.empty()) {
+        std::string low = lowerAscii(rawId);
+        bool generic = false;
+        if (low.starts_with("chrome_status_icon_") && low.size() > 19) {
+            generic = std::all_of(low.begin() + 19, low.end(), [](unsigned char c) { return c >= '0' && c <= '9'; });
+        } else if (low.starts_with("status_icon_") && low.size() > 12) {
+            generic = std::all_of(low.begin() + 12, low.end(), [](unsigned char c) { return c >= '0' && c <= '9'; });
+        }
+        if (!generic) {
+            if (low.size() > 4) {
+                size_t suffix = low.size();
+                while (suffix > 0 && low[suffix - 1] >= '0' && low[suffix - 1] <= '9')
+                    --suffix;
+                if (low.size() - suffix >= 3 && suffix > 1 && (low[suffix - 1] == '-' || low[suffix - 1] == '_'))
+                    low.erase(suffix - 1);
+            }
+            if (!low.empty())
+                return "id:" + low;
+        }
+    }
+    std::string rawIcon = trimAscii(item.iconName);
+    if (!rawIcon.empty()) {
+        if (rawIcon.starts_with("image://icon/"))
+            rawIcon.erase(0, 13);
+        if (auto q = rawIcon.find('?'); q != std::string::npos)
+            rawIcon.erase(q);
+        auto slash = rawIcon.rfind('/');
+        std::string base = slash == std::string::npos ? rawIcon : rawIcon.substr(slash + 1);
+        for (auto ext : {".svg", ".png", ".xpm", ".ico"})
+            if (base.size() > strlen(ext) && lowerAscii(base.substr(base.size() - strlen(ext))) == ext)
+                base.resize(base.size() - strlen(ext));
+        base = lowerAscii(trimAscii(std::move(base)));
+        const bool hexHash =
+            base.size() >= 16 &&
+            std::all_of(base.begin(), base.end(), [](unsigned char c) {
+                return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+            });
+        if (!base.empty() && !hexHash)
+            return "icon:" + base;
+    }
+    std::string rawTitle = trimAscii(!item.title.empty() ? item.title : item.tooltipTitle);
+    if (!rawTitle.empty()) {
+        // Strip a trailing " (N)" unread count suffix, matching TraySlotLogic.js.
+        if (rawTitle.size() >= 3 && rawTitle.back() == ')') {
+            auto open = rawTitle.rfind('(');
+            if (open != std::string::npos && open + 1 < rawTitle.size() - 1 &&
+                std::all_of(rawTitle.begin() + long(open + 1), rawTitle.end() - 1,
+                            [](unsigned char c) { return c >= '0' && c <= '9'; })) {
+                rawTitle = trimAscii(rawTitle.substr(0, open));
+            }
+        }
+        std::string low = lowerAscii(std::move(rawTitle));
+        if (!low.empty())
+            return "title:" + low;
+    }
+    return rawId.empty() ? std::string{} : "id:" + lowerAscii(rawId);
+}
+
+std::string trayDisplayTitle(const Tray::Item &item) {
+    if (!item.title.empty())
+        return item.title;
+    if (!item.tooltipTitle.empty())
+        return item.tooltipTitle;
+    if (!item.id.empty())
+        return item.id;
+    return item.key.empty() ? "托盘应用" : item.key;
+}
+
+const Tray::Entry *findTrayEntry(const std::vector<Tray::Entry> &rows, int id) {
+    for (const auto &row : rows) {
+        if (row.id == id)
+            return &row;
+        if (const auto *match = findTrayEntry(row.children, id))
+            return match;
+    }
+    return nullptr;
+}

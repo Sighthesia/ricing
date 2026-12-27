@@ -88,15 +88,18 @@ class Icons {
             dirs.emplace_back(*d);
         for (auto &d : dirs) {
             for (auto sz :
-                 {"scalable", "48x48", "64x64", "32x32", "128x128", "256x256", "96x96", "24x24", "512x512", "16x16"})
+                 {"scalable", "48x48", "64x64", "32x32", "128x128", "256x256", "96x96", "24x24", "22x22", "512x512", "16x16"})
                 add(d / "icons/hicolor" / sz / "apps");
+            for (auto sz : {"scalable", "symbolic", "48x48", "32x32", "24x24", "22x22", "16x16"})
+                for (auto group : {"status", "mimetypes", "devices", "actions"})
+                    add(d / "icons/hicolor" / sz / group);
             add(d / "pixmaps");
         }
         for (auto d = g_get_system_data_dirs(); *d; ++d)
-            for (auto theme : {"hicolor", "Adwaita"})
-                for (auto sz : {"scalable", "32x32", "48x48", "24x24"})
+            for (auto themeName : {"Adwaita"})
+                for (auto sz : {"scalable", "symbolic", "32x32", "48x48", "24x24", "22x22", "16x16"})
                     for (auto group : {"status", "mimetypes", "devices", "actions"})
-                        add(fs::path(*d) / "icons" / theme / sz / group);
+                        add(fs::path(*d) / "icons" / themeName / sz / group);
         return std::move(paths);
     }
     string resolve(GIcon *icon) {
@@ -383,12 +386,81 @@ bool AppIndex::setStandaloneCommands() {
 }
 
 string AppIndex::iconPath(const string &name) const {
-    if (name.starts_with('/'))
-        return name;
-    auto it = iconPaths.find(name);
-    if (it == iconPaths.end())
-        it = iconPaths.find(name + "-symbolic");
-    return it == iconPaths.end() ? string{} : it->second;
+    if (name.empty())
+        return {};
+    string raw = name;
+    if (raw.starts_with("file://")) {
+        g_autofree gchar *decoded = g_filename_from_uri(raw.c_str(), nullptr, nullptr);
+        return decoded ? string(decoded) : string{};
+    }
+    if (auto q = raw.find("?path="); q != string::npos) {
+        string file = raw.substr(0, q);
+        string dir = raw.substr(q + 6);
+        if (auto slash = file.rfind('/'); slash != string::npos)
+            file = file.substr(slash + 1);
+        return dir + "/" + file;
+    }
+    if (raw.starts_with('/'))
+        return raw;
+    if (raw.starts_with("image://icon/"))
+        raw.erase(0, 13);
+    if (auto q = raw.find('?'); q != string::npos)
+        raw.erase(q);
+    if (raw.empty())
+        return {};
+
+    auto lookup = [&](const string &key) -> string {
+        auto it = iconPaths.find(key);
+        if (it != iconPaths.end())
+            return it->second;
+        it = iconPaths.find(key + "-symbolic");
+        if (it != iconPaths.end())
+            return it->second;
+        return {};
+    };
+    auto tryAlias = [&](const string &candidate) -> string {
+        if (candidate.empty())
+            return {};
+        if (auto hit = lookup(candidate); !hit.empty())
+            return hit;
+        string low = fold(candidate);
+        if (low != candidate)
+            if (auto hit = lookup(low); !hit.empty())
+                return hit;
+        return {};
+    };
+
+    if (auto hit = tryAlias(raw); !hit.empty())
+        return hit;
+    if (raw == "fcitx_rime_latin") {
+        for (auto alt : {"rime-latin", "fcitx-rime-latin", "fcitx_rime", "fcitx-rime"})
+            if (auto hit = tryAlias(alt); !hit.empty())
+                return hit;
+    } else if (raw == "fcitx_rime_latin_upper") {
+        for (auto alt : {"rime-latin-symbolic", "fcitx_rime_latin", "rime-latin"})
+            if (auto hit = tryAlias(alt); !hit.empty())
+                return hit;
+    } else if (raw.starts_with("fcitx_rime")) {
+        string dashed = raw;
+        ranges::replace(dashed, '_', '-');
+        if (auto hit = tryAlias(dashed); !hit.empty())
+            return hit;
+        if (auto hit = tryAlias(raw.substr(6)); !hit.empty())
+            return hit;
+    } else if (raw.starts_with("fcitx-")) {
+        string underscored = raw;
+        ranges::replace(underscored, '-', '_');
+        if (auto hit = tryAlias(underscored); !hit.empty())
+            return hit;
+    }
+    if (auto hit = tryAlias("org.fcitx.Fcitx5." + raw); !hit.empty())
+        return hit;
+    string alt = raw;
+    ranges::replace(alt, '_', '-');
+    if (alt != raw)
+        if (auto hit = tryAlias(alt); !hit.empty())
+            return hit;
+    return {};
 }
 
 // Decode atomically. Search entries borrow no JSON storage and are only

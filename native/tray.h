@@ -9,7 +9,7 @@
 class Tray {
   public:
     struct Item {
-        std::string key, id, title, iconName;
+        std::string key, id, title, tooltipTitle, iconName, iconThemePath, resolvedIcon;
         bool menuOnly = false;
         int width = 0, height = 0;
         std::vector<uint8_t> rgba;
@@ -17,10 +17,13 @@ class Tray {
         bool operator==(const Item &) const = default;
     };
     struct Entry {
+        enum class Toggle : uint8_t { None, Check, Radio };
         int id = 0;
         std::string label, iconName;
         bool enabled = true, separator = false, checked = false, submenu = false;
+        Toggle toggle = Toggle::None;
         std::vector<Entry> children;
+        bool isToggle() const { return toggle != Toggle::None; }
         bool operator==(const Entry &) const = default;
     };
 
@@ -32,7 +35,7 @@ class Tray {
     int fd;
     uint64_t revision = 0, itemsRevision = 0;
     std::vector<Item> items;
-    std::string menuKey;
+    std::string menuKey, menuLoadedKey;
     std::vector<Entry> menu;
 
     void drain();
@@ -45,3 +48,8 @@ class Tray {
     struct Worker;
     std::unique_ptr<Worker> worker;
 };
+
+// Shared across bar.cpp and controls.cpp (parity with TraySlotLogic.js).
+std::string trayPinKey(const Tray::Item &item);
+std::string trayDisplayTitle(const Tray::Item &item);
+const Tray::Entry *findTrayEntry(const std::vector<Tray::Entry> &rows, int id);
