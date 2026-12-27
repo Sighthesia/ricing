@@ -316,6 +316,7 @@ class Flyout final : public Surface {
     vector<Tray::Entry> subShownEntries;
     Tween subGeomT{};
     float subFromY = 0.f, subFromH = 0.f, subTargetY = 0.f, subTargetH = 0.f, subCurrY = 0.f, subCurrH = 0.f;
+    float subAnchorTop = 0.f;
     Rect subEnvRect{}, bridgeRect{};
     vector<pair<Image *, Color>> trayImages;
     // Paged tray drawer state (BarTrayDrawerContent.qml).
@@ -900,6 +901,7 @@ class Flyout final : public Surface {
         subShownEntries.clear();
         subGeomInit = false;
         subGeomAnimating = false;
+        subAnchorTop = 0.f;
         subGeomT.jump(1.f);
         subEnvRect = bridgeRect = {};
         hoveredParent = -1;
@@ -1091,6 +1093,10 @@ class Flyout final : public Surface {
         const float firstRowOff = bottom() ? kMenuPad : (47.f + kMenuPad);
         const float targetY = clamp(clampedTriggerY - firstRowOff, 0.f, max(0.f, float(height()) - targetH));
         const float targetX = submenuLeft ? (mainRect.x - kSubmenuGap - kMenuW) : (mainRect.x + mainRect.w + kSubmenuGap);
+        const float mainTop = mainRect.y;
+        const float mainBottom = mainRect.y + mainRect.h;
+        const float compactH = min(targetH, min(mainRect.h, kSubmenuHeaderH + kMenuPad * 2.f + kMenuRowH));
+        subAnchorTop = clamp(clampedTriggerY - firstRowOff, mainTop, max(mainTop, mainBottom - compactH));
 
         if (!subGeomInit || reduce) {
             subFromY = subTargetY = subCurrY = targetY;
@@ -3535,14 +3541,16 @@ class Flyout final : public Surface {
             outBody->setPosition(round(outX), round(fromBodyY + bodyDy));
         if (sub) {
             const float p = slide.current;
+            const float expandP = p * p * p;
             const float mainTop = mainRect.y;
             const float mainBottom = mainRect.y + mainRect.h;
-            const float clampedTop = clamp(subCurrY, mainTop, mainBottom);
-            const float clampedBottom = clamp(subCurrY + subCurrH, mainTop, mainBottom);
-            // Submenus extending past the primary menu unfold vertically in sync
-            // with the horizontal slide so they never overhang at start/end.
-            const float visTop = lerp(clampedTop, subCurrY, p);
-            const float visBottom = lerp(clampedBottom, subCurrY + subCurrH, p);
+            const float compactH = min(subCurrH, min(mainRect.h, kSubmenuHeaderH + kMenuPad * 2.f + kMenuRowH));
+            const float startTop = clamp(subAnchorTop, mainTop, max(mainTop, mainBottom - compactH));
+            const float startBottom = startTop + compactH;
+            // Pop out horizontally at a compact height anchored to the trigger row
+            // (inside the primary menu bounds), then expand vertically as it settles.
+            const float visTop = lerp(startTop, subCurrY, expandP);
+            const float visBottom = lerp(startBottom, subCurrY + subCurrH, expandP);
             const float visH = max(1.f, visBottom - visTop);
             const float extent = bottom() ? height() - visTop : visTop + visH;
             const float subDy = reduce ? 0.f : sign * max(mainRect.h, extent) * (1.f - revP);
@@ -3560,10 +3568,16 @@ class Flyout final : public Surface {
             if (subPaneClip)
                 subPaneClip->setSize(kMenuW, subBodyVisH);
             if (subScrollThumb) {
-                const bool scrolling = fabsf(scroll[1].to - scroll[1].current) > 0.5f;
-                const float curMax = max(0.f, subContentLen - subBodyVisH);
-                layoutScrollbarThumb(*subScrollThumb, kMenuW, subBodyVisH, subContentLen, scroll[1].current, curMax,
-                                     look, scrolling);
+                const float finalBodyH = max(1.f, subCurrH - 47.f);
+                const bool scrollable = subContentLen > finalBodyH + 0.5f;
+                subScrollThumb->setVisible(scrollable);
+                if (scrollable) {
+                    const bool scrolling = fabsf(scroll[1].to - scroll[1].current) > 0.5f;
+                    const float curMax = max(0.f, subContentLen - subBodyVisH);
+                    layoutScrollbarThumb(*subScrollThumb, kMenuW, subBodyVisH, subContentLen, scroll[1].current,
+                                         curMax, look, scrolling);
+                    subScrollThumb->setOpacity(clamp((expandP - 0.35f) / 0.45f, 0.f, 1.f));
+                }
             }
             subRect.y = visTop;
             subRect.h = visH;
