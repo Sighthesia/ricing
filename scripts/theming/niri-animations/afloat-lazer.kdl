@@ -1,0 +1,217 @@
+// Afloat Lazer — Niri animations built on one unified harmonic spring physics model
+// paired with Afloat Native (lazer::Spring) & osu!lazer motion language.
+//
+// Physics calibration (90Hz eDP-1, 1645x1028 logical):
+// - slowdown 1.0 (overrides animations.kdl's 1.5 so all physics run at true speed).
+// - All spatial & zoom transitions run on physical harmonic springs (v0=0 curved launch
+//   with immediate max acceleration, ~220–260ms arrival, +1.5%–2.5% velvety overshoot,
+//   0.1px/frame harmonic settle, <0.07% 2nd bounce = zero rattle).
+// - window-open: Option B (default) — bottom-up rise + out-of-phase X/Y squash & stretch
+//   (0.73/215 spring, +3.5% elastic breathing), size-adaptive scale, softened OutQuint opacity.
+//   Alternate open presets (include AFTER this file): open-a (toss tilt), open-c (3D tilt).
+// - window-close: toss-up (~64px apex @125ms) then parabolic card gravity drop (~575px).
+// - window-resize: harmonic spring (0.83/320) + 1:1 native crop on expand, OutQuint crossfade on shrink.
+
+animations {
+    slowdown 1.0
+
+    // Physical harmonic spring: v(0)=0 curved launch with immediate max acceleration
+    // (14->38->55px, zero sluggishness & zero linear jump), ~256ms arrival matching your
+    // previous workspace tempo, +2.0% (~20px) velvety overshoot with 0.1px harmonic settle.
+    workspace-switch {
+        spring damping-ratio=0.78 stiffness=250 epsilon=0.0001
+    }
+
+    // Calibrated horizontal column glide: ~279ms arrival, +1.75% smooth cushion bounce.
+    horizontal-view-movement {
+        spring damping-ratio=0.79 stiffness=210 epsilon=0.0001
+    }
+
+    // Relaxed tile reordering synced closer to workspace tempo: ~260ms arrival, +2.0% bounce.
+    window-movement {
+        spring damping-ratio=0.78 stiffness=230 epsilon=0.0001
+    }
+
+    // Option B (default) — Squash & Stretch (out-of-phase X/Y elastic breathing):
+    // height stretches upward mid-flight while width trails slightly behind; on spring
+    // overshoot, window cushions wider/shorter before settling at exact 1:1.
+    window-open {
+        spring damping-ratio=0.73 stiffness=215 epsilon=0.0001
+
+        custom-shader r"
+            vec4 open_color(vec3 coords_geo, vec3 size_geo) {
+                float geo = niri_progress;
+                float cp = clamp(niri_clamped_progress, 0.0, 1.0);
+                float rem = 1.0 - geo;
+                float u = 1.0 - cp;
+                float u2 = u * u;
+
+                float big = clamp(size_geo.y / 1000.0, 0.0, 1.0);
+                float scale0 = mix(0.30, 0.44, big);
+                float base_scale = max(0.01, mix(scale0, 1.0, geo));
+                float rise_px = clamp(size_geo.y * 0.44, 220.0, 420.0);
+                float y_off = rise_px * rem;
+
+                float mid = sin(cp * 3.14159265);
+                float over = max(0.0, geo - 1.0);
+                float sx = max(0.01, base_scale * (1.0 - 0.11 * mid + 0.55 * over));
+                float sy = max(0.01, base_scale * (1.0 + 0.09 * mid - 0.45 * over));
+
+                vec2 pivot = vec2(0.5, 0.80) * size_geo.xy;
+                vec2 pos = coords_geo.xy * size_geo.xy;
+                vec2 src = (pos - vec2(0.0, y_off) - pivot) / vec2(sx, sy) + pivot;
+                vec3 mapped_geo = vec3(src / size_geo.xy, 1.0);
+
+                vec3 coords_tex = niri_geo_to_tex * mapped_geo;
+                if (coords_tex.x < 0.0 || coords_tex.x > 1.0 ||
+                    coords_tex.y < 0.0 || coords_tex.y > 1.0) {
+                    return vec4(0.0);
+                }
+                vec4 color = texture2D(niri_tex, coords_tex.st);
+
+                float ft = clamp(cp / 0.80, 0.0, 1.0);
+                float fu = 1.0 - ft;
+                float fu2 = fu * fu;
+                float alpha = 1.0 - fu2 * fu2 * fu;
+
+                float in_geo = step(0.0, mapped_geo.x) * step(mapped_geo.x, 1.0)
+                             * step(0.0, mapped_geo.y) * step(mapped_geo.y, 1.0);
+                float pulse_env = smoothstep(0.0, 0.22, cp) * (u2 * u);
+
+                float diag = mapped_geo.x * 0.80 + (1.0 - mapped_geo.y) * 0.20;
+                float sweep_pos = mix(-0.25, 1.35, cp);
+                float d = diag - sweep_pos;
+                float band = exp(-24.0 * d * d);
+                float sweep_env = smoothstep(0.0, 0.15, cp) * (1.0 - smoothstep(0.68, 1.0, cp));
+
+                float glow = in_geo * (0.07 * pulse_env + 0.13 * band * sweep_env);
+                color.rgb = mix(color.rgb, vec3(color.a), clamp(glow, 0.0, 0.22));
+
+                return color * alpha;
+            }
+        "
+    }
+
+    // Toss-up then parabolic gravity drop (inspired by Afloat card fling physics):
+    // crisp ~64px upward hop peaking around 125ms, detaching cleanly from edges,
+    // tipping in the direction of horizontal momentum, then plunging ~575px with InQuad fade.
+    window-close {
+        duration-ms 520
+        curve "linear"
+
+        custom-shader r"
+            vec4 close_color(vec3 coords_geo, vec3 size_geo) {
+                float t = niri_clamped_progress;
+                float age_ms = t * 520.0;
+
+                // Seeded horizontal fling direction & subtle per-window toss variation.
+                float dir = (niri_random_seed < 0.5) ? -1.0 : 1.0;
+                float mag = fract(niri_random_seed * 2.0);
+                float vx = dir * mix(0.24, 0.42, mag);
+                float g = 0.0082;
+                float t_peak = mix(118.0, 132.0, mag);
+                float vy0 = -g * t_peak;
+
+                float dx = vx * age_ms;
+                float dy = vy0 * age_ms + 0.5 * g * age_ms * age_ms;
+
+                // Tilt proportional to horizontal drift, capped at ~14 deg.
+                float angle = clamp(dx * 0.0014, -0.24, 0.24);
+                float c = cos(angle);
+                float s = sin(angle);
+                mat2 inv_rot = mat2(c, -s, s, c);
+
+                // Detach cleanly from screen edges on toss, receding slightly during plunge.
+                float scale = mix(1.0, 0.84, smoothstep(0.0, 1.0, t));
+                vec2 pivot = vec2(0.5, 0.55) * size_geo.xy;
+
+                vec2 pos = coords_geo.xy * size_geo.xy;
+                vec2 rel = pos - vec2(dx, dy) - pivot;
+                vec2 src = (inv_rot * rel) / scale + pivot;
+                vec3 mapped_geo = vec3(src / size_geo.xy, 1.0);
+
+                vec3 coords_tex = niri_geo_to_tex * mapped_geo;
+                if (coords_tex.x < 0.0 || coords_tex.x > 1.0 ||
+                    coords_tex.y < 0.0 || coords_tex.y > 1.0) {
+                    return vec4(0.0);
+                }
+                vec4 color = texture2D(niri_tex, coords_tex.st);
+
+                // Stay solid through the upward toss, then fade smoothly with InQuad on the fall.
+                float ft = clamp((t - 0.15) / 0.85, 0.0, 1.0);
+                float alpha = 1.0 - ft * ft;
+                return color * alpha;
+            }
+        "
+    }
+
+    // Matching harmonic spring resize (0.83/320: subtle +0.9% cushion so text stays steady)
+    // + 1:1 native crop on expand, OutQuint crossfade on shrink.
+    window-resize {
+        spring damping-ratio=0.83 stiffness=320 epsilon=0.0001
+
+        custom-shader r"
+            vec4 resize_color(vec3 coords_curr_geo, vec3 size_curr_geo) {
+                vec3 coords_next_geo = niri_curr_geo_to_next_geo * coords_curr_geo;
+
+                bool can_crop_next_x = niri_curr_geo_to_next_geo[0][0] <= 1.0;
+                bool can_crop_next_y = niri_curr_geo_to_next_geo[1][1] <= 1.0;
+
+                if (can_crop_next_x && can_crop_next_y) {
+                    if (coords_curr_geo.x < 0.0 || coords_curr_geo.x > 1.0 ||
+                        coords_curr_geo.y < 0.0 || coords_curr_geo.y > 1.0) {
+                        return vec4(0.0);
+                    }
+                    vec3 coords_tex = niri_geo_to_tex_next * coords_next_geo;
+                    if (coords_tex.x < 0.0 || coords_tex.x > 1.0 ||
+                        coords_tex.y < 0.0 || coords_tex.y > 1.0) {
+                        return vec4(0.0);
+                    }
+                    return texture2D(niri_tex_next, coords_tex.st);
+                }
+
+                float u = 1.0 - niri_clamped_progress;
+                float u2 = u * u;
+                float mix_t = 1.0 - u2 * u2 * u;
+
+                vec3 tex_prev = niri_geo_to_tex_prev * coords_curr_geo;
+                vec3 tex_next = niri_geo_to_tex_next * coords_curr_geo;
+
+                vec4 c_prev = vec4(0.0);
+                if (tex_prev.x >= 0.0 && tex_prev.x <= 1.0 &&
+                    tex_prev.y >= 0.0 && tex_prev.y <= 1.0) {
+                    c_prev = texture2D(niri_tex_prev, tex_prev.st);
+                }
+                vec4 c_next = vec4(0.0);
+                if (tex_next.x >= 0.0 && tex_next.x <= 1.0 &&
+                    tex_next.y >= 0.0 && tex_next.y <= 1.0) {
+                    c_next = texture2D(niri_tex_next, tex_next.st);
+                }
+                return mix(c_prev, c_next, mix_t);
+            }
+        "
+    }
+
+    // Overview zoom on the exact same harmonic spring family (+1.5% fullscreen cushion).
+    overview-open-close {
+        spring damping-ratio=0.80 stiffness=260 epsilon=0.0001
+    }
+
+    // System prompts & overlays tuned to osu!lazer Popover / PopupDialog / pure-fade OSD.
+    config-notification-open-close {
+        spring damping-ratio=0.72 stiffness=420 epsilon=0.001
+    }
+
+    exit-confirmation-open-close {
+        spring damping-ratio=0.74 stiffness=360 epsilon=0.001
+    }
+
+    screenshot-ui-open {
+        duration-ms 280
+        curve "cubic-bezier" 0.22 1.0 0.35 1.0
+    }
+
+    recent-windows-close {
+        spring damping-ratio=0.86 stiffness=380 epsilon=0.001
+    }
+}

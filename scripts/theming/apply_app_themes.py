@@ -59,6 +59,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--only-system-theme', action='store_true', default=False,
                         help='Only push the system light/dark preference (gsettings '
                              'color-scheme + gtk-theme), skip template rendering')
+    parser.add_argument('--niri-animation', type=str, default=None,
+                        choices=['custom', 'squash', 'toss', 'tilt3d', 'sweep', 'wave'],
+                        help='Only write ~/.config/niri/afloat-animations.kdl for the chosen '
+                             'preset and reload Niri')
     return parser.parse_args()
 
 
@@ -187,6 +191,103 @@ _LEGACY_COMMENTS = {
 }
 
 _NIRI_INCLUDE = 'include "./afloat-colors.kdl"'
+_NIRI_ANIM_INCLUDE = 'include "./afloat-animations.kdl"'
+_NIRI_ANIM_DIR = Path(__file__).resolve().parent / "niri-animations"
+_NIRI_ANIM_PRESETS = {
+    "squash": ("afloat-lazer.kdl",),
+    "toss": ("afloat-lazer.kdl", "afloat-lazer-open-a.kdl"),
+    "tilt3d": ("afloat-lazer.kdl", "afloat-lazer-open-c.kdl"),
+    "sweep": ("afloat-lazer-sweep.kdl",),
+    "wave": ("afloat-lazer-wave.kdl",),
+}
+
+
+def _extract_kdl_block(text: str, node_name: str) -> tuple[int, int]:
+    """Return (start, end) span of a KDL node block `<node_name> { ... }` respecting r\"...\" strings."""
+    needle = f"{node_name} {{"
+    i = 0
+    n = len(text)
+    while i < n:
+        if text[i:i + 2] == 'r"':
+            end_str = text.find('"', i + 2)
+            i = n if end_str == -1 else end_str + 1
+            continue
+        if text[i:i + 2] == "//":
+            nl = text.find("\n", i)
+            i = n if nl == -1 else nl + 1
+            continue
+        if text.startswith(needle, i) and (i == 0 or text[i - 1] in " \t\n"):
+            brace = text.find("{", i)
+            depth = 0
+            j = brace
+            while j < n:
+                if text[j:j + 2] == 'r"':
+                    end_str = text.find('"', j + 2)
+                    j = n if end_str == -1 else end_str + 1
+                    continue
+                if text[j:j + 2] == "//":
+                    nl = text.find("\n", j)
+                    j = n if nl == -1 else nl + 1
+                    continue
+                if text[j] == "{":
+                    depth += 1
+                elif text[j] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        return i, j + 1
+                j += 1
+            raise ValueError(f"Unclosed KDL block for {node_name}")
+        i += 1
+    raise ValueError(f"KDL block not found: {node_name}")
+
+
+def render_niri_animation(preset: str) -> str:
+    if preset == "custom":
+        return "// Managed by Afloat: custom (user config.kdl animations preserved)\n"
+    files = _NIRI_ANIM_PRESETS.get(preset)
+    if not files:
+        raise ValueError(f"Unknown Niri animation preset: {preset}")
+    base = (_NIRI_ANIM_DIR / files[0]).read_text().rstrip() + "\n"
+    if len(files) > 1:
+        override = (_NIRI_ANIM_DIR / files[1]).read_text()
+        os_, oe = _extract_kdl_block(override, "window-open")
+        bs, be = _extract_kdl_block(base, "window-open")
+        base = base[:bs] + override[os_:oe] + base[be:]
+    return f"// Managed by Afloat animation preset: {preset}\n\n" + base
+
+
+def sync_niri_animation_preset(home: Path, preset: str) -> bool:
+    """Atomically write ~/.config/niri/afloat-animations.kdl and validate before keeping."""
+    niri_dir = home / ".config/niri"
+    niri_dir.mkdir(parents=True, exist_ok=True)
+    target = niri_dir / "afloat-animations.kdl"
+    config = niri_dir / "config.kdl"
+
+    rendered = render_niri_animation(preset)
+    previous = target.read_text() if target.exists() else None
+    changed = (previous != rendered)
+    if changed:
+        tmp = niri_dir / ".afloat-animations.kdl.tmp"
+        tmp.write_text(rendered)
+        if _which("niri"):
+            check = subprocess.run(
+                ["niri", "validate", "-c", str(tmp)],
+                capture_output=True, text=True, timeout=5,
+            )
+            if check.returncode != 0:
+                tmp.unlink(missing_ok=True)
+                sys.stderr.write(check.stderr or "Error: invalid Niri animation preset\n")
+                raise RuntimeError(f"niri validate failed for preset {preset}")
+        tmp.replace(target)
+
+    if preset != "custom" or (config.exists() and _NIRI_ANIM_INCLUDE in config.read_text()):
+        existing = config.read_text() if config.exists() else ""
+        lines = existing.splitlines()
+        if _NIRI_ANIM_INCLUDE not in lines:
+            lines.append(_NIRI_ANIM_INCLUDE)
+            config.write_text("\n".join(lines).rstrip() + "\n")
+            changed = True
+    return changed
 
 def sync_niri_config(home: Path) -> bool:
     """Replace DynamicShell color includes and ensure Afloat's include."""
@@ -743,6 +844,19 @@ def main() -> int:
         sync_kitty_clear_text(home, args.terminal_clear_text)
         state = "on" if args.terminal_clear_text else "off"
         print(f"Kitty clear text {state}")
+        return 0
+
+    if args.niri_animation is not None:
+        home = Path.home()
+        try:
+            sync_niri_animation_preset(home, args.niri_animation)
+        except Exception as e:
+            print(f"Error: {e}", file=sys.stderr)
+            return 1
+        if args.home_prefix is None:
+            if not reload_niri():
+                print("Warning: Niri config reload unavailable", file=sys.stderr)
+        print(f"Niri animation preset applied: {args.niri_animation}")
         return 0
 
     if args.only_system_theme:

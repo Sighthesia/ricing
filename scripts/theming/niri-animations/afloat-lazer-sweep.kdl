@@ -1,0 +1,163 @@
+// Afloat Lazer (Sweep Variant) — Visible sharp rise + 13° diagonal glowSweep & clean OutQuint exit.
+// Shares the same shell OutQuint cubic-bezier motion backbone (~560ms) as afloat-lazer.kdl.
+
+animations {
+    slowdown 1.0
+
+    workspace-switch {
+        spring damping-ratio=0.78 stiffness=250 epsilon=0.0001
+    }
+
+    horizontal-view-movement {
+        spring damping-ratio=0.79 stiffness=265 epsilon=0.0001
+    }
+
+    window-movement {
+        spring damping-ratio=0.76 stiffness=310 epsilon=0.0001
+    }
+
+    // Crisp bottom-up rise (0.70 -> 1.0) on matching harmonic spring + 13° diagonal glowSweep.
+    window-open {
+        spring damping-ratio=0.77 stiffness=270 epsilon=0.0001
+
+        custom-shader r"
+            vec4 open_color(vec3 coords_geo, vec3 size_geo) {
+                float geo = niri_progress;
+                float cp = clamp(niri_clamped_progress, 0.0, 1.0);
+
+                float rise_px = clamp(size_geo.y * 0.24, 120.0, 220.0);
+                float scale = max(0.01, mix(0.70, 1.0, geo));
+                float y_off = rise_px * (1.0 - geo);
+
+                vec2 pivot = vec2(0.5, 0.65) * size_geo.xy;
+                vec2 pos = coords_geo.xy * size_geo.xy;
+                vec2 src = (pos - vec2(0.0, y_off) - pivot) / scale + pivot;
+                vec3 mapped_geo = vec3(src / size_geo.xy, 1.0);
+
+                vec3 coords_tex = niri_geo_to_tex * mapped_geo;
+                if (coords_tex.x < 0.0 || coords_tex.x > 1.0 ||
+                    coords_tex.y < 0.0 || coords_tex.y > 1.0) {
+                    return vec4(0.0);
+                }
+                vec4 color = texture2D(niri_tex, coords_tex.st);
+
+                float ft = clamp(cp / 0.55, 0.0, 1.0);
+                float fu = 1.0 - ft;
+                float fu2 = fu * fu;
+                float alpha = 1.0 - fu2 * fu2 * fu;
+
+                // Crisp 13-degree diagonal glowSweep gliding across the window.
+                float in_geo = step(0.0, mapped_geo.x) * step(mapped_geo.x, 1.0)
+                             * step(0.0, mapped_geo.y) * step(mapped_geo.y, 1.0);
+                float diag = mapped_geo.x * 0.80 + (1.0 - mapped_geo.y) * 0.20;
+                float sweep_pos = mix(-0.22, 1.28, cp);
+                float d = diag - sweep_pos;
+                float core = exp(-54.0 * d * d);
+                float halo = exp(-14.0 * d * d);
+                float env = smoothstep(0.0, 0.14, cp) * (1.0 - smoothstep(0.68, 1.0, cp));
+
+                float glow = in_geo * env * (0.15 * core + 0.07 * halo);
+                color.rgb = mix(color.rgb, vec3(color.a), clamp(glow, 0.0, 0.24));
+
+                return color * alpha;
+            }
+        "
+    }
+
+    // Clean asymmetric exit (360ms): compact shrink + downward tuck + InQuad fade.
+    window-close {
+        duration-ms 360
+        curve "linear"
+
+        custom-shader r"
+            vec4 close_color(vec3 coords_geo, vec3 size_geo) {
+                float t = niri_clamped_progress;
+                float ease_in = t * t;
+
+                float scale = mix(1.0, 0.78, ease_in);
+                float y_off = clamp(size_geo.y * 0.16, 80.0, 160.0) * ease_in;
+
+                vec2 pivot = vec2(0.5, 0.65) * size_geo.xy;
+                vec2 pos = coords_geo.xy * size_geo.xy;
+                vec2 src = (pos - vec2(0.0, y_off) - pivot) / scale + pivot;
+                vec3 mapped_geo = vec3(src / size_geo.xy, 1.0);
+
+                vec3 coords_tex = niri_geo_to_tex * mapped_geo;
+                if (coords_tex.x < 0.0 || coords_tex.x > 1.0 ||
+                    coords_tex.y < 0.0 || coords_tex.y > 1.0) {
+                    return vec4(0.0);
+                }
+                vec4 color = texture2D(niri_tex, coords_tex.st);
+
+                float alpha = 1.0 - ease_in;
+                return color * alpha;
+            }
+        "
+    }
+
+    window-resize {
+        spring damping-ratio=0.83 stiffness=320 epsilon=0.0001
+
+        custom-shader r"
+            vec4 resize_color(vec3 coords_curr_geo, vec3 size_curr_geo) {
+                vec3 coords_next_geo = niri_curr_geo_to_next_geo * coords_curr_geo;
+
+                bool can_crop_next_x = niri_curr_geo_to_next_geo[0][0] <= 1.0;
+                bool can_crop_next_y = niri_curr_geo_to_next_geo[1][1] <= 1.0;
+
+                if (can_crop_next_x && can_crop_next_y) {
+                    if (coords_curr_geo.x < 0.0 || coords_curr_geo.x > 1.0 ||
+                        coords_curr_geo.y < 0.0 || coords_curr_geo.y > 1.0) {
+                        return vec4(0.0);
+                    }
+                    vec3 coords_tex = niri_geo_to_tex_next * coords_next_geo;
+                    if (coords_tex.x < 0.0 || coords_tex.x > 1.0 ||
+                        coords_tex.y < 0.0 || coords_tex.y > 1.0) {
+                        return vec4(0.0);
+                    }
+                    return texture2D(niri_tex_next, coords_tex.st);
+                }
+
+                float u = 1.0 - niri_clamped_progress;
+                float u2 = u * u;
+                float mix_t = 1.0 - u2 * u2 * u;
+
+                vec3 tex_prev = niri_geo_to_tex_prev * coords_curr_geo;
+                vec3 tex_next = niri_geo_to_tex_next * coords_curr_geo;
+
+                vec4 c_prev = vec4(0.0);
+                if (tex_prev.x >= 0.0 && tex_prev.x <= 1.0 &&
+                    tex_prev.y >= 0.0 && tex_prev.y <= 1.0) {
+                    c_prev = texture2D(niri_tex_prev, tex_prev.st);
+                }
+                vec4 c_next = vec4(0.0);
+                if (tex_next.x >= 0.0 && tex_next.x <= 1.0 &&
+                    tex_next.y >= 0.0 && tex_next.y <= 1.0) {
+                    c_next = texture2D(niri_tex_next, tex_next.st);
+                }
+                return mix(c_prev, c_next, mix_t);
+            }
+        "
+    }
+
+    overview-open-close {
+        spring damping-ratio=0.80 stiffness=260 epsilon=0.0001
+    }
+
+    config-notification-open-close {
+        spring damping-ratio=0.72 stiffness=420 epsilon=0.001
+    }
+
+    exit-confirmation-open-close {
+        spring damping-ratio=0.74 stiffness=360 epsilon=0.001
+    }
+
+    screenshot-ui-open {
+        duration-ms 280
+        curve "cubic-bezier" 0.22 1.0 0.35 1.0
+    }
+
+    recent-windows-close {
+        spring damping-ratio=0.86 stiffness=380 epsilon=0.001
+    }
+}

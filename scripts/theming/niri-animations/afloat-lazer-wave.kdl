@@ -1,0 +1,179 @@
+// Afloat Lazer (Wave Variant) — Angled 13°/-7° WaveOverlay curtain reveal inspired by
+// Afloat Launcher & Lockscreen (native/panel.cpp: backdropEnter=600ms OutSine, leave=500ms InSine).
+// Shares the same shell OutQuint cubic-bezier motion backbone (~560ms) as afloat-lazer.kdl.
+
+animations {
+    slowdown 1.0
+
+    workspace-switch {
+        spring damping-ratio=0.78 stiffness=250 epsilon=0.0001
+    }
+
+    horizontal-view-movement {
+        spring damping-ratio=0.79 stiffness=265 epsilon=0.0001
+    }
+
+    window-movement {
+        spring damping-ratio=0.76 stiffness=310 epsilon=0.0001
+    }
+
+    // Bottom-up angled wave curtain reveal on matching harmonic spring.
+    window-open {
+        spring damping-ratio=0.77 stiffness=240 epsilon=0.0001
+
+        custom-shader r"
+            vec4 open_color(vec3 coords_geo, vec3 size_geo) {
+                float geo = niri_progress;
+                float cp = clamp(niri_clamped_progress, 0.0, 1.0);
+
+                float rise_px = clamp(size_geo.y * 0.36, 180.0, 340.0);
+                float scale = max(0.01, mix(0.55, 1.0, geo));
+                float y_off = rise_px * (1.0 - geo);
+
+                vec2 pivot = vec2(0.5, 0.76) * size_geo.xy;
+                vec2 pos = coords_geo.xy * size_geo.xy;
+                vec2 src = (pos - vec2(0.0, y_off) - pivot) / scale + pivot;
+                vec3 mapped_geo = vec3(src / size_geo.xy, 1.0);
+
+                vec3 coords_tex = niri_geo_to_tex * mapped_geo;
+                if (coords_tex.x < 0.0 || coords_tex.x > 1.0 ||
+                    coords_tex.y < 0.0 || coords_tex.y > 1.0) {
+                    return vec4(0.0);
+                }
+                vec4 color = texture2D(niri_tex, coords_tex.st);
+
+                // OutSine wave curtains (matching panel.cpp WaveOverlay 13 deg & -7 deg).
+                float wave_t = sin(clamp(cp / 0.88, 0.0, 1.0) * 1.57079632);
+                float slope1 = (mapped_geo.x - 0.5) * 0.23;
+                float edge1 = mix(1.22, -0.22, wave_t) + slope1;
+                float reveal1 = smoothstep(edge1 - 0.025, edge1 + 0.015, mapped_geo.y);
+
+                float wave_t2 = sin(clamp((cp - 0.08) / 0.88, 0.0, 1.0) * 1.57079632);
+                float slope2 = (mapped_geo.x - 0.5) * -0.12;
+                float edge2 = mix(1.18, -0.22, wave_t2) + slope2;
+                float reveal2 = smoothstep(edge2 - 0.025, edge2 + 0.015, mapped_geo.y);
+
+                float mask = max(reveal1, smoothstep(0.80, 0.98, cp));
+                float ribbon = clamp(reveal1 - reveal2, 0.0, 1.0) * (1.0 - smoothstep(0.72, 1.0, cp));
+                float edge_glint = exp(-900.0 * (mapped_geo.y - edge1) * (mapped_geo.y - edge1))
+                                 * (1.0 - smoothstep(0.70, 0.96, cp));
+
+                float in_geo = step(0.0, mapped_geo.x) * step(mapped_geo.x, 1.0)
+                             * step(0.0, mapped_geo.y) * step(mapped_geo.y, 1.0);
+                float sheen = in_geo * (0.16 * ribbon + 0.22 * edge_glint);
+                color.rgb = mix(color.rgb, vec3(color.a), clamp(sheen, 0.0, 0.30));
+
+                float alpha = mask * smoothstep(0.0, 0.14, cp);
+                return color * alpha;
+            }
+        "
+    }
+
+    // Reverse angled -7 deg wave collapse + card-drop gravity pull (480ms = leave).
+    window-close {
+        duration-ms 480
+        curve "linear"
+
+        custom-shader r"
+            vec4 close_color(vec3 coords_geo, vec3 size_geo) {
+                float t = niri_clamped_progress;
+                float drop_t = t * t;
+
+                float y_off = clamp(size_geo.y * 0.22, 100.0, 220.0) * drop_t;
+                float scale = mix(1.0, 0.90, drop_t);
+
+                vec2 pivot = vec2(0.5, 0.65) * size_geo.xy;
+                vec2 pos = coords_geo.xy * size_geo.xy;
+                vec2 src = (pos - vec2(0.0, y_off) - pivot) / scale + pivot;
+                vec3 mapped_geo = vec3(src / size_geo.xy, 1.0);
+
+                vec3 coords_tex = niri_geo_to_tex * mapped_geo;
+                if (coords_tex.x < 0.0 || coords_tex.x > 1.0 ||
+                    coords_tex.y < 0.0 || coords_tex.y > 1.0) {
+                    return vec4(0.0);
+                }
+                vec4 color = texture2D(niri_tex, coords_tex.st);
+
+                // InSine downward angled curtain sweep (matching panel.cpp exit).
+                float sweep = 1.0 - cos(t * 1.57079632);
+                float slope = (mapped_geo.x - 0.5) * -0.14;
+                float edge = mix(-0.18, 1.22, sweep) + slope;
+                float keep = smoothstep(edge - 0.02, edge + 0.02, mapped_geo.y);
+                float glint = exp(-800.0 * (mapped_geo.y - edge) * (mapped_geo.y - edge)) * (1.0 - t);
+
+                float in_geo = step(0.0, mapped_geo.x) * step(mapped_geo.x, 1.0)
+                             * step(0.0, mapped_geo.y) * step(mapped_geo.y, 1.0);
+                color.rgb = mix(color.rgb, vec3(color.a), clamp(in_geo * 0.22 * glint, 0.0, 0.25));
+
+                float alpha = keep * (1.0 - drop_t * 0.85);
+                return color * alpha;
+            }
+        "
+    }
+
+    window-resize {
+        spring damping-ratio=0.83 stiffness=320 epsilon=0.0001
+
+        custom-shader r"
+            vec4 resize_color(vec3 coords_curr_geo, vec3 size_curr_geo) {
+                vec3 coords_next_geo = niri_curr_geo_to_next_geo * coords_curr_geo;
+
+                bool can_crop_next_x = niri_curr_geo_to_next_geo[0][0] <= 1.0;
+                bool can_crop_next_y = niri_curr_geo_to_next_geo[1][1] <= 1.0;
+
+                if (can_crop_next_x && can_crop_next_y) {
+                    if (coords_curr_geo.x < 0.0 || coords_curr_geo.x > 1.0 ||
+                        coords_curr_geo.y < 0.0 || coords_curr_geo.y > 1.0) {
+                        return vec4(0.0);
+                    }
+                    vec3 coords_tex = niri_geo_to_tex_next * coords_next_geo;
+                    if (coords_tex.x < 0.0 || coords_tex.x > 1.0 ||
+                        coords_tex.y < 0.0 || coords_tex.y > 1.0) {
+                        return vec4(0.0);
+                    }
+                    return texture2D(niri_tex_next, coords_tex.st);
+                }
+
+                float u = 1.0 - niri_clamped_progress;
+                float u2 = u * u;
+                float mix_t = 1.0 - u2 * u2 * u;
+
+                vec3 tex_prev = niri_geo_to_tex_prev * coords_curr_geo;
+                vec3 tex_next = niri_geo_to_tex_next * coords_curr_geo;
+
+                vec4 c_prev = vec4(0.0);
+                if (tex_prev.x >= 0.0 && tex_prev.x <= 1.0 &&
+                    tex_prev.y >= 0.0 && tex_prev.y <= 1.0) {
+                    c_prev = texture2D(niri_tex_prev, tex_prev.st);
+                }
+                vec4 c_next = vec4(0.0);
+                if (tex_next.x >= 0.0 && tex_next.x <= 1.0 &&
+                    tex_next.y >= 0.0 && tex_next.y <= 1.0) {
+                    c_next = texture2D(niri_tex_next, tex_next.st);
+                }
+                return mix(c_prev, c_next, mix_t);
+            }
+        "
+    }
+
+    overview-open-close {
+        spring damping-ratio=0.80 stiffness=260 epsilon=0.0001
+    }
+
+    config-notification-open-close {
+        spring damping-ratio=0.72 stiffness=420 epsilon=0.001
+    }
+
+    exit-confirmation-open-close {
+        spring damping-ratio=0.74 stiffness=360 epsilon=0.001
+    }
+
+    screenshot-ui-open {
+        duration-ms 280
+        curve "cubic-bezier" 0.22 1.0 0.35 1.0
+    }
+
+    recent-windows-close {
+        spring damping-ratio=0.86 stiffness=380 epsilon=0.001
+    }
+}

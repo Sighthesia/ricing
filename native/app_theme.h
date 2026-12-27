@@ -19,6 +19,7 @@ class AppThemeService {
         bool syncAppThemes = false;
         bool syncSystemTheme = true;
         bool terminalClearText = true;
+        std::string niriAnimationPreset = "squash";
         bool presetActive = false;
         bool paletteReady = false;
         std::string presetScheme;
@@ -46,6 +47,7 @@ class AppThemeService {
     void enqueueFull(const State &state);
     void enqueueSystem(const State &state);
     void enqueueKittyText(const State &state);
+    void enqueueNiriAnimation(const State &state);
     void run(const Command &command);
     void workerLoop();
 
@@ -59,5 +61,7 @@ class AppThemeService {
     std::string lastFull_;
     std::string lastSystem_;
     std::string lastKitty_;
+    std::string lastNiriAnim_;
     bool kittySeen_ = false;
+    bool niriAnimSeen_ = false;
 };

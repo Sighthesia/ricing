@@ -534,6 +534,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             state.syncAppThemes = settings.syncAppThemes;
             state.syncSystemTheme = settings.syncSystemTheme;
             state.terminalClearText = settings.terminalClearText;
+            state.niriAnimationPreset = settings.niriAnimationPreset;
             state.presetActive = !settings.themeAdaptation && !settings.presetScheme.empty();
             state.presetScheme = settings.presetScheme;
             state.palettePath = PaletteService::cachePath();

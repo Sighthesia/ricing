@@ -1,0 +1,81 @@
+// Afloat Lazer — Option C: Subtle 3D Perspective Rise (bottom-hinged card standing upright)
+// Paired with the calibrated slower horizontal-view-movement (0.79/210) & window-movement (0.78/230).
+// Include AFTER animations/afloat-lazer.kdl in config.kdl to override window-open cleanly.
+
+animations {
+    window-open {
+        spring damping-ratio=0.75 stiffness=220 epsilon=0.0001
+
+        custom-shader r"
+            vec4 open_color(vec3 coords_geo, vec3 size_geo) {
+                float geo = niri_progress;
+                float cp = clamp(niri_clamped_progress, 0.0, 1.0);
+                float rem = 1.0 - geo;
+                float u = 1.0 - cp;
+                float u2 = u * u;
+
+                float big = clamp(size_geo.y / 1000.0, 0.0, 1.0);
+                float scale0 = mix(0.32, 0.46, big);
+                float scale = max(0.01, mix(scale0, 1.0, geo));
+                float rise_px = clamp(size_geo.y * 0.42, 200.0, 390.0);
+                float y_off = rise_px * rem;
+
+                // Undo uniform scale & bottom-up translation into bottom-hinged card space.
+                vec2 pos = coords_geo.xy * size_geo.xy;
+                vec2 pivot = vec2(0.5, 0.90) * size_geo.xy;
+                vec2 unscaled = (pos - vec2(0.0, y_off) - pivot) / scale + pivot;
+
+                // Exact inverse perspective tilt (~12° backward leaning away at launch,
+                // gently nodding slightly upright on spring overshoot, settling dead flat).
+                float theta = clamp(rem, -0.35, 1.0) * 0.21;
+                float ct = cos(theta);
+                float st = sin(theta);
+                float dist = max(900.0, size_geo.y * 1.9);
+
+                float px = unscaled.x - size_geo.x * 0.5;
+                float py = size_geo.y - unscaled.y;
+                float denom = ct * dist - py * st;
+                if (denom <= 1.0) {
+                    return vec4(0.0);
+                }
+                float sy_up = (py * dist) / denom;
+                float z_rot = sy_up * st;
+                float sx = px * (dist + z_rot) / dist;
+
+                vec2 src = vec2(sx + size_geo.x * 0.5, size_geo.y - sy_up);
+                vec3 mapped_geo = vec3(src / size_geo.xy, 1.0);
+
+                vec3 coords_tex = niri_geo_to_tex * mapped_geo;
+                if (coords_tex.x < 0.0 || coords_tex.x > 1.0 ||
+                    coords_tex.y < 0.0 || coords_tex.y > 1.0) {
+                    return vec4(0.0);
+                }
+                vec4 color = texture2D(niri_tex, coords_tex.st);
+
+                // Gentle depth dimming while leaning back, brightening cleanly as it stands up.
+                float shade = mix(0.88, 1.0, cp);
+                color.rgb *= shade;
+
+                float ft = clamp(cp / 0.80, 0.0, 1.0);
+                float fu = 1.0 - ft;
+                float fu2 = fu * fu;
+                float alpha = 1.0 - fu2 * fu2 * fu;
+
+                float in_geo = step(0.0, mapped_geo.x) * step(mapped_geo.x, 1.0)
+                             * step(0.0, mapped_geo.y) * step(mapped_geo.y, 1.0);
+                float pulse_env = smoothstep(0.0, 0.22, cp) * (u2 * u);
+
+                float diag = mapped_geo.x * 0.80 + (1.0 - mapped_geo.y) * 0.20;
+                float sweep_pos = mix(-0.25, 1.35, cp);
+                float d = diag - sweep_pos;
+                float band = exp(-24.0 * d * d);
+                float sweep_env = smoothstep(0.0, 0.15, cp) * (1.0 - smoothstep(0.68, 1.0, cp));
+
+                float glow = in_geo * (0.07 * pulse_env + 0.13 * band * sweep_env);
+                color.rgb = mix(color.rgb, vec3(color.a), clamp(glow, 0.0, 0.22));
+
+                return color * alpha;
+            }
+        "
+    }
+}

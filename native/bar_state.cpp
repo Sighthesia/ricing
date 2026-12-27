@@ -292,6 +292,14 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
     out.syncAppThemes = value(appearance, "syncAppThemes", false);
     out.syncSystemTheme = value(appearance, "syncSystemTheme", true);
     out.terminalClearText = value(appearance, "terminalClearText", true);
+    auto niriAnim = textField("niriAnimationPreset");
+    for (auto &c : niriAnim)
+        c = char(g_ascii_tolower(c));
+    out.niriAnimationPreset =
+        (niriAnim == "custom" || niriAnim == "squash" || niriAnim == "toss" || niriAnim == "tilt3d" ||
+         niriAnim == "sweep" || niriAnim == "wave")
+            ? niriAnim
+            : "squash";
     auto rmMode = textField("reducedMotionMode");
     for (auto &c : rmMode)
         c = char(g_ascii_tolower(c));

@@ -81,6 +81,16 @@ void AppThemeService::update(const State &state) {
         if (!kittyKey.empty())
             enqueueKittyText(state);
     }
+
+    const string &niriAnimKey = state.niriAnimationPreset;
+    if (!niriAnimSeen_) {
+        niriAnimSeen_ = true;
+        lastNiriAnim_ = niriAnimKey;
+    } else if (niriAnimKey != lastNiriAnim_) {
+        lastNiriAnim_ = niriAnimKey;
+        if (!niriAnimKey.empty())
+            enqueueNiriAnimation(state);
+    }
 }
 
 void AppThemeService::enqueueFull(const State &state) {
@@ -118,6 +128,16 @@ void AppThemeService::enqueueKittyText(const State &state) {
         args.emplace_back("--no-terminal-clear-text");
     appendPrefixArg(args);
     enqueue({"kitty", state.mode, std::move(args)});
+}
+
+void AppThemeService::enqueueNiriAnimation(const State &state) {
+    vector<string> args = scriptArgs();
+    args.emplace_back("--mode");
+    args.push_back(state.mode.empty() ? "dark" : state.mode);
+    args.emplace_back("--niri-animation");
+    args.push_back(state.niriAnimationPreset);
+    appendPrefixArg(args);
+    enqueue({"niri_anim", state.niriAnimationPreset, std::move(args)});
 }
 
 void AppThemeService::enqueue(Command command) {

@@ -1,0 +1,69 @@
+// Afloat Lazer — Open Preset A: Toss-in Tilt & Subtle Arc (paired with toss-up window-close)
+// Paired with the calibrated horizontal-view-movement (0.79/210) & window-movement (0.78/230).
+// Include AFTER animations/afloat-lazer.kdl in config.kdl to override window-open cleanly.
+
+animations {
+    window-open {
+        spring damping-ratio=0.75 stiffness=225 epsilon=0.0001
+
+        custom-shader r"
+            vec4 open_color(vec3 coords_geo, vec3 size_geo) {
+                float geo = niri_progress;
+                float cp = clamp(niri_clamped_progress, 0.0, 1.0);
+                float rem = 1.0 - geo;
+                float u = 1.0 - cp;
+                float u2 = u * u;
+
+                float dir = (niri_random_seed < 0.5) ? -1.0 : 1.0;
+                float mag = fract(niri_random_seed * 2.0);
+
+                // Size-adaptive start scale & launch offset so large windows feel nimble, not rail-bound.
+                float big = clamp(size_geo.y / 1000.0, 0.0, 1.0);
+                float scale0 = mix(0.30, 0.44, big);
+                float scale = max(0.01, mix(scale0, 1.0, geo));
+                float rise_px = clamp(size_geo.y * 0.44, 220.0, 420.0);
+                float x_off = dir * clamp(size_geo.x * 0.035, 22.0, 48.0) * rem;
+                float y_off = rise_px * rem;
+
+                // Subtle seeded toss-in tilt (±3.0°–4.0°), curving smoothly past 0° and settling flat.
+                float angle = dir * mix(0.052, 0.070, mag) * rem;
+                float ca = cos(angle);
+                float sa = sin(angle);
+                mat2 inv_rot = mat2(ca, -sa, sa, ca);
+
+                vec2 pivot = vec2(0.5, 0.76) * size_geo.xy;
+                vec2 pos = coords_geo.xy * size_geo.xy;
+                vec2 rel = pos - vec2(x_off, y_off) - pivot;
+                vec2 src = (inv_rot * rel) / scale + pivot;
+                vec3 mapped_geo = vec3(src / size_geo.xy, 1.0);
+
+                vec3 coords_tex = niri_geo_to_tex * mapped_geo;
+                if (coords_tex.x < 0.0 || coords_tex.x > 1.0 ||
+                    coords_tex.y < 0.0 || coords_tex.y > 1.0) {
+                    return vec4(0.0);
+                }
+                vec4 color = texture2D(niri_tex, coords_tex.st);
+
+                float ft = clamp(cp / 0.80, 0.0, 1.0);
+                float fu = 1.0 - ft;
+                float fu2 = fu * fu;
+                float alpha = 1.0 - fu2 * fu2 * fu;
+
+                float in_geo = step(0.0, mapped_geo.x) * step(mapped_geo.x, 1.0)
+                             * step(0.0, mapped_geo.y) * step(mapped_geo.y, 1.0);
+                float pulse_env = smoothstep(0.0, 0.22, cp) * (u2 * u);
+
+                float diag = mapped_geo.x * 0.80 + (1.0 - mapped_geo.y) * 0.20;
+                float sweep_pos = mix(-0.25, 1.35, cp);
+                float d = diag - sweep_pos;
+                float band = exp(-24.0 * d * d);
+                float sweep_env = smoothstep(0.0, 0.15, cp) * (1.0 - smoothstep(0.68, 1.0, cp));
+
+                float glow = in_geo * (0.07 * pulse_env + 0.13 * band * sweep_env);
+                color.rgb = mix(color.rgb, vec3(color.a), clamp(glow, 0.0, 0.22));
+
+                return color * alpha;
+            }
+        "
+    }
+}

@@ -21,6 +21,7 @@ struct BarSettings {
     bool showAudioSpectrum = true;
     bool preferTranslatedLyrics = true;
     bool syncAppThemes = false, syncSystemTheme = true, terminalClearText = true;
+    std::string niriAnimationPreset = "squash";
     std::string reducedMotionMode = "off"; // "off", "auto", "on"
     bool reduceEffectsOnBattery = true;
     int mediaMinWidth = 180;

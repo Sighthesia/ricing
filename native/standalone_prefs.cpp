@@ -458,6 +458,11 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look,
     toggle(0, "terminalClearText", "透明终端清晰字", "appearance.terminalClearText", true);
     toggle(0, "ripplePulseEnabled", "辉光脉冲", "appearance.ripplePulseEnabled", true);
     toggle(0, "flashGlowEnabled", "闪烁光晕", "appearance.flashGlowEnabled", true);
+    choice(0, "niriAnimationPreset", "窗口动画预设", "appearance.niriAnimationPreset",
+           {"squash", "toss", "tilt3d", "sweep", "wave", "custom"},
+           {"弹性错相 (B)", "轻抛回正 (A)", "透视起身 (C)", "斜向扫光", "波浪幕布", "跟随 Niri 配置"},
+           "squash", true, "切换后自动写入 afloat-animations.kdl 并重载 Niri",
+           "niri 窗口 动画 预设 弹性 错相 轻抛 透视 扫光 波浪 animation preset");
     choice(0, "reducedMotionMode", "减弱动效", "appearance.reducedMotionMode", {"off", "auto", "on"},
            {"关闭", "电池自动", "始终开启"}, "off", true, "", "省电 动效 reduced motion power save");
 
