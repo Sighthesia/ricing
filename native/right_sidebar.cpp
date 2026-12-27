@@ -926,11 +926,8 @@ void RightSidebar::Impl::rebuild(Renderer &r) {
     if (scrollT.to > maxScroll || scrollT.current > maxScroll)
         scrollT.jump(maxScroll);
     place(*scrollBody, 0.f, -scrollT.current, kContentW, max(viewH, totalLen));
-    if (maxScroll > 0.f && fabsf(scrollT.to - scrollT.current) > 0.5f) {
-        const float thumbH = max(24.f, viewH * viewH / max(1.f, totalLen));
-        scrollThumb = box(*scrollClip, withAlpha(secondary, 0.35f), 1.5f);
-        place(*scrollThumb, kContentW - 3.f, (viewH - thumbH) * scrollT.current / maxScroll, 3.f, thumbH);
-    }
+    scrollThumb = mountScrollbar(*scrollClip, kContentW, viewH, totalLen, scrollT.current, maxScroll, look,
+                                 fabsf(scrollT.to - scrollT.current) > 0.5f);
 
     // Waiting staggered-clear cards stay behind titleBand (z = 3); active toss-up
     // flinging cards render above titleBand (z = 5) unclipped across left 360px reserve!

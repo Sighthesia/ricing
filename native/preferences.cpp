@@ -142,7 +142,7 @@ struct PreferencesPage::Impl {
     const AppIndex::Preferences &model;
     const Look &look;
     Node *layer, *content, *stack;
-    Box *scrim, *rail, *header, *clip, *mark, *active, *menu, *clearBg, *scrollShadow;
+    Box *scrim, *rail, *header, *clip, *mark, *active, *menu, *clearBg, *scrollShadow, *scrollThumb = nullptr;
     Input *search;
     Label *empty, *emptyHint;
     EditorFeedback caret;
@@ -241,6 +241,10 @@ struct PreferencesPage::Impl {
         });
         scrollShadow->setOpacity(0);
         scrollShadow->setVisible(false);
+        scrollThumb = box(*clip, scrollbarThumbColor(l, false), scrollbarWidth * 0.5f);
+        scrollThumb->setHitTestVisible(false);
+        scrollThumb->setZIndex(6);
+        scrollThumb->setVisible(false);
         empty = label(*clip, "", 15, l.ink);
         emptyHint = label(*clip, "尝试其他关键词", 12, l.muted);
         empty->setVisible(false);
@@ -1680,6 +1684,15 @@ struct PreferencesPage::Impl {
         if (scrollShadow->visible()) {
             place(*scrollShadow, 0, max(0.f, h - searchHeight - 22.f), w, 22.f);
             scrollShadow->setOpacity(shadowFade.current);
+        }
+        if (scrollThumb) {
+            const bool showThumb = maximum > 0.5f;
+            scrollThumb->setVisible(showThumb);
+            if (showThumb) {
+                const float viewH = max(1.f, h - searchHeight);
+                const bool scrolling = fabsf(scroll.to - scroll.current) > 0.5f;
+                layoutScrollbarThumb(*scrollThumb, w, viewH, viewH + maximum, scroll.current, maximum, look, scrolling);
+            }
         }
 
         // Top close and bottom collapse rail action buttons (RailActionButton.qml).

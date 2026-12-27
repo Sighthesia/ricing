@@ -139,4 +139,30 @@ struct SliderTick {
         return pulse.draw(fill->x(), fill->y(), fill->width(), fill->height());
     }
 };
+
+// Unified minimal pill scrollbar across Flyout, RightSidebar, and Preferences.
+constexpr float scrollbarWidth = 3.f, scrollbarInset = 2.f, scrollbarPad = 6.f, scrollbarMinThumb = 28.f;
+inline Color scrollbarThumbColor(const Look &look, bool active = false) {
+    return withAlpha(look.muted, active ? 0.50f : 0.26f);
+}
+inline void layoutScrollbarThumb(Box &thumb, float containerW, float viewH, float contentLen, float scrollPos,
+                                 float maxScroll, const Look &look, bool active = false) {
+    const float trackH = std::max(1.f, viewH - 2.f * scrollbarPad);
+    const float thumbH = std::min(trackH, std::max(scrollbarMinThumb, trackH * viewH / std::max(1.f, contentLen)));
+    const float frac = maxScroll > 0.f ? unit(scrollPos / maxScroll) : 0.f;
+    thumb.setRadii(scrollbarWidth * 0.5f);
+    thumb.setFill(scrollbarThumbColor(look, active));
+    place(thumb, containerW - scrollbarInset - scrollbarWidth, scrollbarPad + (trackH - thumbH) * frac,
+          scrollbarWidth, thumbH);
+}
+inline Box *mountScrollbar(Node &clip, float containerW, float viewH, float contentLen, float scrollPos,
+                           float maxScroll, const Look &look, bool active = false) {
+    if (maxScroll <= 0.f)
+        return nullptr;
+    auto *thumb = box(clip, scrollbarThumbColor(look, active), scrollbarWidth * 0.5f);
+    thumb->setHitTestVisible(false);
+    thumb->setZIndex(4);
+    layoutScrollbarThumb(*thumb, containerW, viewH, contentLen, scrollPos, maxScroll, look, active);
+    return thumb;
+}
 } // namespace lazer

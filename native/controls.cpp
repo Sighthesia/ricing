@@ -242,7 +242,10 @@ class Flyout final : public Surface {
     zwlr_layer_surface_v1 *role = nullptr;
     wl_output *output = nullptr;
     Node root;
-    Node *face = nullptr, *subClip = nullptr, *sub = nullptr, *subHeader = nullptr, *subBodyLayer = nullptr;
+    Node *face = nullptr, *subClip = nullptr, *sub = nullptr, *subHeader = nullptr, *subBodyLayer = nullptr,
+         *subPaneClip = nullptr;
+    Box *subScrollThumb = nullptr;
+    float subContentLen = 0.f;
     Node *headerLayer = nullptr, *bodyLayer = nullptr, *bodyClip = nullptr, *bodyContents = nullptr;
     Node *outHeader = nullptr, *outBody = nullptr, *outTabContents = nullptr;
     float headerBaseY = 0.f, bodyBaseY = 0.f, bodyClipTop = 0.f;
@@ -304,7 +307,7 @@ class Flyout final : public Surface {
     // Tray menu / submenu morph & async loading state (BarTrayMenuContent.qml).
     static constexpr float kMenuW = 260.f, kMenuPad = 8.f, kMenuContentW = 244.f;
     static constexpr float kMenuRowH = 32.f, kMenuBlockGap = 6.f, kMenuCardR = 6.f;
-    static constexpr float kSubmenuGap = 8.f, kSubmenuHeaderH = 48.f;
+    static constexpr float kSubmenuGap = 0.f, kSubmenuHeaderH = 48.f;
     string heldTrayKey;
     float heldTrayHeight = 0.f;
     bool subShownValid = false, subDataStale = false, subGeomInit = false, subGeomAnimating = false;
@@ -602,9 +605,12 @@ class Flyout final : public Surface {
             s.jump(maxScroll[which]);
         place(*contents, 0, -s.current, w, length);
         originY += top - s.current;
-        if (maxScroll[which] > 0) {
-            float thumb = max(12.f, (h - top) * (h - top) / length);
-            place(*box(*clip, accent), w - 3, (h - top - thumb) * s.current / maxScroll[which], 3, thumb);
+        const bool scrolling = fabsf(s.to - s.current) > 0.5f;
+        Box *thumb = mountScrollbar(*clip, w, h - top, length, s.current, maxScroll[which], look, scrolling);
+        if (which == 1) {
+            subPaneClip = clip;
+            subScrollThumb = thumb;
+            subContentLen = length;
         }
         return *contents;
     }
@@ -1112,38 +1118,41 @@ class Flyout final : public Surface {
         const float bh = max(mainRect.y + mainRect.h, subEnvRect.y + subEnvRect.h) - by;
         bridgeRect = bw > 0.f && bh > 0.f ? Rect{bx, by, bw, bh} : Rect{};
 
-        // Stationary clip frame flush with mainRect's outer vertical edge so a
-        // submenu taller than mainRect never leaks above/below while sliding.
+        // Stationary clip frame tucked 1px behind opaque `face` so zero subpixel
+        // seam appears at fractional scales (e.g. 1.75x) with kSubmenuGap = 0.
         subClip = child<Node>(root);
         subClip->setZIndex(0);
         subClip->setClipChildren(true);
+        const float seamX = round(mainRect.x);
+        const float seamRight = round(mainRect.x + mainRect.w);
         if (submenuLeft)
-            place(*subClip, 0.f, 0.f, max(1.f, mainRect.x), float(height()));
+            place(*subClip, 0.f, 0.f, max(1.f, seamX + 1.f), float(height()));
         else
-            place(*subClip, mainRect.x + mainRect.w, 0.f, max(1.f, float(width()) - (mainRect.x + mainRect.w)),
+            place(*subClip, max(0.f, seamRight - 1.f), 0.f, max(1.f, float(width()) - max(0.f, seamRight - 1.f)),
                   float(height()));
 
         sub = box(*subClip, paper);
         sub->setOpacity(1.f);
         sub->setClipChildren(true);
-        const float restLocalX = submenuLeft ? (mainRect.x - kSubmenuGap - kMenuW) : kSubmenuGap;
-        const float hiddenLocalX = submenuLeft ? mainRect.x : -kMenuW;
-        place(*sub, round(lerp(hiddenLocalX, restLocalX, slide.current)), round(subCurrY), kMenuW, subCurrH);
+        const float subFullW = kMenuW + 1.f;
+        const float subInnerX = submenuLeft ? 0.f : 1.f;
+        const float restLocalX = submenuLeft ? (seamX - kMenuW) : 0.f;
+        const float hiddenLocalX = submenuLeft ? seamX : -kMenuW;
+        place(*sub, round(lerp(hiddenLocalX, restLocalX, slide.current)), round(subCurrY), subFullW, subCurrH);
 
-        // Submenu 48px rail header matching BarTrayMenuContent.qml + BarPopupIdentity.
+        // Submenu 48px rail header without the leading bar.
         const float subHdrY = bottom() ? max(0.f, subCurrH - kSubmenuHeaderH) : 0.f;
         const float subBodyY = bottom() ? 0.f : 47.f;
         const float subBodyVisH = max(1.f, subCurrH - 47.f);
         subHeader = child<Node>(*sub);
         subHeader->setZIndex(2);
-        place(*subHeader, 0.f, subHdrY, kMenuW, kSubmenuHeaderH);
-        place(*box(*subHeader, look.railInk), 0.f, 0.f, kMenuW, kSubmenuHeaderH);
-        place(*box(*subHeader, accent, 1.75f), 8.f, 13.f, 3.5f, 22.f);
-        line(*subHeader, r, subShownTitle, 18.f, 24.f, kMenuW - 28.f, 13.f, FontWeight::Bold);
+        place(*subHeader, 0.f, subHdrY, subFullW, kSubmenuHeaderH);
+        place(*box(*subHeader, look.railInk), 0.f, 0.f, subFullW, kSubmenuHeaderH);
+        line(*subHeader, r, subShownTitle, subInnerX + 16.f, 24.f, kMenuW - 32.f, 13.f, FontWeight::Bold);
 
         subBodyLayer = box(*sub, paper);
         subBodyLayer->setZIndex(1);
-        place(*subBodyLayer, 0.f, subBodyY, kMenuW, subBodyVisH);
+        place(*subBodyLayer, subInnerX, subBodyY, kMenuW, subBodyVisH);
         subBodyLayer->setClipChildren(true);
         column = 1;
         originX = targetX;
@@ -1163,15 +1172,17 @@ class Flyout final : public Surface {
         drawTrayIcon(*hl, r, item, 12.f, 16.f, 16.f, inkColor);
         const string pinKey = trayPinKey(item);
         const bool hasPin = !pinKey.empty();
-        line(*hl, r, trayDisplayTitle(item), 36.f, 24.f, w - (hasPin ? 84.f : 48.f), 13.f, FontWeight::Bold);
+        line(*hl, r, trayDisplayTitle(item), 36.f, 24.f, w - (hasPin ? 116.f : 84.f), 13.f, FontWeight::Bold);
+        const float savedY = originY;
+        originY = mainRect.y + headerBaseY;
         if (hasPin) {
             const bool isPinned = isTrayPinned(item);
-            const float savedY = originY;
-            originY = mainRect.y + headerBaseY;
-            action(*hl, {w - 40.f, 8.f, 32.f, 32.f}, {Action::TrayPin, 0, Audio::Output, 0, pinKey}, 6.f);
-            originY = savedY;
-            drawIconSpec(*hl, r, "lazer:pin.svg", w - 24.f, 24.f, 14.f, isPinned ? accent : withAlpha(secondary, 0.72f));
+            action(*hl, {w - 72.f, 8.f, 32.f, 32.f}, {Action::TrayPin, 0, Audio::Output, 0, pinKey}, 6.f);
+            drawIconSpec(*hl, r, "lazer:pin.svg", w - 56.f, 24.f, 14.f, isPinned ? accent : withAlpha(secondary, 0.72f));
         }
+        action(*hl, {w - 40.f, 8.f, 32.f, 32.f}, {Action::Dismiss}, 0.f);
+        glyph(*hl, r, "x", w - 24.f, 24.f, 14.f, secondary);
+        originY = savedY;
     }
     void trayPanel(Renderer &r) {
         auto item = host.item(owner.key);
@@ -1241,7 +1252,7 @@ class Flyout final : public Surface {
         submenuLeft = (float(width()) - (mainRect.x + mainRect.w)) < (kMenuW + kSubmenuGap) &&
                       mainRect.x >= (kMenuW + kSubmenuGap);
         face->setZIndex(1);
-        header(r, "系统托盘", "apps", kMenuW);
+        header(r, "系统托盘", "apps", kMenuW, drawerPage == "menu");
 
         auto *body = bodyLayer;
         const float baseOx = originX, baseOy = originY;
@@ -2953,10 +2964,12 @@ class Flyout final : public Surface {
         regions.clear();
         if (subClip) {
             root.removeChild(subClip);
-            subClip = sub = subHeader = subBodyLayer = nullptr;
+            subClip = sub = subHeader = subBodyLayer = subPaneClip = nullptr;
+            subScrollThumb = nullptr;
         } else if (sub) {
             root.removeChild(sub);
-            sub = subHeader = subBodyLayer = nullptr;
+            sub = subHeader = subBodyLayer = subPaneClip = nullptr;
+            subScrollThumb = nullptr;
         }
         // Detach outgoing tab page before tearing down the body so both pages
         // slide across the full panel width with synchronized height morphing
@@ -3521,19 +3534,39 @@ class Flyout final : public Surface {
         if (outBody)
             outBody->setPosition(round(outX), round(fromBodyY + bodyDy));
         if (sub) {
-            const float extent = bottom() ? height() - subCurrY : subCurrY + subCurrH;
+            const float p = slide.current;
+            const float mainTop = mainRect.y;
+            const float mainBottom = mainRect.y + mainRect.h;
+            const float clampedTop = clamp(subCurrY, mainTop, mainBottom);
+            const float clampedBottom = clamp(subCurrY + subCurrH, mainTop, mainBottom);
+            // Submenus extending past the primary menu unfold vertically in sync
+            // with the horizontal slide so they never overhang at start/end.
+            const float visTop = lerp(clampedTop, subCurrY, p);
+            const float visBottom = lerp(clampedBottom, subCurrY + subCurrH, p);
+            const float visH = max(1.f, visBottom - visTop);
+            const float extent = bottom() ? height() - visTop : visTop + visH;
             const float subDy = reduce ? 0.f : sign * max(mainRect.h, extent) * (1.f - revP);
-            const float restLocalX = submenuLeft ? (mainRect.x - kSubmenuGap - kMenuW) : kSubmenuGap;
-            const float hiddenLocalX = submenuLeft ? mainRect.x : -kMenuW;
+            const float seamX = round(mainRect.x);
+            const float restLocalX = submenuLeft ? (seamX - kMenuW) : 0.f;
+            const float hiddenLocalX = submenuLeft ? seamX : -kMenuW;
+            const float subBodyVisH = max(1.f, visH - 47.f);
             sub->setOpacity(1.f);
-            sub->setSize(kMenuW, max(1.f, subCurrH));
-            sub->setPosition(round(lerp(hiddenLocalX, restLocalX, slide.current)), round(subCurrY + subDy));
+            sub->setSize(kMenuW + 1.f, visH);
+            sub->setPosition(round(lerp(hiddenLocalX, restLocalX, p)), round(visTop + subDy));
             if (subHeader)
-                subHeader->setPosition(0.f, bottom() ? max(0.f, subCurrH - kSubmenuHeaderH) : 0.f);
+                subHeader->setPosition(0.f, bottom() ? max(0.f, visH - kSubmenuHeaderH) : 0.f);
             if (subBodyLayer)
-                subBodyLayer->setSize(kMenuW, max(1.f, subCurrH - 47.f));
-            subRect.y = subCurrY;
-            subRect.h = subCurrH;
+                subBodyLayer->setSize(kMenuW, subBodyVisH);
+            if (subPaneClip)
+                subPaneClip->setSize(kMenuW, subBodyVisH);
+            if (subScrollThumb) {
+                const bool scrolling = fabsf(scroll[1].to - scroll[1].current) > 0.5f;
+                const float curMax = max(0.f, subContentLen - subBodyVisH);
+                layoutScrollbarThumb(*subScrollThumb, kMenuW, subBodyVisH, subContentLen, scroll[1].current, curMax,
+                                     look, scrolling);
+            }
+            subRect.y = visTop;
+            subRect.h = visH;
         }
         if (closing && !moving)
             finished = true;
