@@ -732,10 +732,10 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             ghost.setVisible(true);
         }
         ghost.load(r);
-        // LauncherExitCard's gravity in px/ms², integrated in wall time
-        // rather than stretching the parabola when a callback is late.
+        // Shared toss-up then parabolic gravity drop (px/ms², ~125ms apex),
+        // integrated in wall time rather than stretching when a callback is late.
         float dx = fling.velocity * ms;
-        place(ghost, fling.x + dx, fling.y + .5f * .005f * ms * ms, fling.width, rowHeight);
+        place(ghost, fling.x + dx, fling.y + flingDropY(ms), fling.width, rowHeight);
         ghost.setRotation(dx * .1f * pi / 180);
         ghost.setOpacity(1 - t * t);
         fling.flash.draw(0, 0, fling.width, rowHeight);

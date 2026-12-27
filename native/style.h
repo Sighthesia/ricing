@@ -26,6 +26,13 @@ constexpr float enter = 800, backdropEnter = 600, leave = 500, instant = 70, fas
                 scrollMs = 300, page = 320, settingsSlide = 600, barFillSettle = 220;
 constexpr float notificationEntrySlide = 500, notificationEntryFade = 200, notificationFlingFade = 600,
                 notificationSpringBack = 800, entryFlashDuration = 2000, glowSweep = 950;
+// Shared toss-up then parabolic gravity drop (mirrors Niri window-close ~125ms apex).
+constexpr float flingGravity = 0.006f;                        // px/ms^2
+constexpr float flingPeakMs = 125.f;                          // ms to upward apex (~47px hop)
+constexpr float flingInitialVy = -flingGravity * flingPeakMs; // -0.75 px/ms
+inline float flingDropY(float ageMs, float vy0 = flingInitialVy, float g = flingGravity) {
+    return vy0 * ageMs + 0.5f * g * ageMs * ageMs;
+}
 constexpr float windowListFall = 200, windowListReveal = 140, marqueeHold = 1400;
 constexpr auto ink = hex("#FFFFFF"), muted = hex("#B8B4BC"), accent = hex("#765BFF"), railInk = hex("#131217");
 constexpr auto card = hex("#221F2B"), selectedFill = hex("#765BFF40"), inactive = hex("#8A8795");

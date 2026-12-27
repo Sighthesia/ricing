@@ -29,7 +29,6 @@ constexpr float kMinCardHeight = 72.f;
 constexpr float kGap = 6.f;
 constexpr float kGlowInset = 12.f;
 constexpr float kFlingReserve = 560.f;
-constexpr float kGravity = 0.005f;
 constexpr float kQuickFadeMs = 100.f;
 
 bool hasButtons(const Notices::Entry &n) {
@@ -376,11 +375,13 @@ struct ToastStack::Impl {
         Spring dragSpringX{.spec = springDrag}, dragSpringY{.spec = springDrag};
         Tween fade, cardHover, closeHover;
         long long entryFlashStart = 0;
+        long long flingStartUs = 0;
         long long lastFlingUs = 0;
         long long lastDragUs = 0;
         float height = kMinCardHeight;
         float x = 0.f, y = 0.f;
         float dragX = 0.f, dragY = 0.f;
+        float flingStartX = 0.f, flingStartY = 0.f;
         bool springing = false;
         float vx = 0.f, vy = 0.f;
         float rawPressX = 0.f, rawPressY = 0.f;
@@ -412,16 +413,28 @@ struct ToastStack::Impl {
 
     float cardRestX() const { return (!center && !left) ? kFlingReserve : kGlowInset; }
 
+    int topTossPad() const {
+        const auto &cfg = host.config;
+        if (cfg.bottom)
+            return 0;
+        return min(cfg.height + cfg.margin + 4, 52);
+    }
+
+    int topMarginPx() const {
+        const auto &cfg = host.config;
+        if (cfg.bottom)
+            return 4;
+        return max(0, cfg.height + cfg.margin + 4 - topTossPad());
+    }
+
     void outputMetrics(float &sw, float &sh, float &winX, float &winY) const {
         auto [ow, oh] = surface.outputExtent();
         sw = float(ow > 0 ? ow : kCardWidth);
         sh = float(oh > 0 ? oh : 720);
-        const auto &cfg = host.config;
-        const float marginTop = cfg.bottom ? 4.f : float(cfg.height + cfg.margin + 4);
         const float marginSide = 4.f;
         const float surfW = surfaceWidthTarget();
         winX = center ? (sw - surfW) * 0.5f : (left ? marginSide : (sw - marginSide - surfW));
-        winY = marginTop;
+        winY = float(topMarginPx());
     }
 
     void triggerFling(Toast &c, bool runFling) {
@@ -430,11 +443,13 @@ struct ToastStack::Impl {
         c.leaving = true;
         c.springing = false;
         c.quickFade = !runFling || reduce;
-        c.lastFlingUs = micros();
+        c.flingStartUs = c.lastFlingUs = micros();
+        c.flingStartX = c.dragX;
+        c.flingStartY = c.dragY;
         if (runFling && !reduce) {
             if (c.vx > -0.3f)
                 c.vx = randomFlingVx();
-            c.vy = 0.f;
+            c.vy = c.dragged ? min(c.vy, flingInitialVy * 0.65f) : flingInitialVy;
         }
         c.fade.target(0.f);
     }
@@ -453,7 +468,7 @@ struct ToastStack::Impl {
 
         root.setSize(surface.width(), surface.height());
         vector<Toast> next;
-        float y = bottom ? (surface.height() - kGlowInset) : kGlowInset;
+        float y = bottom ? (surface.height() - kGlowInset) : float(topTossPad()) + kGlowInset;
         vector<pair<float, float>> newTriggers;
         for (const auto &n : host.notices->history) {
             if (!n.popup)
@@ -623,11 +638,9 @@ struct ToastStack::Impl {
                 moving |= c.fade.advance(fadeDur, reduce, c.quickFade ? Ease::OutQuad : Ease::InQuad);
                 c.node->setScale(1.f);
                 if (!c.quickFade && !reduce) {
-                    const float dt = clamp(float(nowUs - c.lastFlingUs) * 0.001f, 0.f, 50.f);
-                    c.lastFlingUs = nowUs;
-                    c.vy += dt * kGravity;
-                    c.dragX += c.vx * dt;
-                    c.dragY += c.vy * dt;
+                    const float ageMs = max(0.f, float(nowUs - c.flingStartUs) * 0.001f);
+                    c.dragX = c.flingStartX + c.vx * ageMs;
+                    c.dragY = c.flingStartY + flingDropY(ageMs, c.vy);
                     c.x = c.dragX;
                     c.y = c.position.current + c.dragY;
                     moving = true;
@@ -887,7 +900,7 @@ bool ToastStack::initialize() {
                                                               : ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT));
     zwlr_layer_surface_v1_set_size(role, surfW, 0);
     zwlr_layer_surface_v1_set_exclusive_zone(role, -1);
-    zwlr_layer_surface_v1_set_margin(role, 4 + (cfg.bottom ? 0 : edge), 4, 4 + (cfg.bottom ? edge : 0), 4);
+    zwlr_layer_surface_v1_set_margin(role, scene->topMarginPx(), 4, 4 + (cfg.bottom ? edge : 0), 4);
     setInputRegion({});
     setRunning(true);
     wl_surface_commit(m_surface);

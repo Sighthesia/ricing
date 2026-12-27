@@ -932,20 +932,27 @@ void RightSidebar::Impl::rebuild(Renderer &r) {
         place(*scrollThumb, kContentW - 3.f, (viewH - thumbH) * scrollT.current / maxScroll, 3.f, thumbH);
     }
 
-    // Active parabolic-flinging & staggered-clear cards (z = 3, unclipped across left 360px reserve!)
+    // Waiting staggered-clear cards stay behind titleBand (z = 3); active toss-up
+    // flinging cards render above titleBand (z = 5) unclipped across left 360px reserve!
     // Positions are viewport-local inside flingLayer so scroll resets and card removals never shift waiting cards.
-    if (!flingingCards.empty() || !clearQueue.empty()) {
-        flingLayer = child<Node>(*contentNode);
-        flingLayer->setZIndex(3);
-        place(*flingLayer, 0.f, kTitleBandH, kContentW, viewH);
-        flingLayer->setClipChildren(false);
+    if (!clearQueue.empty()) {
+        auto *waitLayer = child<Node>(*contentNode);
+        waitLayer->setZIndex(3);
+        place(*waitLayer, 0.f, kTitleBandH, kContentW, viewH);
+        waitLayer->setClipChildren(false);
         for (const auto &[entry, screenY] : clearQueue) {
             const float ch = notifCardHeight(entry);
-            auto *waitNode = child<Node>(*flingLayer);
+            auto *waitNode = child<Node>(*waitLayer);
             place(*waitNode, 20.f, round(screenY), 360.f, ch);
             renderHistoryCard(*waitNode, r, host.index, entry, 360.f, look, inkColor, secondary, accent, notifRailBg,
                               [](SAction, SRect, float) {});
         }
+    }
+    if (!flingingCards.empty()) {
+        flingLayer = child<Node>(*contentNode);
+        flingLayer->setZIndex(5);
+        place(*flingLayer, 0.f, kTitleBandH, kContentW, viewH);
+        flingLayer->setClipChildren(false);
         for (auto &fc : flingingCards) {
             const float ch = notifCardHeight(fc.entry);
             fc.node = child<Node>(*flingLayer);
@@ -1427,17 +1434,15 @@ void RightSidebar::Impl::prepare() {
         drawerNode->setPosition(round(kContentW * (1.f - dp)), 0.f);
     }
 
-    // Parabolic fling-out physics for dismissed notification cards (600ms InQuad, gravity 0.005 px/ms^2)
+    // Toss-up then parabolic gravity drop for dismissed notification cards (600ms InQuad, ~125ms apex)
     if (!flingingCards.empty()) {
         bool anyFinished = false;
         for (auto &fc : flingingCards) {
-            const float dt = clamp(float(nowUs - fc.lastUs) * 0.001f, 0.f, 40.f);
             fc.lastUs = nowUs;
-            const float age = float(nowUs - fc.startUs) * 0.001f;
+            const float age = max(0.f, float(nowUs - fc.startUs) * 0.001f);
             if (!reduce) {
-                fc.vy += dt * 0.005f;
-                fc.dragX += fc.vx * dt;
-                fc.dragY += fc.vy * dt;
+                fc.dragX = fc.vx * age;
+                fc.dragY = flingDropY(age, fc.vy);
             }
             const float fadeT = reduce ? 1.f : unit(age / notificationFlingFade);
             const float alpha = 1.f - easeInQuad(fadeT);
@@ -1582,7 +1587,7 @@ void RightSidebar::Impl::startNotificationFling(const Notices::Entry &entry, flo
     fc.startY = startY;
     const float hFrac = float((entry.id * 2654435761u) & 0xFFu) / 255.f;
     fc.vx = -0.35f - hFrac * 0.45f; // -0.35..-0.80 px/ms matching osu fling
-    fc.vy = 0.f;
+    fc.vy = flingInitialVy;
     fc.startUs = fc.lastUs = micros();
     fc.fromClearAll = fromClearAll;
     flingingCards.push_back(std::move(fc));
