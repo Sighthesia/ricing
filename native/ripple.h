@@ -15,18 +15,18 @@
 class RipplePulseService {
   public:
     static constexpr int kMaxRings = 10;
-    static constexpr float kSeedDiameter = 32.f;
-    static constexpr float kPeakStroke = 92.f;
-    static constexpr float kMinStroke = 18.f;
-    static constexpr float kRadiusCurve = 1.25f;
-    static constexpr float kEdgeTailRatio = 0.88f;
+    static constexpr float kSeedDiameter = 36.f;
+    static constexpr float kPeakStroke = 140.f;
+    static constexpr float kMinStroke = 14.f;
+    static constexpr float kRadiusCurve = 2.2f;
+    static constexpr float kEdgeTailMs = 950.f;
 
     struct Ring {
         std::string outputName; // empty means every output answers
         float originX = 0.f;
         float originY = 0.f;
         long long startedAtUs = 0;
-        float durationMs = 920.f;
+        float durationMs = 950.f;
     };
 
     struct Sample {
@@ -34,9 +34,10 @@ class RipplePulseService {
         float originY = 0.f;
         float outerRadius = 0.f;
         float stroke = 0.f;
-        float elapsedRatio = 0.f;
+        float elapsedMs = 0.f;
         float travelRadius = 0.f;
         float progress = 0.f;
+        float durationMs = 950.f;
     };
 
     struct Palette {
@@ -48,7 +49,7 @@ class RipplePulseService {
     bool enabled = true;
     bool suppressEffects = false;
     bool startupMuted = true;
-    float durationMs = 920.f;
+    float durationMs = 950.f;
     std::function<void()> onChanged;
 
     bool trigger(std::string_view outputName, float originX, float originY);

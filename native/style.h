@@ -25,7 +25,7 @@ inline bool reducedMotion() {
 constexpr float enter = 800, backdropEnter = 600, leave = 500, instant = 70, fast = 100, slowMs = 240,
                 scrollMs = 300, page = 320, settingsSlide = 600, barFillSettle = 220;
 constexpr float notificationEntrySlide = 500, notificationEntryFade = 200, notificationFlingFade = 600,
-                notificationSpringBack = 800, entryFlashDuration = 2000, glowSweep = 920;
+                notificationSpringBack = 800, entryFlashDuration = 2000, glowSweep = 950;
 constexpr float windowListFall = 200, windowListReveal = 140, marqueeHold = 1400;
 constexpr auto ink = hex("#FFFFFF"), muted = hex("#B8B4BC"), accent = hex("#765BFF"), railInk = hex("#131217");
 constexpr auto card = hex("#221F2B"), selectedFill = hex("#765BFF40"), inactive = hex("#8A8795");

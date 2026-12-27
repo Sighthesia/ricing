@@ -33,11 +33,12 @@ void main() {
 )";
 
 // Multi-layer screen-space shockwave shader (single premultiplied-alpha GLES2 pass):
-//   1. Wide asymmetric atmospheric halo around the crest (tighter forward, lush wake).
-//   2. Dynamic-width tapered ring band (swells wide on launch, narrows cleanly as it travels).
-//   3. Incandescent flash crest + quick origin-burst flash on trigger.
-//   4. Exact inverse-curve edge afterglow: lights up bar/card rims right when the crest
-//      crosses each point, sparks briefly, then lingers and decays smoothly.
+//   1. Wide asymmetric atmospheric halo around the crest.
+//   2. Very wide slow-launch ring band that progressively narrows and accelerates.
+//   3. Birth flash tint: whole wave & glow flash bright white-highlight at trigger,
+//      cooling into the normal accent color; razor flash crest leads the sweep.
+//   4. Fixed-duration edge afterglow on every edge (top, bottom, left, right &
+//      rounded card rims) computed in wall-clock ms independent of ring speed.
 constexpr char kFragmentShader[] = R"(
 precision highp float;
 uniform vec2 u_host_origin;
@@ -50,12 +51,12 @@ uniform vec4 u_params; // x=seedR, y=invCurve, z=intensity, w=edgeStrength
 uniform float u_light;
 uniform int u_ring_count;
 uniform vec4 u_rings[10];     // xy=origin, z=outerR, w=stroke
-uniform vec4 u_ring_meta[10]; // x=elapsedRatio, y=travelR, z=progress
+uniform vec4 u_ring_meta[10]; // x=elapsedMs, y=travelR, z=progress, w=durationMs
 uniform float u_aa;
 uniform float u_opacity;
 varying vec2 v_local;
 
-const float kEdgeTailRatio = 0.88;
+const float kEdgeTailMs = 950.0;
 
 void compositeOver(inout vec3 accRgb, inout float accA, vec3 rgb, float a) {
     a = clamp(a, 0.0, 1.0);
@@ -64,9 +65,15 @@ void compositeOver(inout vec3 accRgb, inout float accA, vec3 rgb, float a) {
     accA = a + accA * (1.0 - a);
 }
 
+float unionAlpha(float a, float b) {
+    return a + b - a * b;
+}
+
 void edgeContribution(float edgeDist, float dEdge, float seedR, float travelR,
-                      float invCurve, float elapsedRatio, float maxGlowDist,
-                      inout float bestGlow, inout float bestFlash) {
+                      float invCurve, float elapsedMs, float durationMs,
+                      float maxGlowDist, float rimSpan, float bleedSpan,
+                      float rimWeight, float bleedWeight,
+                      inout float accGlow, inout float accFlash) {
     if (edgeDist > maxGlowDist) {
         return;
     }
@@ -76,22 +83,22 @@ void edgeContribution(float edgeDist, float dEdge, float seedR, float travelR,
         return;
     }
     float hitT = pow(clamp(rawNorm, 0.0001, 1.0), invCurve);
-    float hitAge = elapsedRatio - hitT;
-    if (hitAge < -0.035 || hitAge > kEdgeTailRatio) {
+    float hitAgeMs = elapsedMs - hitT * durationMs;
+    if (hitAgeMs < -32.0 || hitAgeMs > kEdgeTailMs) {
         return;
     }
-    float arrival = smoothstep(-0.032, 0.008, hitAge);
-    float tailFade = 1.0 - smoothstep(kEdgeTailRatio * 0.50, kEdgeTailRatio, hitAge);
-    float posAge = max(hitAge, 0.0);
-    float linger = exp(-posAge / 0.48) * tailFade;
-    float spark = exp(-pow(max(posAge / 0.095, 0.0001), 1.4)) * arrival;
+    float arrival = smoothstep(-30.0, 6.0, hitAgeMs);
+    float tailFade = 1.0 - smoothstep(kEdgeTailMs * 0.54, kEdgeTailMs, hitAgeMs);
+    float posAgeMs = max(hitAgeMs, 0.0);
+    float linger = exp(-posAgeMs / 460.0) * tailFade;
+    float spark = exp(-pow(max(posAgeMs / 95.0, 0.0001), 1.35)) * arrival;
 
-    float rim = exp(-edgeDist / 2.6);
-    float bleed = exp(-edgeDist / 12.0);
-    float g = (0.70 * rim + 0.38 * bleed) * linger * arrival;
-    float f = (0.78 * rim + 0.24 * bleed) * spark;
-    bestGlow = max(bestGlow, g);
-    bestFlash = max(bestFlash, f);
+    float rim = exp(-edgeDist / rimSpan);
+    float bleed = exp(-edgeDist / bleedSpan);
+    float g = (rimWeight * rim + bleedWeight * bleed) * linger * arrival;
+    float f = ((rimWeight + 0.14) * rim + (bleedWeight * 0.72) * bleed) * spark;
+    accGlow = unionAlpha(accGlow, clamp(g, 0.0, 1.0));
+    accFlash = unionAlpha(accFlash, clamp(f, 0.0, 1.0));
 }
 
 void main() {
@@ -114,11 +121,11 @@ void main() {
     float edgeStrength = u_params.w;
     float isLight = u_light;
 
-    float glowScale = mix(0.36, 0.34, isLight) * intensity;
-    float bodyScale = mix(0.66, 0.58, isLight) * intensity;
-    float flashScale = mix(0.80, 0.56, isLight) * intensity;
-    float edgeGlowScale = mix(0.62, 0.52, isLight) * edgeStrength;
-    float edgeFlashScale = mix(0.78, 0.54, isLight) * edgeStrength;
+    float glowScale = mix(0.44, 0.42, isLight) * intensity;
+    float bodyScale = mix(0.72, 0.64, isLight) * intensity;
+    float flashScale = mix(0.92, 0.70, isLight) * intensity;
+    float edgeGlowScale = mix(0.78, 0.66, isLight) * edgeStrength;
+    float edgeFlashScale = mix(0.88, 0.68, isLight) * edgeStrength;
 
     vec2 screenPos = u_host_origin + v_local;
     vec3 accRgb = vec3(0.0);
@@ -133,71 +140,84 @@ void main() {
         vec2 origin = ring.xy;
         float outerR = ring.z;
         float stroke = ring.w;
-        float elapsedRatio = meta.x;
+        float elapsedMs = meta.x;
         float travelR = meta.y;
         float progress = meta.z;
+        float durationMs = max(meta.w, 1.0);
         float dist = length(screenPos - origin);
 
-        if (elapsedRatio < 1.0) {
-            float lifeFade = 1.0 - smoothstep(0.70, 1.0, progress);
-            float bodyFade = mix(1.0, 0.52, pow(max(progress, 0.0001), 1.4)) * lifeFade;
+        if (elapsedMs < durationMs) {
+            // Brief bright flash at spawn, then smoothly settle into normal accent color.
+            float birthFlash = exp(-pow(max(progress / 0.16, 0.0001), 1.35));
+            float birthBoost = 1.0 + mix(0.32, 0.28, isLight) * birthFlash;
+            vec3 hotRing = mix(u_flash_color.rgb, vec3(1.0), mix(0.78, 0.22, isLight));
+            vec3 liveRingRgb = mix(u_ring_color.rgb, hotRing, birthFlash * mix(0.92, 0.68, isLight));
+            vec3 liveGlowRgb = mix(u_glow_color.rgb, u_flash_color.rgb, birthFlash * mix(0.86, 0.56, isLight));
+
+            // Keep wave crisp all the way to the accelerating far edge exit.
+            float lifeFade = 1.0 - smoothstep(0.86, 1.0, progress);
+            float bodyFade = mix(1.0, 0.68, pow(max(progress, 0.0001), 1.2)) * lifeFade;
 
             // 1. Wide asymmetric atmospheric glow around the leading crest.
-            float fwdSpread = clamp(outerR * 0.14 + stroke * 0.90, 56.0, 190.0);
-            float backSpread = clamp(outerR * 0.24 + stroke * 1.95, 108.0, 320.0);
+            float fwdSpread = clamp(outerR * 0.15 + stroke * 0.85, 68.0, 210.0);
+            float backSpread = clamp(outerR * 0.24 + stroke * 1.65, 130.0, 360.0);
             float delta = dist - outerR;
             float normD = delta >= 0.0 ? (delta / fwdSpread) : (-delta / backSpread);
-            float glowShape = normD < 1.0 ? pow(max(1.0 - normD, 0.0001), delta >= 0.0 ? 2.2 : 1.9) : 0.0;
-            // Keep the interior softly lifted while the ring is still young.
-            float haloA = glowShape * glowScale * mix(1.0, 0.65, progress) * lifeFade;
+            float glowShape = normD < 1.0 ? pow(max(1.0 - normD, 0.0001), delta >= 0.0 ? 2.1 : 1.85) : 0.0;
+            float haloA = glowShape * glowScale * mix(1.0, 0.72, progress) * birthBoost * lifeFade;
             if (haloA > 0.001) {
-                compositeOver(accRgb, accA, u_glow_color.rgb, haloA * u_glow_color.a);
+                compositeOver(accRgb, accA, liveGlowRgb, haloA * u_glow_color.a);
             }
 
-            // 2. Dynamic-width tapered ring band (sharp leading edge, silky wake).
+            // 2. Very wide -> narrow tapered ring band (sharp leading edge, silky wake).
             float outerCov = 1.0 - smoothstep(outerR - u_aa, outerR + u_aa, dist);
             float innerR = outerR - stroke;
             float bandU = clamp((outerR - dist) / max(stroke, 1.0), 0.0, 1.0);
             float innerCov = innerR > 0.0 ? smoothstep(innerR - u_aa, innerR + u_aa, dist) : 1.0;
-            float wakeProfile = pow(max(1.0 - bandU, 0.0001), 1.55);
-            // Slightly denser right behind the leading edge so the taper reads strongly.
-            float bodyA = outerCov * innerCov * wakeProfile * bodyScale * bodyFade;
+            float wakeProfile = pow(max(1.0 - bandU, 0.0001), 1.45);
+            float bodyA = outerCov * innerCov * wakeProfile * bodyScale * bodyFade * birthBoost;
             if (bodyA > 0.001) {
-                compositeOver(accRgb, accA, u_ring_color.rgb, bodyA * u_ring_color.a);
+                compositeOver(accRgb, accA, liveRingRgb, bodyA * u_ring_color.a);
             }
 
-            // 3. Flash highlight crest + tight forward bloom + quick origin burst.
-            float crestW = mix(11.0, 4.5, progress);
+            // 3. Flash highlight crest + tight forward bloom + dazzling spawn burst.
+            float crestW = mix(15.0, 4.5, progress);
             float backDist = max(outerR - dist, 0.0);
             float crest = outerCov * exp(-pow(max(backDist / crestW, 0.0001), 1.55));
-            float fwdRim = exp(-abs(delta) / (crestW * 0.85)) * 0.42;
-            float burst = exp(-progress * 8.0) * exp(-dist / mix(135.0, 65.0, progress)) * 0.72;
+            float fwdRim = exp(-abs(delta) / (crestW * 0.85)) * 0.48;
+            float burst = birthFlash * exp(-dist / mix(175.0, 75.0, progress)) * 0.90;
             float flashA = clamp(crest + fwdRim + burst, 0.0, 1.0) * flashScale * bodyFade;
             if (flashA > 0.001) {
-                compositeOver(accRgb, accA, u_flash_color.rgb, flashA * u_flash_color.a);
+                compositeOver(accRgb, accA, hotRing, flashA * u_flash_color.a);
             }
         }
 
-        // 4. Persistent edge afterglow where the crest swept across this surface's rims.
+        // 4. Fixed-duration wide edge afterglow across ALL edges (horizontal, vertical, rounded).
         if (edgeStrength > 0.001) {
             float eGlow = 0.0;
             float eFlash = 0.0;
             if (u_corner_radius > 0.0) {
                 float eDist = max(0.0, -cardSdf);
-                edgeContribution(eDist, dist, seedR, travelR, invCurve, elapsedRatio, 22.0, eGlow, eFlash);
+                edgeContribution(eDist, dist, seedR, travelR, invCurve, elapsedMs, durationMs,
+                                 36.0, 4.0, 16.0, 0.78, 0.46, eGlow, eFlash);
             } else {
                 float dTop = v_local.y;
                 float dBot = u_node_size.y - v_local.y;
                 float dLeft = v_local.x;
                 float dRight = u_node_size.x - v_local.x;
                 edgeContribution(dTop, length(u_host_origin + vec2(v_local.x, 0.0) - origin),
-                                 seedR, travelR, invCurve, elapsedRatio, 28.0, eGlow, eFlash);
+                                 seedR, travelR, invCurve, elapsedMs, durationMs,
+                                 36.0, 4.2, 18.0, 0.78, 0.48, eGlow, eFlash);
                 edgeContribution(dBot, length(u_host_origin + vec2(v_local.x, u_node_size.y) - origin),
-                                 seedR, travelR, invCurve, elapsedRatio, 28.0, eGlow, eFlash);
+                                 seedR, travelR, invCurve, elapsedMs, durationMs,
+                                 36.0, 4.2, 18.0, 0.78, 0.48, eGlow, eFlash);
+                // Wider reach on left/right ends so glow clearly pours past bar end accent rules.
                 edgeContribution(dLeft, length(u_host_origin + vec2(0.0, v_local.y) - origin),
-                                 seedR, travelR, invCurve, elapsedRatio, 28.0, eGlow, eFlash);
+                                 seedR, travelR, invCurve, elapsedMs, durationMs,
+                                 72.0, 6.0, 28.0, 0.86, 0.54, eGlow, eFlash);
                 edgeContribution(dRight, length(u_host_origin + vec2(u_node_size.x, v_local.y) - origin),
-                                 seedR, travelR, invCurve, elapsedRatio, 28.0, eGlow, eFlash);
+                                 seedR, travelR, invCurve, elapsedMs, durationMs,
+                                 72.0, 6.0, 28.0, 0.86, 0.54, eGlow, eFlash);
             }
             if (eGlow > 0.001) {
                 compositeOver(accRgb, accA, u_glow_color.rgb, eGlow * edgeGlowScale * u_glow_color.a);
@@ -216,11 +236,6 @@ void main() {
     gl_FragColor = vec4(accRgb * outScale, finalA);
 }
 )";
-
-float smoothstep01(float x) {
-    const float t = clamp(x, 0.f, 1.f);
-    return t * t * (3.f - 2.f * t);
-}
 
 class RippleProgram final : public RenderExtension {
   public:
@@ -318,10 +333,10 @@ void RippleProgram::draw(const CustomDrawContext &context,
         packed[size_t(i) * 4 + 1] = s.originY;
         packed[size_t(i) * 4 + 2] = s.outerRadius;
         packed[size_t(i) * 4 + 3] = s.stroke;
-        meta[size_t(i) * 4 + 0] = s.elapsedRatio;
+        meta[size_t(i) * 4 + 0] = s.elapsedMs;
         meta[size_t(i) * 4 + 1] = s.travelRadius;
         meta[size_t(i) * 4 + 2] = s.progress;
-        meta[size_t(i) * 4 + 3] = 0.f;
+        meta[size_t(i) * 4 + 3] = s.durationMs;
     }
     const float aa = 0.5f / max(min(context.pixelScaleX, context.pixelScaleY), 0.01f);
 
@@ -354,7 +369,7 @@ void RippleProgram::draw(const CustomDrawContext &context,
 } // namespace
 
 float RipplePulseService::totalLifeMs(float ringDurationMs) {
-    return ringDurationMs * (1.f + kEdgeTailRatio);
+    return ringDurationMs + kEdgeTailMs;
 }
 
 bool RipplePulseService::matchesOutput(const Ring &ring, string_view outputName) {
@@ -373,8 +388,8 @@ float RipplePulseService::coverRadius(float originX, float originY, float width,
     return sqrtf(farX * farX + farY * farY);
 }
 
-float RipplePulseService::travelRadius(float cover, float stroke) {
-    return cover + max(0.f, stroke) * 0.35f;
+float RipplePulseService::travelRadius(float cover, float /*stroke*/) {
+    return cover + kMinStroke * 0.5f + 24.f;
 }
 
 float RipplePulseService::ringDiameter(float progress, float travelRadiusValue, float seedDiameter) {
@@ -386,9 +401,7 @@ float RipplePulseService::ringDiameter(float progress, float travelRadiusValue, 
 
 float RipplePulseService::ringWidth(float progress) {
     const float t = clamp(progress, 0.f, 1.f);
-    const float swell = 0.62f + 0.38f * smoothstep01(t / 0.09f);
-    const float taper = 0.20f + 0.80f * powf(1.f - t, 1.35f);
-    return clamp(kPeakStroke * swell * taper, kMinStroke, kPeakStroke);
+    return kMinStroke + (kPeakStroke - kMinStroke) * powf(1.f - t, 1.55f);
 }
 
 Color RipplePulseService::ringColor(bool light, Color accent) {
@@ -406,7 +419,7 @@ RipplePulseService::Palette RipplePulseService::paletteFor(bool light, Color acc
     return {
         .ring = blendColor(accent, hex("#FFFFFF"), 0.28f),
         .glow = accent,
-        .flash = blendColor(accent, hex("#FFFFFF"), 0.86f),
+        .flash = blendColor(accent, hex("#FFFFFF"), 0.88f),
     };
 }
 
@@ -476,16 +489,16 @@ int RipplePulseService::collect(string_view outputName, float screenWidth, float
             break;
         if (!matchesOutput(ring, outputName) || ring.durationMs <= 0.f)
             continue;
-        const float elapsedMs = float(nowUs - ring.startedAtUs) * 0.001f;
+        const float elapsedMs = max(0.f, float(nowUs - ring.startedAtUs) * 0.001f);
         if (elapsedMs >= totalLifeMs(ring.durationMs))
             continue;
-        const float elapsedRatio = max(0.f, elapsedMs / ring.durationMs);
-        const float progress = clamp(elapsedRatio, 0.f, 1.f);
+        const float progress = clamp(elapsedMs / ring.durationMs, 0.f, 1.f);
         const float cover = coverRadius(ring.originX, ring.originY, screenWidth, screenHeight);
         const float travel = travelRadius(cover, kPeakStroke);
         const float outerR = ringDiameter(progress, travel, kSeedDiameter) * 0.5f;
         const float stroke = ringWidth(progress);
-        out[size_t(count++)] = {ring.originX, ring.originY, outerR, stroke, elapsedRatio, travel, progress};
+        out[size_t(count++)] = {ring.originX, ring.originY, outerR, stroke, elapsedMs, travel, progress,
+                                ring.durationMs};
     }
     return count;
 }
@@ -505,8 +518,8 @@ bool RippleNode::sync(const RipplePulseService &service, string_view outputName,
             const auto &a = next[size_t(i)];
             const auto &b = samples[size_t(i)];
             if (a.originX != b.originX || a.originY != b.originY || a.outerRadius != b.outerRadius ||
-                a.stroke != b.stroke || a.elapsedRatio != b.elapsedRatio || a.travelRadius != b.travelRadius ||
-                a.progress != b.progress) {
+                a.stroke != b.stroke || a.elapsedMs != b.elapsedMs || a.travelRadius != b.travelRadius ||
+                a.progress != b.progress || a.durationMs != b.durationMs) {
                 changed = true;
                 break;
             }
