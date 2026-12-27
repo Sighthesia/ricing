@@ -2,9 +2,13 @@
 #include "panel.h"
 #include "resources.h"
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
+#include <fcntl.h>
 #include <glib.h>
+#include <spawn.h>
 #include <sys/wait.h>
+#include <unistd.h>
 
 using namespace std;
 
@@ -147,10 +151,14 @@ void AppThemeService::workerLoop() {
 }
 
 void AppThemeService::run(const Command &command) {
-    vector<gchar *> argv;
+    // posix_spawnp, not g_spawn_sync: concurrent g_spawn_sync calls from the
+    // palette/preview workers can lose the child-exit wakeup and hang this
+    // worker forever, after which its queue never drains again. posix_spawn
+    // involves no main context, so it cannot race the other workers.
+    vector<char *> argv;
     argv.reserve(command.argv.size() + 1);
     for (const auto &arg : command.argv)
-        argv.push_back(const_cast<gchar *>(arg.c_str()));
+        argv.push_back(const_cast<char *>(arg.c_str()));
     argv.push_back(nullptr);
 
     // The release bundle is immutable; keep Python from writing __pycache__
@@ -158,26 +166,33 @@ void AppThemeService::run(const Command &command) {
     gchar **env = g_get_environ();
     env = g_environ_setenv(env, "PYTHONDONTWRITEBYTECODE", "1", TRUE);
 
-    gchar *out = nullptr;
-    gchar *err = nullptr;
-    gint status = 0;
-    GError *error = nullptr;
-    const gboolean spawned = g_spawn_sync(nullptr, argv.data(), env, GSpawnFlags(G_SPAWN_SEARCH_PATH), nullptr,
-                                          nullptr, &out, &err, &status, &error);
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    if (const int in = open("/dev/null", O_RDONLY); in >= 0) {
+        posix_spawn_file_actions_adddup2(&actions, in, STDIN_FILENO);
+        posix_spawn_file_actions_addclose(&actions, in);
+    }
+    if (const int out = open("/dev/null", O_WRONLY); out >= 0) {
+        posix_spawn_file_actions_adddup2(&actions, out, STDOUT_FILENO);
+        posix_spawn_file_actions_adddup2(&actions, out, STDERR_FILENO);
+        posix_spawn_file_actions_addclose(&actions, out);
+    }
+
+    pid_t pid = 0;
+    const int spawned = posix_spawnp(&pid, argv[0], &actions, nullptr, argv.data(), env);
+    posix_spawn_file_actions_destroy(&actions);
     g_strfreev(env);
-    g_free(out);
-    g_free(err);
-    if (!spawned) {
+    if (spawned != 0) {
         trace("app_theme_failed", "kind=%s reason=spawn", command.kind.c_str());
-        if (error)
-            g_error_free(error);
         return;
     }
-    if (error) {
-        g_error_free(error);
-    }
-    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-        const int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    int status = 0;
+    pid_t waited;
+    do {
+        waited = waitpid(pid, &status, 0);
+    } while (waited < 0 && errno == EINTR);
+    if (waited < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        const int code = waited >= 0 && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
         trace("app_theme_failed", "kind=%s mode=%s rc=%d", command.kind.c_str(), command.mode.c_str(), code);
         return;
     }
