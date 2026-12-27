@@ -69,8 +69,8 @@ float unionAlpha(float a, float b) {
     return a + b - a * b;
 }
 
-void edgeContribution(float edgeDist, float dEdge, float seedR, float travelR,
-                      float invCurve, float elapsedMs, float durationMs,
+void edgeContribution(float edgeDist, float dEdge, float outerR, float seedR, float travelR,
+                      float invCurve, float elapsedMs, float durationMs, float aa,
                       float maxGlowDist, float rimSpan, float bleedSpan,
                       float rimWeight, float bleedWeight,
                       inout float accGlow, inout float accFlash) {
@@ -82,16 +82,21 @@ void edgeContribution(float edgeDist, float dEdge, float seedR, float travelR,
     if (rawNorm > 1.02) {
         return;
     }
-    float hitT = pow(clamp(rawNorm, 0.0001, 1.0), invCurve);
-    float hitAgeMs = elapsedMs - hitT * durationMs;
-    if (hitAgeMs < -32.0 || hitAgeMs > kEdgeTailMs) {
+    // Gate arrival in spatial pixels (never negative wall-clock ms), so accelerating
+    // waves never ignite an edge before the crest physically reaches it.
+    float overshoot = outerR - dEdge;
+    if (elapsedMs < durationMs && overshoot < -aa) {
         return;
     }
-    float arrival = smoothstep(-30.0, 6.0, hitAgeMs);
+    float hitT = pow(clamp(rawNorm, 0.0001, 1.0), invCurve);
+    float hitAgeMs = max(0.0, elapsedMs - hitT * durationMs);
+    if (hitAgeMs > kEdgeTailMs) {
+        return;
+    }
+    float arrival = elapsedMs < durationMs ? smoothstep(-aa, 3.0, overshoot) : 1.0;
     float tailFade = 1.0 - smoothstep(kEdgeTailMs * 0.54, kEdgeTailMs, hitAgeMs);
-    float posAgeMs = max(hitAgeMs, 0.0);
-    float linger = exp(-posAgeMs / 460.0) * tailFade;
-    float spark = exp(-pow(max(posAgeMs / 95.0, 0.0001), 1.35)) * arrival;
+    float linger = exp(-hitAgeMs / 460.0) * tailFade;
+    float spark = exp(-pow(max(hitAgeMs / 95.0, 0.0001), 1.35)) * arrival;
 
     float rim = exp(-edgeDist / rimSpan);
     float bleed = exp(-edgeDist / bleedSpan);
@@ -211,7 +216,7 @@ void main() {
             float eFlash = 0.0;
             if (u_corner_radius > 0.0) {
                 float eDist = max(0.0, -cardSdf);
-                edgeContribution(eDist, dist, seedR, travelR, invCurve, elapsedMs, durationMs,
+                edgeContribution(eDist, dist, outerR, seedR, travelR, invCurve, elapsedMs, durationMs, u_aa,
                                  36.0, 4.0, 16.0, 0.78, 0.46, eGlow, eFlash);
             } else {
                 float dTop = v_local.y;
@@ -219,17 +224,17 @@ void main() {
                 float dLeft = v_local.x;
                 float dRight = u_node_size.x - v_local.x;
                 edgeContribution(dTop, length(u_host_origin + vec2(v_local.x, 0.0) - origin),
-                                 seedR, travelR, invCurve, elapsedMs, durationMs,
+                                 outerR, seedR, travelR, invCurve, elapsedMs, durationMs, u_aa,
                                  36.0, 4.2, 18.0, 0.78, 0.48, eGlow, eFlash);
                 edgeContribution(dBot, length(u_host_origin + vec2(v_local.x, u_node_size.y) - origin),
-                                 seedR, travelR, invCurve, elapsedMs, durationMs,
+                                 outerR, seedR, travelR, invCurve, elapsedMs, durationMs, u_aa,
                                  36.0, 4.2, 18.0, 0.78, 0.48, eGlow, eFlash);
                 // Wider reach on left/right ends so glow clearly pours past bar end accent rules.
                 edgeContribution(dLeft, length(u_host_origin + vec2(0.0, v_local.y) - origin),
-                                 seedR, travelR, invCurve, elapsedMs, durationMs,
+                                 outerR, seedR, travelR, invCurve, elapsedMs, durationMs, u_aa,
                                  72.0, 6.0, 28.0, 0.86, 0.54, eGlow, eFlash);
                 edgeContribution(dRight, length(u_host_origin + vec2(u_node_size.x, v_local.y) - origin),
-                                 seedR, travelR, invCurve, elapsedMs, durationMs,
+                                 outerR, seedR, travelR, invCurve, elapsedMs, durationMs, u_aa,
                                  72.0, 6.0, 28.0, 0.86, 0.54, eGlow, eFlash);
             }
             if (eGlow > 0.001) {
