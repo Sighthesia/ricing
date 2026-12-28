@@ -281,9 +281,9 @@ struct PreferencesPage::Impl {
         fieldColor = role(6);
         resetColor = role(7);
         resetHover = role(8);
-        // Match Flyout and RightSidebar light body bed (railInk < panelBg < section < face)
-        // so gaps, notifications, and system sections share one cohesive tinted ladder.
-        panelBg = look.light ? lerpColor(look.railInk, sectionColor, .35f) : look.surface;
+        // Match RightSidebar light ladder (railInk < panelBg < section < face)
+        // so gaps stay evenly stepped between rail and tinted section blocks.
+        panelBg = look.light ? lerpColor(look.railInk, sectionColor, .50f) : look.surface;
         rowHover = look.light ? look.hoverWash : track;
         menuBg = withAlpha(look.surface, 0xF5 / 255.f);
         menuHover = look.light ? look.hoverWash : hex("#FFFFFF24");

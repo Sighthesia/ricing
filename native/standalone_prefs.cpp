@@ -543,10 +543,10 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look,
     const Color white = hex("#FFFFFF");
     const Color settingsRail = !adapted ? (light ? hex("#DDD8E6") : hex("#131217"))
                                         : (light ? mixColor(palette->surfaceContainerHighest,
-                                                            palette->surfaceContainerHigh, .30f)
+                                                            palette->surfaceContainerHigh, .55f)
                                                  : qtDarker(palette->surface, 1.15f));
     const Color sectionC = adapted ? (light ? mixColor(palette->surfaceContainerHigh,
-                                                       palette->surfaceContainerLow, .50f)
+                                                       palette->surfaceContainerLow, .60f)
                                             : palette->surfaceContainerHigh)
                                    : (light ? hex("#ECE8F2") : hex("#282532"));
     const Color navC = adapted ? withAlpha(palette->onSurfaceVariant, light ? .78f : .62f)

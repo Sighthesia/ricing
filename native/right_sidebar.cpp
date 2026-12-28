@@ -852,9 +852,9 @@ void RightSidebar::Impl::rebuild(Renderer &r) {
     sectionBg = look.section;
     cardBg = look.face;
     cardHoverBg = look.hoverFill;
-    // Match Flyout's tinted light body bed (railInk < panelBg < section < face)
-    // so direct cards and section blocks lift cleanly without near-white backgrounds.
-    panelBg = look.light ? blendColor(look.railInk, sectionBg, .35f) : look.surface;
+    // Keep panelBg halfway between railInk and tinted section (railInk < panelBg < section < face)
+    // so section gaps and the Notifications bed stay clearly stepped without double-darkening.
+    panelBg = look.light ? blendColor(look.railInk, sectionBg, .50f) : look.surface;
     dividerCol = look.light ? withAlpha(look.ink, 0.14f) : withAlpha(ink, 0.12f);
     notifRailBg = look.light ? look.railInk : rgba(cardBg.r * 0.71f, cardBg.g * 0.71f, cardBg.b * 0.71f, 1.f);
     greenCol = look.light ? hex("#5A8500") : hex("#88B300");
