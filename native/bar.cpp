@@ -209,8 +209,13 @@ class BarScene {
     vector<function<void(Renderer &)>> updates;
     launcher::Trail marker;
     int markerKey = -1;
+    int markerSerial = 1;
     uint64_t markerTargetWinId = 0, markerTargetWsId = 0;
-    float markerTargetSlot = 0.f;
+    float markerTargetRelX = 0.f;
+    bool markerUseDest = false;
+    uint64_t markerOwnerWinId = 0, markerOwnerWsId = 0;
+    int markerOwnerSlot = -1;
+    vector<uint64_t> markerOwnerWsWins;
     Tween activeX, activeWidth;
     Box *activeFill = nullptr;
     bool light = false, hadActive = false, lastSeconds = false;
@@ -1429,20 +1434,51 @@ class BarScene {
                     focusedIconShown = true;
                     underline = box(*content, accentColor);
                     marker.pulse.mount(*content, badgeLook, 0.f, true);
-                    markerKey = int(win->id & 0x7fffffff);
+                    vector<uint64_t> curWsWins;
+                    curWsWins.reserve(wins.size());
+                    for (auto *w2 : wins)
+                        curWsWins.push_back(w2->id);
+                    ranges::sort(curWsWins);
+                    const bool sameOwner = markerOwnerWinId == win->id;
+                    const bool movedWs = sameOwner && markerOwnerWsId != ws.id;
+                    const bool swappedSlot = sameOwner && markerOwnerWsId == ws.id && markerOwnerSlot != k &&
+                                             curWsWins == markerOwnerWsWins;
+                    const bool triggerTrail = !sameOwner || movedWs || swappedSlot;
+                    if (triggerTrail) {
+                        markerKey = markerSerial++;
+                        if (markerSerial < 1)
+                            markerSerial = 1;
+                        markerUseDest = true;
+                    }
+                    markerOwnerWinId = win->id;
+                    markerOwnerWsId = ws.id;
+                    markerOwnerSlot = k;
+                    markerOwnerWsWins = std::move(curWsWins);
                     markerTargetWinId = win->id;
-                    markerTargetWsId = 0;
-                    marker.target(markerKey, st.x.current - 3.f, reduce || !marker.placed);
+                    markerTargetWsId = ws.id;
+                    markerTargetRelX = ix - contentX;
+                    const float targetX = markerUseDest ? (curBadgeX + markerTargetRelX - 3.f) : (st.x.current - 3.f);
+                    marker.target(markerKey, targetX, reduce || !marker.placed);
                 }
             }
             if (ws.active && !focusedIconShown) {
                 underline = box(*content, accentColor);
                 marker.pulse.mount(*content, badgeLook, 0.f, true);
-                markerKey = -int(ws.index) - 1;
+                const bool sameEmptyWs = markerOwnerWinId == 0 && markerOwnerWsId == ws.id;
+                if (!sameEmptyWs) {
+                    markerKey = markerSerial++;
+                    if (markerSerial < 1)
+                        markerSerial = 1;
+                    markerUseDest = true;
+                }
+                markerOwnerWinId = 0;
+                markerOwnerWsId = ws.id;
+                markerOwnerSlot = -1;
+                markerOwnerWsWins.clear();
                 markerTargetWinId = 0;
                 markerTargetWsId = ws.id;
-                markerTargetSlot = slot;
-                const float target = curBadgeX + slot / 2.f - 10.f;
+                markerTargetRelX = slot * 0.5f - 10.f;
+                const float target = curBadgeX + markerTargetRelX;
                 marker.target(markerKey, target - 3.f, reduce || !marker.placed);
             }
             sx += w + 6.f;
@@ -2839,9 +2875,8 @@ class BarScene {
         clockDialHand = nullptr;
         spaces.clear();
         activeFill = underline = nullptr;
-        markerKey = -1;
         markerTargetWinId = markerTargetWsId = 0;
-        markerTargetSlot = 0.f;
+        markerTargetRelX = 0.f;
         rippleNode = nullptr;
         wsViewportNode = wsScrollInner = wsLeftCueNode = wsRightCueNode = nullptr;
         wsLeftCueGrad = wsRightCueGrad = nullptr;
@@ -4002,14 +4037,19 @@ class BarScene {
         }
         if (underline) {
             if (markerTargetWinId) {
-                if (auto it = wsIcons.find(markerTargetWinId); it != wsIcons.end())
-                    marker.target(markerKey, it->second.x.current - 3.f, reduce || !marker.placed);
+                auto bIt = wsBadges.find(markerTargetWsId);
+                auto wIt = wsIcons.find(markerTargetWinId);
+                if (markerUseDest && bIt != wsBadges.end())
+                    marker.target(markerKey, bIt->second.x.current + markerTargetRelX - 3.f, reduce || !marker.placed);
+                else if (wIt != wsIcons.end())
+                    marker.target(markerKey, wIt->second.x.current - 3.f, reduce || !marker.placed);
             } else if (markerTargetWsId) {
-                if (auto it = wsBadges.find(markerTargetWsId); it != wsBadges.end())
-                    marker.target(markerKey, it->second.x.current + markerTargetSlot * 0.5f - 13.f,
-                                  reduce || !marker.placed);
+                if (auto bIt = wsBadges.find(markerTargetWsId); bIt != wsBadges.end())
+                    marker.target(markerKey, bIt->second.x.current + markerTargetRelX - 3.f, reduce || !marker.placed);
             }
             moving |= marker.paint(*underline, bar.barHeight() - 9, 26, 3, false, light);
+            if (!marker.start)
+                markerUseDest = false;
         }
         auto &controls = host.controls;
         if (controls.spectrum) {
