@@ -1063,12 +1063,18 @@ struct WindowHintView::Impl {
     void syncIndicatorFlashStyle(const Look &look) {
         if (!indFlashBleed || !indFlashWash)
             return;
-        Color glow = look.tickHalo;
+        // On light surfaces, palette's tick (#FFFFFF) and tickHalo (~99% white) vanish.
+        // Use a rich accent outer bloom + crisp bright-accent inner sheen so the indicator
+        // highlight remains clearly visible on white backgrounds; dark mode is unchanged.
+        const bool glowOn = look.tickHalo.a > 0.001f;
+        const Color glow = glowOn ? (look.light ? blendColor(look.accent, hex("#000000"), 0.10f) : look.tickHalo)
+                                  : transparent;
+        const Color wash = look.light ? blendColor(look.accent, hex("#FFFFFF"), 0.55f) : look.tick;
         indFlashBleed->setStyle({.fill = withAlpha(glow, glow.a * (look.light ? 1.f : 0.7f)),
                                  .radius = kIndicatorRadius,
-                                 .softness = 8.f * 1.25f,
+                                 .softness = (look.light ? 10.f : 8.f) * 1.25f,
                                  .outerShadow = true});
-        indFlashWash->setFill(look.tick);
+        indFlashWash->setFill(wash);
     }
 
     void populateEmptySlot(Node &parent, Renderer &r, const Look &look, EmptySlotNode &slot, const string &text,
@@ -1226,6 +1232,9 @@ struct WindowHintView::Impl {
     bool prepare(Renderer &r, const Look &look, bool reduce) {
         if (!clipRoot)
             return false;
+        if (look.light != cachedLook.light || !(look.accent == cachedLook.accent) ||
+            !(look.tick == cachedLook.tick) || !(look.tickHalo == cachedLook.tickHalo))
+            syncIndicatorFlashStyle(look);
         cachedLook = look;
         bool moving = false;
         const long long now = micros();
@@ -1476,12 +1485,12 @@ struct WindowHintView::Impl {
                 indFlashBleed->setVisible(false);
                 indFlashWash->setVisible(false);
             } else {
-                const float washPeak = look.light ? 0.55f : 0.30f;
+                const float washPeak = look.light ? 0.68f : 0.30f;
                 place(*indFlashBleed, indX, barTop, kIndicatorThickness, barLen);
                 place(*indFlashWash, indX, barTop, kIndicatorThickness, barLen);
                 indFlashBleed->setVisible(true);
                 indFlashWash->setVisible(true);
-                indFlashBleed->setOpacity(min(1.f, 2.f * 0.55f * level));
+                indFlashBleed->setOpacity(min(1.f, (look.light ? 1.35f : 1.1f) * level));
                 indFlashWash->setOpacity(washPeak * level);
                 moving = true;
             }

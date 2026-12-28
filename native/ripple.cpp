@@ -50,7 +50,6 @@ uniform vec4 u_ring_color;
 uniform vec4 u_glow_color;
 uniform vec4 u_flash_color;
 uniform vec4 u_params; // x=seedR, y=invCurve, z=intensity, w=edgeStrength
-uniform float u_light;
 uniform int u_ring_count;
 uniform vec4 u_rings[10];     // xy=origin, z=outerR, w=stroke
 uniform vec4 u_ring_meta[10]; // x=elapsedMs, y=travelR, z=progress, w=durationMs
@@ -152,13 +151,11 @@ void main() {
     float invCurve = u_params.y;
     float intensity = u_params.z;
     float edgeStrength = u_params.w;
-    float isLight = u_light;
-
-    float glowScale = mix(0.44, 0.42, isLight) * intensity;
-    float bodyScale = mix(0.72, 0.64, isLight) * intensity;
-    float flashScale = mix(0.92, 0.70, isLight) * intensity;
-    float edgeGlowScale = mix(0.78, 0.66, isLight) * edgeStrength;
-    float edgeFlashScale = mix(0.88, 0.68, isLight) * edgeStrength;
+    float glowScale = 0.44 * intensity;
+    float bodyScale = 0.72 * intensity;
+    float flashScale = 0.92 * intensity;
+    float edgeGlowScale = 0.78 * edgeStrength;
+    float edgeFlashScale = 0.88 * edgeStrength;
 
     vec2 screenPos = u_host_origin + p;
     vec3 accRgb = vec3(0.0);
@@ -183,22 +180,16 @@ void main() {
             // Hold the opening flash brightly through launch (0..0.14) so it clears widget icons
             // and reaches the bar from toast cards, then smoothly cool into normal accent by 0.46.
             float birthFlash = pow(max(1.0 - smoothstep(0.14, 0.46, progress), 0.0001), 1.35);
-            float birthBoost = 1.0 + mix(0.45, 0.52, isLight) * birthFlash;
+            float birthBoost = 1.0 + 0.45 * birthFlash;
 
-            // Dark mode flashes incandescent white -> normal accent.
-            // Light mode cannot flash white on a white bar; instead it flashes a deep,
-            // ultra-saturated electric accent (plus a crisp inner white crest spark) -> normal accent.
-            float ringLuma = dot(u_ring_color.rgb, vec3(0.299, 0.587, 0.114));
-            vec3 vividAccent = clamp(mix(vec3(ringLuma), u_ring_color.rgb, 1.85), 0.0, 1.0);
-            vec3 lightFlashBody = clamp(vividAccent * 0.78, 0.0, 1.0);
-            vec3 lightFlashGlow = clamp(vividAccent * 0.90, 0.0, 1.0);
+            // Use the same incandescent white highlight flash in both dark and light modes;
+            // the saturated accent ring/glow underneath frames it sharply on light bars.
+            vec3 hotRing = vec3(1.0);
+            vec3 hotGlow = mix(u_flash_color.rgb, vec3(1.0), 0.72);
+            vec3 crestRgb = vec3(1.0);
 
-            vec3 hotRing = mix(vec3(1.0), lightFlashBody, isLight);
-            vec3 hotGlow = mix(mix(u_flash_color.rgb, vec3(1.0), 0.72), lightFlashGlow, isLight);
-            vec3 crestRgb = mix(vec3(1.0), mix(vividAccent, vec3(1.0), 0.35), isLight);
-
-            vec3 liveRingRgb = mix(u_ring_color.rgb, hotRing, birthFlash * mix(0.95, 0.90, isLight));
-            vec3 liveGlowRgb = mix(u_glow_color.rgb, hotGlow, birthFlash * mix(0.90, 0.85, isLight));
+            vec3 liveRingRgb = mix(u_ring_color.rgb, hotRing, birthFlash * 0.95);
+            vec3 liveGlowRgb = mix(u_glow_color.rgb, hotGlow, birthFlash * 0.90);
 
             // Keep wave crisp all the way to the accelerating far edge exit.
             float lifeFade = 1.0 - smoothstep(0.86, 1.0, progress);
@@ -280,7 +271,7 @@ void main() {
                 float dFreeEdge = length(u_host_origin + vec2(p.x, edgeY) - origin);
                 edgeContribution(outDist, dFreeEdge, outerR, seedR, travelR, invCurve, elapsedMs, durationMs, u_aa,
                                  outBleed, 4.6, 15.0, 0.80, 0.52, eGlow, eFlash);
-                sideMask = outEnv * mix(0.92, 0.86, isLight);
+                sideMask = outEnv * 0.92;
             }
             if (eGlow > 0.001) {
                 compositeOver(accRgb, accA, u_glow_color.rgb, eGlow * sideMask * edgeGlowScale * u_glow_color.a);
@@ -307,7 +298,7 @@ class RippleProgram final : public RenderExtension {
     void draw(const CustomDrawContext &context,
               const array<RipplePulseService::Sample, RipplePulseService::kMaxRings> &rings, int count,
               float hostOriginX, float hostOriginY, float hostRectX, float hostRectY, float hostRectW, float hostRectH,
-              float outBleed, float cornerRadius, bool light, float intensity, float edgeStrength,
+              float outBleed, float cornerRadius, float intensity, float edgeStrength,
               const RipplePulseService::Palette &palette) const;
 
   private:
@@ -326,7 +317,6 @@ class RippleProgram final : public RenderExtension {
     GLint m_glowColor = -1;
     GLint m_flashColor = -1;
     GLint m_params = -1;
-    GLint m_light = -1;
     GLint m_ringCount = -1;
     GLint m_rings = -1;
     GLint m_ringMeta = -1;
@@ -352,7 +342,6 @@ void RippleProgram::ensureInitialized() {
         m_glowColor = glGetUniformLocation(m_program.id(), "u_glow_color");
         m_flashColor = glGetUniformLocation(m_program.id(), "u_flash_color");
         m_params = glGetUniformLocation(m_program.id(), "u_params");
-        m_light = glGetUniformLocation(m_program.id(), "u_light");
         m_ringCount = glGetUniformLocation(m_program.id(), "u_ring_count");
         m_rings = glGetUniformLocation(m_program.id(), "u_rings");
         m_ringMeta = glGetUniformLocation(m_program.id(), "u_ring_meta");
@@ -360,7 +349,7 @@ void RippleProgram::ensureInitialized() {
         m_opacity = glGetUniformLocation(m_program.id(), "u_opacity");
         if (m_position < 0 || m_surfaceSize < 0 || m_quadSize < 0 || m_transform < 0 || m_hostOrigin < 0 ||
             m_nodeSize < 0 || m_hostRect < 0 || m_outBleed < 0 || m_cornerRadius < 0 || m_ringColor < 0 ||
-            m_glowColor < 0 || m_flashColor < 0 || m_params < 0 || m_light < 0 || m_ringCount < 0 || m_rings < 0 ||
+            m_glowColor < 0 || m_flashColor < 0 || m_params < 0 || m_ringCount < 0 || m_rings < 0 ||
             m_ringMeta < 0 || m_aa < 0 || m_opacity < 0)
             throw runtime_error("missing ripple shader location");
     } catch (const exception &error) {
@@ -375,7 +364,7 @@ void RippleProgram::destroy() {
     m_program.destroy();
     m_position = m_surfaceSize = m_quadSize = m_transform = -1;
     m_hostOrigin = m_nodeSize = m_hostRect = m_outBleed = m_cornerRadius = -1;
-    m_ringColor = m_glowColor = m_flashColor = m_params = m_light = -1;
+    m_ringColor = m_glowColor = m_flashColor = m_params = -1;
     m_ringCount = m_rings = m_ringMeta = m_aa = m_opacity = -1;
 }
 
@@ -384,7 +373,7 @@ void RippleProgram::abandon() noexcept { m_program.abandon(); }
 void RippleProgram::draw(const CustomDrawContext &context,
                          const array<RipplePulseService::Sample, RipplePulseService::kMaxRings> &rings, int count,
                          float hostOriginX, float hostOriginY, float hostRectX, float hostRectY, float hostRectW,
-                         float hostRectH, float outBleed, float cornerRadius, bool light, float intensity,
+                         float hostRectH, float outBleed, float cornerRadius, float intensity,
                          float edgeStrength, const RipplePulseService::Palette &palette) const {
     if (!m_program.isValid() || count <= 0 || context.width <= 0.f || context.height <= 0.f ||
         context.surfaceWidth <= 0.f || context.surfaceHeight <= 0.f || context.opacity <= 0.f)
@@ -422,7 +411,6 @@ void RippleProgram::draw(const CustomDrawContext &context,
     glUniform4f(m_flashColor, palette.flash.r, palette.flash.g, palette.flash.b, palette.flash.a);
     glUniform4f(m_params, RipplePulseService::kSeedDiameter * 0.5f, 1.f / RipplePulseService::kRadiusCurve,
                 max(0.f, intensity), max(0.f, edgeStrength));
-    glUniform1f(m_light, light ? 1.f : 0.f);
     glUniform1i(m_ringCount, n);
     glUniform4fv(m_rings, RipplePulseService::kMaxRings, packed.data());
     glUniform4fv(m_ringMeta, RipplePulseService::kMaxRings, meta.data());
@@ -483,7 +471,7 @@ RipplePulseService::Palette RipplePulseService::paletteFor(bool light, Color acc
         return {
             .ring = accent,
             .glow = blendColor(accent, hex("#000000"), 0.08f),
-            .flash = blendColor(accent, hex("#FFFFFF"), 0.25f),
+            .flash = blendColor(accent, hex("#FFFFFF"), 0.88f),
         };
     }
     return {
@@ -633,5 +621,5 @@ void RippleNode::draw(RenderBackend &backend, const CustomDrawContext &context) 
     auto &program = backend.extension<RippleProgram>();
     program.ensureInitialized();
     program.draw(context, samples, ringCount, hostOriginX, hostOriginY, hostRectX, hostRectY, hostRectW, hostRectH,
-                 outBleed, cornerRadius, light, intensity, edgeStrength, palette);
+                 outBleed, cornerRadius, intensity, edgeStrength, palette);
 }
