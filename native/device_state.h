@@ -48,6 +48,8 @@ struct DeviceState {
         std::string powerProfile;
         // apu-ac-cap governor mode ("auto" | "power-saver" | "performance"); auto follows AC state.
         std::string powerGovernorMode = "auto";
+        // Keep the governor mode across reboots (false = reset to auto on boot).
+        bool powerKeepOnReboot = false;
         // Extended UPower health & charge-limit telemetry
         std::string upowerPath;
         std::string vendor, model, technology;

@@ -23,8 +23,10 @@ ActiveProfile），与 watcher 冲突（~1.5s 内被纠正）。本次改为三�
 
 - **模式状态文件**：`/home/Sighthesia/.local/state/apu-ac-cap/mode`，内容
   `auto|performance|power-saver`，**用户可写**（shell/CLI 免授权切换）。
-- **重启回自动**：watcher 启动时若 `/run/apu-ac-cap-session` 标记不存在（=新开机），
-  写入 `auto` 并创建标记；标记存在（=watcher 崩溃重启）则保留当前模式。
+- **重启回自动**（可配置）：watcher 启动时若 `/run/apu-ac-cap-session` 标记不存在（=新开机），
+  读取 `/home/Sighthesia/.config/apu-ac-cap/reboot-reset`（`on`/缺省=复位 `auto`，
+  `off`=保留当前模式）并建标记；标记存在（=watcher 崩溃重启）始终保留当前模式。
+  切换命令：`apu-mode reboot-reset [on|off]`；afloat 电池页有同名开关。
 - **即时生效**：watcher 用 `Gio.FileMonitor` 监听模式文件，变更后 0.5s 应用。
   写入必须是 truncate 写（`printf %s >` / QFile truncate），**不得 rename 原子替换**
   （会换 inode 导致监听失效）。
@@ -59,6 +61,9 @@ ActiveProfile），与 watcher 冲突（~1.5s 内被纠正）。本次改为三�
 - AC-4: `apu-mode auto`（插电）等效 AC-3 终态。
 - AC-5: 删除 `/run/apu-ac-cap-session` 后重启 watcher（模拟开机）→ 模式文件复位 auto；
   保留标记重启 watcher（模拟崩溃重启）→ 模式保留。
+- AC-5b: `reboot-reset=off` 时新开机（无标记）保留当前模式；`on`/缺省复位 auto；
+  `apu-mode reboot-reset [on|off]` 读写该设置且 `apu-mode status` 显示 `reboot:` 行；
+  afloat 电池页「重启保留电源模式」开关写同一文件。
 - AC-6: afloat 源码改动仅限 `native/device_state.h`、`native/devices.{h,cpp}`、
   `native/controls.cpp`（快捷控制面板同一排按钮）、`native/right_sidebar_pages.cpp`，
   沿用既有模式/命名，编译留待后续；Conventional Commit。

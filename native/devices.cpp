@@ -942,6 +942,7 @@ struct Devices::Backend {
         ChargeLimitSet,
         ChargeScheduleSet,
         PowerProfileSet,
+        PowerKeepOnRebootSet,
         SyncPowerSettings,
         OutputsChanged,
         WifiToggle,
@@ -1300,6 +1301,24 @@ struct Devices::Backend {
         if (m != "performance" && m != "power-saver" && m != "auto")
             m = "auto";
         state.battery.powerGovernorMode = m;
+        std::ifstream rf("/home/Sighthesia/.config/apu-ac-cap/reboot-reset");
+        std::string r;
+        if (rf)
+            std::getline(rf, r);
+        state.battery.powerKeepOnReboot = trim(r) == "off";
+    }
+
+    void actionPowerKeepOnRebootSet(bool keep) {
+        // reboot-reset file: "off" keeps the governor mode across reboots,
+        // "on"/missing resets to auto (see apu-ac-cap-watcher.py).
+        std::error_code ec;
+        std::filesystem::create_directories("/home/Sighthesia/.config/apu-ac-cap", ec);
+        std::ofstream f("/home/Sighthesia/.config/apu-ac-cap/reboot-reset", std::ios::trunc);
+        if (!f)
+            return;
+        f << (keep ? "off" : "on");
+        pollPowerGovernor();
+        publishSnapshot();
     }
 
     void actionPowerProfileSet(const string &profile) {
@@ -2528,6 +2547,9 @@ struct Devices::Backend {
         case Action::PowerProfileSet:
             actionPowerProfileSet(command.arg);
             break;
+        case Action::PowerKeepOnRebootSet:
+            actionPowerKeepOnRebootSet(command.value != 0);
+            break;
         case Action::SyncPowerSettings:
             actionSyncPowerSettings();
             break;
@@ -2688,6 +2710,9 @@ void Devices::setChargeSchedule(bool enabled, string start, string end) {
     backend->send(Backend::Action::ChargeScheduleSet, std::move(start), enabled ? 1 : 0, std::move(end));
 }
 void Devices::setPowerProfile(string profile) { backend->send(Backend::Action::PowerProfileSet, std::move(profile)); }
+void Devices::setPowerKeepOnReboot(bool keep) {
+    backend->send(Backend::Action::PowerKeepOnRebootSet, {}, keep ? 1 : 0);
+}
 void Devices::syncPowerSettings() { backend->send(Backend::Action::SyncPowerSettings); }
 void Devices::notifyOutputsChanged() { backend->send(Backend::Action::OutputsChanged); }
 

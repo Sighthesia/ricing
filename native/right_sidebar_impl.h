@@ -261,6 +261,7 @@ struct SAction {
         ReducedMotionSet,
         ReduceEffectsToggle,
         PowerProfileSet,
+        PowerKeepOnRebootToggle,
         ChargeThresholdToggle,
         ChargeLimitSlider,
         ChargeLimitOff,

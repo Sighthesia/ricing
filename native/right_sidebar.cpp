@@ -2078,6 +2078,10 @@ void RightSidebar::Impl::invoke(const SAction &a) {
         if (host.standalone && !a.key.empty())
             host.standalone->setPowerProfile(a.key);
         break;
+    case SAction::PowerKeepOnRebootToggle:
+        if (host.standalone)
+            host.standalone->setPowerKeepOnReboot(!host.devices.battery.powerKeepOnReboot);
+        break;
     case SAction::ChargeThresholdToggle:
         if (host.standalone)
             host.standalone->setChargeThresholdEnabled(!host.devices.battery.chargeThresholdEnabled);

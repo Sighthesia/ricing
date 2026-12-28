@@ -799,6 +799,11 @@ float RightSidebar::Impl::buildBattery(Node &body, Renderer &r, float viewH) {
                 cy += profH + 6.f;
             }
 
+            twoLineToggleRow(*sb.body, r, 0.f, cy, innerW, "重启保留电源模式",
+                             "关闭时每次开机回到自动（插电性能 / 电池节能）", b.powerKeepOnReboot,
+                             {SAction::PowerKeepOnRebootToggle}, true);
+            cy += 54.f;
+
             // ChargeLimitRow + Custom Charge Limit Slider + Scheduled Smart Charging
             if (b.chargeThresholdSupported) {
                 string sub = (b.chargeThresholdSettingsSupported & 4)

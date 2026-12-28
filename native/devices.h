@@ -29,6 +29,7 @@ class Devices {
     void setChargeLimitPercent(int percent);
     void setChargeSchedule(bool enabled, std::string start, std::string end);
     void setPowerProfile(std::string profile);
+    void setPowerKeepOnReboot(bool keep);
     void syncPowerSettings();
     void notifyOutputsChanged();
 
