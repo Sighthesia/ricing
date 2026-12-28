@@ -541,12 +541,12 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look,
     const bool adapted = palette && palette->adapt && palette->valid;
     const bool light = palette ? palette->light : look.light;
     const Color white = hex("#FFFFFF");
-    const Color settingsRail = !adapted ? hex("#131217")
+    const Color settingsRail = !adapted ? (light ? hex("#DDD8E6") : hex("#131217"))
                                         : (light ? mixColor(palette->surfaceContainerHighest, palette->surface, .45f)
                                                  : qtDarker(palette->surface, 1.15f));
     const Color sectionC = adapted ? (light ? mixColor(palette->surfaceContainerHigh, white, .84f)
                                             : palette->surfaceContainerHigh)
-                                   : (light ? hex("#F2F0F7") : hex("#282532"));
+                                   : (light ? hex("#F5F3F9") : hex("#282532"));
     const Color navC = adapted ? withAlpha(palette->onSurfaceVariant, light ? .78f : .62f)
                                : (light ? withAlpha(look.muted, .78f) : hex("#8A8795"));
     const Color warningC = light ? qtDarker(hex("#E8A91C"), 1.6f) : hex("#E8A91C");

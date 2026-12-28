@@ -1481,7 +1481,7 @@ class Flyout final : public Surface {
         const bool plugged = useHost && b.pluggedIn;
         const bool warn = useHost ? (b.low || b.critical) : (pct >= 0 && pct <= 20 && !charging);
         const Color amber = look.light ? hex("#966D12") : hex("#F0C078");
-        const Color pink = hex("#FF6680");
+        const Color pink = look.light ? hex("#CC3355") : hex("#FF6680");
         const Color stateColor = (charging || plugged) ? amber : warn ? pink : accent;
         const string stateText = !avail       ? "无电池"
                                  : !ready     ? "读取中"
@@ -2096,7 +2096,7 @@ class Flyout final : public Surface {
                         originY = baseOy + clipTop + ry;
                         action(*rn, {0.f, 0.f, contentW, rowH}, row.act, cardR);
                     }
-                    const Color iconCol = row.danger ? hex("#FF6680") : secondary;
+                    const Color iconCol = row.danger ? (look.light ? hex("#CC3355") : hex("#FF6680")) : secondary;
                     drawIconSpec(*rn, r, row.icon, 18.f, rowH * 0.5f, 16.f, iconCol);
                     const float trailReserve = row.trailing.empty() ? 10.f : 34.f;
                     line(*rn, r, row.text, 36.f, rowH * 0.5f, contentW - 36.f - trailReserve, 13.f,
@@ -2534,7 +2534,7 @@ class Flyout final : public Surface {
                 if (y + h >= scroll[0].current && y < scroll[0].current + bodyHeight() - 46.f) {
                     auto cardNode = child<Node>(area);
                     place(*cardNode, 8, y, w - 16, h);
-                    renderCard(*cardNode, r, host.index, n, w - 16, host.light, [&](CardHit a) {
+                    renderCard(*cardNode, r, host.index, n, w - 16, look, [&](CardHit a) {
                         action(area, {8 + a.x, y + a.y, a.w, a.h},
                                {Action::Notice, int(a.kind), Audio::Output, n.id, a.key});
                     });
@@ -3045,37 +3045,17 @@ class Flyout final : public Surface {
         mainRect = subRect = subEnvRect = bridgeRect = {};
         drawerHeaderNode = drawerPageClip = drawerListNode = drawerMenuNode = nullptr;
         root.setSize(width(), height());
-        look = host.hostLook.value_or(Look{});
-        if (!host.hostLook) {
-            look.light = host.light;
-            if (look.light) {
-                look.wash = lazer::accent;
-                look.halo = blendColor(lazer::accent, hex("#FFFFFF"), .65f);
-                look.tickHalo = blendColor(lazer::accent, hex("#FFFFFF"), .58f);
-                look.railInk = hex("#DDD8E6");
-                look.section = hex("#F5F3F9");
-                look.face = hex("#ECE8F2");
-                look.track = hex("#DDD8E6");
-                look.sliderThumb = hex("#654CD9");
-                look.hoverWash = rgba(railInk.r, railInk.g, railInk.b, 0x14 / 255.f);
-            }
-            if (!host.config.flashGlow || host.suppressEffects)
-                look.halo = look.tickHalo = transparent;
-            accent = lazer::accent;
-            selectedFill = lazer::selectedFill;
-            // On light mode, blend railInk (~83.8 L*) and section (~97.3 L*) into a soft
-            // tinted body bed (~88.5 L*) across all Flyout popups so cards (~93.2 L*) float
-            // above it and white flashes remain clearly visible.
-            paper = look.light ? blendColor(look.railInk, look.section, 0.35f) : look.section;
-            inkColor = host.light ? railInk : ink;
-            secondary = host.light ? hex("#625D70") : muted;
-        } else {
-            accent = look.accent;
-            selectedFill = look.selectedFill;
-            paper = look.light ? blendColor(look.railInk, look.section, 0.35f) : look.section;
-            inkColor = look.ink;
-            secondary = look.muted;
-        }
+        look = host.hostLook.value_or(fallbackLook(host.light, host.config.flashGlow && !host.suppressEffects));
+        if (!host.config.flashGlow || host.suppressEffects)
+            look.halo = look.tickHalo = transparent;
+        accent = look.accent;
+        selectedFill = look.selectedFill;
+        // On light mode, blend railInk (~83.8 L*) and section (~97.3 L*) into a soft
+        // tinted body bed (~88.5 L*) across all Flyout popups so cards (~93.2 L*) float
+        // above it and white flashes remain clearly visible.
+        paper = look.light ? blendColor(look.railInk, look.section, 0.35f) : look.section;
+        inkColor = look.ink;
+        secondary = look.muted;
         reduce = look.reduce;
         mediaSpectrum.reset();
         switch (owner.type) {
@@ -3373,7 +3353,7 @@ class Flyout final : public Surface {
                 if (live.cardBg && live.spec.kind != WidgetControlSpec::Kind::Choice) {
                     const bool ch = highlight && highlight->key == live.spec.settingKey &&
                                     highlight->type != Action::CtxSettingReset;
-                    live.cardBg->setFill(ch ? look.rowHover : look.face);
+                    live.cardBg->setFill(ch ? look.hoverFill : look.face);
                 }
             }
         }
@@ -4655,7 +4635,7 @@ class MusicOverlay final : public Surface {
     long long flashStart = 0;
     float px = -1, py = -1, anchorX = 0;
 
-    Color gold() const { return look.light ? hex("#8A7000") : hex("#FFD000"); }
+    Color gold() const { return hex("#FFD000"); }
     bool bottom() const { return host.config.bottom; }
     float progress() const {
         auto p = host.player();
@@ -4744,17 +4724,9 @@ class MusicOverlay final : public Surface {
         progressFill = nullptr;
         buttons.clear();
         root.setSize(kCardW + kPadX * 2.f, kCardH + kPadY * 2.f);
-        look = host.hostLook.value_or(Look{});
-        if (!host.hostLook) {
-            look.light = host.light;
-            if (look.light) {
-                look.wash = accent;
-                look.halo = blendColor(accent, hex("#FFFFFF"), .65f);
-                look.tickHalo = blendColor(accent, hex("#FFFFFF"), .58f);
-            }
-            if (!host.config.flashGlow || host.suppressEffects)
-                look.halo = look.tickHalo = transparent;
-        }
+        look = host.hostLook.value_or(fallbackLook(host.light, host.config.flashGlow && !host.suppressEffects));
+        if (!host.config.flashGlow || host.suppressEffects)
+            look.halo = look.tickHalo = transparent;
         reduce = look.reduce;
         auto s = state();
         card = child<Node>(root);

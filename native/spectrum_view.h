@@ -37,10 +37,10 @@ inline Color spectrumGlowFor(Color base, Color surface, bool light, bool enabled
     if (!enabled)
         return rgba(0.f, 0.f, 0.f, 0.f);
     const Color white = hex("#FFFFFF");
-    const Color lit = light ? spectrumMixStraight(base, white, .95f) : spectrumMixStraight(base, white, .65f);
+    const Color lit = light ? spectrumMixStraight(base, white, .72f) : spectrumMixStraight(base, white, .65f);
     if (surface.a <= .001f)
         return lit;
-    return spectrumMixStraight(surface, lit, light ? .92f : .85f);
+    return spectrumMixStraight(surface, lit, .85f);
 }
 
 inline float spectrumBeatGlow(float pulse) {

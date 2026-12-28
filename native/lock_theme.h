@@ -177,10 +177,10 @@ inline Color glowFor(Color base, Color surface, bool light, bool flashGlowEnable
     if (!flashGlowEnabled)
         return lazer::transparent;
     const Color white = hex("#FFFFFF");
-    const Color lit = mix(base, white, light ? 0.95f : 0.65f);
+    const Color lit = mix(base, white, 0.65f);
     if (surface.a <= 0.001f)
         return lit;
-    return mix(surface, lit, light ? 0.92f : 0.85f);
+    return mix(surface, lit, 0.85f);
 }
 
 struct Snapshot {

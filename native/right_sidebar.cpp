@@ -25,7 +25,7 @@ void renderHistoryCard(Node &parent, Renderer &r, AppIndex &index, const Notices
     // 40px left icon strip (LazerTheme.notificationRail)
     place(*box(*card, notifRailBg, 6.f), 0.f, 0.f, 40.f, h);
     if (n.urgency == 2)
-        place(*box(*card, hex("#F492B8"), 1.f), 0.f, 9.f, 3.f, h - 18.f);
+        place(*box(*card, look.light ? hex("#CC3355") : hex("#F492B8"), 1.f), 0.f, 9.f, 3.f, h - 18.f);
 
     const string iconPath = index.iconPath(n.icon);
     if (n.image || !iconPath.empty()) {
@@ -114,8 +114,9 @@ void renderHistoryCard(Node &parent, Renderer &r, AppIndex &index, const Notices
             if (aid == "default" || atitle.empty())
                 continue;
             const float bw = max(24.f, step - 6.f);
-            place(*box(*card, withAlpha(inkColor, .08f), 4.f), ax, ay, bw, 26.f);
-            auto *al = label(*card, atitle, 12.f, inkColor, FontWeight::Normal);
+            place(*box(*card, look.light ? withAlpha(look.ink, 0x0A / 255.f) : rgba(1.f, 1.f, 1.f, 0x0F / 255.f), 4.f),
+                  ax, ay, bw, 26.f);
+            auto *al = label(*card, atitle, 12.f, look.muted, FontWeight::Normal);
             al->setMaxWidth(max(1.f, bw - 10.f));
             alignText(r, *al, ax + bw / 2.f, ay + 13.f, true);
             addHit({SAction::NoticeAction, 0, Audio::Output, n.id, aid}, {ax, ay, bw, 26.f}, 4.f);
@@ -669,7 +670,7 @@ void RightSidebar::Impl::selectableRow(Node &parent, Renderer &r, float x, float
 void RightSidebar::Impl::textFieldRow(Node &parent, Renderer &r, float x, float y, float w, TextField field,
                                       string_view value, string_view placeholder, bool secret, SRegion::Layer layer) {
     const bool focused = activeField == field;
-    auto *bg = box(parent, look.light ? hex("#FFFFFF") : hex("#17151E"), 5.f);
+    auto *bg = box(parent, look.light ? look.face : hex("#17151E"), 5.f);
     bg->setBorder(focused ? accent : withAlpha(dividerCol, 0.7f), focused ? 1.5f : 1.f);
     place(*bg, x, y, w, 34.f);
     addAction(parent, {x, y, w, 34.f}, {SAction::FocusField, int(field)}, 5.f, layer);
@@ -840,40 +841,22 @@ void RightSidebar::Impl::rebuild(Renderer &r) {
         return;
     root.setSize(W, H);
 
-    look = host.hostLook.value_or(Look{});
-    if (!host.hostLook) {
-        look.light = host.light;
-        if (look.light) {
-            look.wash = lazer::accent;
-            look.halo = blendColor(lazer::accent, hex("#FFFFFF"), .65f);
-            look.tickHalo = blendColor(lazer::accent, hex("#FFFFFF"), .58f);
-            look.railInk = hex("#DDD8E6");
-            look.section = hex("#F5F3F9");
-            look.face = hex("#ECE8F2");
-            look.track = hex("#DDD8E6");
-            look.sliderThumb = hex("#654CD9");
-            look.hoverWash = rgba(railInk.r, railInk.g, railInk.b, 0x14 / 255.f);
-            look.rowHover = look.hoverWash;
-        }
-        if (!host.config.flashGlow)
-            look.halo = look.tickHalo = transparent;
-        accent = lazer::accent;
-        selectedFill = lazer::selectedFill;
-        inkColor = host.light ? railInk : ink;
-        secondary = host.light ? hex("#625D70") : muted;
-    } else {
-        accent = look.accent;
-        selectedFill = look.selectedFill;
-        inkColor = look.ink;
-        secondary = look.muted;
-    }
+    look = host.hostLook.value_or(fallbackLook(host.light, host.config.flashGlow && !host.suppressEffects));
+    if (!host.config.flashGlow || host.suppressEffects)
+        look.halo = look.tickHalo = transparent;
+    accent = look.accent;
+    selectedFill = look.selectedFill;
+    inkColor = look.ink;
+    secondary = look.muted;
     reduce = look.reduce;
     sectionBg = look.section;
     cardBg = look.face;
     cardHoverBg = look.hoverFill;
-    panelBg = look.light ? blendColor(look.railInk, sectionBg, .60f) : look.surface;
-    dividerCol = look.light ? withAlpha(railInk, 0.14f) : withAlpha(ink, 0.12f);
-    notifRailBg = look.light ? hex("#E1DDE9") : rgba(cardBg.r * 0.71f, cardBg.g * 0.71f, cardBg.b * 0.71f, 1.f);
+    // Match Flyout's light body bed (~88.5 L*) so direct cards on Notifications,
+    // Network, Bluetooth, Battery, and sub-drawers lift cleanly off the background.
+    panelBg = look.light ? blendColor(look.railInk, sectionBg, .35f) : look.surface;
+    dividerCol = look.light ? withAlpha(look.ink, 0.14f) : withAlpha(ink, 0.12f);
+    notifRailBg = look.light ? look.railInk : rgba(cardBg.r * 0.71f, cardBg.g * 0.71f, cardBg.b * 0.71f, 1.f);
     greenCol = look.light ? hex("#5A8500") : hex("#88B300");
     amberCol = look.light ? hex("#966D12") : hex("#F0C078");
     errorCol = look.light ? hex("#CC3355") : hex("#FF6680");

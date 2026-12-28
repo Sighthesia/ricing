@@ -1098,7 +1098,7 @@ float RightSidebar::Impl::buildCalendar(Node &body, Renderer &r, float viewH) {
                     // Inline Date & HH:MM:SS Stepper Editor Drawer
                     if (editingEventId == ev.id) {
                         const float edH = 148.f;
-                        auto *ec = box(*sb.body, look.light ? hex("#E5E0EE") : hex("#1D1A26"), 6.f);
+                        auto *ec = box(*sb.body, panelBg, 6.f);
                         ec->setBorder(accent, 1.f);
                         place(*ec, 0.f, cy, innerW, edH);
                         // Date row: < YYYY-MM-DD >
@@ -1300,7 +1300,7 @@ void RightSidebar::Impl::buildSubDrawer(Renderer &r, float viewH) {
 
     drawerNode = child<Node>(*drawerClip);
     place(*drawerNode, round(kContentW * (1.f - drawerT.current)), 0.f, kContentW, viewH);
-    place(*box(*drawerNode, sectionBg), 0.f, 0.f, kContentW, viewH);
+    place(*box(*drawerNode, panelBg), 0.f, 0.f, kContentW, viewH);
 
     // 44px back bar at top of drawer
     const float backBarH = 44.f;

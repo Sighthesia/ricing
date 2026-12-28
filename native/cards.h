@@ -1,4 +1,5 @@
 #pragma once
+#include "feedback.h"
 #include "notices.h"
 #include "panel.h"
 #include <functional>
@@ -12,7 +13,7 @@ struct CardHit {
     float x, y, w, h;
 };
 float cardHeight(const Notices::Entry &);
-void renderCard(Node &, Renderer &, AppIndex &, const Notices::Entry &, float width, bool light,
+void renderCard(Node &, Renderer &, AppIndex &, const Notices::Entry &, float width, const lazer::Look &,
                 const std::function<void(CardHit)> &);
 void clickNotice(Notices &, uint32_t, CardHit::Kind, const std::string &, bool history);
 

@@ -403,11 +403,11 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         retryText = label(*retry, "重试", 13, ink);
         retryFlash.mount(*retry, *this, 6);
         spinner = child<Node>(*body);
-        plate = box(*spinner, withAlpha(ink, 0.7), 8);
+        plate = box(*spinner, withAlpha(ink, 0.7f), 8);
         place(*plate, 0, 0, 44, 44);
         arc = child<Ring>(*spinner);
         place(*arc, 10.45, 10.45, 23.1, 23.1);
-        arc->setFill(hex("#000000"));
+        arc->setFill(surface);
         arc->setTrack(transparent);
         arc->setProgress(.75);
         arc->setThickness(3.3);

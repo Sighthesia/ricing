@@ -45,6 +45,38 @@ struct Look {
     }
 };
 
+// Complete unadapted dark/light Look defaults shared by palette, Flyout,
+// right sidebar, and notification cards so no fallback leaves mismatched fields.
+inline Look fallbackLook(bool light, bool glowEnabled = true) {
+    Look l;
+    l.light = light;
+    l.reduce = lazer::reducedMotion();
+    if (light) {
+        l.surface = hex("#F2F0F5");
+        l.headerFill = hex("#E6E2EE");
+        l.railInk = hex("#DDD8E6");
+        l.face = hex("#ECE8F2");
+        l.hoverFill = hex("#DDD8E6");
+        l.ink = hex("#1D1B20");
+        l.muted = hex("#625D70");
+        l.inactive = withAlpha(l.muted, 0.72f);
+        l.accent = lazer::accent;
+        l.selectedFill = withAlpha(lazer::accent, 0x40 / 255.f);
+        l.wash = lazer::accent;
+        l.halo = glowEnabled ? blendColor(lazer::accent, hex("#FFFFFF"), 0.65f) : transparent;
+        l.tick = hex("#FFFFFF");
+        l.tickHalo = glowEnabled ? blendColor(lazer::accent, hex("#FFFFFF"), 0.58f) : transparent;
+        l.hoverWash = withAlpha(l.ink, 0x14 / 255.f);
+        l.section = hex("#F5F3F9");
+        l.track = l.railInk;
+        l.sliderThumb = hex("#654CD9");
+        l.rowHover = l.hoverWash;
+    } else if (!glowEnabled) {
+        l.halo = l.tickHalo = transparent;
+    }
+    return l;
+}
+
 constexpr float slow = 240, medium = 160, clickFlashDuration = 800;
 inline float sine(float x) { return std::sin(lazer::unit(x) * std::numbers::pi_v<float> / 2); }
 

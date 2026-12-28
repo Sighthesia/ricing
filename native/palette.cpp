@@ -294,42 +294,50 @@ lazer::Look NativePalette::look(bool reduce) const {
     const bool adapted = adapt && valid;
     const Color white = hex("#FFFFFF");
     const Color black = rgba(0, 0, 0, 1);
-    const Color textPrimary = adapted ? onSurface : hex("#FFFFFF");
-    const Color textMuted = adapted ? onSurfaceVariant : hex("#B8B4BC");
+    const Color textPrimary = adapted ? onSurface : (light ? hex("#1D1B20") : hex("#FFFFFF"));
+    const Color textMuted = adapted ? onSurfaceVariant : (light ? hex("#625D70") : hex("#B8B4BC"));
     const Color accentColor = adapted ? primary : hex("#765BFF");
     const Color barIcon = light ? (adapted ? onSurface : hex("#1D1B20")) : hex("#FFFFFF");
     const Color hoverFill = light ? shade(barIcon, 0x14 / 255.f) : hex("#FFFFFF18");
     const Color clickFlash = light ? accentColor : textPrimary;
-    const Color flashWash = !adapted ? textPrimary : (light ? white : lighter(primary, 2.0f));
-    const Color settingsRail = !adapted ? hex("#131217")
+    const Color flashWash = light ? white : (adapted ? lighter(primary, 2.0f) : textPrimary);
+    const Color settingsRail = !adapted ? (light ? hex("#DDD8E6") : hex("#131217"))
                                         : (light ? mixColor(surfaceContainerHighest, surface, .45f)
                                                  : darker(surface, 1.15f));
-    auto glowFor = [&](Color base, const Color *surfaceColor) {
-        const Color lit = light ? mixColor(base, white, .95f) : mixColor(base, white, .65f);
+    auto glowFor = [&](Color base, const Color *surfaceColor, float lightMix) {
+        const Color lit = mixColor(base, white, light ? lightMix : .65f);
         if (!surfaceColor || surfaceColor->a <= .001f)
             return lit;
-        return mixColor(*surfaceColor, lit, light ? .92f : .85f);
+        return mixColor(*surfaceColor, lit, .85f);
     };
     const Color osuPink = adapted ? primary : hex("#FF66AA");
-    l.surface = adapted ? (light ? mixColor(surface, white, .82f) : darker(surface, 1.02f)) : hex("#1B1922");
-    l.headerFill = adapted ? (light ? mixColor(surface, white, .26f) : darker(surface, 1.34f)) : hex("#0B0A0F");
+    l.surface = adapted ? (light ? mixColor(surface, white, .82f) : darker(surface, 1.02f))
+                        : (light ? hex("#F2F0F5") : hex("#1B1922"));
+    l.headerFill = adapted ? (light ? mixColor(surface, white, .26f) : darker(surface, 1.34f))
+                           : (light ? hex("#E6E2EE") : hex("#0B0A0F"));
     l.railInk = settingsRail;
-    l.face = adapted ? (light ? mixColor(surfaceContainerLow, white, .20f) : surfaceContainerLow) : hex("#221F2B");
-    l.hoverFill = adapted ? (light ? settingsRail : surfaceContainerHigh) : hex("#272332");
+    l.face = adapted ? (light ? mixColor(surfaceContainerLow, white, .20f) : surfaceContainerLow)
+                     : (light ? hex("#ECE8F2") : hex("#221F2B"));
+    l.hoverFill = adapted ? (light ? settingsRail : surfaceContainerHigh)
+                          : (light ? hex("#DDD8E6") : hex("#272332"));
     l.ink = textPrimary;
     l.muted = textMuted;
-    l.inactive = adapted ? shade(onSurfaceVariant, .72f) : hex("#A0A0A0");
+    l.inactive = adapted ? shade(onSurfaceVariant, .72f)
+                         : (light ? shade(textMuted, .72f) : hex("#A0A0A0"));
     l.accent = accentColor;
-    l.selectedFill = adapted ? shade(primary, 0x40 / 255.f) : hex("#765BFF40");
+    l.selectedFill = adapted ? shade(primary, 0x40 / 255.f) : shade(accentColor, 0x40 / 255.f);
     l.wash = clickFlash;
-    l.halo = light ? mixColor(accentColor, white, .65f) : glowFor(clickFlash, nullptr);
+    l.halo = light ? mixColor(accentColor, white, .65f) : glowFor(clickFlash, nullptr, .65f);
     l.tick = flashWash;
-    l.tickHalo = light ? mixColor(accentColor, white, .58f) : glowFor(flashWash, &settingsRail);
+    l.tickHalo = light ? mixColor(accentColor, white, .58f) : glowFor(flashWash, &settingsRail, .58f);
     l.logoTint = osuPink;
     l.hoverWash = hoverFill;
-    l.section = adapted ? (light ? mixColor(surfaceContainerHigh, white, .84f) : surfaceContainerHigh) : hex("#282532");
-    l.track = adapted ? (light ? settingsRail : surfaceContainerHighest) : hex("#2E2A3A");
-    l.sliderThumb = adapted ? (light ? darker(primary, 1.15f) : lighter(primary, 1.35f)) : hex("#EBE5FF");
+    l.section = adapted ? (light ? mixColor(surfaceContainerHigh, white, .84f) : surfaceContainerHigh)
+                        : (light ? hex("#F5F3F9") : hex("#282532"));
+    l.track = adapted ? (light ? settingsRail : surfaceContainerHighest)
+                      : (light ? settingsRail : hex("#2E2A3A"));
+    l.sliderThumb = adapted ? (light ? darker(primary, 1.15f) : lighter(primary, 1.35f))
+                            : (light ? darker(accentColor, 1.15f) : hex("#EBE5FF"));
     l.rowHover = light ? hoverFill : (adapted ? surfaceContainerHighest : hex("#363842"));
     l.curtains[0] = adapted ? mixColor(osuPink, white, .30f) : hex("#F492B8");
     l.curtains[1] = adapted ? mixColor(osuPink, white, .12f) : hex("#E56E97");

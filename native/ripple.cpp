@@ -182,11 +182,11 @@ void main() {
             float birthFlash = pow(max(1.0 - smoothstep(0.14, 0.46, progress), 0.0001), 1.35);
             float birthBoost = 1.0 + 0.45 * birthFlash;
 
-            // Use the same incandescent white highlight flash in both dark and light modes;
-            // the saturated accent ring/glow underneath frames it sharply on light bars.
+            // Use the same incandescent white highlight flash in both dark and light modes
+            // at spawn, then smoothly cool the ring, glow, AND leading crest into theme accent.
             vec3 hotRing = vec3(1.0);
             vec3 hotGlow = mix(u_flash_color.rgb, vec3(1.0), 0.72);
-            vec3 crestRgb = vec3(1.0);
+            vec3 crestRgb = mix(u_ring_color.rgb, vec3(1.0), birthFlash);
 
             vec3 liveRingRgb = mix(u_ring_color.rgb, hotRing, birthFlash * 0.95);
             vec3 liveGlowRgb = mix(u_glow_color.rgb, hotGlow, birthFlash * 0.90);
@@ -217,11 +217,12 @@ void main() {
                 compositeOver(accRgb, accA, liveRingRgb, bodyA * u_ring_color.a);
             }
 
-            // 3. Flash highlight crest + tight forward bloom + wide spawn flash burst.
+            // 3. Spawn flash highlight crest + tight forward bloom + wide spawn flash burst;
+            // once birthFlash cools, only a crisp accent-colored leading edge remains.
             float crestW = mix(17.0, 4.5, progress);
             float backDist = max(outerR - dist, 0.0);
-            float crest = outerCov * exp(-pow(max(backDist / crestW, 0.0001), 1.55));
-            float fwdRim = exp(-abs(delta) / (crestW * 0.85)) * 0.50;
+            float crest = outerCov * exp(-pow(max(backDist / crestW, 0.0001), 1.55)) * mix(0.32, 1.0, birthFlash);
+            float fwdRim = exp(-abs(delta) / (crestW * 0.85)) * 0.50 * birthFlash;
             float burst = birthFlash * exp(-dist / mix(250.0, 110.0, progress)) * 0.95;
             float flashA = clamp(crest + fwdRim + burst, 0.0, 1.0) * flashScale * bodyFade * (1.0 + 0.18 * birthFlash) * inCov;
             if (flashA > 0.001) {
@@ -277,7 +278,10 @@ void main() {
                 compositeOver(accRgb, accA, u_glow_color.rgb, eGlow * sideMask * edgeGlowScale * u_glow_color.a);
             }
             if (eFlash > 0.001) {
-                compositeOver(accRgb, accA, u_flash_color.rgb, eFlash * sideMask * edgeFlashScale * u_flash_color.a);
+                float eBirth = pow(max(1.0 - smoothstep(0.14, 0.46, progress), 0.0001), 1.35);
+                vec3 edgeSparkRgb = mix(u_ring_color.rgb, u_flash_color.rgb, eBirth);
+                float edgeSparkA = eFlash * sideMask * edgeFlashScale * mix(0.45, 1.0, eBirth) * u_flash_color.a;
+                compositeOver(accRgb, accA, edgeSparkRgb, edgeSparkA);
             }
         }
     }

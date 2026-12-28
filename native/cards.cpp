@@ -38,31 +38,7 @@ bool hasButtons(const Notices::Entry &n) {
 Look resolveCardLook(bool light, const optional<Look> &hostLook) {
     if (hostLook)
         return *hostLook;
-    Look l;
-    l.light = light;
-    if (light) {
-        l.surface = hex("#F2F0F5");
-        l.railInk = hex("#DDD8E6");
-        l.face = hex("#ECE8F2");
-        l.hoverFill = hex("#DDD8E6");
-        l.ink = railInk;
-        l.muted = hex("#625D70");
-        l.accent = lazer::accent;
-        l.wash = lazer::accent;
-        l.halo = blendColor(lazer::accent, hex("#FFFFFF"), 0.95f);
-        l.hoverWash = withAlpha(railInk, 0x14 / 255.f);
-    } else {
-        l.face = lazer::card;
-        l.hoverFill = hex("#272332");
-        l.railInk = lazer::railInk;
-        l.ink = lazer::ink;
-        l.muted = lazer::muted;
-        l.accent = lazer::accent;
-        l.wash = lazer::ink;
-        l.halo = blendColor(lazer::ink, hex("#FFFFFF"), 0.65f);
-        l.hoverWash = hex("#FFFFFF18");
-    }
-    return l;
+    return fallbackLook(light, true);
 }
 
 Color notifRailColor(const Look &look) {
@@ -83,7 +59,7 @@ Color actionHoverColor(const Look &look) {
 Color glowForSurface(Color base, Color surface, bool light, bool enabled) {
     if (!enabled)
         return transparent;
-    const Color lit = light ? blendColor(base, hex("#FFFFFF"), 0.45f) : blendColor(base, hex("#FFFFFF"), 0.65f);
+    const Color lit = light ? blendColor(base, hex("#FFFFFF"), 0.58f) : blendColor(base, hex("#FFFFFF"), 0.65f);
     if (surface.a <= 0.001f)
         return lit;
     return blendColor(surface, lit, 0.85f);
@@ -243,9 +219,7 @@ CardRefs buildCard(Node &parent, Renderer &r, AppIndex &index, const Notices::En
             btn.w = bw;
             btn.h = kActionHeight;
             if (interactiveActionFlash) {
-                Look flashLook = look;
-                flashLook.halo = glowForSurface(look.wash, look.face, look.light, look.halo.a > 0.f);
-                btn.flash.mount(*btnRoot, flashLook, kActionRadius);
+                btn.flash.mount(*btnRoot, look, kActionRadius);
                 btn.flash.bleed->setZIndex(2);
                 btn.flash.wash->setZIndex(2);
             }
@@ -334,9 +308,8 @@ float cardHeight(const Notices::Entry &n) {
     return max(kMinCardHeight, y + kContentPad);
 }
 
-void renderCard(Node &parent, Renderer &r, AppIndex &index, const Notices::Entry &n, float w, bool light,
+void renderCard(Node &parent, Renderer &r, AppIndex &index, const Notices::Entry &n, float w, const Look &look,
                 const function<void(CardHit)> &hit) {
-    const Look look = resolveCardLook(light, nullopt);
     buildCard(parent, r, index, n, w, look, true, false, hit);
 }
 
