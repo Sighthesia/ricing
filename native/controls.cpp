@@ -2465,6 +2465,12 @@ class Flyout final : public Surface {
         }
         const float w = hintView->desiredFaceWidth(max(320.f, float(width()) - 16.f));
         const float h = 48.f + hintView->desiredBodyHeight();
+        // On light mode, look.section (~97.3 L*) sits brighter than row cards (~93.2 L*)
+        // and leaves almost no headroom for pure white indicator flashes. Blend railInk
+        // (~83.8 L*) and section (~97.3 L*) into a soft tinted bed (~88.5 L*) so cards
+        // lift cleanly off it and white highlights pop like they do on the bar.
+        if (look.light)
+            paper = blendColor(look.railInk, look.section, 0.35f);
         rootPanel(w, h, true);
 
         // Quick BarPopupIdentity.qml: 48px settingsRail layer, 16x16 keyboard.svg tinted

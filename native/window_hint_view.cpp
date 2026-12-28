@@ -1063,18 +1063,17 @@ struct WindowHintView::Impl {
     void syncIndicatorFlashStyle(const Look &look) {
         if (!indFlashBleed || !indFlashWash)
             return;
-        // On light surfaces, palette's tick (#FFFFFF) and tickHalo (~99% white) vanish.
-        // Use a rich accent outer bloom + crisp bright-accent inner sheen so the indicator
-        // highlight remains clearly visible on white backgrounds; dark mode is unchanged.
+        // Follow LazerTheme.qml's bar progress flash convention: keep the 3px indicator
+        // peak pure white (look.tick) and frame it with a clean pastel-accent outer bloom
+        // on light surfaces (never darkened toward black), while keeping dark mode unchanged.
         const bool glowOn = look.tickHalo.a > 0.001f;
-        const Color glow = glowOn ? (look.light ? blendColor(look.accent, hex("#000000"), 0.10f) : look.tickHalo)
+        const Color glow = glowOn ? (look.light ? blendColor(look.accent, hex("#FFFFFF"), 0.58f) : look.tickHalo)
                                   : transparent;
-        const Color wash = look.light ? blendColor(look.accent, hex("#FFFFFF"), 0.55f) : look.tick;
         indFlashBleed->setStyle({.fill = withAlpha(glow, glow.a * (look.light ? 1.f : 0.7f)),
                                  .radius = kIndicatorRadius,
-                                 .softness = (look.light ? 10.f : 8.f) * 1.25f,
+                                 .softness = (look.light ? 9.f : 8.f) * 1.25f,
                                  .outerShadow = true});
-        indFlashWash->setFill(wash);
+        indFlashWash->setFill(look.tick);
     }
 
     void populateEmptySlot(Node &parent, Renderer &r, const Look &look, EmptySlotNode &slot, const string &text,
@@ -1485,7 +1484,7 @@ struct WindowHintView::Impl {
                 indFlashBleed->setVisible(false);
                 indFlashWash->setVisible(false);
             } else {
-                const float washPeak = look.light ? 0.68f : 0.30f;
+                const float washPeak = look.light ? 0.85f : 0.30f;
                 place(*indFlashBleed, indX, barTop, kIndicatorThickness, barLen);
                 place(*indFlashWash, indX, barTop, kIndicatorThickness, barLen);
                 indFlashBleed->setVisible(true);
