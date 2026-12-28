@@ -872,14 +872,21 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         const auto &b = barHost->controls.devices.battery;
         const bool onBattery = b.known && b.available && !b.onAcPower;
         const auto &rm = barHost->settings.reducedMotionMode;
-        const bool nextReduce = (g_strcmp0(g_getenv("AFLOAT_REDUCED_MOTION"), "1") == 0) ||
-                                rm == "on" || (rm == "auto" && onBattery);
-        const bool nextSuppress = barHost->settings.reduceEffectsOnBattery && onBattery;
-        if (nextReduce == lastEffectiveReducedMotion && nextSuppress == lastEffectiveEffectsSuppressed)
+        const auto &cfg = barHost->settings;
+        const bool legacy = cfg.energyMode.empty();
+        const bool saving = cfg.energyMode == "on" || (cfg.energyMode == "auto" && onBattery);
+        const bool motion = rm == "on" || (rm == "auto" && onBattery);
+        const bool nextReduce = g_strcmp0(g_getenv("AFLOAT_REDUCED_MOTION"), "1") == 0 || motion ||
+                                (saving && cfg.energyMotion);
+        const bool nextSuppress = legacy ? cfg.reduceEffectsOnBattery && onBattery : saving && cfg.energyGlow;
+        const bool spectrum = legacy ? nextReduce || nextSuppress : saving && cfg.energySpectrum;
+        if (nextReduce == lastEffectiveReducedMotion && nextSuppress == lastEffectiveEffectsSuppressed &&
+            spectrum == barHost->controls.suppressSpectrum)
             return;
         lastEffectiveReducedMotion = nextReduce;
         lastEffectiveEffectsSuppressed = nextSuppress;
         lazer::setReducedMotion(nextReduce);
+        barHost->controls.suppressSpectrum = spectrum;
         barHost->controls.suppressEffects = nextSuppress;
         barHost->controls.ripple.setSuppressEffects(nextSuppress);
         if (nextReduce)

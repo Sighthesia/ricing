@@ -306,6 +306,10 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
     out.reducedMotionMode = (rmMode == "auto" || rmMode == "on") ? rmMode : "off";
     const auto power = value(settings, "power", Json::object());
     out.reduceEffectsOnBattery = value(power, "reduceEffectsOnBattery", true);
+    out.energyMode = value(power, "energyMode", string{});
+    out.energyMotion = value(power, "energyMotion", true);
+    out.energyGlow = value(power, "energyGlow", true);
+    out.energySpectrum = value(power, "energySpectrum", true);
     auto minutes = [&](const char *field, int fallback) {
         auto time = value(appearance, field, ""s);
         int h, m;

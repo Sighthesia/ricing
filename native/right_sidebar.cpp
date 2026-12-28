@@ -22,12 +22,6 @@ void renderHistoryNoticeCard(Node &parent, Renderer &r, AppIndex &index, const N
     }
 }
 
-void popUtf8Char(string &s) {
-    while (!s.empty() && (static_cast<unsigned char>(s.back()) & 0xC0) == 0x80)
-        s.pop_back();
-    if (!s.empty())
-        s.pop_back();
-}
 } // namespace
 
 RightSidebar::Impl::Impl(RightSidebar &s, Controls &h, wl_output *out) : self(s), host(h), output(out) {
@@ -121,6 +115,7 @@ void RightSidebar::Impl::ensureCalendarNow() {
 }
 
 void RightSidebar::Impl::syncKeyboardMode() {
+    syncEditor();
     if (!role || !self.wlSurface())
         return;
     const bool wantExclusive = !closing && activeField != TextField::None;
@@ -526,7 +521,7 @@ void RightSidebar::Impl::actionButton(Node &parent, Renderer &r, float x, float 
     }
     const Color fg = danger ? errorCol : primary ? look.onPrimary : enabled ? inkColor : secondary;
     auto *lbl = label(*row, labelTxt, 12.f, fg, FontWeight::Bold);
-    lbl->setMaxWidth(max(1.f, w - 34.f));
+    lbl->setMaxWidth(max(1.f, w - (iconSvg.empty() && !busy ? 12.f : 34.f)));
     lbl->measure(r);
     const bool hasLead = busy || !iconSvg.empty();
     const float groupW = lbl->width() + (hasLead ? 20.f : 0.f);
@@ -581,6 +576,14 @@ static bool validEventTime(string_view time) {
            (time.size() == 5 || (time[5] == ':' && pair(6, 60)));
 }
 
+bool RightSidebar::Impl::profileChanged() const {
+    for (const auto &sp : host.devices.network.savedProfiles)
+        if (sp.uuid == editProfileUuid)
+            return editProfileAuto != sp.autoconnect || editProfileMethod != (sp.ip4Method.empty() ? "auto" : sp.ip4Method) ||
+                   editProfileAddrs != sp.addresses || editProfileGateway != sp.gateway || editProfileDns != sp.dns;
+    return false;
+}
+
 bool RightSidebar::Impl::canAddEvent() const {
     return newEventTitle.find_first_not_of(" \t\r\n") != string::npos && validEventTime(newEventTime);
 }
@@ -604,8 +607,14 @@ void RightSidebar::Impl::textFieldRow(Node &parent, Renderer &r, float x, float 
     if (focused || invalid)
         place(*box(parent, mark, 1.f), x + 5.f, y + 32.f, w - 10.f, 2.f);
     addAction(parent, {x, y, w, 34.f}, {SAction::FocusField, int(field)}, 5.f, layer);
+    if (focused)
+        syncEditor();
+    const bool composing = focused && !composition.empty() && !secret;
     string shown;
-    if (value.empty()) {
+    if (composing) {
+        shown = string(value);
+        shown.insert(cursor, composition);
+    } else if (value.empty()) {
         shown = string(placeholder);
     } else if (secret) {
         for (unsigned char c : value)
@@ -614,8 +623,8 @@ void RightSidebar::Impl::textFieldRow(Node &parent, Renderer &r, float x, float 
     } else {
         shown = string(value);
     }
-    const bool isPlaceholder = value.empty();
-    const bool unit = field == TextField::EditHour || field == TextField::EditMinute || field == TextField::EditSecond;
+    const bool isPlaceholder = value.empty() && !composing;
+    const bool unit = field == TextField::ChargeStart || field == TextField::ChargeEnd;
     auto *clip = child<Node>(parent);
     const float width = max(1.f, w - 20.f);
     place(*clip, x + 10.f, y, width, 34.f);
@@ -625,10 +634,32 @@ void RightSidebar::Impl::textFieldRow(Node &parent, Renderer &r, float x, float 
     if (!focused || isPlaceholder)
         lbl->setMaxWidth(width);
     lbl->measure(r);
-    const float left = unit ? round((width - lbl->width()) / 2.f) : min(0.f, width - lbl->width());
+    auto advance = [&](size_t pos) {
+        if (!focused || isPlaceholder)
+            return 0.f;
+        size_t bytes = secret ? size_t(g_utf8_strlen(value.data(), pos)) * 3 : pos;
+        if (composing && pos >= cursor)
+            bytes += composition.size();
+        if (bytes >= shown.size())
+            return lbl->width();
+        auto *probe = label(*clip, shown.substr(0, bytes), unit ? 14.f : 12.f, transparent,
+                            unit ? FontWeight::Bold : FontWeight::Normal);
+        probe->measure(r);
+        return probe->width();
+    };
+    const float offset = advance(cursor);
+    const float left = unit ? round((width - lbl->width()) / 2.f) : min(0.f, width - offset);
     lbl->setPosition(left, round(17.f - lbl->height() / 2.f));
     if (focused) {
-        const float caretX = x + 10.f + left + (isPlaceholder ? 0.f : lbl->width() + 1.f);
+        const float caretX = x + 10.f + left + offset;
+        if (cursor != anchor) {
+            const float other = advance(anchor);
+            place(*box(*clip, withAlpha(accent, .32f), 2.f), left + min(other, offset), 6.f, fabsf(other - offset), 22.f);
+        }
+        imeX = int(contentNode->x() + originX + caretX);
+        imeY = int(originY + y + 7.f);
+        if (auto *ime = self.m_connection.textInputService())
+            ime->notifyClientStateChanged(this, TextInputChangeCause::Other);
         const bool blinkOn = ((micros() - caretStartUs) / 500000LL) % 2 == 0;
         if (blinkOn)
             place(*box(parent, accent, 0.5f), round(caretX), y + 8.f, 1.5f, 18.f);
@@ -850,6 +881,30 @@ void RightSidebar::Impl::rebuild(Renderer &r) {
     maxScroll = max(0.f, totalLen - viewH);
     if (scrollT.to > maxScroll || scrollT.current > maxScroll)
         scrollT.jump(maxScroll);
+    // Reveal the complete newly opened form once, without fighting later manual scrolling.
+    if (revealEditor) {
+        revealEditor = false;
+        float top = totalLen, bottom = 0.f;
+        for (const auto &reg : regions) {
+            const auto type = reg.action.type;
+            if (reg.layer != SRegion::Content)
+                continue;
+            const bool match = activeField == TextField::TickTickUrl
+                ? type == SAction::TickTickToggle
+                : activeField == TextField::None
+                    ? type == SAction::CalAddZone || type == SAction::CalToggleAddZone
+                    : type == SAction::CalStepEditDate || type == SAction::CalAddEventCancel;
+            if (!match)
+                continue;
+            top = min(top, reg.rect.y - originY);
+            bottom = max(bottom, reg.rect.y - originY + reg.rect.h);
+        }
+        if (bottom > top) {
+            const float target = clamp(min(top - 12.f, max(scrollT.to, bottom + 12.f - viewH)), 0.f, maxScroll);
+            scrollT.target(target);
+            moving |= scrollT.current != scrollT.to;
+        }
+    }
     place(*scrollBody, 0.f, -scrollT.current, kContentW, max(viewH, totalLen));
     scrollThumb = mountScrollbar(*scrollClip, kContentW, viewH, totalLen, scrollT.current, maxScroll, look,
                                  fabsf(scrollT.to - scrollT.current) > 0.5f);
@@ -1199,6 +1254,12 @@ void RightSidebar::Impl::prepare() {
     moving = closing ? reveal.advance(revDur, reduce, Ease::InQuad)
                      : reveal.advance(revDur, reduce, Ease::OutQuint);
 
+    for (auto *slide : {&profileSlide, &energySlide}) {
+        if (slide->current != slide->to) {
+            moving |= slide->advance(barFillSettle, reduce);
+            dirty = true;
+        }
+    }
     if (railW.to != railW.current) {
         moving |= railW.advance(scrollMs, reduce, Ease::OutQuint);
         dirty = true;
@@ -1277,11 +1338,9 @@ void RightSidebar::Impl::prepare() {
     if (paste.valid() && paste.wait_for(chrono::seconds(0)) == future_status::ready) {
         auto value = paste.get();
         if (activeField == pasteField && caretStartUs == pasteStart && !value.empty()) {
-            if (auto *buf = fieldBuffer(activeField)) {
-                *buf = std::move(value);
-                caretStartUs = nowUs;
-                dirty = true;
-            }
+            if (activeField == TextField::TickTickUrl)
+                g_strstrip(value.data());
+            insertText(value.c_str());
         }
     }
     // Active blinking text caret keeps ticking smoothly when a text field is focused
@@ -1570,9 +1629,6 @@ string *RightSidebar::Impl::fieldBuffer(TextField f) {
     case TextField::BtAlias: return &btAliasInput;
     case TextField::EventTitle: return &newEventTitle;
     case TextField::EventTime: return &newEventTime;
-    case TextField::EditHour: return &editHourText;
-    case TextField::EditMinute: return &editMinText;
-    case TextField::EditSecond: return &editSecText;
     case TextField::TickTickUrl: return &ticktickNewUrl;
     case TextField::ChargeStart: return &chargeStartInput;
     case TextField::ChargeEnd: return &chargeEndInput;
@@ -1608,11 +1664,6 @@ void RightSidebar::Impl::submitActiveField() {
     case TextField::EventTime:
         invoke({SAction::CalAddEventSave});
         break;
-    case TextField::EditHour:
-    case TextField::EditMinute:
-    case TextField::EditSecond:
-        invoke({SAction::CalSaveTimeEdit});
-        break;
     case TextField::TickTickUrl:
         invoke({SAction::TickTickAddUrl});
         break;
@@ -1626,6 +1677,8 @@ void RightSidebar::Impl::submitActiveField() {
 }
 
 void RightSidebar::Impl::invoke(const SAction &a) {
+    if (a.type != SAction::ProfileDelete)
+        confirmDelete = false;
     flash = a;
     flashStart = micros();
     self.requestUpdate();
@@ -1914,12 +1967,24 @@ void RightSidebar::Impl::invoke(const SAction &a) {
         dirty = true;
         break;
     case SAction::ProfileSave:
+        if (!profileChanged())
+            break;
         if (host.standalone && !editProfileUuid.empty())
             host.standalone->updateProfile(editProfileUuid, editProfileAuto, editProfileMethod, editProfileAddrs,
                                            editProfileGateway, editProfileDns);
         closeDrawer();
         break;
     case SAction::ProfileDelete:
+        if (drawerKind != SubDrawerKind::NetworkProfile || editProfileUuid != a.key)
+            break;
+        if (!confirmDelete) {
+            activeField = TextField::None;
+            syncKeyboardMode();
+            confirmDelete = true;
+            dirty = true;
+            break;
+        }
+        confirmDelete = false;
         if (host.standalone && !a.key.empty())
             host.standalone->deleteProfile(a.key);
         if (drawerKind == SubDrawerKind::NetworkProfile && editProfileUuid == a.key)
@@ -1991,21 +2056,84 @@ void RightSidebar::Impl::invoke(const SAction &a) {
             host.standalone->toggleLid();
         break;
     case SAction::ReducedMotionSet:
-        if (!host.config.managed && !a.key.empty()) {
-            auto written = ConfigStore::set("settings", "appearance.reducedMotionMode", nlohmann::json(a.key).dump());
-            if (written.ok && host.onStandaloneConfigChanged)
-                host.onStandaloneConfigChanged();
-            dirty = true;
-        }
-        break;
     case SAction::ReduceEffectsToggle:
-        if (!host.config.managed) {
-            bool next = !host.config.reduceEffectsOnBattery;
-            auto written = ConfigStore::set("settings", "power.reduceEffectsOnBattery", nlohmann::json(next).dump());
-            if (written.ok && host.onStandaloneConfigChanged)
+    case SAction::ChargeScheduleToggle:
+    case SAction::ChargeDay:
+    case SAction::ChargeScheduleStep:
+    case SAction::ChargeScheduleSave: {
+        if (host.config.managed)
+            break;
+        const auto &bat = host.devices.battery;
+        powerError.clear();
+        auto result = ConfigStore::update("settings", [&](nlohmann::ordered_json &doc) {
+            auto &pw = doc["power"];
+            if (!pw.is_object())
+                pw = nlohmann::ordered_json::object();
+            if (a.type == SAction::ReducedMotionSet || a.type == SAction::ReduceEffectsToggle) {
+                if (a.type == SAction::ReducedMotionSet)
+                    pw["energyMode"] = a.key;
+                else {
+                    if (!pw.contains("energyMode"))
+                        pw["energyMode"] = "auto";
+                    pw[a.key] = !pw.value(a.key, true);
+                }
+                return;
+            }
+            int mask = pw.value("chargeAllowDays", 79);
+            string start = pw.value("chargeScheduleStart", bat.chargeScheduleStart);
+            string end = pw.value("chargeScheduleEnd", bat.chargeScheduleEnd);
+            bool enabled = pw.value("chargeScheduleEnabled", false);
+            if (a.type == SAction::ChargeScheduleToggle) {
+                enabled = bat.chargeDays < 0 || !enabled;
+                if (bat.chargeDays < 0) {
+                    start = "22:00";
+                    end = "05:30";
+                }
+            } else if (a.type == SAction::ChargeDay) {
+                mask ^= 1 << a.id;
+                if (!mask) {
+                    powerError = "请至少选择一天";
+                    return;
+                }
+            } else if (a.type == SAction::ChargeScheduleStep) {
+                auto &v = a.key == "start" ? start : end;
+                int h = 0, m = 0;
+                sscanf(v.c_str(), "%2d:%2d", &h, &m);
+                const int t = (h * 60 + m + a.id * 15 + 1440) % 1440;
+                char buf[12];
+                snprintf(buf, sizeof(buf), "%02d:%02d", t / 60, t % 60);
+                v = buf;
+            } else {
+                start = chargeStartInput;
+                end = chargeEndInput;
+            }
+            if (start.size() != 5 || end.size() != 5 || !validEventTime(start) || !validEventTime(end) || start == end) {
+                powerError = "请输入不同的起止时间，如 22:00";
+                return;
+            }
+            pw["chargeScheduleEnabled"] = enabled;
+            pw["chargeAllowDays"] = mask;
+            pw["chargeScheduleStart"] = start;
+            pw["chargeScheduleEnd"] = end;
+            if (enabled)
+                pw["chargeLimitPercent"] = 0;
+        });
+        if (!result.ok)
+            powerError = "未能保存设置";
+        if (powerError.empty()) {
+            if (activeField == TextField::ChargeStart || activeField == TextField::ChargeEnd) {
+                activeField = TextField::None;
+                syncKeyboardMode();
+            }
+            if (host.onStandaloneConfigChanged)
                 host.onStandaloneConfigChanged();
-            dirty = true;
         }
+        dirty = true;
+        break;
+    }
+    case SAction::ChargeOnce:
+        if (host.standalone)
+            host.standalone->toggleFullOnce();
         break;
     case SAction::PowerProfileSet:
         if (host.standalone && !a.key.empty())
@@ -2022,57 +2150,6 @@ void RightSidebar::Impl::invoke(const SAction &a) {
     case SAction::ChargeLimitOff:
         if (host.standalone)
             host.standalone->setChargeLimitPercent(0);
-        break;
-    case SAction::ChargeScheduleToggle:
-        if (host.standalone) {
-            const auto &b = host.devices.battery;
-            host.standalone->setChargeSchedule(!b.chargeScheduleEnabled, b.chargeScheduleStart, b.chargeScheduleEnd);
-        }
-        break;
-    case SAction::ChargeScheduleStep:
-        if (host.standalone) {
-            const auto &b = host.devices.battery;
-            auto stepClock = [](const string &hhmm, int deltaMin) -> string {
-                int h = 0, m = 0;
-                if (sscanf(hhmm.c_str(), "%2d:%2d", &h, &m) != 2)
-                    return hhmm;
-                int total = ((h * 60 + m + deltaMin) % 1440 + 1440) % 1440;
-                char buf[8];
-                snprintf(buf, sizeof(buf), "%02d:%02d", total / 60, total % 60);
-                return buf;
-            };
-            string nextStart = b.chargeScheduleStart;
-            string nextEnd = b.chargeScheduleEnd;
-            if (a.key == "start")
-                nextStart = stepClock(nextStart, a.id * 30);
-            else if (a.key == "end")
-                nextEnd = stepClock(nextEnd, a.id * 30);
-            chargeStartInput = nextStart;
-            chargeEndInput = nextEnd;
-            host.standalone->setChargeSchedule(b.chargeScheduleEnabled, nextStart, nextEnd);
-        }
-        break;
-    case SAction::ChargeScheduleSave:
-        if (host.standalone) {
-            const auto &b = host.devices.battery;
-            auto normClock = [](const string &raw, const string &fallback) -> string {
-                int h = 0, m = 0;
-                if (sscanf(raw.c_str(), "%2d:%2d", &h, &m) == 2 && h >= 0 && h < 24 && m >= 0 && m < 60) {
-                    char buf[8];
-                    snprintf(buf, sizeof(buf), "%02d:%02d", h, m);
-                    return buf;
-                }
-                return fallback;
-            };
-            string nextStart = normClock(chargeStartInput, b.chargeScheduleStart);
-            string nextEnd = normClock(chargeEndInput, b.chargeScheduleEnd);
-            chargeStartInput = nextStart;
-            chargeEndInput = nextEnd;
-            activeField = TextField::None;
-            syncKeyboardMode();
-            host.standalone->setChargeSchedule(b.chargeScheduleEnabled, nextStart, nextEnd);
-            dirty = true;
-        }
         break;
     case SAction::CalPrev:
     case SAction::CalNext: {
@@ -2108,7 +2185,8 @@ void RightSidebar::Impl::invoke(const SAction &a) {
                 viewYear = a.id / 100;
                 viewMonth = a.id % 100;
             }
-            editingEventId.clear();
+            if (addEventOpen)
+                editDateKey = selectedDate;
             dirty = true;
         }
         break;
@@ -2117,6 +2195,10 @@ void RightSidebar::Impl::invoke(const SAction &a) {
         if (addEventOpen) {
             newEventTitle.clear();
             newEventTime.clear();
+            remoteEvent = false;
+            editingEventId.clear();
+            editDateKey = selectedDate;
+            revealEditor = true;
             activeField = TextField::EventTitle;
             caretStartUs = micros();
         } else {
@@ -2127,7 +2209,14 @@ void RightSidebar::Impl::invoke(const SAction &a) {
         break;
     case SAction::CalAddEventSave:
         if (host.calendarStore && canAddEvent()) {
-            host.calendarStore->addEvent(selectedDate, newEventTitle, newEventTime);
+            if (editingEventId.empty())
+                host.calendarStore->addEvent(editDateKey, newEventTitle, newEventTime);
+            else if (!host.calendarStore->setEventSchedule(editingEventId, editDateKey, newEventTime, newEventTitle))
+                break;
+            selectedDate = editDateKey;
+            viewYear = atoi(selectedDate.c_str());
+            viewMonth = atoi(selectedDate.c_str() + 5);
+            editingEventId.clear();
             addEventOpen = false;
             newEventTitle.clear();
             newEventTime.clear();
@@ -2137,6 +2226,7 @@ void RightSidebar::Impl::invoke(const SAction &a) {
         }
         break;
     case SAction::CalAddEventCancel:
+        editingEventId.clear();
         addEventOpen = false;
         newEventTitle.clear();
         newEventTime.clear();
@@ -2159,33 +2249,24 @@ void RightSidebar::Impl::invoke(const SAction &a) {
         }
         break;
     case SAction::CalOpenTimeEdit:
-        if (editingEventId == a.key) {
-            editingEventId.clear();
-            activeField = TextField::None;
-        } else {
-            editingEventId = a.key;
-            editDateKey = selectedDate;
-            int h = 9, mi = 0, sc = 0;
-            for (const auto &ev : eventsForDate(selectedDate)) {
-                if (ev.id == a.key) {
-                    editDateKey = ev.date;
-                    if (!ev.time.empty())
-                        sscanf(ev.time.c_str(), "%d:%d:%d", &h, &mi, &sc);
-                    break;
-                }
-            }
-            char b1[16], b2[16], b3[16];
-            snprintf(b1, sizeof(b1), "%02d", clamp(h, 0, 23));
-            snprintf(b2, sizeof(b2), "%02d", clamp(mi, 0, 59));
-            snprintf(b3, sizeof(b3), "%02d", clamp(sc, 0, 59));
-            editHourText = b1;
-            editMinText = b2;
-            editSecText = b3;
-            activeField = TextField::EditHour;
+        if (addEventOpen)
+            break;
+        for (const auto &ev : eventsForDate(selectedDate)) {
+            if (ev.id != a.key)
+                continue;
+            addEventOpen = true;
+            revealEditor = true;
+            remoteEvent = ev.readOnly;
+            editingEventId = ev.id;
+            editDateKey = ev.date;
+            newEventTitle = ev.title;
+            newEventTime = ev.time;
+            activeField = remoteEvent ? TextField::EventTime : TextField::EventTitle;
             caretStartUs = micros();
+            syncKeyboardMode();
+            dirty = true;
+            break;
         }
-        syncKeyboardMode();
-        dirty = true;
         break;
     case SAction::CalStepEditDate: {
         int y = 0, mo = 0, dy = 0;
@@ -2201,43 +2282,13 @@ void RightSidebar::Impl::invoke(const SAction &a) {
         dirty = true;
         break;
     }
-    case SAction::CalStepEditTime: {
-        auto stepNum = [](string &txt, int delta, int mod) {
-            int v = atoi(txt.c_str());
-            v = ((v + delta) % mod + mod) % mod;
-            char buf[16];
-            snprintf(buf, sizeof(buf), "%02d", v);
-            txt = buf;
-        };
-        if (a.key == "hour")
-            stepNum(editHourText, a.id, 24);
-        else if (a.key == "min")
-            stepNum(editMinText, a.id, 60);
-        else
-            stepNum(editSecText, a.id, 60);
-        dirty = true;
-        break;
-    }
-    case SAction::CalSaveTimeEdit:
-        if (host.calendarStore && !editingEventId.empty()) {
-            int h = clamp(atoi(editHourText.c_str()), 0, 23);
-            int mi = clamp(atoi(editMinText.c_str()), 0, 59);
-            int sc = clamp(atoi(editSecText.c_str()), 0, 59);
-            char buf[32];
-            if (sc > 0)
-                snprintf(buf, sizeof(buf), "%02d:%02d:%02d", h, mi, sc);
-            else
-                snprintf(buf, sizeof(buf), "%02d:%02d", h, mi);
-            host.calendarStore->setEventSchedule(editingEventId, editDateKey, buf);
-            editingEventId.clear();
-            activeField = TextField::None;
-            syncKeyboardMode();
-            dirty = true;
-        }
-        break;
-    case SAction::CalCancelTimeEdit:
-        editingEventId.clear();
-        activeField = TextField::None;
+    case SAction::TickTickToggle:
+        addUrlOpen = !addUrlOpen;
+        revealEditor = addUrlOpen;
+        activeField = addUrlOpen ? TextField::TickTickUrl : TextField::None;
+        if (!addUrlOpen)
+            ticktickNewUrl.clear();
+        caretStartUs = micros();
         syncKeyboardMode();
         dirty = true;
         break;
@@ -2245,6 +2296,7 @@ void RightSidebar::Impl::invoke(const SAction &a) {
         activeField = TextField::None;
         syncKeyboardMode();
         addZoneOpen = !addZoneOpen;
+        revealEditor = addZoneOpen;
         dirty = true;
         break;
     case SAction::CalAddZone:
@@ -2263,6 +2315,7 @@ void RightSidebar::Impl::invoke(const SAction &a) {
     case SAction::TickTickAddUrl:
         if (host.calendarStore && validSubscription()) {
             if (host.calendarStore->addTickTickUrl(ticktickNewUrl)) {
+                addUrlOpen = false;
                 ticktickNewUrl.clear();
                 activeField = TextField::None;
                 syncKeyboardMode();
@@ -2298,7 +2351,7 @@ void RightSidebar::Impl::invoke(const SAction &a) {
 
 // Bound both the clipboard owner's response time and the amount we retain.
 // The worker owns no UI state; a focus change or keystroke discards its result.
-static string readSubscriptionClipboard() {
+static string readFieldClipboard() {
     FILE *pipe = popen("timeout 2s wl-paste -n -t text 2>/dev/null", "r");
     if (!pipe)
         return {};
@@ -2307,15 +2360,78 @@ static string readSubscriptionClipboard() {
     if (pclose(pipe) != 0 || n == sizeof(data) || !g_utf8_validate(data, n, nullptr))
         return {};
     data[n] = 0;
-    string value = g_strstrip(data);
+    string value = data;
     return value.find_first_of("\r\n") == string::npos ? value : string{};
+}
+
+void RightSidebar::Impl::syncEditor() {
+    auto *buf = fieldBuffer(activeField);
+    if (editingField == activeField) {
+        if (buf && (cursor > buf->size() || anchor > buf->size()))
+            cursor = anchor = buf->size();
+        return;
+    }
+    auto *ime = self.m_connection.textInputService();
+    if (ime)
+        ime->clearFocusedClient(this);
+    composition.clear();
+    editingField = activeField;
+    cursor = anchor = buf ? buf->size() : 0;
+    if (activeField == TextField::ChargeStart || activeField == TextField::ChargeEnd)
+        anchor = 0;
+    if (ime && (activeField == TextField::EventTitle || activeField == TextField::HiddenSsid ||
+                activeField == TextField::BtAlias))
+        ime->setFocusedClient(self.wlSurface(), this, true);
+}
+
+TextInputState RightSidebar::Impl::textInputState() const {
+    TextInputState state;
+    state.sendSurroundingText = false;
+    state.cursorRectX = imeX;
+    state.cursorRectY = imeY;
+    state.cursorRectHeight = 20;
+    return state;
+}
+
+void RightSidebar::Impl::insertText(string_view value) {
+    auto *buf = fieldBuffer(activeField);
+    if (!buf || value.find_first_of("\r\n") != string::npos)
+        return;
+    const size_t first = min(cursor, anchor), last = max(cursor, anchor);
+    const size_t limit = activeField == TextField::TickTickUrl ? 4096 : 512;
+    if (last > buf->size() || buf->size() - (last - first) + value.size() > limit)
+        return;
+    buf->replace(first, last - first, value);
+    cursor = anchor = first + value.size();
+    caretStartUs = micros();
+    dirty = true;
+    self.requestUpdate();
+}
+
+void RightSidebar::Impl::textInputApplyEdit(const TextInputEdit &edit) {
+    if (editingField != activeField || closing)
+        return;
+    if (edit.hasCommitText)
+        insertText(edit.commitText);
+    composition = edit.hasPreedit ? edit.preeditText : "";
+    if (edit.submit)
+        submitActiveField();
+    dirty = true;
+    self.requestUpdate();
+}
+
+void RightSidebar::Impl::textInputResetPreedit() {
+    composition.clear();
+    dirty = true;
 }
 
 void RightSidebar::Impl::handleKey(const KeyboardEvent &e) {
     if (!e.pressed || closing || finished)
         return;
     if (activeField != TextField::None) {
+        syncEditor();
         if (e.sym == XKB_KEY_Escape) {
+            powerError.clear();
             if (activeField == TextField::ChargeStart || activeField == TextField::ChargeEnd) {
                 chargeStartInput = host.devices.battery.chargeScheduleStart;
                 chargeEndInput = host.devices.battery.chargeScheduleEnd;
@@ -2327,6 +2443,8 @@ void RightSidebar::Impl::handleKey(const KeyboardEvent &e) {
             return;
         }
         if (e.sym == XKB_KEY_Return || e.sym == XKB_KEY_KP_Enter) {
+            if (!composition.empty())
+                return;
             submitActiveField();
             self.requestUpdate();
             return;
@@ -2340,59 +2458,70 @@ void RightSidebar::Impl::handleKey(const KeyboardEvent &e) {
                 activeField = TextField::ProfileDns;
             else if (activeField == TextField::EventTitle)
                 activeField = TextField::EventTime;
-            else if (activeField == TextField::EditHour)
-                activeField = TextField::EditMinute;
-            else if (activeField == TextField::EditMinute)
-                activeField = TextField::EditSecond;
             else if (activeField == TextField::ChargeStart)
                 activeField = TextField::ChargeEnd;
             else if (activeField == TextField::ChargeEnd)
                 activeField = TextField::ChargeStart;
+            syncEditor();
             caretStartUs = micros();
             dirty = true;
             self.requestUpdate();
             return;
         }
         if (auto *buf = fieldBuffer(activeField)) {
+            bool shift = e.modifiers & KeyMod::Shift;
+            size_t prev = cursor ? g_utf8_prev_char(buf->data() + cursor) - buf->data() : 0;
+            size_t next = cursor < buf->size() ? g_utf8_next_char(buf->data() + cursor) - buf->data() : cursor;
             if (e.modifiers & KeyMod::Ctrl) {
-                if (!e.repeat && (e.sym == XKB_KEY_v || e.sym == XKB_KEY_V) &&
-                    activeField == TextField::TickTickUrl && !paste.valid()) {
+                if (e.sym == XKB_KEY_a || e.sym == XKB_KEY_A) {
+                    anchor = 0;
+                    cursor = buf->size();
+                } else if (!e.repeat && (e.sym == XKB_KEY_v || e.sym == XKB_KEY_V) && !paste.valid()) {
                     pasteField = activeField;
                     pasteStart = caretStartUs;
-                    packaged_task<string()> read(readSubscriptionClipboard);
+                    packaged_task<string()> read(readFieldClipboard);
                     paste = read.get_future();
                     thread(std::move(read)).detach();
-                }
-                return;
-            }
-            if (e.sym == XKB_KEY_BackSpace) {
-                popUtf8Char(*buf);
-                caretStartUs = micros();
-                dirty = true;
-                self.requestUpdate();
-                return;
-            }
-            char utf8[16]{};
-            int n = xkb_keysym_to_utf8(e.sym, utf8, sizeof(utf8));
-            const bool unit = activeField == TextField::EditHour || activeField == TextField::EditMinute ||
-                              activeField == TextField::EditSecond;
-            const size_t limit = activeField == TextField::TickTickUrl ? 4096 : 128;
-            if (n > 1 && static_cast<unsigned char>(utf8[0]) >= 0x20 && utf8[0] != 0x7f &&
-                buf->size() + size_t(n - 1) <= limit) {
-                if (unit && !g_ascii_isdigit(utf8[0]))
                     return;
-                if (unit && buf->size() == 2)
-                    buf->clear();
-                buf->append(utf8, size_t(n - 1));
-                caretStartUs = micros();
-                dirty = true;
-                self.requestUpdate();
+                } else if (!e.repeat && (e.sym == XKB_KEY_c || e.sym == XKB_KEY_C) && cursor != anchor &&
+                           activeField != TextField::WifiPassword && activeField != TextField::HiddenPassword) {
+                    thread([text = buf->substr(min(cursor, anchor), max(cursor, anchor) - min(cursor, anchor))] {
+                        if (FILE *out = popen("wl-copy --type text/plain;charset=utf-8", "w")) {
+                            fwrite(text.data(), 1, text.size(), out);
+                            pclose(out);
+                        }
+                    }).detach();
+                }
+            } else if (e.sym == XKB_KEY_BackSpace || e.sym == XKB_KEY_Delete) {
+                if (anchor == cursor)
+                    anchor = e.sym == XKB_KEY_BackSpace ? prev : next;
+                insertText("");
+            } else if (e.sym == XKB_KEY_Left || e.sym == XKB_KEY_Right ||
+                       e.sym == XKB_KEY_Home || e.sym == XKB_KEY_End) {
+                cursor = e.sym == XKB_KEY_Home ? 0 : e.sym == XKB_KEY_End ? buf->size() :
+                         e.sym == XKB_KEY_Left ? prev : next;
+                if (!shift)
+                    anchor = cursor;
+            } else {
+                char utf8[16]{};
+                int n = xkb_keysym_to_utf8(e.sym, utf8, sizeof(utf8));
+                if (n > 1 && static_cast<unsigned char>(utf8[0]) >= 0x20 && utf8[0] != 0x7f)
+                    insertText(utf8);
             }
+            caretStartUs = micros();
+            dirty = true;
+            self.requestUpdate();
         }
         return;
     }
 
     if (e.sym == XKB_KEY_Escape) {
+        if (confirmDelete) {
+            confirmDelete = false;
+            dirty = true;
+            self.requestUpdate();
+            return;
+        }
         if (drawerKind != SubDrawerKind::None) {
             closeDrawer();
             return;
@@ -2423,6 +2552,8 @@ RightSidebar::RightSidebar(Controls &host, WaylandConnection &wayland, RenderCon
 }
 
 RightSidebar::~RightSidebar() {
+    if (auto *ime = m_connection.textInputService())
+        ime->clearFocusedClient(d.get());
     setSceneRoot(nullptr);
     if (m_surface)
         m_connection.unregisterSurface(m_surface);
@@ -2668,7 +2799,11 @@ void RightSidebar::pointer(const PointerEvent &e) {
         if (!delta || (e.time && e.time == d->lastWheel))
             return;
         d->lastWheel = e.time;
-        if (h && h->action.type == SAction::Volume) {
+        if (h && h->action.type == SAction::FocusField &&
+            (TextField(h->action.id) == TextField::ChargeStart || TextField(h->action.id) == TextField::ChargeEnd)) {
+            d->invoke({SAction::ChargeScheduleStep, delta > 0 ? -1 : 1, Audio::Output, 0,
+                       TextField(h->action.id) == TextField::ChargeStart ? "start" : "end"});
+        } else if (h && h->action.type == SAction::Volume) {
             if (auto *dev = d->findAudio(h->action.kind, h->action.device); dev && dev->volumeWritable)
                 d->host.audio->setVolume(h->action.kind, h->action.device,
                                          clamp(dev->volume + (delta > 0 ? -1 : 1) * d->host.config.volumeStep, 0, 150));

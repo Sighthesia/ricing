@@ -24,6 +24,8 @@ struct BarSettings {
     std::string niriAnimationPreset = "squash";
     std::string reducedMotionMode = "off"; // "off", "auto", "on"
     bool reduceEffectsOnBattery = true;
+    std::string energyMode;
+    bool energyMotion = true, energyGlow = true, energySpectrum = true;
     int mediaMinWidth = 180;
     std::string brightnessReadout = "transient";
     std::string volumeReadout = "transient";

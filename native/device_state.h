@@ -63,9 +63,12 @@ struct DeviceState {
         int chargeStartThreshold = 0;
         int chargeEndThreshold = 0;
         int chargeLimitPercent = 0; // 0 = off, else 60..100
+        int chargeDays = 79; // -1: legacy daily protection window
+        bool fullOnce = false;
+        bool chargeWriteFailed = false;
         bool chargeScheduleEnabled = false;
         std::string chargeScheduleStart = "22:00";
-        std::string chargeScheduleEnd = "07:00";
+        std::string chargeScheduleEnd = "05:30";
         bool chargeScheduleInWindow = false;
         int historySpanSec = 86400;
         bool historyLoading = false;

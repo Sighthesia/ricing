@@ -2267,7 +2267,7 @@ class BarScene {
             mediaBandRightPad = 12.f;
             const bool slotSpectrum = slotStyle(slot.instanceKey) ? slotStyle(slot.instanceKey)->showAudioSpectrum
                                                                 : config.showAudioSpectrum;
-            if (host.controls.spectrum && slotSpectrum && !reduce && !host.controls.suppressEffects) {
+            if (host.controls.spectrum && slotSpectrum && !host.controls.suppressSpectrum) {
                 spectrumView.mount(*content);
                 if (auto *band = spectrumView.rootNode()) {
                     float slotW = w;
@@ -4067,7 +4067,7 @@ class BarScene {
             const Color beatTrackWash = lazer::barBeatTrackWash(effLook);
             const Color tickWash = lazer::barTickWash(effLook);
             const bool hasMedia = controls.mediaView().has;
-            const bool spectrumEnabled = config.showAudioSpectrum && !reduce && !controls.suppressEffects && hasMedia;
+            const bool spectrumEnabled = config.showAudioSpectrum && !controls.suppressSpectrum && hasMedia;
             if (spectrumView.mounted()) {
                 if (sp.beatSerial() != spectrumBeat) {
                     spectrumBeat = sp.beatSerial();

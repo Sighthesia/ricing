@@ -102,7 +102,7 @@ class CalendarStore {
 
     void addEvent(std::string_view dateKey, std::string_view title, std::string_view timeStr);
     void toggleEventDone(std::string_view eventId);
-    bool setEventSchedule(std::string_view eventId, std::string_view dateKey, std::string_view timeStr);
+    bool setEventSchedule(std::string_view eventId, std::string_view dateKey, std::string_view timeStr, std::string_view title);
     void deleteEvent(std::string_view eventId);
 
     void addWorldClock(std::string_view tz);

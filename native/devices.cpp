@@ -1,3 +1,4 @@
+#include "charge_week.h"
 #include "devices.h"
 #include "config_snapshot.h"
 #include "config_store.h"
@@ -13,6 +14,7 @@
 #include <ctime>
 #include <fcntl.h>
 #include <filesystem>
+#include <glib.h>
 #include <fstream>
 #include <map>
 #include <mutex>
@@ -218,22 +220,6 @@ string normalizeHHMM(string_view raw, string_view fallback) {
     return buf;
 }
 
-int currentLocalMinutes() {
-    time_t now = time(nullptr);
-    struct tm tmNow{};
-    if (!localtime_r(&now, &tmNow))
-        return 0;
-    return tmNow.tm_hour * 60 + tmNow.tm_min;
-}
-
-bool isInChargeScheduleWindow(int nowMin, int startMin, int endMin) {
-    if (startMin < 0 || endMin < 0 || startMin == endMin)
-        return false;
-    if (startMin < endMin)
-        return nowMin >= startMin && nowMin < endMin;
-    return nowMin >= startMin || nowMin < endMin;
-}
-
 void parseUpowerInfoFields(const string &out, DeviceState::Battery &b) {
     for (const auto &raw : lines(out)) {
         auto pos = raw.find(':');
@@ -329,9 +315,10 @@ void parseChargeThresholdProps(const string &out, DeviceState::Battery &b) {
 struct SavedPowerSettings {
     bool lidScreenOff = true;
     int chargeLimitPercent = 0;
+    int chargeDays = 79;
     bool chargeScheduleEnabled = false;
     string chargeScheduleStart = "22:00";
-    string chargeScheduleEnd = "07:00";
+    string chargeScheduleEnd = "05:30";
 };
 
 SavedPowerSettings readSavedPowerSettings() {
@@ -345,6 +332,12 @@ SavedPowerSettings readSavedPowerSettings() {
             out.chargeLimitPercent = clampChargeLimit(int(llround(pw["chargeLimitPercent"].get<double>())));
         if (pw.contains("chargeScheduleEnabled") && pw["chargeScheduleEnabled"].is_boolean())
             out.chargeScheduleEnabled = pw["chargeScheduleEnabled"].get<bool>();
+        if (pw.contains("chargeAllowDays") && pw["chargeAllowDays"].is_number_integer())
+            out.chargeDays = clamp(pw["chargeAllowDays"].get<int>(), 1, 127);
+        else if (out.chargeScheduleEnabled || pw.contains("chargeScheduleStart") || pw.contains("chargeScheduleEnd")) {
+            out.chargeDays = -1;
+            out.chargeScheduleEnd = "07:00";
+        }
         if (pw.contains("chargeScheduleStart") && pw["chargeScheduleStart"].is_string())
             out.chargeScheduleStart = normalizeHHMM(pw["chargeScheduleStart"].get<string>(), "22:00");
         if (pw.contains("chargeScheduleEnd") && pw["chargeScheduleEnd"].is_string())
@@ -940,7 +933,7 @@ struct Devices::Backend {
         BatteryHistorySpan,
         ChargeThresholdSet,
         ChargeLimitSet,
-        ChargeScheduleSet,
+        ToggleFullOnce,
         PowerProfileSet,
         PowerKeepOnRebootSet,
         SyncPowerSettings,
@@ -1020,6 +1013,7 @@ struct Devices::Backend {
     void applySavedPowerSettings(const SavedPowerSettings &saved) {
         lidDesiredEnabled = saved.lidScreenOff;
         state.battery.chargeLimitPercent = saved.chargeLimitPercent;
+        state.battery.chargeDays = saved.chargeDays;
         state.battery.chargeScheduleEnabled = saved.chargeScheduleEnabled;
         state.battery.chargeScheduleStart = saved.chargeScheduleStart;
         state.battery.chargeScheduleEnd = saved.chargeScheduleEnd;
@@ -1293,7 +1287,7 @@ struct Devices::Backend {
     void pollPowerGovernor() {
         // apu-ac-cap governor mode file (user-writable; the system watcher
         // applies the matching PPD profile and tunables).
-        std::ifstream f("/home/Sighthesia/.local/state/apu-ac-cap/mode");
+        std::ifstream f(fs::path(g_get_user_state_dir()) / "apu-ac-cap/mode");
         std::string m;
         if (f)
             std::getline(f, m);
@@ -1301,7 +1295,7 @@ struct Devices::Backend {
         if (m != "performance" && m != "power-saver" && m != "auto")
             m = "auto";
         state.battery.powerGovernorMode = m;
-        std::ifstream rf("/home/Sighthesia/.config/apu-ac-cap/reboot-reset");
+        std::ifstream rf(fs::path(g_get_user_config_dir()) / "apu-ac-cap/reboot-reset");
         std::string r;
         if (rf)
             std::getline(rf, r);
@@ -1312,11 +1306,12 @@ struct Devices::Backend {
         // reboot-reset file: "off" keeps the governor mode across reboots,
         // "on"/missing resets to auto (see apu-ac-cap-watcher.py).
         std::error_code ec;
-        std::filesystem::create_directories("/home/Sighthesia/.config/apu-ac-cap", ec);
-        std::ofstream f("/home/Sighthesia/.config/apu-ac-cap/reboot-reset", std::ios::trunc);
+        std::filesystem::create_directories(fs::path(g_get_user_config_dir()) / "apu-ac-cap", ec);
+        std::ofstream f(fs::path(g_get_user_config_dir()) / "apu-ac-cap/reboot-reset", std::ios::trunc);
         if (!f)
             return;
         f << (keep ? "off" : "on");
+        f.close();
         pollPowerGovernor();
         publishSnapshot();
     }
@@ -1328,11 +1323,12 @@ struct Devices::Backend {
         if (profile != "auto" && profile != "performance" && profile != "power-saver")
             return;
         std::error_code ec;
-        std::filesystem::create_directories("/home/Sighthesia/.local/state/apu-ac-cap", ec);
-        std::ofstream f("/home/Sighthesia/.local/state/apu-ac-cap/mode", std::ios::trunc);
+        std::filesystem::create_directories(fs::path(g_get_user_state_dir()) / "apu-ac-cap", ec);
+        std::ofstream f(fs::path(g_get_user_state_dir()) / "apu-ac-cap/mode", std::ios::trunc);
         if (!f)
             return;
         f << profile;
+        f.close();
         pollPowerGovernor();
         publishSnapshot();
     }
@@ -1357,10 +1353,28 @@ struct Devices::Backend {
         int startMin = parseHHMMMinutes(b.chargeScheduleStart);
         int endMin = parseHHMMMinutes(b.chargeScheduleEnd);
         bool scheduleValid = b.chargeScheduleEnabled && startMin >= 0 && endMin >= 0 && startMin != endMin;
-        bool inWindow = scheduleValid && isInChargeScheduleWindow(currentLocalMinutes(), startMin, endMin);
+        time_t now = time(nullptr);
+        tm local{};
+        if (!localtime_r(&now, &local))
+            return;
+        const bool weekly = b.chargeDays >= 0;
+        const bool inWindow = scheduleValid && charge::contains(weekly ? b.chargeDays : 127,
+            (local.tm_wday + 6) % 7, local.tm_hour * 60 + local.tm_min, startMin, endMin);
         b.chargeScheduleInWindow = inWindow;
         if (!b.chargeThresholdSupported || !b.ready || b.upowerPath.empty())
             return;
+        if (!b.onAcPower || !scheduleValid)
+            b.fullOnce = false;
+        if (weekly && b.chargeScheduleEnabled) {
+            // Firmware owns the actual threshold. Never infer a percentage from its on/off flag.
+            const bool protect = !(inWindow || b.fullOnce);
+            scheduleAppliedThreshold = false;
+            if (b.chargeThresholdEnabled != protect)
+                actionChargeThresholdSet(protect);
+            else
+                b.chargeWriteFailed = false;
+            return;
+        }
         if (scheduleValid) {
             if (inWindow) {
                 if (b.chargeLimitPercent > 0) {
@@ -1451,6 +1465,7 @@ struct Devices::Backend {
                     "org.freedesktop.UPower.Device", "EnableChargeThreshold", "b", enabled ? "true" : "false"},
                    2500);
         pollChargeThreshold();
+        state.battery.chargeWriteFailed = state.battery.chargeThresholdEnabled != enabled;
         publishSnapshot();
     }
 
@@ -1466,25 +1481,11 @@ struct Devices::Backend {
         publishSnapshot();
     }
 
-    void actionChargeScheduleSet(bool enabled, const string &start, const string &end) {
-        string normStart = normalizeHHMM(start, state.battery.chargeScheduleStart);
-        string normEnd = normalizeHHMM(end, state.battery.chargeScheduleEnd);
-        state.battery.chargeScheduleEnabled = enabled;
-        state.battery.chargeScheduleStart = normStart;
-        state.battery.chargeScheduleEnd = normEnd;
-        ConfigStore::update("settings", [enabled, normStart, normEnd](nlohmann::ordered_json &doc) {
-            if (!doc.contains("power") || !doc["power"].is_object())
-                doc["power"] = nlohmann::ordered_json::object();
-            doc["power"]["chargeScheduleEnabled"] = enabled;
-            doc["power"]["chargeScheduleStart"] = normStart;
-            doc["power"]["chargeScheduleEnd"] = normEnd;
-        });
-        applyChargeLimitManagement();
-        publishSnapshot();
-    }
-
     void actionSyncPowerSettings() {
+        const bool wasWeekly = state.battery.chargeDays > 0 && state.battery.chargeScheduleEnabled;
         applySavedPowerSettings(readSavedPowerSettings());
+        if (wasWeekly && !state.battery.chargeScheduleEnabled && !state.battery.chargeThresholdEnabled)
+            actionChargeThresholdSet(true);
         syncLidInhibitor();
         applyLidScreenPolicy();
         applyChargeLimitManagement();
@@ -1529,6 +1530,7 @@ struct Devices::Backend {
             next.powerProfile = state.battery.powerProfile;
             next.powerGovernorMode = state.battery.powerGovernorMode;
             next.chargeLimitPercent = state.battery.chargeLimitPercent;
+            next.chargeDays = state.battery.chargeDays;
             next.chargeScheduleEnabled = state.battery.chargeScheduleEnabled;
             next.chargeScheduleStart = state.battery.chargeScheduleStart;
             next.chargeScheduleEnd = state.battery.chargeScheduleEnd;
@@ -2541,8 +2543,10 @@ struct Devices::Backend {
         case Action::ChargeLimitSet:
             actionChargeLimitSet(command.value);
             break;
-        case Action::ChargeScheduleSet:
-            actionChargeScheduleSet(command.value != 0, command.arg, command.extra);
+        case Action::ToggleFullOnce:
+            state.battery.fullOnce = !state.battery.fullOnce;
+            applyChargeLimitManagement();
+            publishSnapshot();
             break;
         case Action::PowerProfileSet:
             actionPowerProfileSet(command.arg);
@@ -2706,9 +2710,7 @@ void Devices::setChargeThresholdEnabled(bool enabled) {
     backend->send(Backend::Action::ChargeThresholdSet, {}, enabled ? 1 : 0);
 }
 void Devices::setChargeLimitPercent(int percent) { backend->send(Backend::Action::ChargeLimitSet, {}, percent); }
-void Devices::setChargeSchedule(bool enabled, string start, string end) {
-    backend->send(Backend::Action::ChargeScheduleSet, std::move(start), enabled ? 1 : 0, std::move(end));
-}
+void Devices::toggleFullOnce() { backend->send(Backend::Action::ToggleFullOnce); }
 void Devices::setPowerProfile(string profile) { backend->send(Backend::Action::PowerProfileSet, std::move(profile)); }
 void Devices::setPowerKeepOnReboot(bool keep) {
     backend->send(Backend::Action::PowerKeepOnRebootSet, {}, keep ? 1 : 0);

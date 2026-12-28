@@ -1017,7 +1017,7 @@ void CalendarStore::toggleEventDone(string_view eventId) {
     }
 }
 
-bool CalendarStore::setEventSchedule(string_view eventId, string_view dateKey, string_view timeStr) {
+bool CalendarStore::setEventSchedule(string_view eventId, string_view dateKey, string_view timeStr, std::string_view title) {
     string cleanDate = trimStr(dateKey);
     string cleanTime = trimStr(timeStr);
     if (cleanDate.size() != 10)
@@ -1026,6 +1026,7 @@ bool CalendarStore::setEventSchedule(string_view eventId, string_view dateKey, s
         if (e.id == eventId) {
             e.date = cleanDate;
             e.time = cleanTime;
+            e.title = trimStr(title);
             impl->saveEvents();
             impl->rebuildMerged();
             return true;

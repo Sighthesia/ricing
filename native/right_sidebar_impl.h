@@ -7,6 +7,7 @@
 #include "right_sidebar.h"
 #include "sidebar_chart.h"
 #include "style.h"
+#include "wayland/text_input_service.h"
 #include "core/ui_phase.h"
 #include "render/core/texture_manager.h"
 #include "ui/controls/glyph.h"
@@ -194,9 +195,6 @@ enum class TextField {
     BtAlias,
     EventTitle,
     EventTime,
-    EditHour,
-    EditMinute,
-    EditSecond,
     TickTickUrl,
     ChargeStart,
     ChargeEnd,
@@ -268,6 +266,8 @@ struct SAction {
         ChargeLimitSlider,
         ChargeLimitOff,
         ChargeScheduleToggle,
+        ChargeDay,
+        ChargeOnce,
         ChargeScheduleStep,
         ChargeScheduleSave,
         // Calendar
@@ -282,12 +282,10 @@ struct SAction {
         CalDeleteEvent,
         CalOpenTimeEdit,
         CalStepEditDate,
-        CalStepEditTime,
-        CalSaveTimeEdit,
-        CalCancelTimeEdit,
         CalToggleAddZone,
         CalAddZone,
         CalRemoveZone,
+        TickTickToggle,
         TickTickAddUrl,
         TickTickRemoveUrl,
         TickTickRefresh,
@@ -369,7 +367,7 @@ struct RollDigit {
 };
 } // namespace sidebar
 
-struct RightSidebar::Impl {
+struct RightSidebar::Impl : TextInputClient {
     using string = std::string;
     using string_view = std::string_view;
     template <class T> using vector = std::vector<T>;
@@ -471,6 +469,9 @@ struct RightSidebar::Impl {
     uint32_t routeStreamId = 0;
     string routeStreamTitle;
     // Network profile drawer payload
+    bool profileChanged() const;
+    bool revealEditor = false;
+    bool confirmDelete = false, addUrlOpen = false, remoteEvent = false;
     string editProfileUuid;
     string editProfileName;
     string editProfileKind;
@@ -491,15 +492,18 @@ struct RightSidebar::Impl {
     string hiddenSsid, hiddenPassword;
 
     // Battery schedule text draft
-    string chargeStartInput = "22:00", chargeEndInput = "07:00";
-    bool chargeScheduleDraftInit = false;
+    string chargeStartInput = "22:00", chargeEndInput = "05:30";
+
+    string powerError;
+    lazer::Tween profileSlide, energySlide;
+    bool modeInit = false;
 
     // Calendar UI state
     int viewYear = 0, viewMonth = 0;
     string selectedDate;
     bool addEventOpen = false;
     string newEventTitle, newEventTime;
-    string editingEventId, editDateKey, editHourText = "09", editMinText = "00", editSecText = "00";
+    string editingEventId, editDateKey;
     bool addZoneOpen = false;
     string ticktickNewUrl;
     long long clockDue = 0;
@@ -612,6 +616,17 @@ struct RightSidebar::Impl {
     void startNotificationFling(const Notices::Entry &entry, float startY, bool fromClearAll);
     void startClearAllAnimated();
     void invoke(const SAction &a);
+    TextField editingField = TextField::None;
+    size_t cursor = 0, anchor = 0;
+    string composition;
+    int imeX = 0, imeY = 0;
+    void syncEditor();
+    void insertText(string_view value);
+    TextInputState textInputState() const override;
+    void textInputApplyEdit(const TextInputEdit &edit) override;
+    void textInputResetPreedit() override;
+    void textInputActivated(TextInputService &) override {}
+    void textInputDeactivated(TextInputService &) override { textInputResetPreedit(); }
     std::future<string> paste;
     TextField pasteField = TextField::None;
     long long pasteStart = 0;

@@ -27,7 +27,7 @@ class Devices {
     void setBatteryHistorySpan(int seconds);
     void setChargeThresholdEnabled(bool enabled);
     void setChargeLimitPercent(int percent);
-    void setChargeSchedule(bool enabled, std::string start, std::string end);
+    void toggleFullOnce();
     void setPowerProfile(std::string profile);
     void setPowerKeepOnReboot(bool keep);
     void syncPowerSettings();

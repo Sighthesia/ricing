@@ -2544,7 +2544,7 @@ class Flyout final : public Surface {
         const bool hasLyric = view.hasLyric;
         const size_t rows = p && host.media->players.size() > 1 ? host.media->players.size() : 0;
         const bool spectrumBand =
-            has && host.spectrum && host.config.showAudioSpectrum && !reduce && !host.suppressEffects;
+            has && host.spectrum && host.config.showAudioSpectrum && !host.suppressSpectrum;
         const float sourcesH = rows ? float(rows) * 28.f + 4.f : 0.f;
         const float cardInnerH = has ? (180.f + sourcesH) : 72.f;
         const float length = 16.f + cardInnerH;
@@ -3375,7 +3375,7 @@ class Flyout final : public Surface {
         if (owner.type == Control::Music && host.spectrum) {
             auto &sp = *host.spectrum;
             const bool has = host.mediaView().has;
-            const bool enabled = !reduce && !host.suppressEffects && host.config.showAudioSpectrum && has;
+            const bool enabled = !host.suppressSpectrum && host.config.showAudioSpectrum && has;
             if (sp.beatSerial() != mediaSpectrumBeat) {
                 mediaSpectrumBeat = sp.beatSerial();
                 if (enabled)
@@ -5728,8 +5728,7 @@ void Controls::keyboard(const KeyboardEvent &e) {
     }
 }
 void Controls::syncSpectrum() {
-    const bool reduceNow = hostLook ? hostLook->reduce : reducedMotion();
-    const bool want = config.contains("media") && config.showAudioSpectrum && !reduceNow && !suppressEffects;
+    const bool want = config.contains("media") && config.showAudioSpectrum && !suppressSpectrum;
     if (want && !spectrum)
         spectrum = make_unique<Spectrum>();
     if (spectrum)
