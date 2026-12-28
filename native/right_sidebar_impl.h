@@ -15,6 +15,8 @@
 #include <cmath>
 #include <cstdio>
 #include <glib.h>
+#include <future>
+#include <thread>
 #include <linux/input-event-codes.h>
 #include <map>
 #include <optional>
@@ -610,6 +612,11 @@ struct RightSidebar::Impl {
     void startNotificationFling(const Notices::Entry &entry, float startY, bool fromClearAll);
     void startClearAllAnimated();
     void invoke(const SAction &a);
+    std::future<string> paste;
+    TextField pasteField = TextField::None;
+    long long pasteStart = 0;
+    bool canAddEvent() const;
+    bool validSubscription() const;
     string *fieldBuffer(TextField f);
     void submitActiveField();
     void handleKey(const KeyboardEvent &e);

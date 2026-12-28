@@ -508,22 +508,24 @@ void RightSidebar::Impl::actionButton(Node &parent, Renderer &r, float x, float 
     row->setTransformOrigin(w / 2.f, 19.f);
     if (!enabled)
         row->setOpacity(0.5f);
-    const Color fill = danger ? withAlpha(errorCol, 0.16f) : active ? selectedFill : cardBg;
-    auto *bg = box(*row, fill, 6.f);
-    if (danger)
-        bg->setBorder(withAlpha(errorCol, 0.45f), 1.f);
+    const bool selected = active && act.type == SAction::ProfileMethodSet;
+    const bool primary = active && enabled && !danger && !selected;
+    const Color neutral = blendColor(cardBg, inkColor, look.light ? .08f : .09f);
+    const Color fill = danger ? blendColor(look.controlSurface, errorCol, .10f)
+                              : selected ? selectedFill : primary ? accent : neutral;
+    auto *bg = box(*row, fill, 5.f);
     place(*bg, 0.f, 0.f, w, 38.f);
     if (enabled) {
         const float sx = originX, sy = originY;
         originX += x;
         originY += y;
-        addAction(*row, {0.f, 0.f, w, 38.f}, std::move(act), 6.f, layer);
+        addAction(*row, {0.f, 0.f, w, 38.f}, std::move(act), 5.f, layer);
         originX = sx;
         originY = sy;
         regions.back().pressNode = row;
     }
-    const Color fg = danger ? errorCol : (enabled ? inkColor : secondary);
-    auto *lbl = label(*row, labelTxt, 11.f, fg, FontWeight::Bold);
+    const Color fg = danger ? errorCol : primary ? look.onPrimary : enabled ? inkColor : secondary;
+    auto *lbl = label(*row, labelTxt, 12.f, fg, FontWeight::Bold);
     lbl->setMaxWidth(max(1.f, w - 34.f));
     lbl->measure(r);
     const bool hasLead = busy || !iconSvg.empty();
@@ -566,26 +568,67 @@ void RightSidebar::Impl::selectableRow(Node &parent, Renderer &r, float x, float
          selected ? FontWeight::Bold : FontWeight::Normal);
 }
 
+static bool validEventTime(string_view time) {
+    if (time.empty())
+        return true;
+    if (time.size() != 5 && time.size() != 8)
+        return false;
+    auto pair = [&](size_t i, int limit) {
+        return g_ascii_isdigit(time[i]) && g_ascii_isdigit(time[i + 1]) &&
+               (time[i] - '0') * 10 + time[i + 1] - '0' < limit;
+    };
+    return pair(0, 24) && time[2] == ':' && pair(3, 60) &&
+           (time.size() == 5 || (time[5] == ':' && pair(6, 60)));
+}
+
+bool RightSidebar::Impl::canAddEvent() const {
+    return newEventTitle.find_first_not_of(" \t\r\n") != string::npos && validEventTime(newEventTime);
+}
+
+bool RightSidebar::Impl::validSubscription() const {
+    if (!ticktickNewUrl.starts_with("https://") && !ticktickNewUrl.starts_with("http://"))
+        return false;
+    g_autoptr(GUri) uri = g_uri_parse(ticktickNewUrl.c_str(), G_URI_FLAGS_NONE, nullptr);
+    return uri && g_uri_get_host(uri) && *g_uri_get_host(uri);
+}
+
 void RightSidebar::Impl::textFieldRow(Node &parent, Renderer &r, float x, float y, float w, TextField field,
                                       string_view value, string_view placeholder, bool secret, SRegion::Layer layer) {
     const bool focused = activeField == field;
-    auto *bg = box(parent, look.controlSurface, 5.f);
-    bg->setBorder(focused ? accent : withAlpha(dividerCol, 0.7f), focused ? 1.5f : 1.f);
+    const bool invalid = (field == TextField::EventTime && (!focused || value.size() >= 5) && !validEventTime(value)) ||
+                         (field == TextField::TickTickUrl && !focused && !value.empty() && !validSubscription());
+    const Color mark = invalid ? errorCol : accent;
+    const Color well = blendColor(look.controlSurface, look.light ? inkColor : hex("#000000"), look.light ? .08f : .32f);
+    auto *bg = box(parent, focused ? blendColor(well, mark, .13f) : well, 5.f);
     place(*bg, x, y, w, 34.f);
+    if (focused || invalid)
+        place(*box(parent, mark, 1.f), x + 5.f, y + 32.f, w - 10.f, 2.f);
     addAction(parent, {x, y, w, 34.f}, {SAction::FocusField, int(field)}, 5.f, layer);
     string shown;
     if (value.empty()) {
         shown = string(placeholder);
     } else if (secret) {
-        for (size_t i = 0; i < value.size(); ++i)
-            shown += "•";
+        for (unsigned char c : value)
+            if ((c & 0xc0) != 0x80)
+                shown += "•";
     } else {
         shown = string(value);
     }
     const bool isPlaceholder = value.empty();
-    auto *lbl = line(parent, r, shown, x + 10.f, y + 17.f, max(1.f, w - 22.f), 12.f, FontWeight::Normal, isPlaceholder);
+    const bool unit = field == TextField::EditHour || field == TextField::EditMinute || field == TextField::EditSecond;
+    auto *clip = child<Node>(parent);
+    const float width = max(1.f, w - 20.f);
+    place(*clip, x + 10.f, y, width, 34.f);
+    clip->setClipChildren(true);
+    auto *lbl = label(*clip, shown, unit ? 14.f : 12.f, isPlaceholder ? secondary : inkColor,
+                      unit ? FontWeight::Bold : FontWeight::Normal);
+    if (!focused || isPlaceholder)
+        lbl->setMaxWidth(width);
+    lbl->measure(r);
+    const float left = unit ? round((width - lbl->width()) / 2.f) : min(0.f, width - lbl->width());
+    lbl->setPosition(left, round(17.f - lbl->height() / 2.f));
     if (focused) {
-        const float caretX = isPlaceholder ? (x + 10.f) : min(x + w - 10.f, x + 10.f + lbl->width() + 1.f);
+        const float caretX = x + 10.f + left + (isPlaceholder ? 0.f : lbl->width() + 1.f);
         const bool blinkOn = ((micros() - caretStartUs) / 500000LL) % 2 == 0;
         if (blinkOn)
             place(*box(parent, accent, 0.5f), round(caretX), y + 8.f, 1.5f, 18.f);
@@ -1231,6 +1274,16 @@ void RightSidebar::Impl::prepare() {
         }
     }
 
+    if (paste.valid() && paste.wait_for(chrono::seconds(0)) == future_status::ready) {
+        auto value = paste.get();
+        if (activeField == pasteField && caretStartUs == pasteStart && !value.empty()) {
+            if (auto *buf = fieldBuffer(activeField)) {
+                *buf = std::move(value);
+                caretStartUs = nowUs;
+                dirty = true;
+            }
+        }
+    }
     // Active blinking text caret keeps ticking smoothly when a text field is focused
     if (activeField != TextField::None) {
         moving = true;
@@ -2073,7 +2126,7 @@ void RightSidebar::Impl::invoke(const SAction &a) {
         dirty = true;
         break;
     case SAction::CalAddEventSave:
-        if (host.calendarStore && !newEventTitle.empty()) {
+        if (host.calendarStore && canAddEvent()) {
             host.calendarStore->addEvent(selectedDate, newEventTitle, newEventTime);
             addEventOpen = false;
             newEventTitle.clear();
@@ -2189,6 +2242,8 @@ void RightSidebar::Impl::invoke(const SAction &a) {
         dirty = true;
         break;
     case SAction::CalToggleAddZone:
+        activeField = TextField::None;
+        syncKeyboardMode();
         addZoneOpen = !addZoneOpen;
         dirty = true;
         break;
@@ -2206,7 +2261,7 @@ void RightSidebar::Impl::invoke(const SAction &a) {
         }
         break;
     case SAction::TickTickAddUrl:
-        if (host.calendarStore && !ticktickNewUrl.empty()) {
+        if (host.calendarStore && validSubscription()) {
             if (host.calendarStore->addTickTickUrl(ticktickNewUrl)) {
                 ticktickNewUrl.clear();
                 activeField = TextField::None;
@@ -2239,6 +2294,21 @@ void RightSidebar::Impl::invoke(const SAction &a) {
         closeDrawer();
         break;
     }
+}
+
+// Bound both the clipboard owner's response time and the amount we retain.
+// The worker owns no UI state; a focus change or keystroke discards its result.
+static string readSubscriptionClipboard() {
+    FILE *pipe = popen("timeout 2s wl-paste -n -t text 2>/dev/null", "r");
+    if (!pipe)
+        return {};
+    char data[4097];
+    const size_t n = fread(data, 1, sizeof(data), pipe);
+    if (pclose(pipe) != 0 || n == sizeof(data) || !g_utf8_validate(data, n, nullptr))
+        return {};
+    data[n] = 0;
+    string value = g_strstrip(data);
+    return value.find_first_of("\r\n") == string::npos ? value : string{};
 }
 
 void RightSidebar::Impl::handleKey(const KeyboardEvent &e) {
@@ -2284,6 +2354,17 @@ void RightSidebar::Impl::handleKey(const KeyboardEvent &e) {
             return;
         }
         if (auto *buf = fieldBuffer(activeField)) {
+            if (e.modifiers & KeyMod::Ctrl) {
+                if (!e.repeat && (e.sym == XKB_KEY_v || e.sym == XKB_KEY_V) &&
+                    activeField == TextField::TickTickUrl && !paste.valid()) {
+                    pasteField = activeField;
+                    pasteStart = caretStartUs;
+                    packaged_task<string()> read(readSubscriptionClipboard);
+                    paste = read.get_future();
+                    thread(std::move(read)).detach();
+                }
+                return;
+            }
             if (e.sym == XKB_KEY_BackSpace) {
                 popUtf8Char(*buf);
                 caretStartUs = micros();
@@ -2293,12 +2374,15 @@ void RightSidebar::Impl::handleKey(const KeyboardEvent &e) {
             }
             char utf8[16]{};
             int n = xkb_keysym_to_utf8(e.sym, utf8, sizeof(utf8));
-            const size_t limit = (activeField == TextField::TickTickUrl)                                 ? 512
-                                 : (activeField == TextField::EditHour ||
-                                    activeField == TextField::EditMinute || activeField == TextField::EditSecond)
-                                     ? 2
-                                     : 128;
-            if (n > 1 && static_cast<unsigned char>(utf8[0]) >= 0x20 && utf8[0] != 0x7f && buf->size() < limit) {
+            const bool unit = activeField == TextField::EditHour || activeField == TextField::EditMinute ||
+                              activeField == TextField::EditSecond;
+            const size_t limit = activeField == TextField::TickTickUrl ? 4096 : 128;
+            if (n > 1 && static_cast<unsigned char>(utf8[0]) >= 0x20 && utf8[0] != 0x7f &&
+                buf->size() + size_t(n - 1) <= limit) {
+                if (unit && !g_ascii_isdigit(utf8[0]))
+                    return;
+                if (unit && buf->size() == 2)
+                    buf->clear();
                 buf->append(utf8, size_t(n - 1));
                 caretStartUs = micros();
                 dirty = true;

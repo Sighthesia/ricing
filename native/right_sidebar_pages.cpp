@@ -296,25 +296,23 @@ float RightSidebar::Impl::buildNetwork(Node &body, Renderer &r, float viewH) {
 
             // Inline Password Drawer
             if (!wifiPromptSsid.empty()) {
-                const float pwH = 104.f;
+                const float pwH = 116.f;
                 auto *pc = box(*sb.body, cardBg, 6.f);
-                pc->setBorder(accent, 1.f);
                 place(*pc, 0.f, cy, innerW, pwH);
                 line(*sb.body, r, "连接 " + wifiPromptSsid, 10.f, cy + 14.f, innerW - 20.f, 11.f, FontWeight::SemiBold);
                 textFieldRow(*sb.body, r, 10.f, cy + 26.f, innerW - 20.f, TextField::WifiPassword, wifiPassword,
                              "输入 Wi-Fi 密码…", true);
                 const float hw = (innerW - 26.f) / 2.f;
-                actionButton(*sb.body, r, 10.f, cy + 64.f, hw, "连接", "check.svg", {SAction::WifiPwSubmit}, true,
+                actionButton(*sb.body, r, 10.f, cy + 68.f, hw, "取消", "", {SAction::WifiPwCancel});
+                actionButton(*sb.body, r, 16.f + hw, cy + 68.f, hw, "连接", "check.svg", {SAction::WifiPwSubmit}, true,
                              !wifiPassword.empty());
-                actionButton(*sb.body, r, 16.f + hw, cy + 64.f, hw, "取消", "close.svg", {SAction::WifiPwCancel});
                 cy += pwH + 6.f;
             }
 
             // Inline Hidden Wi-Fi Form Drawer
             if (hiddenWifiOpen) {
-                const float hh = 144.f;
+                const float hh = 156.f;
                 auto *hc = box(*sb.body, cardBg, 6.f);
-                hc->setBorder(accent, 1.f);
                 place(*hc, 0.f, cy, innerW, hh);
                 line(*sb.body, r, "加入隐藏无线网络", 10.f, cy + 14.f, innerW - 20.f, 11.f, FontWeight::SemiBold);
                 textFieldRow(*sb.body, r, 10.f, cy + 26.f, innerW - 20.f, TextField::HiddenSsid, hiddenSsid,
@@ -322,9 +320,9 @@ float RightSidebar::Impl::buildNetwork(Node &body, Renderer &r, float viewH) {
                 textFieldRow(*sb.body, r, 10.f, cy + 66.f, innerW - 20.f, TextField::HiddenPassword, hiddenPassword,
                              "密码（开放网络留空）", true);
                 const float hw = (innerW - 26.f) / 2.f;
-                actionButton(*sb.body, r, 10.f, cy + 104.f, hw, "加入", "check.svg", {SAction::HiddenSubmit}, true,
+                actionButton(*sb.body, r, 10.f, cy + 108.f, hw, "取消", "", {SAction::HiddenCancel});
+                actionButton(*sb.body, r, 16.f + hw, cy + 108.f, hw, "加入", "check.svg", {SAction::HiddenSubmit}, true,
                              !hiddenSsid.empty());
-                actionButton(*sb.body, r, 16.f + hw, cy + 104.f, hw, "取消", "close.svg", {SAction::HiddenCancel});
                 cy += hh + 6.f;
             }
 
@@ -1026,32 +1024,26 @@ float RightSidebar::Impl::buildCalendar(Node &body, Renderer &r, float viewH) {
             auto sb = beginSection(body, r, y, "agenda", "日程", "icons/playlist.svg",
                                    dayEvs.empty() ? "" : to_string(dayEvs.size()), nullopt, true);
             float cy = 0.f;
-            // Selected day header + Add Event toggle button
-            line(*sb.body, r, selectedDate, 4.f, cy + 14.f, innerW - 108.f, 12.f, FontWeight::SemiBold);
-            place(*box(*sb.body, addEventOpen ? selectedFill : cardBg, 6.f), innerW - 92.f, cy, 92.f, 28.f);
-            addAction(*sb.body, {innerW - 92.f, cy, 92.f, 28.f}, {SAction::CalToggleAddEvent}, 6.f);
-            alignText(r, *label(*sb.body, addEventOpen ? "收起" : "+ 添加日程", 11.f, inkColor, FontWeight::SemiBold),
-                      innerW - 46.f, cy + 14.f, true);
-            cy += 34.f;
-
-            // Add Event Drawer
-            if (addEventOpen) {
-                const float formH = 122.f;
-                auto *fc = box(*sb.body, cardBg, 6.f);
-                fc->setBorder(accent, 1.f);
-                place(*fc, 0.f, cy, innerW, formH);
-                textFieldRow(*sb.body, r, 10.f, cy + 10.f, innerW - 20.f, TextField::EventTitle, newEventTitle,
+            line(*sb.body, r, selectedDate, 4.f, cy + 12.f, innerW - 8.f, 12.f, FontWeight::SemiBold);
+            cy += 30.f;
+            if (!addEventOpen) {
+                actionButton(*sb.body, r, 0.f, cy, innerW, "添加日程", "widget-add.svg", {SAction::CalToggleAddEvent});
+                cy += 46.f;
+            } else {
+                place(*box(*sb.body, cardBg, lazer::cardRadius), 0.f, cy, innerW, 144.f);
+                const float hw = (innerW - 32.f) / 2.f;
+                textFieldRow(*sb.body, r, 12.f, cy + 12.f, innerW - 24.f, TextField::EventTitle, newEventTitle,
                              "日程标题");
-                textFieldRow(*sb.body, r, 10.f, cy + 50.f, innerW - 20.f, TextField::EventTime, newEventTime,
-                             "时间（可选，如 09:30）");
-                const float hw = (innerW - 26.f) / 2.f;
-                actionButton(*sb.body, r, 10.f, cy + 80.f, hw, "添加", "check.svg", {SAction::CalAddEventSave}, true,
-                             !newEventTitle.empty());
-                actionButton(*sb.body, r, 16.f + hw, cy + 80.f, hw, "取消", "close.svg", {SAction::CalAddEventCancel});
-                cy += formH + 6.f;
+                line(*sb.body, r, "时间", 16.f, cy + 71.f, 44.f, 12.f, FontWeight::SemiBold);
+                textFieldRow(*sb.body, r, 64.f, cy + 54.f, innerW - 76.f, TextField::EventTime, newEventTime,
+                             "全天 · 可输入 09:30");
+                actionButton(*sb.body, r, 12.f, cy + 96.f, hw, "取消", "", {SAction::CalAddEventCancel});
+                actionButton(*sb.body, r, 20.f + hw, cy + 96.f, hw, "添加", "check.svg",
+                             {SAction::CalAddEventSave}, true, canAddEvent());
+                cy += 152.f;
             }
 
-            if (dayEvs.empty()) {
+            if (dayEvs.empty() && !addEventOpen) {
                 place(*box(*sb.body, cardBg, 6.f), 0.f, cy, innerW, 42.f);
                 line(*sb.body, r, "当日暂无日程", 12.f, cy + 21.f, innerW - 24.f, 12.f, FontWeight::Normal, true);
                 cy += 42.f;
@@ -1097,9 +1089,8 @@ float RightSidebar::Impl::buildCalendar(Node &body, Renderer &r, float viewH) {
 
                     // Inline Date & HH:MM:SS Stepper Editor Drawer
                     if (editingEventId == ev.id) {
-                        const float edH = 148.f;
+                        const float edH = 164.f;
                         auto *ec = box(*sb.body, cardBg, lazer::cardRadius);
-                        ec->setBorder(accent, 1.f);
                         place(*ec, 0.f, cy, innerW, edH);
                         // Date row: < YYYY-MM-DD >
                         addAction(*sb.body, {10.f, cy + 8.f, 28.f, 24.f}, {SAction::CalStepEditDate, -1}, 4.f);
@@ -1139,11 +1130,10 @@ float RightSidebar::Impl::buildCalendar(Node &body, Renderer &r, float viewH) {
                                 alignText(r, *cl, ux + colW + 6.f, cy + 71.f, true);
                             }
                         }
-                        const float hw = (innerW - 26.f) / 2.f;
-                        actionButton(*sb.body, r, 10.f, cy + 108.f, hw, "保存时间", "check.svg",
+                        const float hw = (innerW - 32.f) / 2.f;
+                        actionButton(*sb.body, r, 12.f, cy + 114.f, hw, "取消", "", {SAction::CalCancelTimeEdit});
+                        actionButton(*sb.body, r, 20.f + hw, cy + 114.f, hw, "保存时间", "check.svg",
                                      {SAction::CalSaveTimeEdit}, true);
-                        actionButton(*sb.body, r, 16.f + hw, cy + 108.f, hw, "取消", "close.svg",
-                                     {SAction::CalCancelTimeEdit});
                         cy += edH + 6.f;
                     }
                 }
@@ -1218,17 +1208,26 @@ float RightSidebar::Impl::buildCalendar(Node &body, Renderer &r, float viewH) {
                 cy += 54.f;
             }
 
-            // Add Timezone Drawer
-            actionButton(*sb.body, r, 0.f, cy, innerW, addZoneOpen ? "收起时区列表" : "添加世界时钟", "widget-add.svg",
-                         {SAction::CalToggleAddZone}, addZoneOpen);
-            cy += 44.f;
-            if (addZoneOpen) {
-                for (const auto &preset : lunar::kWorldClockPresets) {
-                    if (ranges::find(zones, string(preset.tz)) != zones.end())
-                        continue;
-                    selectableRow(*sb.body, r, 0.f, cy, innerW, preset.zh, preset.tz, false,
-                                  {SAction::CalAddZone, 0, Audio::Output, 0, preset.tz});
-                    cy += 40.f;
+            const auto available = [&](const auto &city) { return ranges::find(zones, city.tz) == zones.end(); };
+            if (ranges::any_of(lunar::kWorldClockPresets, available)) {
+                actionButton(*sb.body, r, 0.f, cy, innerW, addZoneOpen ? "收起城市" : "添加世界时钟",
+                             addZoneOpen ? "chevron-up.svg" : "widget-add.svg", {SAction::CalToggleAddZone});
+                cy += 44.f;
+                if (addZoneOpen) {
+                    const float cell = floor((innerW - 12.f) / 3.f);
+                    int col = 0;
+                    for (const auto &city : lunar::kWorldClockPresets) {
+                        if (!available(city))
+                            continue;
+                        actionButton(*sb.body, r, col * (cell + 6.f), cy, cell, city.zh, "",
+                                     {SAction::CalAddZone, 0, Audio::Output, 0, city.tz});
+                        if (++col == 3) {
+                            col = 0;
+                            cy += 44.f;
+                        }
+                    }
+                    if (col)
+                        cy += 44.f;
                 }
             }
             y = finishSection(sb, cy > 6.f ? cy - 6.f : cy, viewH);
@@ -1239,7 +1238,7 @@ float RightSidebar::Impl::buildCalendar(Node &body, Renderer &r, float viewH) {
                                    cnt > 0 ? to_string(cnt) : "", nullopt, true);
             float cy = 0.f;
             // Status summary card
-            string statusTxt = "未配置 ICS 订阅链接";
+            string statusTxt = "等待同步";
             if (store && !store->ticktickUrls.empty()) {
                 if (store->ticktickLoading) {
                     statusTxt = "正在同步订阅…";
@@ -1250,12 +1249,13 @@ float RightSidebar::Impl::buildCalendar(Node &body, Renderer &r, float viewH) {
                     g_autofree char *tm = dt ? g_date_time_format(dt, "%H:%M") : nullptr;
                     statusTxt = "已同步 " + to_string(store->ticktickEventCount) + " 条 · " + (tm ? tm : "");
                 }
+
+                line(*sb.body, r, statusTxt, 4.f, cy + 19.f, innerW - 120.f, 11.f, FontWeight::Normal,
+                      store->ticktickLastError.empty(), store->ticktickLastError.empty() ? nullopt : optional<Color>(errorCol));
+                actionButton(*sb.body, r, innerW - 108.f, cy, 108.f, "同步", "undo.svg", {SAction::TickTickRefresh},
+                             false, !store->ticktickLoading, store->ticktickLoading);
+                cy += 46.f;
             }
-            place(*box(*sb.body, cardBg, 6.f), 0.f, cy, innerW, 36.f);
-            line(*sb.body, r, statusTxt, 10.f, cy + 18.f, innerW - 20.f, 11.f, FontWeight::Normal,
-                 !(store && !store->ticktickLastError.empty()),
-                 (store && !store->ticktickLastError.empty()) ? optional<Color>(errorCol) : nullopt);
-            cy += 42.f;
 
             // Existing URLs
             if (store) {
@@ -1269,16 +1269,11 @@ float RightSidebar::Impl::buildCalendar(Node &body, Renderer &r, float viewH) {
                 }
             }
 
-            // Add URL input + button
-            textFieldRow(*sb.body, r, 0.f, cy, innerW, TextField::TickTickUrl, ticktickNewUrl,
-                         "粘贴 https://... 滴答清单 ICS 链接");
-            cy += 40.f;
-            const bool validUrl = ticktickNewUrl.starts_with("http://") || ticktickNewUrl.starts_with("https://");
-            const float hw = (innerW - 6.f) / 2.f;
-            actionButton(*sb.body, r, 0.f, cy, hw, "添加订阅", "widget-add.svg", {SAction::TickTickAddUrl}, validUrl,
-                         validUrl);
-            actionButton(*sb.body, r, hw + 6.f, cy, hw, "立即同步", "undo.svg", {SAction::TickTickRefresh}, false,
-                         store && !store->ticktickUrls.empty(), store && store->ticktickLoading);
+            textFieldRow(*sb.body, r, 0.f, cy, innerW, TextField::TickTickUrl, ticktickNewUrl, "粘贴 ICS 订阅链接");
+            cy += 42.f;
+            const bool duplicate = store && ranges::find(store->ticktickUrls, ticktickNewUrl) != store->ticktickUrls.end();
+            actionButton(*sb.body, r, 0.f, cy, innerW, duplicate ? "已订阅" : "添加订阅", "widget-add.svg",
+                         {SAction::TickTickAddUrl}, true, !duplicate && validSubscription());
             cy += 44.f;
             y = finishSection(sb, cy - 6.f, viewH);
         }
@@ -1400,8 +1395,8 @@ float RightSidebar::Impl::buildNetProfileDrawer(Node &body, Renderer &r, float w
 
     actionButton(body, r, 0.f, cy, w, "保存配置", "check.svg", {SAction::ProfileSave}, true, true, false, false,
                  SRegion::Drawer);
-    cy += 46.f;
-    actionButton(body, r, 0.f, cy, w, "删除此配置", "close.svg",
+    cy += 54.f;
+    actionButton(body, r, 0.f, cy, w, "删除配置", "close.svg",
                  {SAction::ProfileDelete, 0, Audio::Output, 0, editProfileUuid}, false, true, false, true,
                  SRegion::Drawer);
     cy += 44.f;
