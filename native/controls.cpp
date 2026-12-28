@@ -3050,9 +3050,8 @@ class Flyout final : public Surface {
             look.halo = look.tickHalo = transparent;
         accent = look.accent;
         selectedFill = look.selectedFill;
-        // On light mode, blend railInk (~83.8 L*) and section (~97.3 L*) into a soft
-        // tinted body bed (~88.5 L*) across all Flyout popups so cards (~93.2 L*) float
-        // above it and white flashes remain clearly visible.
+        // On light mode, blend railInk and section into a soft tinted body bed
+        // (railInk < paper < section < face) so cards lift cleanly and white flashes pop.
         paper = look.light ? blendColor(look.railInk, look.section, 0.35f) : look.section;
         inkColor = look.ink;
         secondary = look.muted;

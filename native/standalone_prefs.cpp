@@ -542,23 +542,25 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look,
     const bool light = palette ? palette->light : look.light;
     const Color white = hex("#FFFFFF");
     const Color settingsRail = !adapted ? (light ? hex("#DDD8E6") : hex("#131217"))
-                                        : (light ? mixColor(palette->surfaceContainerHighest, palette->surface, .45f)
+                                        : (light ? mixColor(palette->surfaceContainerHighest,
+                                                            palette->surfaceContainerHigh, .30f)
                                                  : qtDarker(palette->surface, 1.15f));
-    const Color sectionC = adapted ? (light ? mixColor(palette->surfaceContainerHigh, white, .84f)
+    const Color sectionC = adapted ? (light ? mixColor(palette->surfaceContainerHigh,
+                                                       palette->surfaceContainerLow, .50f)
                                             : palette->surfaceContainerHigh)
-                                   : (light ? hex("#F5F3F9") : hex("#282532"));
+                                   : (light ? hex("#ECE8F2") : hex("#282532"));
     const Color navC = adapted ? withAlpha(palette->onSurfaceVariant, light ? .78f : .62f)
                                : (light ? withAlpha(look.muted, .78f) : hex("#8A8795"));
     const Color warningC = light ? qtDarker(hex("#E8A91C"), 1.6f) : hex("#E8A91C");
     const Color toggleOffC = adapted ? (light ? settingsRail : palette->surfaceContainerHighest)
-                                     : (light ? hex("#DAD7E0") : hex("#322E3F"));
+                                     : (light ? hex("#DDD8E6") : hex("#322E3F"));
     const Color trackC = adapted ? (light ? settingsRail : palette->surfaceContainerHighest)
-                                 : (light ? hex("#E2DFE9") : hex("#2E2A3A"));
+                                 : (light ? hex("#DDD8E6") : hex("#2E2A3A"));
     const Color thumbC = adapted ? (light ? qtDarker(palette->primary, 1.15f) : qtLighter(palette->primary, 1.35f))
                                  : (light ? qtDarker(look.accent, 1.15f) : hex("#EBE5FF"));
     const Color controlC = adapted ? (light ? mixColor(palette->surfaceContainerLow, white, .06f)
                                             : palette->surfaceContainerLow)
-                                   : (light ? hex("#F7F5FA") : hex("#25222E"));
+                                   : (light ? hex("#F4F2F8") : hex("#25222E"));
     const Color resetC = adapted ? palette->primaryContainer
                                  : (light ? mixColor(look.accent, white, .72f) : hex("#302A42"));
     const Color resetHoverC = adapted ? qtLighter(palette->primaryContainer, 1.25f)

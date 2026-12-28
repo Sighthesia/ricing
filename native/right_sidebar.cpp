@@ -852,8 +852,8 @@ void RightSidebar::Impl::rebuild(Renderer &r) {
     sectionBg = look.section;
     cardBg = look.face;
     cardHoverBg = look.hoverFill;
-    // Match Flyout's light body bed (~88.5 L*) so direct cards on Notifications,
-    // Network, Bluetooth, Battery, and sub-drawers lift cleanly off the background.
+    // Match Flyout's tinted light body bed (railInk < panelBg < section < face)
+    // so direct cards and section blocks lift cleanly without near-white backgrounds.
     panelBg = look.light ? blendColor(look.railInk, sectionBg, .35f) : look.surface;
     dividerCol = look.light ? withAlpha(look.ink, 0.14f) : withAlpha(ink, 0.12f);
     notifRailBg = look.light ? look.railInk : rgba(cardBg.r * 0.71f, cardBg.g * 0.71f, cardBg.b * 0.71f, 1.f);

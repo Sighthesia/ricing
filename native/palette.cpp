@@ -302,7 +302,7 @@ lazer::Look NativePalette::look(bool reduce) const {
     const Color clickFlash = light ? accentColor : textPrimary;
     const Color flashWash = light ? white : (adapted ? lighter(primary, 2.0f) : textPrimary);
     const Color settingsRail = !adapted ? (light ? hex("#DDD8E6") : hex("#131217"))
-                                        : (light ? mixColor(surfaceContainerHighest, surface, .45f)
+                                        : (light ? mixColor(surfaceContainerHighest, surfaceContainerHigh, .30f)
                                                  : darker(surface, 1.15f));
     auto glowFor = [&](Color base, const Color *surfaceColor, float lightMix) {
         const Color lit = mixColor(base, white, light ? lightMix : .65f);
@@ -311,13 +311,14 @@ lazer::Look NativePalette::look(bool reduce) const {
         return mixColor(*surfaceColor, lit, .85f);
     };
     const Color osuPink = adapted ? primary : hex("#FF66AA");
-    l.surface = adapted ? (light ? mixColor(surface, white, .82f) : darker(surface, 1.02f))
+    l.surface = adapted ? (light ? surfaceContainerLow : darker(surface, 1.02f))
                         : (light ? hex("#F2F0F5") : hex("#1B1922"));
-    l.headerFill = adapted ? (light ? mixColor(surface, white, .26f) : darker(surface, 1.34f))
-                           : (light ? hex("#E6E2EE") : hex("#0B0A0F"));
+    l.headerFill = adapted ? (light ? mixColor(surfaceContainerHigh, surfaceContainerLow, .30f)
+                                    : darker(surface, 1.34f))
+                           : (light ? hex("#E4E0EC") : hex("#0B0A0F"));
     l.railInk = settingsRail;
-    l.face = adapted ? (light ? mixColor(surfaceContainerLow, white, .20f) : surfaceContainerLow)
-                     : (light ? hex("#ECE8F2") : hex("#221F2B"));
+    l.face = adapted ? (light ? mixColor(surfaceContainerLow, white, .25f) : surfaceContainerLow)
+                     : (light ? hex("#F7F5FA") : hex("#221F2B"));
     l.hoverFill = adapted ? (light ? settingsRail : surfaceContainerHigh)
                           : (light ? hex("#DDD8E6") : hex("#272332"));
     l.ink = textPrimary;
@@ -332,8 +333,8 @@ lazer::Look NativePalette::look(bool reduce) const {
     l.tickHalo = light ? mixColor(accentColor, white, .58f) : glowFor(flashWash, &settingsRail, .58f);
     l.logoTint = osuPink;
     l.hoverWash = hoverFill;
-    l.section = adapted ? (light ? mixColor(surfaceContainerHigh, white, .84f) : surfaceContainerHigh)
-                        : (light ? hex("#F5F3F9") : hex("#282532"));
+    l.section = adapted ? (light ? mixColor(surfaceContainerHigh, surfaceContainerLow, .50f) : surfaceContainerHigh)
+                        : (light ? hex("#ECE8F2") : hex("#282532"));
     l.track = adapted ? (light ? settingsRail : surfaceContainerHighest)
                       : (light ? settingsRail : hex("#2E2A3A"));
     l.sliderThumb = adapted ? (light ? darker(primary, 1.15f) : lighter(primary, 1.35f))

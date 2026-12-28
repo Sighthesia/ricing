@@ -281,9 +281,9 @@ struct PreferencesPage::Impl {
         fieldColor = role(6);
         resetColor = role(7);
         resetHover = role(8);
-        // Keep the five-step ladder (rail < control < card < panel < section)
-        // monotonic in light mode where look.surface is overlayContentSurface.
-        panelBg = look.light ? lerpColor(look.railInk, sectionColor, .60f) : look.surface;
+        // Match Flyout and RightSidebar light body bed (railInk < panelBg < section < face)
+        // so gaps, notifications, and system sections share one cohesive tinted ladder.
+        panelBg = look.light ? lerpColor(look.railInk, sectionColor, .35f) : look.surface;
         rowHover = look.light ? look.hoverWash : track;
         menuBg = withAlpha(look.surface, 0xF5 / 255.f);
         menuHover = look.light ? look.hoverWash : hex("#FFFFFF24");
