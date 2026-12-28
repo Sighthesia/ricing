@@ -10,7 +10,7 @@
 
 struct App {
     std::shared_ptr<GAppInfo> info;
-    std::string id, title, comment, search, sortKey, icon;
+    std::string id, title, comment, search, sortKey, icon, wmClass;
     int category = 0;
     int launches = 0;
     long lastUsed = 0;

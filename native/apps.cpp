@@ -209,6 +209,8 @@ void AppIndex::refresh(bool includeTrayIcons) {
                 app.title = normalizedText(g_app_info_get_name(info));
                 if (auto desc = g_app_info_get_description(info))
                     app.comment = desc;
+                if (auto wm = g_desktop_app_info_get_startup_wm_class(G_DESKTOP_APP_INFO(info)))
+                    app.wmClass = wm;
                 app.category = classify(g_desktop_app_info_get_categories(G_DESKTOP_APP_INFO(info)));
                 const auto id = app.id.ends_with(".desktop") ? app.id.substr(0, app.id.size() - 8) : app.id;
                 if (app.title.empty())

@@ -208,6 +208,9 @@ class BarScene {
     unordered_map<string, const App *> apps;
     vector<function<void(Renderer &)>> updates;
     launcher::Trail marker;
+    int markerKey = -1;
+    uint64_t markerTargetWinId = 0, markerTargetWsId = 0;
+    float markerTargetSlot = 0.f;
     Tween activeX, activeWidth;
     Box *activeFill = nullptr;
     bool light = false, hadActive = false, lastSeconds = false;
@@ -264,13 +267,15 @@ class BarScene {
         Box *hover = nullptr;
         Box *activeBox = nullptr;
         Label *badge = nullptr;
+        float cellX = 0.f, cellW = 0.f;
         float badgeX = 0.f, badgeSlot = 0.f;
+        float badgeHalfW = 0.f, badgeY = 0.f;
         bool active = false;
         Color inactiveColor{}, activeColor{};
         Tween level{};
     };
     struct WsBadgeAnim {
-        Tween opacity;
+        Tween opacity, x, cellX, cellW;
         lazer::Pulse pulse;
         bool active = false, seen = false;
     };
@@ -384,6 +389,8 @@ class BarScene {
     string lastFitTrace;
     struct WsIconState {
         Tween x, scale, opacity;
+        uint64_t wsId = 0;
+        float badgeOffsetX = 0.f;
         string appId, iconPath;
         bool seen = false;
         Node *node = nullptr;
@@ -1108,12 +1115,39 @@ class BarScene {
     }
 
     const App *app(const Niri::Window &w) const {
-        auto it = apps.find(fold(w.appId));
-        return it == apps.end() ? nullptr : it->second;
+        string key = fold(w.appId);
+        if (key.ends_with(".desktop"))
+            key.resize(key.size() - 8);
+        if (key.empty())
+            return nullptr;
+        if (auto it = apps.find(key); it != apps.end())
+            return it->second;
+        if (auto dot = key.rfind('.'); dot != string::npos && dot + 1 < key.size()) {
+            if (auto it = apps.find(key.substr(dot + 1)); it != apps.end())
+                return it->second;
+        }
+        return nullptr;
+    }
+    string windowIconPath(const Niri::Window &w) const {
+        if (auto a = app(w); a && !a->icon.empty())
+            return a->icon;
+        if (w.appId.empty())
+            return {};
+        if (auto path = index.iconPath(w.appId); !path.empty())
+            return path;
+        string key = fold(w.appId);
+        if (key.ends_with(".desktop"))
+            key.resize(key.size() - 8);
+        if (auto path = index.iconPath(key); !path.empty())
+            return path;
+        if (auto dot = key.rfind('.'); dot != string::npos && dot + 1 < key.size()) {
+            if (auto path = index.iconPath(key.substr(dot + 1)); !path.empty())
+                return path;
+        }
+        return {};
     }
     void icon(Renderer &r, const Niri::Window *win, float x, float size, CrossfadeImage *fade = nullptr) {
-        auto a = win ? app(*win) : nullptr;
-        const string newPath = (a && !a->icon.empty()) ? a->icon : "";
+        const string newPath = win ? windowIconPath(*win) : "";
         if (fade) {
             if (fade->current != newPath) {
                 if (!fade->current.empty() && !newPath.empty() && !reduce) {
@@ -1288,16 +1322,8 @@ class BarScene {
                     activeX.jump(sx);
                     activeWidth.jump(w);
                 }
+                place(*activeFill, activeX.current, 5, activeWidth.current, max(16.f, float(config.height) - 10));
             }
-            Box *cellHover = nullptr;
-            if (!ws.active) {
-                const float bh = max(16.f, float(config.height) - 10);
-                cellHover = box(*content, text);
-                place(*cellHover, sx, 5, w, bh);
-                cellHover->setOpacity(0.f);
-            }
-            const float numHitW = icons > 0 ? (contentX - sx) + slot + 2.5f : w;
-            buttonRect({Target::Workspace, ws.id}, sx, numHitW, false, sx, w);
             auto [bit, bInserted] = wsBadges.try_emplace(ws.id);
             auto &ba = bit->second;
             ba.seen = true;
@@ -1305,17 +1331,35 @@ class BarScene {
             ba.active = ws.active;
             if (bInserted || !hadActive || reduce) {
                 ba.opacity.jump(ws.active ? 1.f : 0.f);
+                ba.x.jump(contentX);
+                ba.cellX.jump(sx);
+                ba.cellW.jump(w);
             } else {
                 ba.opacity.target(ws.active ? 1.f : 0.f);
+                ba.x.target(contentX);
+                ba.cellX.target(sx);
+                ba.cellW.target(w);
                 if (!wasActive && ws.active)
                     ba.pulse.restart(false);
                 else if (!ws.active && ba.pulse.start)
                     ba.pulse.cancel();
             }
+            const float curCellX = ba.cellX.current;
+            const float curCellW = ba.cellW.current;
+            const float curBadgeX = ba.x.current;
+            Box *cellHover = nullptr;
+            if (!ws.active) {
+                const float bh = max(16.f, float(config.height) - 10);
+                cellHover = box(*content, text);
+                place(*cellHover, curCellX, 5, curCellW, bh);
+                cellHover->setOpacity(0.f);
+            }
+            const float numHitW = icons > 0 ? (contentX - sx) + slot + 2.5f : w;
+            buttonRect({Target::Workspace, ws.id}, sx, numHitW, false, sx, w);
             Box *activeBox = nullptr;
             if (ba.opacity.current > .01f || ba.opacity.to > .01f) {
                 activeBox = box(*content, accentColor);
-                place(*activeBox, round(contentX), mid - 12, slot, 24);
+                place(*activeBox, curBadgeX, mid - 12, slot, 24);
                 activeBox->setOpacity(ba.opacity.current);
                 if (ws.active)
                     ba.pulse.mount(*content, badgeLook, 0.f, true);
@@ -1325,9 +1369,11 @@ class BarScene {
             const Color digit = blendColor(inactiveDigit, activeDigit, ba.opacity.current);
             auto badge = label(*content, to_string(ws.index), uiSize(12), digit, FontWeight::Bold);
             applyUiFont(badge);
-            alignText(r, *badge, contentX + slot / 2.f, mid, true);
-            wsCells.push_back({ws.id, cellHover, activeBox, badge, contentX, slot, ws.active, inactiveDigit,
-                               activeDigit, {}});
+            alignText(r, *badge, curBadgeX + slot / 2.f, mid, true);
+            const float badgeHalfW = badge->width() * 0.5f;
+            const float badgeY = badge->y();
+            wsCells.push_back({ws.id, cellHover, activeBox, badge, curCellX, curCellW, curBadgeX, slot, badgeHalfW,
+                               badgeY, ws.active, inactiveDigit, activeDigit, {}});
             bool focusedIconShown = false;
             const uint64_t wsRec = niri.workspaceRecency(ws.id);
             for (int k = 0; k < icons; ++k) {
@@ -1342,9 +1388,9 @@ class BarScene {
                 auto [it, inserted] = wsIcons.try_emplace(win->id);
                 auto &st = it->second;
                 st.seen = true;
+                st.wsId = ws.id;
                 st.appId = win->appId;
-                if (auto a = app(*win); a && !a->icon.empty())
-                    st.iconPath = a->icon;
+                st.iconPath = windowIconPath(*win);
                 const bool isIconFocused = win->id == activeWindow;
                 const bool isIconHovered = hoveredForLayout.kind == Target::Window && hoveredForLayout.id == win->id;
                 const float targetOp = isIconFocused ? 1.f : (isIconHovered ? .92f : .72f);
@@ -1365,7 +1411,7 @@ class BarScene {
                     st.opacity.target(targetOp);
                 }
                 auto *holder = child<Node>(*content);
-                place(*holder, round(st.x.current), mid - 10, 20, 20);
+                place(*holder, st.x.current, mid - 10, 20, 20);
                 holder->setTransformOrigin(10, 10);
                 holder->setScale(st.scale.current);
                 holder->setOpacity(st.opacity.current);
@@ -1383,14 +1429,21 @@ class BarScene {
                     focusedIconShown = true;
                     underline = box(*content, accentColor);
                     marker.pulse.mount(*content, badgeLook, 0.f, true);
-                    marker.target(int(win->id & 0x7fffffff), ix - 3, reduce || !marker.placed);
+                    markerKey = int(win->id & 0x7fffffff);
+                    markerTargetWinId = win->id;
+                    markerTargetWsId = 0;
+                    marker.target(markerKey, st.x.current - 3.f, reduce || !marker.placed);
                 }
             }
             if (ws.active && !focusedIconShown) {
                 underline = box(*content, accentColor);
                 marker.pulse.mount(*content, badgeLook, 0.f, true);
-                const float target = contentX + slot / 2.f - 10.f;
-                marker.target(-int(ws.index) - 1, target - 3, reduce || !marker.placed);
+                markerKey = -int(ws.index) - 1;
+                markerTargetWinId = 0;
+                markerTargetWsId = ws.id;
+                markerTargetSlot = slot;
+                const float target = curBadgeX + slot / 2.f - 10.f;
+                marker.target(markerKey, target - 3.f, reduce || !marker.placed);
             }
             sx += w + 6.f;
         }
@@ -1405,6 +1458,8 @@ class BarScene {
             if (!it->second.seen) {
                 if (!reduce && !it->second.iconPath.empty()) {
                     WsIconState ghost = std::move(it->second);
+                    if (auto bit = wsBadges.find(ghost.wsId); bit != wsBadges.end())
+                        ghost.badgeOffsetX = ghost.x.current - bit->second.x.current;
                     ghost.scale.target(.55f);
                     ghost.opacity.target(0.f);
                     ghost.node = nullptr;
@@ -1418,7 +1473,10 @@ class BarScene {
         }
         for (auto &g : retiringWsIcons) {
             auto *holder = child<Node>(*content);
-            place(*holder, round(g.x.current), mid - 10, 20, 20);
+            float gx = g.x.current;
+            if (auto bit = wsBadges.find(g.wsId); bit != wsBadges.end())
+                gx = bit->second.x.current + g.badgeOffsetX;
+            place(*holder, gx, mid - 10, 20, 20);
             holder->setTransformOrigin(10, 10);
             holder->setScale(g.scale.current);
             holder->setOpacity(g.opacity.current);
@@ -2781,6 +2839,9 @@ class BarScene {
         clockDialHand = nullptr;
         spaces.clear();
         activeFill = underline = nullptr;
+        markerKey = -1;
+        markerTargetWinId = markerTargetWsId = 0;
+        markerTargetSlot = 0.f;
         rippleNode = nullptr;
         wsViewportNode = wsScrollInner = wsLeftCueNode = wsRightCueNode = nullptr;
         wsLeftCueGrad = wsRightCueGrad = nullptr;
@@ -3582,16 +3643,27 @@ class BarScene {
             host.controls.refresh(Control::Item);
         }
         indexed = index.revision;
-        if (indexed && apps.empty())
+        if (indexed && apps.empty()) {
+            auto stripDesktop = [](string s) {
+                s = fold(s);
+                if (s.ends_with(".desktop"))
+                    s.resize(s.size() - 8);
+                return s;
+            };
+            for (auto &a : index.apps)
+                apps.try_emplace(stripDesktop(a.id), &a);
+            for (auto &a : index.apps)
+                if (!a.wmClass.empty())
+                    apps.try_emplace(fold(a.wmClass), &a);
             for (auto &a : index.apps) {
-                auto id = fold(a.id);
-                if (id.ends_with(".desktop"))
-                    id.resize(id.size() - 8);
-                apps.try_emplace(id, &a);
-                apps.try_emplace(fold(a.title), &a);
-                if (auto dot = id.rfind('.'); dot != string::npos)
+                const auto id = stripDesktop(a.id);
+                if (auto dot = id.rfind('.'); dot != string::npos && dot + 1 < id.size())
                     apps.try_emplace(id.substr(dot + 1), &a);
             }
+            for (auto &a : index.apps)
+                if (!a.title.empty())
+                    apps.try_emplace(fold(a.title), &a);
+        }
         auto focus = ranges::find(niri.windows, true, &Niri::Window::focused);
         trace("bar_state", "connected=%d workspaces=%zu windows=%zu focus=%llu", niri.connected, niri.workspaces.size(),
               niri.windows.size(), focus == niri.windows.end() ? 0ull : (unsigned long long)focus->id);
@@ -3684,23 +3756,38 @@ class BarScene {
             const bool hoveredCell = hoveredWsId != 0 && cell.id == hoveredWsId;
             cell.level.target(hoveredCell ? 1.f : 0.f);
             moving |= cell.level.advance(fast, reduce);
-            if (cell.hover)
-                cell.hover->setOpacity(hoverAlpha * cell.level.current);
             float badgeOp = cell.active ? 1.f : 0.f;
+            float cellX = cell.cellX, cellW = cell.cellW, badgeX = cell.badgeX;
+            bool badgeMoving = false;
             if (auto bit = wsBadges.find(cell.id); bit != wsBadges.end()) {
                 auto &ba = bit->second;
-                moving |= ba.opacity.advance(medium, reduce, Ease::OutQuad);
+                const bool mo = ba.opacity.advance(medium, reduce, Ease::OutQuad);
+                const bool mx = ba.x.advance(medium, reduce, Ease::OutQuad);
+                const bool mcx = ba.cellX.advance(medium, reduce, Ease::OutQuad);
+                const bool mcw = ba.cellW.advance(medium, reduce, Ease::OutQuad);
+                moving |= mo || mx || mcx || mcw;
+                badgeMoving = mx;
                 badgeOp = ba.opacity.current;
+                badgeX = mx ? ba.x.current : round(ba.x.current);
+                cellX = mcx ? ba.cellX.current : round(ba.cellX.current);
+                cellW = mcw ? ba.cellW.current : round(ba.cellW.current);
+                if (cell.hover)
+                    place(*cell.hover, cellX, 5, cellW, max(16.f, float(config.height) - 10));
                 if (cell.activeBox) {
+                    place(*cell.activeBox, badgeX, mid - 12.f, cell.badgeSlot, 24.f);
                     cell.activeBox->setOpacity(badgeOp);
                     cell.activeBox->setVisible(badgeOp > .01f);
                 }
                 if (cell.active && ba.pulse.bleed && ba.pulse.wash)
-                    moving |= ba.pulse.draw(round(cell.badgeX), mid - 12.f, cell.badgeSlot, 24.f, true, light);
+                    moving |= ba.pulse.draw(badgeX, mid - 12.f, cell.badgeSlot, 24.f, true, light);
             }
+            if (cell.hover)
+                cell.hover->setOpacity(hoverAlpha * cell.level.current);
             if (cell.badge) {
                 const Color offInk = (cell.hover && hoveredCell) ? text : cell.inactiveColor;
                 cell.badge->setColor(blendColor(offInk, cell.activeColor, badgeOp));
+                const float lx = badgeX + cell.badgeSlot * 0.5f - cell.badgeHalfW;
+                cell.badge->setPosition(badgeMoving ? lx : round(lx), cell.badgeY);
             }
         }
         for (auto *fade : {&activeIconFade, &mediaCoverFade}) {
@@ -3766,9 +3853,11 @@ class BarScene {
             }
         }
         if (activeFill) {
-            moving |= activeX.advance(medium, reduce, Ease::OutQuad);
-            moving |= activeWidth.advance(medium, reduce, Ease::OutQuad);
-            place(*activeFill, activeX.current, 5, activeWidth.current, bar.barHeight() - 10);
+            const bool mActX = activeX.advance(medium, reduce, Ease::OutQuad);
+            const bool mActW = activeWidth.advance(medium, reduce, Ease::OutQuad);
+            moving |= mActX || mActW;
+            place(*activeFill, mActX ? activeX.current : round(activeX.current), 5,
+                  mActW ? activeWidth.current : round(activeWidth.current), bar.barHeight() - 10);
         }
         for (auto *sm : activeMotions) {
             if (!sm->clip)
@@ -3797,9 +3886,10 @@ class BarScene {
             const float maxScrollX = max(0.f, wsStripW - curVpW);
             wsScrollTarget = wsOverflow ? clamp(wsActiveScrollTarget + wsManualScrollDelta, 0.f, maxScrollX) : 0.f;
             wsScrollX.target(wsScrollTarget);
-            moving |= wsScrollX.advance(medium, reduce, Ease::OutQuint);
+            const bool mScroll = wsScrollX.advance(medium, reduce, Ease::OutQuint);
+            moving |= mScroll;
             const float curScroll = wsScrollX.current;
-            wsScrollInner->setPosition(-round(curScroll), 0.f);
+            wsScrollInner->setPosition(mScroll ? -curScroll : -round(curScroll), 0.f);
             const float cueW = curVpW < 96.f ? 12.f : 18.f;
             const float chevSz = curVpW < 96.f ? 10.f : 12.f;
             const bool showLeft = wsOverflow && curScroll > 1.f;
@@ -3864,7 +3954,7 @@ class BarScene {
             const bool ms = st.scale.advance(medium, reduce, Ease::OutQuad);
             const bool mo = st.opacity.advance(medium, reduce, Ease::OutQuad);
             moving |= mx || ms || mo;
-            st.node->setPosition(round(st.x.current), mid - 10);
+            st.node->setPosition(mx ? st.x.current : round(st.x.current), mid - 10);
             st.node->setScale(st.scale.current);
             st.node->setOpacity(st.opacity.current);
         }
@@ -3872,6 +3962,13 @@ class BarScene {
             const bool ms = it->scale.advance(medium, reduce, Ease::OutQuad);
             const bool mo = it->opacity.advance(medium, reduce, Ease::OutQuad);
             if (it->node) {
+                float gx = it->x.current;
+                bool gMoving = false;
+                if (auto bit = wsBadges.find(it->wsId); bit != wsBadges.end()) {
+                    gx = bit->second.x.current + it->badgeOffsetX;
+                    gMoving = bit->second.x.current != bit->second.x.to;
+                }
+                it->node->setPosition(gMoving ? gx : round(gx), mid - 10);
                 it->node->setScale(it->scale.current);
                 it->node->setOpacity(it->opacity.current);
             }
@@ -3903,8 +4000,17 @@ class BarScene {
             m.label->setPosition(-off, m.baseY);
             moving = true;
         }
-        if (underline)
+        if (underline) {
+            if (markerTargetWinId) {
+                if (auto it = wsIcons.find(markerTargetWinId); it != wsIcons.end())
+                    marker.target(markerKey, it->second.x.current - 3.f, reduce || !marker.placed);
+            } else if (markerTargetWsId) {
+                if (auto it = wsBadges.find(markerTargetWsId); it != wsBadges.end())
+                    marker.target(markerKey, it->second.x.current + markerTargetSlot * 0.5f - 13.f,
+                                  reduce || !marker.placed);
+            }
             moving |= marker.paint(*underline, bar.barHeight() - 9, 26, 3, false, light);
+        }
         auto &controls = host.controls;
         if (controls.spectrum) {
             auto &sp = *controls.spectrum;

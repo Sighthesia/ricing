@@ -1164,7 +1164,8 @@ struct WindowHintService::Impl {
         }
         pushCand(appId);
 
-        // 1. Match against AppIndex desktop entries (identical to bar.cpp).
+        // 1. Match against AppIndex desktop entries (identical to bar.cpp):
+        //    exact desktop id first, then StartupWMClass.
         for (const auto &cand : candidates) {
             const string folded = fold(cand);
             for (const auto &a : index.apps) {
@@ -1172,6 +1173,14 @@ struct WindowHintService::Impl {
                     continue;
                 string stripped = a.id.ends_with(".desktop") ? a.id.substr(0, a.id.size() - 8) : a.id;
                 if (fold(stripped) == folded || fold(a.id) == folded) {
+                    iconCache[appId] = a.icon;
+                    return a.icon;
+                }
+            }
+            for (const auto &a : index.apps) {
+                if (a.icon.empty() || a.wmClass.empty())
+                    continue;
+                if (fold(a.wmClass) == folded) {
                     iconCache[appId] = a.icon;
                     return a.icon;
                 }
