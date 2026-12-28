@@ -845,8 +845,8 @@ void RightSidebar::Impl::rebuild(Renderer &r) {
         look.light = host.light;
         if (look.light) {
             look.wash = lazer::accent;
-            look.halo = rgba(lerp(lazer::accent.r, 1.f, .95f), lerp(lazer::accent.g, 1.f, .95f),
-                             lerp(lazer::accent.b, 1.f, .95f), 1.f);
+            look.halo = blendColor(lazer::accent, hex("#FFFFFF"), .65f);
+            look.tickHalo = blendColor(lazer::accent, hex("#FFFFFF"), .58f);
             look.railInk = hex("#DDD8E6");
             look.section = hex("#F5F3F9");
             look.face = hex("#ECE8F2");

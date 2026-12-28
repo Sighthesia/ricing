@@ -1063,13 +1063,9 @@ struct WindowHintView::Impl {
     void syncIndicatorFlashStyle(const Look &look) {
         if (!indFlashBleed || !indFlashWash)
             return;
-        // Follow LazerTheme.qml's bar progress flash convention: keep the 3px indicator
-        // peak pure white (look.tick) and frame it with a clean pastel-accent outer bloom
-        // on light surfaces (never darkened toward black), while keeping dark mode unchanged.
-        const bool glowOn = look.tickHalo.a > 0.001f;
-        const Color glow = glowOn ? (look.light ? blendColor(look.accent, hex("#FFFFFF"), 0.58f) : look.tickHalo)
-                                  : transparent;
-        indFlashBleed->setStyle({.fill = withAlpha(glow, glow.a * (look.light ? 1.f : 0.7f)),
+        // Uses unified look.tick (pure white core) and look.tickHalo (pastel-accent
+        // bloom on light mode from palette.cpp / controls.cpp), keeping dark mode unchanged.
+        indFlashBleed->setStyle({.fill = withAlpha(look.tickHalo, look.tickHalo.a * (look.light ? 1.f : 0.7f)),
                                  .radius = kIndicatorRadius,
                                  .softness = (look.light ? 9.f : 8.f) * 1.25f,
                                  .outerShadow = true});

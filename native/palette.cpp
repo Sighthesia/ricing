@@ -322,9 +322,9 @@ lazer::Look NativePalette::look(bool reduce) const {
     l.accent = accentColor;
     l.selectedFill = adapted ? shade(primary, 0x40 / 255.f) : hex("#765BFF40");
     l.wash = clickFlash;
-    l.halo = glowFor(clickFlash, nullptr);
+    l.halo = light ? mixColor(accentColor, white, .65f) : glowFor(clickFlash, nullptr);
     l.tick = flashWash;
-    l.tickHalo = glowFor(flashWash, &settingsRail);
+    l.tickHalo = light ? mixColor(accentColor, white, .58f) : glowFor(flashWash, &settingsRail);
     l.logoTint = osuPink;
     l.hoverWash = hoverFill;
     l.section = adapted ? (light ? mixColor(surfaceContainerHigh, white, .84f) : surfaceContainerHigh) : hex("#282532");

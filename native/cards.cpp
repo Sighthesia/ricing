@@ -83,10 +83,10 @@ Color actionHoverColor(const Look &look) {
 Color glowForSurface(Color base, Color surface, bool light, bool enabled) {
     if (!enabled)
         return transparent;
-    const Color lit = light ? blendColor(base, hex("#FFFFFF"), 0.95f) : blendColor(base, hex("#FFFFFF"), 0.65f);
+    const Color lit = light ? blendColor(base, hex("#FFFFFF"), 0.45f) : blendColor(base, hex("#FFFFFF"), 0.65f);
     if (surface.a <= 0.001f)
         return lit;
-    return blendColor(surface, lit, light ? 0.92f : 0.85f);
+    return blendColor(surface, lit, 0.85f);
 }
 
 float easeInOutQuart(float t) {

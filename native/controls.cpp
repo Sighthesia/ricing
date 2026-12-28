@@ -2465,12 +2465,6 @@ class Flyout final : public Surface {
         }
         const float w = hintView->desiredFaceWidth(max(320.f, float(width()) - 16.f));
         const float h = 48.f + hintView->desiredBodyHeight();
-        // On light mode, look.section (~97.3 L*) sits brighter than row cards (~93.2 L*)
-        // and leaves almost no headroom for pure white indicator flashes. Blend railInk
-        // (~83.8 L*) and section (~97.3 L*) into a soft tinted bed (~88.5 L*) so cards
-        // lift cleanly off it and white highlights pop like they do on the bar.
-        if (look.light)
-            paper = blendColor(look.railInk, look.section, 0.35f);
         rootPanel(w, h, true);
 
         // Quick BarPopupIdentity.qml: 48px settingsRail layer, 16x16 keyboard.svg tinted
@@ -3056,8 +3050,8 @@ class Flyout final : public Surface {
             look.light = host.light;
             if (look.light) {
                 look.wash = lazer::accent;
-                look.halo = rgba(std::lerp(lazer::accent.r, 1.f, .95f), std::lerp(lazer::accent.g, 1.f, .95f),
-                                 std::lerp(lazer::accent.b, 1.f, .95f), 1.f);
+                look.halo = blendColor(lazer::accent, hex("#FFFFFF"), .65f);
+                look.tickHalo = blendColor(lazer::accent, hex("#FFFFFF"), .58f);
                 look.railInk = hex("#DDD8E6");
                 look.section = hex("#F5F3F9");
                 look.face = hex("#ECE8F2");
@@ -3069,13 +3063,16 @@ class Flyout final : public Surface {
                 look.halo = look.tickHalo = transparent;
             accent = lazer::accent;
             selectedFill = lazer::selectedFill;
-            paper = look.section;
+            // On light mode, blend railInk (~83.8 L*) and section (~97.3 L*) into a soft
+            // tinted body bed (~88.5 L*) across all Flyout popups so cards (~93.2 L*) float
+            // above it and white flashes remain clearly visible.
+            paper = look.light ? blendColor(look.railInk, look.section, 0.35f) : look.section;
             inkColor = host.light ? railInk : ink;
             secondary = host.light ? hex("#625D70") : muted;
         } else {
             accent = look.accent;
             selectedFill = look.selectedFill;
-            paper = look.section;
+            paper = look.light ? blendColor(look.railInk, look.section, 0.35f) : look.section;
             inkColor = look.ink;
             secondary = look.muted;
         }
@@ -4752,8 +4749,8 @@ class MusicOverlay final : public Surface {
             look.light = host.light;
             if (look.light) {
                 look.wash = accent;
-                look.halo = rgba(std::lerp(accent.r, 1.f, .95f), std::lerp(accent.g, 1.f, .95f),
-                                 std::lerp(accent.b, 1.f, .95f), 1.f);
+                look.halo = blendColor(accent, hex("#FFFFFF"), .65f);
+                look.tickHalo = blendColor(accent, hex("#FFFFFF"), .58f);
             }
             if (!host.config.flashGlow || host.suppressEffects)
                 look.halo = look.tickHalo = transparent;
