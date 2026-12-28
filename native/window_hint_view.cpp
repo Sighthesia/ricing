@@ -605,6 +605,22 @@ struct WindowHintView::Impl {
         for (const auto &r : activeRows)
             hasGhosts |= r->exiting;
 
+        // Track previous row set/focus index to detect pure swaps (same rows, new slot).
+        vector<uint64_t> prevIds;
+        int prevFocusedSlot = -1;
+        uint64_t prevFocusedId = 0;
+        prevIds.reserve(activeRows.size());
+        for (const auto &rp : activeRows) {
+            if (!rp->exiting) {
+                prevIds.push_back(rp->data.id);
+                if (rp->data.focused) {
+                    prevFocusedId = rp->data.id;
+                    prevFocusedSlot = rp->liveIndex;
+                }
+            }
+        }
+        ranges::sort(prevIds);
+
         // 2. Insert new rows and update/move existing rows while keeping ghosts in place.
         for (int j = 0; j < int(wanted.size()); ++j) {
             const auto &w = wanted[size_t(j)];
@@ -652,32 +668,35 @@ struct WindowHintView::Impl {
         }
 
         // Update target Y for every live row (240ms OutQuint glide on reorder).
+        vector<uint64_t> curIds;
+        int curFocusedSlot = -1;
+        uint64_t curFocusedId = 0;
+        curIds.reserve(wanted.size());
         float accY = 0.f;
         for (auto &rp : activeRows) {
             auto &r = *rp;
             if (!r.exiting) {
+                curIds.push_back(r.data.id);
+                if (r.data.focused) {
+                    curFocusedId = r.data.id;
+                    curFocusedSlot = r.liveIndex;
+                }
                 if (!r.yPlaced || !animate) {
                     r.y = r.yFrom = accY;
                     r.yStart = 0;
                     r.yPlaced = true;
-                } else if (fabsf(accY - targetRowY(r)) > 0.5f) {
+                } else if (!hasGhosts && fabsf(accY - r.y) > 0.5f) {
                     r.yFrom = r.y;
                     r.yStart = now;
                 }
             }
             accY += r.slotHeight;
         }
+        ranges::sort(curIds);
+        if (animate && !hasGhosts && curFocusedId != 0 && curFocusedId == prevFocusedId &&
+            curFocusedSlot != prevFocusedSlot && curIds == prevIds)
+            triggerIndicatorFlash(reduce);
         updateMaxScroll();
-    }
-
-    float targetRowY(const ActiveRowState &target) const {
-        float y = 0.f;
-        for (const auto &rp : activeRows) {
-            if (rp.get() == &target)
-                return y;
-            y += rp->slotHeight;
-        }
-        return y;
     }
 
     void triggerIndicatorFlash(bool reduce) {
@@ -918,6 +937,11 @@ struct WindowHintView::Impl {
     }
 
     void applyHint(const WindowHintState &next, bool reduce) {
+        if (hasHint && next.revision != 0 && hint.revision == next.revision && next.held == hint.held &&
+            next.ready == hint.ready && next.activeWorkspacePosition == hint.activeWorkspacePosition &&
+            next.windows == hint.windows && next.previousWindows == hint.previousWindows &&
+            next.nextWindows == hint.nextWindows)
+            return;
         hint = next;
         hasHint = true;
         if (reduce || !shownReady) {
@@ -1360,6 +1384,8 @@ struct WindowHintView::Impl {
             accY += row.slotHeight;
         }
         updateMaxScroll();
+        if (shownReady && plan && !markerCrossing)
+            syncSelection(reduce);
 
         // 4. Advance scroll & edge-overscroll settle.
         if (edgeSettleDueUs > 0 && now >= edgeSettleDueUs) {

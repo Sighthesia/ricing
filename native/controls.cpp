@@ -2448,6 +2448,7 @@ class Flyout final : public Surface {
             hintView->setHint(host.hint, nullptr, look, reduce);
         } else {
             hintView->setBarHeight(host.config.height);
+            hintView->setHint(host.hint, nullptr, look, reduce);
         }
         const float w = hintView->desiredFaceWidth(max(320.f, float(width()) - 16.f));
         const float h = 48.f + hintView->desiredBodyHeight();
