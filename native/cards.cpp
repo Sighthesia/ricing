@@ -469,8 +469,9 @@ struct ToastStack::Impl {
             t.entryBleed->setZIndex(10);
             t.entryBleed->setStyle({.fill = withAlpha(haloCol, haloCol.a * lazer::flashGlowEdge(look.light)),
                                     .radius = kCardRadius,
-                                    .softness = kGlowInset * 1.25f,
-                                    .outerShadow = true});
+                                    .softness = lazer::kWideGlowSpread,
+                                    .outerShadow = true,
+                                    .linearGlow = true});
             place(*t.entryBleed, 0.f, 0.f, float(kCardWidth), h);
             t.entryBleed->setVisible(false);
 

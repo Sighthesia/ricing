@@ -341,8 +341,9 @@ struct LockPulse {
         wash->setRadius(radius);
         bleed->setStyle({.fill = withAlpha(glowColor, glowColor.a * edgeAlpha),
                          .radius = Radii(radius),
-                         .softness = spread * 1.25f,
-                         .outerShadow = true});
+                         .softness = spread,
+                         .outerShadow = true,
+                         .linearGlow = true});
     }
 
     void restart(bool reduce) {
@@ -1053,8 +1054,9 @@ class LockSurface final : public Surface {
                     slot.glow->setVisible(true);
                     slot.glow->setStyle({.fill = withAlpha(dotGlowColor, dotGlowColor.a * edgeAlpha),
                                          .radius = Radii(4.f),
-                                         .softness = 4.f * 1.25f,
-                                         .outerShadow = true});
+                                         .softness = 4.f,
+                                         .outerShadow = true,
+                                         .linearGlow = true});
                     lazer::place(*slot.glow, capX, capY, kDotCapsuleW, max(1.f, capH));
                     slot.glow->setOpacity(min(1.f, 2.f * 0.55f * gLevel));
                     moving = true;

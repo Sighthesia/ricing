@@ -1066,8 +1066,9 @@ struct WindowHintView::Impl {
         // Shared Pulse indicator flash tokens: look.tick core + look.tickHalo bloom.
         indFlashBleed->setStyle({.fill = withAlpha(look.tickHalo, look.tickHalo.a * flashGlowEdge(look.light)),
                                  .radius = kIndicatorRadius,
-                                 .softness = kIndicatorGlowSoftness,
-                                 .outerShadow = true});
+                                 .softness = kIndicatorGlowSpread,
+                                 .outerShadow = true,
+                                 .linearGlow = true});
         indFlashWash->setFill(look.tick);
     }
 

@@ -45,17 +45,18 @@ struct Look {
     }
 };
 
-// Shared flash/glow tokens used by Pulse, indicators, media progress, spectrum, cards, and lock.
-constexpr float kIndicatorGlowSoftness = 6.25f, kClickGlowSoftness = 10.f;
+// Shared flash/glow tokens matching Quickshell GlowBleed.qml + LazerTheme.qml:
+// reach tiers (5/8/12px) and luminous light/dark halo mix pulled toward surface.
+constexpr float kIndicatorGlowSpread = 5.f, kClickGlowSpread = 8.f, kWideGlowSpread = 12.f;
 inline float flashGlowEdge(bool light) { return light ? 1.f : 0.7f; }
 inline float indicatorWashPeak(bool light) { return light ? 0.55f : 0.30f; }
 inline Color glowColor(Color base, Color surface, bool light, bool enabled = true) {
     if (!enabled)
         return transparent;
-    const Color lit = blendColor(base, hex("#FFFFFF"), light ? 0.72f : 0.65f);
+    const Color lit = blendColor(base, hex("#FFFFFF"), light ? 0.95f : 0.65f);
     if (surface.a <= 0.001f)
         return lit;
-    return blendColor(surface, lit, 0.85f);
+    return blendColor(surface, lit, light ? 0.92f : 0.85f);
 }
 
 // Complete unadapted dark/light Look defaults shared by palette, Flyout,
@@ -113,8 +114,9 @@ struct Pulse {
         Color glow = mark ? look.tickHalo : look.halo;
         bleed->setStyle({.fill = withAlpha(glow, glow.a * flashGlowEdge(look.light)),
                          .radius = radius,
-                         .softness = mark ? kIndicatorGlowSoftness : kClickGlowSoftness,
-                         .outerShadow = true});
+                         .softness = mark ? kIndicatorGlowSpread : kClickGlowSpread,
+                         .outerShadow = true,
+                         .linearGlow = true});
         wash->setRadii(radius);
         wash->setFill(mark ? look.tick : look.wash);
     }

@@ -194,8 +194,9 @@ class SpectrumView {
                 RoundedRectStyle style{};
                 style.fill = glowFill;
                 style.radius = 0.f;
-                style.softness = lazer::kIndicatorGlowSoftness;
+                style.softness = lazer::kIndicatorGlowSpread;
                 style.outerShadow = true;
+                style.linearGlow = true;
                 glow->setStyle(style);
             }
         }

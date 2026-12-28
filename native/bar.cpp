@@ -3947,8 +3947,9 @@ class BarScene {
                     RoundedRectStyle style{};
                     style.fill = glowFill;
                     style.radius = 1.5f;
-                    style.softness = lazer::kIndicatorGlowSoftness;
+                    style.softness = lazer::kIndicatorGlowSpread;
                     style.outerShadow = true;
+                    style.linearGlow = true;
                     progressGlow->setStyle(style);
                 }
                 auto p = controls.player();

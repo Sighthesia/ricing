@@ -38,8 +38,9 @@ with TemporaryDirectory(dir=".") as tmp:
     # text renderer. Never replace a local edit with the new overlay.
     originals = {p: (root / p).read_bytes() for p in (
         "lib/render/render_context.h", "lib/render/render_context.cpp",
-        "lib/render/text/cairo_text_renderer.cpp")}
-    for name in ("noctalia-input.patch", "noctalia-text.patch"):
+        "lib/render/text/cairo_text_renderer.cpp",
+        "lib/render/core/render_styles.h", "lib/render/programs/rect_program.cpp")}
+    for name in ("noctalia-input.patch", "noctalia-text.patch", "noctalia-glow.patch"):
         patch = Path(__file__).with_name(name)
         subprocess.run(["patch", "-s", "-F0", "-p1", "-d", root, "-i", patch.resolve()], check=True)
     if not destination.exists():
