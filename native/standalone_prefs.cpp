@@ -42,35 +42,6 @@ bool sameValue(const Json &a, const Json &b) {
 
 array<float, 4> colorRole(const Color &c) { return {c.r, c.g, c.b, c.a}; }
 
-Color mixColor(const Color &a, const Color &b, float t) {
-    t = clamp(t, 0.f, 1.f);
-    return rgba(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t);
-}
-
-// Match Qt's QColor::lighter(factor * 100) / QColor::darker(factor * 100) in HSV
-// so slider thumbs and reset hover tones keep the same contrast as LazerTheme.qml.
-Color qtLighter(const Color &c, float factor) {
-    if (factor <= 0.f)
-        return c;
-    float h = 0.f, s = 0.f, v = 0.f;
-    rgbToHsv(c, h, s, v);
-    v *= factor;
-    if (v > 1.f) {
-        s = max(0.f, s - (v - 1.f));
-        v = 1.f;
-    }
-    return hsv(h, clamp(s, 0.f, 1.f), clamp(v, 0.f, 1.f), c.a);
-}
-
-Color qtDarker(const Color &c, float factor) {
-    if (factor <= 0.f)
-        return c;
-    float h = 0.f, s = 0.f, v = 0.f;
-    rgbToHsv(c, h, s, v);
-    v = clamp(v / factor, 0.f, 1.f);
-    return hsv(h, clamp(s, 0.f, 1.f), v, c.a);
-}
-
 string lowerText(string text) {
     for (char &c : text)
         c = char(g_ascii_tolower(static_cast<unsigned char>(c)));
@@ -540,31 +511,16 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look,
     //   rail < control/search < card < panel < section
     const bool adapted = palette && palette->adapt && palette->valid;
     const bool light = palette ? palette->light : look.light;
-    const Color white = hex("#FFFFFF");
-    const Color settingsRail = !adapted ? (light ? hex("#DDD8E6") : hex("#131217"))
-                                        : (light ? mixColor(palette->surfaceContainerHighest,
-                                                            palette->surfaceContainerHigh, .55f)
-                                                 : qtDarker(palette->surface, 1.15f));
-    const Color sectionC = adapted ? (light ? mixColor(palette->surfaceContainerHigh,
-                                                       palette->surfaceContainerLow, .60f)
-                                            : palette->surfaceContainerHigh)
-                                   : (light ? hex("#ECE8F2") : hex("#282532"));
-    const Color navC = adapted ? withAlpha(palette->onSurfaceVariant, light ? .78f : .62f)
-                               : (light ? withAlpha(look.muted, .78f) : hex("#8A8795"));
-    const Color warningC = light ? qtDarker(hex("#E8A91C"), 1.6f) : hex("#E8A91C");
-    const Color toggleOffC = adapted ? (light ? settingsRail : palette->surfaceContainerHighest)
-                                     : (light ? hex("#DDD8E6") : hex("#322E3F"));
-    const Color trackC = adapted ? (light ? settingsRail : palette->surfaceContainerHighest)
-                                 : (light ? hex("#DDD8E6") : hex("#2E2A3A"));
-    const Color thumbC = adapted ? (light ? qtDarker(palette->primary, 1.15f) : qtLighter(palette->primary, 1.35f))
-                                 : (light ? qtDarker(look.accent, 1.15f) : hex("#EBE5FF"));
-    const Color controlC = adapted ? (light ? mixColor(palette->surfaceContainerLow, white, .06f)
-                                            : palette->surfaceContainerLow)
-                                   : (light ? hex("#F4F2F8") : hex("#25222E"));
-    const Color resetC = adapted ? palette->primaryContainer
-                                 : (light ? mixColor(look.accent, white, .72f) : hex("#302A42"));
-    const Color resetHoverC = adapted ? qtLighter(palette->primaryContainer, 1.25f)
-                                      : (light ? mixColor(look.accent, white, .64f) : hex("#403653"));
+    const Color sectionC = look.section;
+    const Color navC = adapted ? withAlpha(palette->onSurfaceVariant, .72f)
+                               : (light ? withAlpha(look.muted, .72f) : lazer::inactive);
+    const Color warningC = light ? lazer::qtDarker(hex("#E8A91C"), 1.6f) : hex("#E8A91C");
+    const Color toggleOffC = look.toggleOff;
+    const Color trackC = look.track;
+    const Color thumbC = look.sliderThumb;
+    const Color controlC = look.controlSurface;
+    const Color resetC = look.resetSurface;
+    const Color resetHoverC = look.resetHover;
     for (const Color &c : {sectionC, navC, warningC, toggleOffC, trackC, thumbC, controlC, resetC, resetHoverC}) {
         const auto entry = colorRole(c);
         colors.push_back(Json::array({entry[0], entry[1], entry[2], entry[3]}));

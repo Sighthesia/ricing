@@ -73,20 +73,20 @@ constexpr long long kOverlayExitFailsafeUs = 1'100'000;
 constexpr long long kMaxDecodePixels = 8LL * 1024 * 1024;
 
 // MotionTokens durations (ms) matching modules/lock/* + MotionTokens.qml.
-constexpr float kInstantMs = 70.f;
-constexpr float kFastMs = 100.f;
-constexpr float kMediumMs = 160.f;
-constexpr float kWaveBackdropEnterMs = 600.f;
-constexpr float kWaveEnterMs = 800.f;
-constexpr float kWaveExitMs = 500.f;
+constexpr float kInstantMs = lazer::instant;
+constexpr float kFastMs = lazer::fast;
+constexpr float kMediumMs = lazer::medium;
+constexpr float kWaveBackdropEnterMs = lazer::backdropEnter;
+constexpr float kWaveEnterMs = lazer::enter;
+constexpr float kWaveExitMs = lazer::leave;
 constexpr float kContentSpanMs = 720.f;
 constexpr float kDotGrowMs = 500.f;
 constexpr float kDotFallMs = 200.f;
 constexpr float kCaretGlideMs = 60.f;
 constexpr float kCaretFadeMs = 200.f;
 constexpr float kCaretBlinkMs = 300.f;
-constexpr float kClickFlashMs = 800.f;
-constexpr float kEntryFlashMs = 2000.f;
+constexpr float kClickFlashMs = lazer::kClickFlashMs;
+constexpr float kEntryFlashMs = lazer::kEntryFlashMs;
 constexpr float kClockHourRollMs = 2400.f;
 constexpr float kClockMinuteRollMs = 1200.f;
 constexpr float kClockSecondRollMs = 300.f;
@@ -98,7 +98,7 @@ constexpr float kControlBottomMargin = 56.f;
 constexpr float kControlHeight = 48.f;
 constexpr float kControlCollapsedW = 68.f;
 constexpr float kControlMaxW = 360.f;
-constexpr float kControlRadius = 6.f;
+constexpr float kControlRadius = lazer::cardRadius;
 constexpr float kIconSize = 22.f;
 constexpr float kPasswordLeftInset = 56.f;
 constexpr float kPasswordRightInset = 20.f;
@@ -1054,7 +1054,7 @@ class LockSurface final : public Surface {
                     slot.glow->setVisible(true);
                     slot.glow->setStyle({.fill = withAlpha(dotGlowColor, dotGlowColor.a * edgeAlpha),
                                          .radius = Radii(4.f),
-                                         .softness = 4.f,
+                                         .softness = lazer::kIndicatorGlowSpread,
                                          .outerShadow = true,
                                          .linearGlow = true});
                     lazer::place(*slot.glow, capX, capY, kDotCapsuleW, max(1.f, capH));
@@ -1127,7 +1127,7 @@ class LockSurface final : public Surface {
         actionBar->setTranslate(0.f, travelY);
 
         const auto &t = view.theme;
-        const Color labelGlow = t.glow(t.label, lazer::transparent);
+        const Color labelGlow = t.glow(t.label, t.control);
         const float edgeAlpha = t.flashGlowEdge();
 
         for (int i = 0; i < 3; ++i) {
@@ -1569,8 +1569,10 @@ class LockSurface final : public Surface {
         caret->setZIndex(2);
         caret->setHitTestVisible(false);
         caret->setVisible(false);
-        failureFlash.mount(*authControl, 4, kControlRadius, 8.f, kEntryFlashMs, 1.f, 1.f, lazer::Ease::OutQuart);
-        successFlash.mount(*authControl, 6, kControlRadius, 10.f, kEntryFlashMs, 1.f, 1.f, lazer::Ease::OutQuart);
+        failureFlash.mount(*authControl, 4, kControlRadius, lazer::kWideGlowSpread, kEntryFlashMs, 1.f, 1.f,
+                           lazer::Ease::OutQuart);
+        successFlash.mount(*authControl, 6, kControlRadius, lazer::kWideGlowSpread, kEntryFlashMs, 1.f, 1.f,
+                           lazer::Ease::OutQuart);
 
         // Action bar inside foregroundBody.
         actionBar = lazer::child<Node>(*foregroundBody);

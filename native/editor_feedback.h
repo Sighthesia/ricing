@@ -94,6 +94,13 @@ class EditorFeedback {
         caret->setOpacity(0);
     }
 
+    void recolor(Input &editor, const Look &look) {
+        reduced = look.reduce;
+        editor.useExternalCaret(look.logoTint);
+        if (caret)
+            caret->setFill(look.ink);
+    }
+
     // Host-side clears (Escape, reopen, source switch) are not edits.
     void reset() {
         previous.clear();

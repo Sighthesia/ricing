@@ -64,8 +64,8 @@ pair<Sources::Mode, string> parseQuery(const string &value) {
 }
 
 struct Row : Node {
-    Box *cardFace = box(*this, card, 6), *hover = box(*this, hex("#272332"), 6);
-    Box *highlight = box(*this, selectedFill, 6), *strip = box(*this, railInk, 6);
+    Box *cardFace = box(*this, card, cardRadius), *hover = box(*this, card, cardRadius);
+    Box *highlight = box(*this, selectedFill, cardRadius), *strip = box(*this, railInk, cardRadius);
     Label *name = label(*this, "", titleSize, ink, FontWeight::SemiBold),
           *description = label(*this, "", subtitleSize, muted);
     Image *icon = child<Image>(*this);
@@ -76,15 +76,18 @@ struct Row : Node {
     size_t index = 0;
     bool pending = false;
     explicit Row(const lazer::Look &look = {}) {
+        recolor(look);
+        icon->setTransformOrigin(14, 14);
+        place(*strip, 0, 0, 40, rowHeight);
+        place(*icon, 6, 18, 28, 28);
+    }
+    void recolor(const lazer::Look &look) {
         cardFace->setFill(look.face);
         hover->setFill(look.hoverFill);
         highlight->setFill(look.selectedFill);
         strip->setFill(look.railInk);
         name->setColor(look.ink);
         description->setColor(look.muted);
-        icon->setTransformOrigin(14, 14);
-        place(*strip, 0, 0, 40, rowHeight);
-        place(*icon, 6, 18, 28, 28);
     }
     void assign(Renderer &r, const App &app, float w) {
         const bool rebound = boundId != app.id;
@@ -415,6 +418,83 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         dispatch.setSceneRoot(&root);
     }
 
+    void recolorMounted() {
+        for (int k = 0; k < 4; ++k)
+            if (bands[k])
+                bands[k]->setFill(curtains[k]);
+        if (body)
+            body->setFill(surface);
+        if (header)
+            header->setFill(headerFill);
+        if (title)
+            title->setColor(ink);
+        if (subtitle)
+            subtitle->setColor(inactive);
+        if (closeWash)
+            closeWash->setFill(hoverWash);
+        if (closeText)
+            closeText->setColor(muted);
+        if (rail)
+            rail->setFill(railInk);
+        for (int k = 0; k < navCount(); ++k) {
+            if (navWash[k])
+                navWash[k]->setFill(hoverWash);
+            if (navLabel[k])
+                navLabel[k]->setColor(k == sources.mode ? ink : inactive);
+            if (navIcon[k])
+                navIcon[k]->setForegroundTint(fixedColorSpec(k == sources.mode ? accent : inactive));
+            navFlash[k].recolor(*this, 10);
+        }
+        if (activeNav)
+            activeNav->setFill(selectedFill);
+        if (query)
+            query->setFill(railInk);
+        if (editor)
+            editingFx.recolor(*editor, *this);
+        for (int k = 0; k < 10; ++k) {
+            if (tabs[k].highlight)
+                tabs[k].highlight->setFill(hoverWash);
+            if (tabs[k].title)
+                tabs[k].title->setColor(muted);
+            if (tabs[k].count)
+                tabs[k].count->setColor(muted);
+            tabs[k].flash.recolor(*this, 0);
+        }
+        preview.recolor(*this);
+        if (status)
+            status->setColor(muted);
+        if (retry)
+            retry->setFill(face);
+        if (retryText)
+            retryText->setColor(ink);
+        retryFlash.recolor(*this, cardRadius);
+        if (plate)
+            plate->setFill(withAlpha(ink, 0.7f));
+        if (arc)
+            arc->setFill(surface);
+        if (logo)
+            logo->setForegroundTint(fixedColorSpec(logoTint));
+        if (chevron)
+            chevron->setForegroundTint(fixedColorSpec(muted));
+        closeFlash.recolor(*this, 0);
+        collapseFlash.recolor(*this, cardRadius);
+        if (railMark)
+            railMark->setFill(accent);
+        railTrail.pulse.recolor(*this, 2, true);
+        if (tabMark)
+            tabMark->setFill(accent);
+        if (tabDivider)
+            tabDivider->setFill(withAlpha(muted, .196f));
+        tabTrail.pulse.recolor(*this, 1.5f, true);
+        if (fling.ghost) {
+            fling.ghost->recolor(*this);
+            fling.flash.recolor(*this, cardRadius);
+        }
+        for (auto slot : pool)
+            if (slot && slot->face)
+                slot->face->recolor(*this);
+    }
+
     ~Scene() override {
         dispatch.setFocus(nullptr);
         dispatch.setSceneRoot(nullptr);
@@ -704,7 +784,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             fling.width = row->width();
             fling.velocity = -.3f - .5f * g_random_double();
             fling.selected = n == selected;
-            fling.flash.restart(false);
+            fling.flash.restart(reduce);
             break;
         }
     }
@@ -1178,8 +1258,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             // Bleed below the search strip, but remain inside the wave viewport.
             tabMark = box(*body, accent, 1.5f);
             // SegmentedTabBar draws this over the bottom pixel of the mark.
-            tabDivider = box(*body, railInk == lazer::railInk ? withAlpha(hex("#2E2C32"), .7f)
-                                                               : withAlpha(muted, .196f));
+            tabDivider = box(*body, withAlpha(muted, .196f));
             tabTrail.pulse.mount(*body, *this, 1.5f, true);
         }
         // Quick snaps the 1.5 logical pixel outline to the physical grid.
@@ -1763,6 +1842,7 @@ void Panel::preferencesChanged() {
 }
 void Panel::setLook(const lazer::Look &next) {
     static_cast<lazer::Look &>(*scene) = next;
+    scene->recolorMounted();
     scene->chromeDirty = true;
     if (scene->preferences)
         scene->preferences->refresh();

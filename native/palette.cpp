@@ -22,17 +22,10 @@ namespace {
 constexpr const char *kSchemeTypes[] = {"tonal-spot", "content",  "fruit-salad", "rainbow",
                                         "monochrome", "vibrant", "faithful",   "muted"};
 
-Color mixColor(Color a, Color b, float t) {
-    t = clamp(t, 0.f, 1.f);
-    return rgba(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t);
-}
 Color shade(Color c, float alpha) { return rgba(c.r, c.g, c.b, alpha); }
-Color scaleColor(Color c, float k) {
-    auto clampChannel = [](float v) { return v < 0.f ? 0.f : (v > 1.f ? 1.f : v); };
-    return rgba(clampChannel(c.r * k), clampChannel(c.g * k), clampChannel(c.b * k), c.a);
-}
-Color darker(Color c, float k) { return scaleColor(c, 1.f / k); }
-Color lighter(Color c, float k) { return scaleColor(c, k); }
+Color darker(Color c, float k) { return lazer::qtDarker(c, k); }
+Color lighter(Color c, float k) { return lazer::qtLighter(c, k); }
+Color mixColor(Color a, Color b, float t) { return lazer::blendColor(a, b, t); }
 
 struct Tokens {
     const char *key;
@@ -318,14 +311,13 @@ lazer::Look NativePalette::look(bool reduce) const {
     l.ink = textPrimary;
     l.muted = textMuted;
     l.inactive = adapted ? shade(onSurfaceVariant, .72f)
-                         : (light ? shade(textMuted, .72f) : hex("#A0A0A0"));
+                         : (light ? shade(textMuted, .72f) : lazer::inactive);
     l.accent = accentColor;
     l.selectedFill = adapted ? shade(primary, 0x40 / 255.f) : shade(accentColor, 0x40 / 255.f);
     l.section = adapted ? (light ? mixColor(surfaceContainerHigh, surfaceContainerLow, .60f) : surfaceContainerHigh)
                         : (light ? hex("#ECE8F2") : hex("#282532"));
     l.wash = clickFlash;
-    l.halo = light ? lazer::glowColor(accentColor, l.section, true)
-                   : lazer::glowColor(clickFlash, lazer::transparent, false);
+    l.halo = lazer::glowColor(light ? accentColor : clickFlash, light ? l.section : l.surface, light);
     l.tick = flashWash;
     l.tickHalo = lazer::glowColor(accentColor, settingsRail, light);
     l.logoTint = osuPink;
@@ -335,6 +327,19 @@ lazer::Look NativePalette::look(bool reduce) const {
     l.sliderThumb = adapted ? (light ? darker(primary, 1.15f) : lighter(primary, 1.35f))
                             : (light ? darker(accentColor, 1.15f) : hex("#EBE5FF"));
     l.rowHover = light ? hoverFill : (adapted ? surfaceContainerHighest : hex("#363842"));
+    l.controlSurface = adapted ? (light ? mixColor(surfaceContainerLow, white, .06f) : surfaceContainerLow)
+                               : (light ? hex("#F4F2F8") : hex("#25222E"));
+    l.toggleOff = adapted ? (light ? settingsRail : surfaceContainerHighest)
+                          : (light ? settingsRail : hex("#322E3F"));
+    l.resetSurface = adapted ? primaryContainer
+                             : (light ? mixColor(accentColor, white, .72f) : hex("#302A42"));
+    l.resetHover = adapted ? lighter(primaryContainer, 1.25f)
+                           : (light ? mixColor(accentColor, white, .64f) : hex("#403653"));
+    l.error = adapted ? error : (light ? hex("#CC3355") : hex("#FFB4AB"));
+    l.warning = light ? hex("#966D12") : hex("#F0C078");
+    l.success = light ? hex("#5A8500") : hex("#88B300");
+    l.gold = light ? darker(hex("#FFD000"), 1.85f) : hex("#FFD000");
+    l.onPrimary = readableTextColorForBackground(accentColor);
     l.curtains[0] = adapted ? mixColor(osuPink, white, .30f) : hex("#F492B8");
     l.curtains[1] = adapted ? mixColor(osuPink, white, .12f) : hex("#E56E97");
     l.curtains[2] = adapted ? mixColor(osuPink, black, .25f) : hex("#AC3F63");

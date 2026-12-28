@@ -1098,7 +1098,7 @@ float RightSidebar::Impl::buildCalendar(Node &body, Renderer &r, float viewH) {
                     // Inline Date & HH:MM:SS Stepper Editor Drawer
                     if (editingEventId == ev.id) {
                         const float edH = 148.f;
-                        auto *ec = box(*sb.body, panelBg, 6.f);
+                        auto *ec = box(*sb.body, cardBg, lazer::cardRadius);
                         ec->setBorder(accent, 1.f);
                         place(*ec, 0.f, cy, innerW, edH);
                         // Date row: < YYYY-MM-DD >

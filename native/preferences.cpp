@@ -284,9 +284,24 @@ struct PreferencesPage::Impl {
         // Match RightSidebar light ladder (railInk < panelBg < section < face)
         // so gaps stay evenly stepped between rail and tinted section blocks.
         panelBg = look.light ? lerpColor(look.railInk, sectionColor, .50f) : look.surface;
-        rowHover = look.light ? look.hoverWash : track;
+        rowHover = look.rowHover;
         menuBg = withAlpha(look.surface, 0xF5 / 255.f);
         menuHover = look.light ? look.hoverWash : hex("#FFFFFF24");
+        if (scrollShadow) {
+            const float shA = look.light ? 0x22 / 255.f : 0x55 / 255.f;
+            scrollShadow->setStyle(RoundedRectStyle{
+                .fill = rgba(0, 0, 0, 0),
+                .border = clearColor(),
+                .fillMode = FillMode::LinearGradient,
+                .gradientDirection = GradientDirection::Vertical,
+                .gradientStops = {GradientStop{0.f, rgba(0, 0, 0, 0)}, GradientStop{0.f, rgba(0, 0, 0, 0)},
+                                  GradientStop{1.f, rgba(0, 0, 0, shA)}, GradientStop{1.f, rgba(0, 0, 0, shA)}},
+                .radius = 0.f,
+                .softness = 0.f,
+                .borderWidth = 0.f,
+            });
+        }
+        caret.recolor(*search, look);
 
         header->setFill(look.railInk);
         clearBg->setFill(rowHover);
@@ -326,13 +341,15 @@ struct PreferencesPage::Impl {
                     card.flash.recolor(look, 4);
                 continue;
             }
-            const float radius = f.kind == "choice" ? 5.f : 6.f;
+            const float radius = f.kind == "choice" ? lazer::choiceRadius : lazer::cardRadius;
             row.value->setColor(look.ink);
             row.note->setColor(look.muted);
             row.warning->setColor(warning);
             row.resetFlash.recolor(look, Radii(0.f, radius, radius, 0.f));
             if (row.field) {
                 row.control->setFill(fieldColor);
+                if (row.caret)
+                    row.caret->recolor(*row.field, look);
             } else if (row.tick.track) {
                 row.control->setFill(track);
                 row.tick.fill->setFill(look.accent);
@@ -436,7 +453,7 @@ struct PreferencesPage::Impl {
             mountCards(r, row, f);
             return;
         }
-        const float cardRadius = f.kind == "choice" ? 5.f : 6.f;
+        const float cardRadius = f.kind == "choice" ? lazer::choiceRadius : lazer::cardRadius;
         const Radii resetRadii(0.f, cardRadius, cardRadius, 0.f);
         row.root = child<Node>(*stack);
         row.reset = box(*row.root, resetColor, 0);
@@ -471,7 +488,7 @@ struct PreferencesPage::Impl {
             row.tick.fill->setZIndex(1);
             row.knob = box(*row.control, thumbColor, 5);
             row.knob->setZIndex(3);
-            row.marker = box(*row.control, hex("#D5CCFF"), 2);
+            row.marker = box(*row.control, withAlpha(readableTextColorForBackground(look.accent), .88f), 2);
             row.marker->setZIndex(4);
             row.markerH.jump(f.value == f.reset ? 20.f : 6.f);
             row.knobScale.jump(1.f);
@@ -1477,7 +1494,9 @@ struct PreferencesPage::Impl {
             moving |= row.markerH.advance(fast, look.reduce);
             const float mh = row.markerH.current;
             row.marker->setVisible(f.reset >= 0);
-            row.marker->setFill((!same && look.light) ? withAlpha(look.ink, .42f) : hex("#D5CCFF"));
+            row.marker->setFill((!same && look.light)
+                                    ? withAlpha(look.ink, .42f)
+                                    : withAlpha(readableTextColorForBackground(look.accent), .88f));
             row.marker->setRadius(min(2.f, mh * .5f));
             place(*row.marker, markerX - 2, (30.f - mh) * .5f, 4, mh);
             moving |= row.tick.draw(row.flash, look, look.reduce);

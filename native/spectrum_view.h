@@ -16,23 +16,10 @@
 // the 48 mirrored columns and their beat-front halos once per layout, and
 // update() only moves/recolours the existing nodes.
 
-inline Color spectrumMixStraight(Color a, Color b, float t) {
-    t = std::clamp(t, 0.f, 1.f);
-    return rgba(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t,
-                a.a + (b.a - a.a) * t);
-}
+inline Color spectrumMixStraight(Color a, Color b, float t) { return lazer::blendColor(a, b, t); }
 
-// Qt.lighter(color, factor) for the dark-scheme flash wash fallback: scale HSV
-// value, keeping hue/saturation/alpha.
-inline Color spectrumLighter(Color color, float factor) {
-    const float maxChannel = std::max({color.r, color.g, color.b});
-    if (maxChannel <= 0.f)
-        return rgba(0.f, 0.f, 0.f, color.a);
-    const float newMax = std::min(1.f, maxChannel * factor);
-    const float scale = newMax / maxChannel;
-    return rgba(std::min(1.f, color.r * scale), std::min(1.f, color.g * scale),
-                std::min(1.f, color.b * scale), color.a);
-}
+// Qt.lighter(color, factor) for the dark-scheme flash wash fallback: delegate to shared HSV helper.
+inline Color spectrumLighter(Color color, float factor) { return lazer::qtLighter(color, factor); }
 
 inline Color spectrumGlowFor(Color base, Color surface, bool light, bool enabled) {
     return lazer::glowColor(base, surface, light, enabled);

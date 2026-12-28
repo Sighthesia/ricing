@@ -447,7 +447,8 @@ class BarScene {
             place(*hover, x, 5, width, bh);
         }
         lazer::Pulse pulse;
-        const auto look = host.controls.hostLook.value_or(lazer::Look{});
+        const auto look = host.controls.hostLook.value_or(
+            lazer::fallbackLook(light, config.flashGlow && !host.controls.suppressEffects));
         pulse.mount(*content, look, 0.f);
         Tween sc;
         sc.jump(1.f);
@@ -460,9 +461,15 @@ class BarScene {
     // so keep Material's dark/light error tones as the fallback scheme.
     static constexpr FontWeight kSubtitleWeight = FontWeight::Medium;
     static constexpr FontWeight kMonoSubtitleWeight = FontWeight::SemiBold;
-    Color errorTone() const { return light ? hex("#BA1A1A") : hex("#FFB4AB"); }
-    Color powerTone() const { return light ? hex("#966D12") : hex("#F0C078"); }
-    Color secondaryTone() const { return light ? withAlpha(text, .55f) : blendColor(accentColor, hex("#FFFFFF"), .46f); }
+    Color errorTone() const {
+        return host.controls.hostLook ? host.controls.hostLook->error : (light ? hex("#BA1A1A") : hex("#FFB4AB"));
+    }
+    Color powerTone() const {
+        return host.controls.hostLook ? host.controls.hostLook->warning : (light ? hex("#966D12") : hex("#F0C078"));
+    }
+    Color secondaryTone() const {
+        return light ? withAlpha(text, .55f) : blendColor(accentColor, hex("#FFFFFF"), .46f);
+    }
     Color subtitleTone() const { return withAlpha(text, light ? .82f : .96f); }
     void applySubtitleStyle(Label *item) const {
         // Cairo 11px strokes already render with Medium weight at gamma-matched opacity;
@@ -971,7 +978,11 @@ class BarScene {
     float clockTimeSize() const { return round(16.f * config.monoFontScale); }
     float clockDateSize() const { return round(11.f * config.monoFontScale); }
     float clockDialSize() const { return max(8.f, round(11.f * config.monoFontScale)); }
-    Color clockMuted() const { return host.controls.hostLook ? host.controls.hostLook->muted : lazer::muted; }
+    Color clockMuted() const {
+        return host.controls.hostLook
+                   ? host.controls.hostLook->muted
+                   : lazer::fallbackLook(light, config.flashGlow && !host.controls.suppressEffects).muted;
+    }
 
     void initClockState() {
         const int vals[6] = {clockHour / 10,   clockHour % 10,   clockMinute / 10,
@@ -1257,7 +1268,8 @@ class BarScene {
         buildingWsViewport = true;
 
         float sx = 0.f;
-        const auto badgeLook = host.controls.hostLook ? *host.controls.hostLook : lazer::Look{};
+        const auto badgeLook = host.controls.hostLook.value_or(
+            lazer::fallbackLook(light, config.flashGlow && !host.controls.suppressEffects));
         for (int i = 0; i < nSpaces; ++i) {
             auto &ws = *spaces[i];
             const auto wins = windows(ws.id);
@@ -1309,7 +1321,7 @@ class BarScene {
                     ba.pulse.mount(*content, badgeLook, 0.f, true);
             }
             const Color inactiveDigit = withAlpha(text, .64f);
-            const Color activeDigit = light ? ink : hex("#1A1210");
+            const Color activeDigit = readableTextColorForBackground(accentColor);
             const Color digit = blendColor(inactiveDigit, activeDigit, ba.opacity.current);
             auto badge = label(*content, to_string(ws.index), uiSize(12), digit, FontWeight::Bold);
             applyUiFont(badge);
@@ -2378,16 +2390,11 @@ class BarScene {
             search->setOpacity(.85f);
         } else if (id == "divider") {
             const auto src = dividerSwatchSource(slot.dividerColor);
-            Color color = text;
-            if (src == "textPrimary")
-                color = light ? railInk : hex("#FFFFFF");
-            else if (src == "textMuted")
-                color = sub;
-            else if (src == "osuPink")
-                color = (host.controls.themeAdapt && host.controls.hostLook) ? host.controls.hostLook->logoTint
-                                                                           : hex("#FF66AA");
-            else if (src == "osuGreen")
-                color = light ? hex("#008F5B") : hex("#00FFA2");
+            const auto look = host.controls.hostLook.value_or(
+                lazer::fallbackLook(light, config.flashGlow && !host.controls.suppressEffects));
+            Color color = lazer::dividerSwatchColor(src, look, sub);
+            if (color.a <= 0.f)
+                color = text;
             color.a = clamp(slot.dividerAlpha, 0.05f, 1.0f);
             place(*box(*content, color, .75f), x + (w - 1.5f) / 2, mid - 11, 1.5f, 22);
         } else if (id == "active-window") {
@@ -2565,17 +2572,17 @@ class BarScene {
                 netIcon->setOpacity(iconOpacity);
                 place(*box(*content, withAlpha(text, .16f), 1.5f), trackX, mid - 12, 3, 24);
                 if (fillFraction > 0)
-                    place(*box(*content, connecting && !eth ? muted : accentColor, 1.5f), trackX,
+                    place(*box(*content, connecting && !eth ? clockMuted() : accentColor, 1.5f), trackX,
                           mid + 12 - 24 * fillFraction, 3, 24 * fillFraction);
                 const double upSpeed = linkUp ? status.txRate : 0;
                 const double downSpeed = linkUp ? status.rxRate : 0;
                 auto drawRate = [&](bool up, double speed, float rowCenter) {
                     const string textValue = speedText(speed);
-                    const Color arrowColor = speed <= 0 ? muted
+                    const Color arrowColor = speed <= 0 ? clockMuted()
                                              : speed < 1e6 ? sub
                                              : speed < 1e7 ? accentColor
                                                            : errorTone();
-                    const Color ink = speed > 0 ? sub : muted;
+                    const Color ink = speed > 0 ? sub : clockMuted();
                     // Quick's inline SVG: polygon spanning 80% width (6.4px) and
                     // 61% height (4.9px) inside the 8px slot, aspect-fitted.
                     const int px = 8;
@@ -2633,7 +2640,7 @@ class BarScene {
                 const float trackW = max(1.f, float(config.height) - 6 - 16);
                 place(*box(*content, withAlpha(text, .14f), 1.5f), centerX - trackW / 2, mid + 15, trackW, 3);
                 if (fillFraction > 0)
-                    place(*box(*content, connecting && !eth ? muted : accentColor, 1.5f), centerX - trackW / 2,
+                    place(*box(*content, connecting && !eth ? clockMuted() : accentColor, 1.5f), centerX - trackW / 2,
                           mid + 15, trackW * fillFraction, 3);
             }
         } else if (id == "brightness") {
@@ -3124,7 +3131,11 @@ class BarScene {
                 zone->setOpacity(editOpacity.current);
                 dockZones[i] = zone;
             }
-            const Color caretColor = light ? hex("#008F5B") : hex("#00FFA2");
+            const Color caretColor = lazer::dividerSwatchColor(
+                "osuGreen",
+                host.controls.hostLook.value_or(
+                    lazer::fallbackLook(light, config.flashGlow && !host.controls.suppressEffects)),
+                sub);
             dropCaret = box(*editOverlay, caretColor, 1.5f);
             dropCaret->setHitTestVisible(false);
             dropCaret->setVisible(false);
@@ -3535,10 +3546,11 @@ class BarScene {
             accentColor = host.controls.hostLook->accent;
             inactiveColor = host.controls.hostLook->inactive;
         } else {
-            text = light ? hex("#1D1B20") : ink;
+            const auto fb = lazer::fallbackLook(light, config.flashGlow && !host.controls.suppressEffects);
+            text = fb.ink;
             sub = subtitleTone();
-            accentColor = accent;
-            inactiveColor = inactive;
+            accentColor = fb.accent;
+            inactiveColor = fb.inactive;
         }
         const bool digitsChanged = clockHour != hour || clockMinute != minute || clockSecond != second;
         clockTime = time;
@@ -3641,13 +3653,15 @@ class BarScene {
         if (edgeHint)
             edgeHint->setOpacity(bar.reveal.hintOpacity);
         auto selected = bar.revealed() ? hit() : Target{};
+        const float hoverAlpha = host.controls.hostLook ? host.controls.hostLook->hoverWash.a
+                                                        : (light ? 0x14 / 255.f : 0x18 / 255.f);
         for (auto &h : hits) {
             const bool isHovered = h.target == selected;
             const bool isPressed = pressed.kind != Target::None && h.target == pressed;
             h.level.target(isHovered ? 1 : 0);
             moving |= h.level.advance(fast, reduce);
             if (h.hover)
-                h.hover->setOpacity(.0941f * h.level.current);
+                h.hover->setOpacity(hoverAlpha * h.level.current);
             if (h.scaleNode) {
                 const float targetScale = reduce ? 1.f
                                         : isPressed ? (h.iconHoverScale ? .95f : .985f)
@@ -3671,7 +3685,7 @@ class BarScene {
             cell.level.target(hoveredCell ? 1.f : 0.f);
             moving |= cell.level.advance(fast, reduce);
             if (cell.hover)
-                cell.hover->setOpacity(.0941f * cell.level.current);
+                cell.hover->setOpacity(hoverAlpha * cell.level.current);
             float badgeOp = cell.active ? 1.f : 0.f;
             if (auto bit = wsBadges.find(cell.id); bit != wsBadges.end()) {
                 auto &ba = bit->second;
@@ -3894,18 +3908,18 @@ class BarScene {
         auto &controls = host.controls;
         if (controls.spectrum) {
             auto &sp = *controls.spectrum;
-            const auto &look = controls.hostLook;
-            const Color accentColor = look ? look->accent : lazer::accent;
-            const Color flashWash = look ? look->tick : lazer::ink;
-            const bool glowEnabled = look ? look->halo.a > 0.f : config.flashGlow;
+            const auto &lookOpt = host.controls.hostLook;
+            const Look effLook =
+                lookOpt.value_or(lazer::fallbackLook(light, config.flashGlow && !controls.suppressEffects));
+            const Color accentColor = effLook.accent;
+            const Color flashWash = effLook.tick;
+            const bool glowEnabled =
+                !controls.suppressEffects && (lookOpt ? lookOpt->halo.a > 0.f : config.flashGlow);
             const Color surface = controls.themeAdapt && controls.themeSurface
                                       ? *controls.themeSurface
                                       : (light ? barLight : barDark);
-            const Color flashGlow =
-                look ? look->halo : spectrumGlowFor(light ? accentColor : ink, transparent, light, glowEnabled);
-            const Color beatTrackWash =
-                light ? spectrumMixStraight(accentColor, hex("#FFFFFF"), .72f) : flashGlow;
-            const Color tickWash = light ? hex("#FFFFFF") : flashWash;
+            const Color beatTrackWash = lazer::barBeatTrackWash(effLook);
+            const Color tickWash = lazer::barTickWash(effLook);
             const bool hasMedia = controls.mediaView().has;
             const bool spectrumEnabled = config.showAudioSpectrum && !reduce && !controls.suppressEffects && hasMedia;
             if (spectrumView.mounted()) {
@@ -3966,7 +3980,7 @@ class BarScene {
                 const float pulse = sp.pulse();
                 const float glowOp = reduce ? 0.f : spectrumBeatGlow(pulse);
                 const float beatOp = reduce ? 0.f : min(1.f, pulse * .3f * 1.6f);
-                const float tickOp = reduce ? 0.f : min(1.f, pulse * .3f * 1.8f * (light ? 1.75f : 1.f));
+                const float tickOp = reduce ? 0.f : min(1.f, pulse * .3f * 1.8f * lazer::barTickGain(light));
                 progressGlow->setOpacity(glowOp);
                 progressGlow->setVisible(glowOp > .01f && fillH > .01f);
                 progressBeatWash->setOpacity(beatOp);

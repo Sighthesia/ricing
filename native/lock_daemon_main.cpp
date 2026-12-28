@@ -274,7 +274,9 @@ int serveDaemon() {
     backdrop.wallpaper = settings.wallpaperPath;
     backdrop.monoFontFamily = settings.monoFontFamily;
     backdrop.uiFontFamily = settings.uiFontFamily;
-    lazer::setReducedMotion(settings.reducedMotionMode == "on");
+    // Daemon has no battery sysfs yet; honor explicit mode and env override before shell IPC pushes state.
+    lazer::setReducedMotion(settings.reducedMotionMode == "on" ||
+                            g_strcmp0(g_getenv("AFLOAT_REDUCED_MOTION"), "1") == 0);
     {
         NativePalette initial;
         if (parsePaletteFile(PaletteService::cachePath(), backdrop.light, initial)) {

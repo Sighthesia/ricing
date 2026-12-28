@@ -189,23 +189,9 @@ void drawIconSpec(Node &parent, Renderer &r, string_view spec, float cx, float c
     if (img)
         img->setPosition(round(cx - size / 2.f), round(cy - size / 2.f));
 }
-Color ctxResetSurface(const Look &look, bool hovered) {
-    if (!look.light)
-        return hovered ? hex("#403653") : hex("#302A42");
-    const float w = hovered ? 0.64f : 0.72f;
-    return rgba(std::lerp(look.accent.r, 1.f, w), std::lerp(look.accent.g, 1.f, w),
-                std::lerp(look.accent.b, 1.f, w), 1.f);
-}
+Color ctxResetSurface(const Look &look, bool hovered) { return hovered ? look.resetHover : look.resetSurface; }
 Color ctxSwatchFill(string_view src, const Look &look, Color secondary) {
-    if (src == "textPrimary")
-        return look.light ? railInk : hex("#FFFFFF");
-    if (src == "textMuted")
-        return secondary;
-    if (src == "osuPink")
-        return look.logoTint;
-    if (src == "osuGreen")
-        return look.light ? hex("#008F5B") : hex("#00FFA2");
-    return transparent;
+    return lazer::dividerSwatchColor(src, look, secondary);
 }
 nlohmann::ordered_json readWidgetSettingValue(string_view widgetId, string_view instanceKey, string_view settingKey) {
     const auto snap = ConfigSnapshot::read();
@@ -1480,8 +1466,8 @@ class Flyout final : public Surface {
         const bool full = useHost && b.full;
         const bool plugged = useHost && b.pluggedIn;
         const bool warn = useHost ? (b.low || b.critical) : (pct >= 0 && pct <= 20 && !charging);
-        const Color amber = look.light ? hex("#966D12") : hex("#F0C078");
-        const Color pink = look.light ? hex("#CC3355") : hex("#FF6680");
+        const Color amber = look.warning;
+        const Color pink = look.error;
         const Color stateColor = (charging || plugged) ? amber : warn ? pink : accent;
         const string stateText = !avail       ? "无电池"
                                  : !ready     ? "读取中"
@@ -2096,7 +2082,7 @@ class Flyout final : public Surface {
                         originY = baseOy + clipTop + ry;
                         action(*rn, {0.f, 0.f, contentW, rowH}, row.act, cardR);
                     }
-                    const Color iconCol = row.danger ? (look.light ? hex("#CC3355") : hex("#FF6680")) : secondary;
+                    const Color iconCol = row.danger ? look.error : secondary;
                     drawIconSpec(*rn, r, row.icon, 18.f, rowH * 0.5f, 16.f, iconCol);
                     const float trailReserve = row.trailing.empty() ? 10.f : 34.f;
                     line(*rn, r, row.text, 36.f, rowH * 0.5f, contentW - 36.f - trailReserve, 13.f,
@@ -2206,7 +2192,7 @@ class Flyout final : public Surface {
                         const bool val = liveVal.is_boolean() ? liveVal.get<bool>() : spec.defaultBool;
                         live.toggleVal = val;
                         live.isDefault = (val == spec.defaultBool);
-                        auto *capsule = box(*cardNode, val ? accent : look.track, 10.f);
+                        auto *capsule = box(*cardNode, val ? accent : look.toggleOff, 10.f);
                         if (val)
                             capsule->setBorder(accent, 1.5f);
                         place(*capsule, bodyW - innerPad - 44.f, 12.f, 44.f, 20.f);
@@ -2556,7 +2542,8 @@ class Flyout final : public Surface {
         const string &identity = view.identity;
         const bool hasLyric = view.hasLyric;
         const size_t rows = p && host.media->players.size() > 1 ? host.media->players.size() : 0;
-        const bool spectrumBand = has && host.spectrum && host.config.showAudioSpectrum && !reduce;
+        const bool spectrumBand =
+            has && host.spectrum && host.config.showAudioSpectrum && !reduce && !host.suppressEffects;
         const float sourcesH = rows ? float(rows) * 28.f + 4.f : 0.f;
         const float cardInnerH = has ? (180.f + sourcesH) : 72.f;
         const float length = 16.f + cardInnerH;
@@ -3387,20 +3374,21 @@ class Flyout final : public Surface {
         if (owner.type == Control::Music && host.spectrum) {
             auto &sp = *host.spectrum;
             const bool has = host.mediaView().has;
-            const bool enabled = !reduce && host.config.showAudioSpectrum && has;
+            const bool enabled = !reduce && !host.suppressEffects && host.config.showAudioSpectrum && has;
             if (sp.beatSerial() != mediaSpectrumBeat) {
                 mediaSpectrumBeat = sp.beatSerial();
                 if (enabled)
                     mediaSpectrum.triggerWave(micros(), clamp(float(sp.waveDurationMs()), 240.f, 1200.f));
             }
             if (mediaSpectrum.mounted()) {
-                const bool glowEnabled = host.hostLook ? host.hostLook->halo.a > 0.f : host.config.flashGlow;
+                const bool glowEnabled =
+                    !host.suppressEffects && (host.hostLook ? host.hostLook->halo.a > 0.f : host.config.flashGlow);
                 SpectrumParams params;
                 params.visible = enabled;
                 params.barColor = look.light ? withAlpha(look.accent, .58f) : look.accent;
                 params.waveColor = look.tick;
                 params.waveStrength = look.light ? 1.f : .55f;
-                params.glowColor = spectrumGlowFor(look.accent, transparent, look.light, glowEnabled);
+                params.glowColor = spectrumGlowFor(look.accent, paper, look.light, glowEnabled);
                 params.edgeAlpha = look.light ? 1.f : .7f;
                 const bool needs = mediaSpectrum.update(sp, params);
                 moving |= needs || (enabled && (!sp.idle() || sp.pulse() > .001f));
@@ -4616,7 +4604,7 @@ class MusicOverlay final : public Surface {
         Rect rect{};
         Node *node = nullptr;
         Box *bg = nullptr;
-        Box *flash = nullptr;
+        Pulse flash;
         Image *icon = nullptr;
         bool enabled = true, active = false;
         bool seenFill = false, seenBorder = false, seenTint = false;
@@ -4634,7 +4622,7 @@ class MusicOverlay final : public Surface {
     long long flashStart = 0;
     float px = -1, py = -1, anchorX = 0;
 
-    Color gold() const { return hex("#FFD000"); }
+    Color gold() const { return look.gold; }
     bool bottom() const { return host.config.bottom; }
     float progress() const {
         auto p = host.player();
@@ -4731,11 +4719,12 @@ class MusicOverlay final : public Surface {
         card = child<Node>(root);
         place(*card, kPadX, kPadY, kCardW, kCardH);
         card->setTransformOrigin(kCardW * 0.5f, bottom() ? kCardH * 0.78f : kCardH * 0.22f);
-        place(*box(*card, hex("#191A20F0"), 4), 0, 0, 340, 130);
+        place(*box(*card, withAlpha(look.surface, 0xE6 / 255.f), 4), 0, 0, 340, 130);
         place(*box(*card, look.accent, 0), 0, 0, 92, 126);
-        alignText(r, *label(*card, "osu!", 22, hex("#FFFFFF"), FontWeight::Bold), 46, 63, true);
+        alignText(r, *label(*card, "osu!", 22, readableTextColorForBackground(look.accent), FontWeight::Bold), 46, 63,
+                  true);
         const string titleText = s.has && !s.title.empty() ? s.title : "暂无播放内容";
-        auto title = label(*card, titleText, 16, hex("#FFFFFF"), FontWeight::Bold);
+        auto title = label(*card, titleText, 16, look.ink, FontWeight::Bold);
         title->setMaxWidth(220);
         title->setEllipsize(TextEllipsize::End);
         title->measure(r);
@@ -4745,7 +4734,7 @@ class MusicOverlay final : public Surface {
         artist->setEllipsize(TextEllipsize::End);
         artist->measure(r);
         artist->setPosition(106, 13 + title->height() + 2);
-        place(*box(*card, hex("#00000055"), 0), 0, 126, 340, 4);
+        place(*box(*card, look.light ? withAlpha(look.ink, 0.14f) : hex("#00000055"), 0), 0, 126, 340, 4);
         progressFill = box(*card, gold(), 0);
         place(*progressFill, 0, 126, 340 * progress(), 4);
         constexpr float centers[] = {127.f, 169.f, 216.f, 263.f, 305.f};
@@ -4765,11 +4754,9 @@ class MusicOverlay final : public Surface {
             b.bg = box(*b.node, transparent, w / 2);
             place(*b.bg, 0, 0, w, h);
             const float iconSize = i == 2 ? 20.f : 18.f;
-            b.icon = svg(*b.node, r, icons[i], iconSize, b.active ? gold() : hex("#FFFFFF"));
+            b.icon = svg(*b.node, r, icons[i], iconSize, b.active ? gold() : look.ink);
             b.icon->setPosition(round((w - iconSize) / 2), round((h - iconSize) / 2));
-            b.flash = box(*b.node, hex("#FFFFFF"), w / 2);
-            place(*b.flash, 0, 0, w, h);
-            b.flash->setVisible(false);
+            b.flash.mount(*b.node, look, w / 2.f);
             b.node->setOpacity(b.enabled ? 1.f : .45f);
             buttons.push_back(std::move(b));
         }
@@ -4779,9 +4766,9 @@ class MusicOverlay final : public Surface {
             auto &b = buttons[i];
             const bool focused = keyboardMode && int(i) == focusIndex && !closing;
             const bool hoverNow = interactive && !closing && int(i) == hovered && b.enabled;
-            const Color fill = hoverNow ? hex("#FFFFFF16") : transparent;
+            const Color fill = hoverNow ? look.hoverWash : transparent;
             const float bw = b.kind == 2 ? 2.f : (focused ? 1.f : 0.f);
-            const Color bc = b.active ? gold() : hex("#FFFFFF");
+            const Color bc = b.active ? gold() : look.ink;
             if (!b.seenFill || !(b.seenFillColor == fill)) {
                 b.seenFill = true;
                 b.seenFillColor = fill;
@@ -4796,7 +4783,7 @@ class MusicOverlay final : public Surface {
                 else
                     b.bg->setBorder(bc, bw);
             }
-            const Color tint = b.active ? gold() : hex("#FFFFFF");
+            const Color tint = b.active ? gold() : look.ink;
             if (!b.seenTint || !(b.seenTintColor == tint)) {
                 b.seenTint = true;
                 b.seenTintColor = tint;
@@ -4839,29 +4826,23 @@ class MusicOverlay final : public Surface {
             progressFill->setVisible(value > 0.f);
         }
         syncVisuals();
-        for (auto &b : buttons)
-            if (b.flash && b.flash->visible())
-                b.flash->setVisible(false);
-        if (flashIndex >= 0 && flashStart && flashIndex < int(buttons.size())) {
-            const float t = unit(elapsed(flashStart) / (reduce ? 100.f : 160.f));
-            if (t >= 1.f) {
-                flashStart = 0;
-                flashIndex = -1;
+        for (int i = 0; i < int(buttons.size()); ++i) {
+            auto &b = buttons[i];
+            if (flashIndex == i && flashStart) {
+                b.flash.start = reduce ? 0 : flashStart;
+                if (!b.flash.draw(0.f, 0.f, b.rect.w, b.rect.h, false, look.light)) {
+                    flashStart = 0;
+                    flashIndex = -1;
+                } else {
+                    moving = true;
+                }
             } else {
-                auto &b = buttons[flashIndex];
-                place(*b.flash, 0, 0, b.rect.w, b.rect.h);
-                b.flash->setVisible(true);
-                b.flash->setOpacity(.6f * (1.f - t));
-                moving = true;
+                b.flash.cancel();
             }
-        } else if (flashStart) {
-            const float t = unit(elapsed(flashStart) / (reduce ? 100.f : 160.f));
-            if (t >= 1.f) {
-                flashStart = 0;
-                flashIndex = -1;
-            } else {
-                moving = true;
-            }
+        }
+        if (flashStart && (flashIndex < 0 || flashIndex >= int(buttons.size()))) {
+            flashStart = 0;
+            flashIndex = -1;
         }
         if (closing && closeFade.current <= 0.f && !moving)
             finished = true;

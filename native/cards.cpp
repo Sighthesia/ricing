@@ -16,7 +16,7 @@ using namespace lazer;
 namespace {
 constexpr float kPi = 3.14159265358979323846f;
 constexpr int kCardWidth = 360;
-constexpr float kCardRadius = 6.f;
+constexpr float kCardRadius = lazer::cardRadius;
 constexpr float kIconStripW = 40.f;
 constexpr float kCloseW = 28.f;
 constexpr float kContentPad = 12.f;
@@ -35,25 +35,10 @@ bool hasButtons(const Notices::Entry &n) {
     return ranges::any_of(n.actions, [](const auto &a) { return a.first != "default" && !a.second.empty(); });
 }
 
-Look resolveCardLook(bool light, const optional<Look> &hostLook) {
+Look resolveCardLook(bool light, const optional<Look> &hostLook, bool glowEnabled) {
     if (hostLook)
         return *hostLook;
-    return fallbackLook(light, true);
-}
-
-Color notifRailColor(const Look &look) {
-    if (look.light)
-        return look.railInk;
-    return rgba(clamp(look.face.r / 1.4f, 0.f, 1.f), clamp(look.face.g / 1.4f, 0.f, 1.f),
-                clamp(look.face.b / 1.4f, 0.f, 1.f), 1.f);
-}
-
-Color actionRestColor(const Look &look) {
-    return look.light ? withAlpha(look.ink, 0x0A / 255.f) : rgba(1.f, 1.f, 1.f, 0x0F / 255.f);
-}
-
-Color actionHoverColor(const Look &look) {
-    return look.light ? withAlpha(look.ink, 0x14 / 255.f) : rgba(1.f, 1.f, 1.f, 0x18 / 255.f);
+    return fallbackLook(light, glowEnabled);
 }
 
 Color glowForSurface(Color base, Color surface, bool light, bool enabled) {
@@ -229,6 +214,8 @@ CardRefs buildCard(Node &parent, Renderer &r, AppIndex &index, const Notices::En
     refs.height = h;
     place(*face, 0.f, 0.f, w, h);
     place(*rail, 0.f, 0.f, kIconStripW, h);
+    if (n.urgency == 2)
+        place(*box(*face, look.error, 1.f), 0.f, 9.f, 3.f, max(1.f, h - 18.f));
 
     // 24x24 icon centered inside the 40xh rail; fallback to bell.svg or application-x-executable.
     string iconPath = n.icon.empty() ? string{} : index.iconPath(n.icon);
@@ -249,8 +236,8 @@ CardRefs buildCard(Node &parent, Renderer &r, AppIndex &index, const Notices::En
         svg(*face, r, "bell.svg", 24.f, dim)->setPosition(8.f, iconY);
     }
 
-    // Full-height 28px close column on the right with #26000000 hover overlay.
-    auto *closeBg = box(*face, hex("#26000000"), 0.f);
+    // Full-height 28px close column on the right with theme-aware hover overlay.
+    auto *closeBg = box(*face, look.hoverWash, 0.f);
     closeBg->setRadii({0.f, kCardRadius, kCardRadius, 0.f});
     place(*closeBg, w - kCloseW, 0.f, kCloseW, h);
     closeBg->setOpacity(0.f);
@@ -373,7 +360,9 @@ struct ToastStack::Impl {
         center = pos.ends_with("center");
     }
 
-    Look currentLook() const { return resolveCardLook(host.light, host.hostLook); }
+    Look currentLook() const {
+        return resolveCardLook(host.light, host.hostLook, host.config.flashGlow && !host.suppressEffects);
+    }
 
     float surfaceWidthTarget() const {
         return center ? (kCardWidth + kGlowInset * 2.f) : (kCardWidth + kFlingReserve + kGlowInset);

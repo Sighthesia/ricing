@@ -5,122 +5,19 @@ using namespace lazer;
 using namespace sidebar;
 
 namespace {
-float notifCardHeight(const Notices::Entry &n) {
-    bool hasActions = ranges::any_of(n.actions, [](const auto &a) { return a.first != "default" && !a.second.empty(); });
-    float h = 24.f + 16.f + 22.f; // padding + meta + summary
-    if (!n.body.empty())
-        h += (n.body.size() > 46 ? 34.f : 18.f) + 4.f;
-    if (hasActions)
-        h += 32.f;
-    return max(72.f, h);
-}
-
-void renderHistoryCard(Node &parent, Renderer &r, AppIndex &index, const Notices::Entry &n, float w,
-                       const Look &look, Color inkColor, Color secondary, Color accent, Color notifRailBg,
-                       const function<void(SAction, SRect, float)> &addHit) {
-    const float h = notifCardHeight(n);
-    auto *card = box(parent, look.face, 6.f);
-    place(*card, 0.f, 0.f, w, h);
-
-    // 40px left icon strip (LazerTheme.notificationRail)
-    place(*box(*card, notifRailBg, 6.f), 0.f, 0.f, 40.f, h);
-    if (n.urgency == 2)
-        place(*box(*card, look.light ? hex("#CC3355") : hex("#F492B8"), 1.f), 0.f, 9.f, 3.f, h - 18.f);
-
-    const string iconPath = index.iconPath(n.icon);
-    if (n.image || !iconPath.empty()) {
-        auto *icon = child<Image>(*card);
-        place(*icon, 8.f, round(h / 2.f - 12.f), 24.f, 24.f);
-        if (n.image) {
-            const auto &im = *n.image;
-            icon->setSourceRaw(r, im.rgba.data(), im.rgba.size(), im.width, im.height, im.width * 4,
-                               PixmapFormat::RGBA);
-        } else {
-            icon->setSourceFile(r, iconPath);
-        }
-    } else {
-        svg(*card, r, "bell.svg", 24.f, secondary)->setPosition(8.f, round(h / 2.f - 12.f));
-    }
-
-    // Body hit area (marks notification read + flashes, registered first so close/action buttons sit above it)
-    addHit({SAction::NoticeRead, 0, Audio::Output, n.id}, {0.f, 0.f, w - 28.f, h}, 6.f);
-
-    // 28px right close column
-    addHit({SAction::NoticeDismiss, 0, Audio::Output, n.id}, {w - 28.f, 0.f, 28.f, h}, 6.f);
-    svg(*card, r, "close.svg", 14.f, secondary)->setPosition(round(w - 21.f), round(h / 2.f - 7.f));
-
-    // Content column: x=52 .. w-40
-    const float cx = 52.f;
-    const float cw = max(1.f, w - 40.f - 28.f - 24.f);
-    float y = 12.f;
-
-    // Header row: appName | 8x3 accent sticky dash | HH:mm or MM-dd HH:mm
-    string metaTime;
-    if (n.timestamp > 0) {
-        g_autoptr(GDateTime) stamp = g_date_time_new_from_unix_local(n.timestamp / 1000);
-        g_autoptr(GDateTime) now = g_date_time_new_now_local();
-        if (stamp && now) {
-            const bool today = g_date_time_get_day_of_year(now) == g_date_time_get_day_of_year(stamp) &&
-                               g_date_time_get_year(now) == g_date_time_get_year(stamp);
-            g_autofree char *ts = g_date_time_format(stamp, today ? "%H:%M" : "%m-%d %H:%M");
-            if (ts)
-                metaTime = ts;
-        }
-    }
-    float rightEdge = cx + cw;
-    if (!metaTime.empty()) {
-        auto *tl = label(*card, metaTime, 11.f, secondary, FontWeight::Normal);
-        tl->measure(r);
-        tl->setPosition(round(rightEdge - tl->width()), round(y + 7.f - tl->height() / 2.f));
-        rightEdge -= tl->width() + 6.f;
-    }
-    if (n.sticky) {
-        place(*box(*card, accent, 1.5f), round(rightEdge - 8.f), round(y + 5.5f), 8.f, 3.f);
-        rightEdge -= 14.f;
-    }
-    if (!n.app.empty()) {
-        auto *al = label(*card, n.app, 11.f, secondary, FontWeight::Medium);
-        al->setMaxWidth(max(1.f, rightEdge - cx));
-        alignText(r, *al, cx, y + 7.f);
-    }
-    y += 18.f;
-
-    // Summary (14px DemiBold)
-    if (!n.summary.empty()) {
-        auto *sl = label(*card, n.summary, 14.f, inkColor, FontWeight::SemiBold);
-        sl->setMaxWidth(cw);
-        sl->setMaxLines(2);
-        sl->measure(r);
-        sl->setPosition(cx, y);
-        y += min(sl->height(), 36.f) + 4.f;
-    }
-    // Body (12px muted)
-    if (!n.body.empty()) {
-        auto *bl = label(*card, n.body, 12.f, secondary, FontWeight::Normal);
-        bl->setMaxWidth(cw);
-        bl->setMaxLines(2);
-        bl->measure(r);
-        bl->setPosition(cx, y);
-        y += min(bl->height(), 34.f) + 6.f;
-    }
-
-    // Action buttons (26px, radius 4)
-    int actCount = int(ranges::count_if(n.actions, [](const auto &a) { return a.first != "default" && !a.second.empty(); }));
-    if (actCount > 0) {
-        const float step = (cw + 6.f) / float(actCount);
-        float ax = cx;
-        const float ay = h - 36.f;
-        for (const auto &[aid, atitle] : n.actions) {
-            if (aid == "default" || atitle.empty())
+void renderHistoryNoticeCard(Node &parent, Renderer &r, AppIndex &index, const Notices::Entry &n, float w,
+                             const Look &look, const function<void(SAction, SRect, float)> &addHit) {
+    vector<CardHit> hits;
+    renderCard(parent, r, index, n, w, look, [&](CardHit h) { hits.push_back(std::move(h)); });
+    // Register Body first so Button and Close sit on top in hit order.
+    for (auto kind : {CardHit::Body, CardHit::Button, CardHit::Close}) {
+        for (const auto &h : hits) {
+            if (h.kind != kind)
                 continue;
-            const float bw = max(24.f, step - 6.f);
-            place(*box(*card, look.light ? withAlpha(look.ink, 0x0A / 255.f) : rgba(1.f, 1.f, 1.f, 0x0F / 255.f), 4.f),
-                  ax, ay, bw, 26.f);
-            auto *al = label(*card, atitle, 12.f, look.muted, FontWeight::Normal);
-            al->setMaxWidth(max(1.f, bw - 10.f));
-            alignText(r, *al, ax + bw / 2.f, ay + 13.f, true);
-            addHit({SAction::NoticeAction, 0, Audio::Output, n.id, aid}, {ax, ay, bw, 26.f}, 4.f);
-            ax += step;
+            const SAction act = kind == CardHit::Close    ? SAction{SAction::NoticeDismiss, 0, Audio::Output, n.id}
+                                : kind == CardHit::Button ? SAction{SAction::NoticeAction, 0, Audio::Output, n.id, h.key}
+                                                          : SAction{SAction::NoticeRead, 0, Audio::Output, n.id};
+            addHit(act, {h.x, h.y, h.w, h.h}, kind == CardHit::Button ? 4.f : lazer::cardRadius);
         }
     }
 }
@@ -450,16 +347,7 @@ RightSidebar::Impl::SectionBuild RightSidebar::Impl::beginSection(Node &parent, 
     line(*sec, r, title, titleX, kSectionHeaderH / 2.f, max(1.f, rightEdge - titleX), sectionHeaderTitleSize,
          FontWeight::SemiBold, !(expanded || isDragging));
 
-    // Whole-block rail-jump ClickFlash wash
-    if (!reduce && st.flashStart && elapsed(st.flashStart) < clickFlashDuration) {
-        const float t = unit(elapsed(st.flashStart) / clickFlashDuration);
-        const float lv = 1.f - ease(t);
-        auto *fl = box(*sec, withAlpha(look.wash, (look.light ? .35f : .22f) * lv), 0.f);
-        fl->setZIndex(10);
-        place(*fl, 0.f, 0.f, kSectionSurfaceW, kSectionHeaderH); // resized in finishSection
-    } else {
-        st.flashStart = 0;
-    }
+    // Whole-block rail-jump flash deferred to finishSection so shared Pulse sizes to totalH.
 
     // Body drawer
     auto *drawer = child<Node>(*sec);
@@ -488,6 +376,17 @@ float RightSidebar::Impl::finishSection(SectionBuild &sb, float bodyContentH, fl
     for (const auto &ch : sb.sec->children()) {
         if (ch->zIndex() == 10)
             ch->setSize(kSectionSurfaceW, totalH);
+    }
+    if (!reduce && st.flashStart && elapsed(st.flashStart) < clickFlashDuration) {
+        Pulse p;
+        p.mount(*sb.sec, look, 0.f);
+        p.bleed->setZIndex(10);
+        p.wash->setZIndex(10);
+        p.start = st.flashStart;
+        if (!p.draw(0.f, 0.f, kSectionSurfaceW, totalH))
+            st.flashStart = 0;
+    } else {
+        st.flashStart = 0;
     }
     sb.drawer->setSize(kSectionSurfaceW, drawerH);
     sb.drawer->setVisible(drawerH > 0.5f);
@@ -670,7 +569,7 @@ void RightSidebar::Impl::selectableRow(Node &parent, Renderer &r, float x, float
 void RightSidebar::Impl::textFieldRow(Node &parent, Renderer &r, float x, float y, float w, TextField field,
                                       string_view value, string_view placeholder, bool secret, SRegion::Layer layer) {
     const bool focused = activeField == field;
-    auto *bg = box(parent, look.light ? look.face : hex("#17151E"), 5.f);
+    auto *bg = box(parent, look.controlSurface, 5.f);
     bg->setBorder(focused ? accent : withAlpha(dividerCol, 0.7f), focused ? 1.5f : 1.f);
     place(*bg, x, y, w, 34.f);
     addAction(parent, {x, y, w, 34.f}, {SAction::FocusField, int(field)}, 5.f, layer);
@@ -762,17 +661,17 @@ float RightSidebar::Impl::buildNotifications(Node &body, Renderer &r, float view
     const float cardW = 360.f;
     const float cardX = 20.f;
     for (const auto *n : rows) {
-        const float ch = notifCardHeight(*n);
+        const float ch = cardHeight(*n);
         notifCardY[n->id] = cy;
         auto *cardNode = child<Node>(body);
         place(*cardNode, cardX, cy, cardW, ch);
         const float sx = originX, sy = originY;
         originX = cardX;
         originY = sy + cy;
-        renderHistoryCard(*cardNode, r, host.index, *n, cardW, look, inkColor, secondary, accent, notifRailBg,
-                          [&](SAction act, SRect hitR, float rad) {
-                              addAction(*cardNode, hitR, std::move(act), rad, SRegion::Content);
-                          });
+        renderHistoryNoticeCard(*cardNode, r, host.index, *n, cardW, look,
+                                [&](SAction act, SRect hitR, float rad) {
+                                    addAction(*cardNode, hitR, std::move(act), rad, SRegion::Content);
+                                });
         originX = sx;
         originY = sy;
         registerWave(cardNode, cardX, cy);
@@ -855,11 +754,11 @@ void RightSidebar::Impl::rebuild(Renderer &r) {
     // Keep panelBg halfway between railInk and tinted section (railInk < panelBg < section < face)
     // so section gaps and the Notifications bed stay clearly stepped without double-darkening.
     panelBg = look.light ? blendColor(look.railInk, sectionBg, .50f) : look.surface;
-    dividerCol = look.light ? withAlpha(look.ink, 0.14f) : withAlpha(ink, 0.12f);
-    notifRailBg = look.light ? look.railInk : rgba(cardBg.r * 0.71f, cardBg.g * 0.71f, cardBg.b * 0.71f, 1.f);
-    greenCol = look.light ? hex("#5A8500") : hex("#88B300");
-    amberCol = look.light ? hex("#966D12") : hex("#F0C078");
-    errorCol = look.light ? hex("#CC3355") : hex("#FF6680");
+    dividerCol = withAlpha(look.ink, look.light ? 0.14f : 0.12f);
+    notifRailBg = lazer::notifRailColor(look);
+    greenCol = look.success;
+    amberCol = look.warning;
+    errorCol = look.error;
 
     // 1. Content column (z = 1, behind opaque right rail z = 2; clipChildren = false so flung cards escape left!)
     const float rw = round(railW.current);
@@ -921,11 +820,10 @@ void RightSidebar::Impl::rebuild(Renderer &r) {
         place(*waitLayer, 0.f, kTitleBandH, kContentW, viewH);
         waitLayer->setClipChildren(false);
         for (const auto &[entry, screenY] : clearQueue) {
-            const float ch = notifCardHeight(entry);
+            const float ch = cardHeight(entry);
             auto *waitNode = child<Node>(*waitLayer);
             place(*waitNode, 20.f, round(screenY), 360.f, ch);
-            renderHistoryCard(*waitNode, r, host.index, entry, 360.f, look, inkColor, secondary, accent, notifRailBg,
-                              [](SAction, SRect, float) {});
+            renderHistoryNoticeCard(*waitNode, r, host.index, entry, 360.f, look, [](SAction, SRect, float) {});
         }
     }
     if (!flingingCards.empty()) {
@@ -934,12 +832,11 @@ void RightSidebar::Impl::rebuild(Renderer &r) {
         place(*flingLayer, 0.f, kTitleBandH, kContentW, viewH);
         flingLayer->setClipChildren(false);
         for (auto &fc : flingingCards) {
-            const float ch = notifCardHeight(fc.entry);
+            const float ch = cardHeight(fc.entry);
             fc.node = child<Node>(*flingLayer);
             place(*fc.node, round(fc.startX + fc.dragX), round(fc.startY + fc.dragY), 360.f, ch);
             fc.node->setTransformOrigin(180.f, ch / 2.f);
-            renderHistoryCard(*fc.node, r, host.index, fc.entry, 360.f, look, inkColor, secondary, accent, notifRailBg,
-                              [](SAction, SRect, float) {});
+            renderHistoryNoticeCard(*fc.node, r, host.index, fc.entry, 360.f, look, [](SAction, SRect, float) {});
         }
     }
 
@@ -1588,7 +1485,7 @@ void RightSidebar::Impl::startClearAllAnimated() {
             continue;
         if (auto it = notifCardY.find(n.id); it != notifCardY.end()) {
             const float y = it->second;
-            const float ch = notifCardHeight(n);
+            const float ch = cardHeight(n);
             if (y + ch > scrollT.current && y < scrollT.current + viewH)
                 vis.push_back({n, y - scrollT.current});
         }

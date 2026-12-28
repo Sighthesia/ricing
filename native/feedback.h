@@ -11,8 +11,11 @@ struct Look {
     Color surface = hex("#1B1922"), headerFill = hex("#0B0A0F"), railInk = lazer::railInk, face = lazer::card,
           hoverFill = hex("#272332"), ink = lazer::ink, muted = lazer::muted, inactive = lazer::inactive,
           accent = lazer::accent, selectedFill = lazer::selectedFill, wash = lazer::ink, halo = lazer::ink,
-          tick = lazer::ink, tickHalo = hex("#DCDCDD"), logoTint = hex("#FF66AA"), hoverWash = hex("#FFFFFF14"),
-          section = hex("#282532"), track = hex("#2E2A3A"), sliderThumb = hex("#EBE5FF"), rowHover = hex("#363842");
+          tick = lazer::ink, tickHalo = hex("#DCDCDD"), logoTint = hex("#FF66AA"), hoverWash = hex("#FFFFFF18"),
+          section = hex("#282532"), track = hex("#2E2A3A"), sliderThumb = hex("#EBE5FF"), rowHover = hex("#363842"),
+          controlSurface = hex("#25222E"), toggleOff = hex("#322E3F"), resetSurface = hex("#302A42"),
+          resetHover = hex("#403653"), error = hex("#FFB4AB"), warning = hex("#F0C078"), success = hex("#88B300"),
+          gold = hex("#FFD000"), onPrimary = hex("#1A1210");
     Color curtains[4]{hex("#F492B8"), hex("#E56E97"), hex("#AC3F63"), hex("#75293F")};
     bool light = false, reduce = lazer::reducedMotion();
 
@@ -32,16 +35,20 @@ struct Look {
                            colorByte(hexByte(encoded[4], encoded[5])), colorByte(hexByte(encoded[6], encoded[7])));
             encoded.remove_prefix(8);
         }
-        // Derive settings-ladder popup tokens when receiving a 20-slot host Look.
-        section = light ? rgba(std::lerp(surface.r, 1.f, .45f), std::lerp(surface.g, 1.f, .45f),
-                               std::lerp(surface.b, 1.f, .45f), 1.f)
-                        : hoverFill;
-        track = light ? railInk : rgba(std::min(1.f, hoverFill.r * 1.15f), std::min(1.f, hoverFill.g * 1.15f),
-                                       std::min(1.f, hoverFill.b * 1.15f), 1.f);
-        sliderThumb = light ? rgba(accent.r / 1.15f, accent.g / 1.15f, accent.b / 1.15f, 1.f)
-                            : rgba(std::min(1.f, accent.r * 1.35f), std::min(1.f, accent.g * 1.35f),
-                                   std::min(1.f, accent.b * 1.35f), 1.f);
-        rowHover = light ? hoverWash : track;
+        // Derive consistent settings-ladder and semantic roles from the 20-slot host Look.
+        section = light ? blendColor(railInk, face, 0.45f) : blendColor(surface, hoverFill, 0.75f);
+        track = light ? railInk : qtLighter(hoverFill, 1.15f);
+        sliderThumb = light ? qtDarker(accent, 1.15f) : qtLighter(accent, 1.35f);
+        rowHover = light ? hoverWash : qtLighter(hoverFill, 1.25f);
+        controlSurface = light ? blendColor(face, hex("#FFFFFF"), 0.06f) : qtDarker(surface, 1.05f);
+        toggleOff = light ? railInk : track;
+        resetSurface = light ? blendColor(accent, hex("#FFFFFF"), 0.72f) : hex("#302A42");
+        resetHover = light ? blendColor(accent, hex("#FFFFFF"), 0.64f) : hex("#403653");
+        error = light ? hex("#CC3355") : hex("#FFB4AB");
+        warning = light ? hex("#966D12") : hex("#F0C078");
+        success = light ? hex("#5A8500") : hex("#88B300");
+        gold = light ? qtDarker(hex("#FFD000"), 1.85f) : hex("#FFD000");
+        onPrimary = readableTextColorForBackground(accent);
     }
 };
 
@@ -58,9 +65,37 @@ inline Color glowColor(Color base, Color surface, bool light, bool enabled = tru
         return lit;
     return blendColor(surface, lit, light ? 0.92f : 0.85f);
 }
+// Shared bar media beat/tick, notification rail, button, and divider-swatch helpers.
+inline Color barTickWash(const Look &look) { return look.light ? hex("#FFFFFF") : look.tick; }
+inline Color barBeatTrackWash(const Look &look) {
+    return look.light ? blendColor(look.accent, hex("#FFFFFF"), 0.72f) : look.halo;
+}
+inline float barTickGain(bool light) { return light ? 1.75f : 1.f; }
+inline Color notifRailColor(const Look &look) {
+    return look.light ? look.railInk
+                      : rgba(std::clamp(look.face.r / 1.4f, 0.f, 1.f), std::clamp(look.face.g / 1.4f, 0.f, 1.f),
+                             std::clamp(look.face.b / 1.4f, 0.f, 1.f), 1.f);
+}
+inline Color actionRestColor(const Look &look) {
+    return look.light ? withAlpha(look.ink, 0x0A / 255.f) : rgba(1.f, 1.f, 1.f, 0x0F / 255.f);
+}
+inline Color actionHoverColor(const Look &look) {
+    return look.light ? withAlpha(look.ink, 0x14 / 255.f) : rgba(1.f, 1.f, 1.f, 0x18 / 255.f);
+}
+inline Color dividerSwatchColor(std::string_view src, const Look &look, Color secondary) {
+    if (src == "textPrimary")
+        return look.ink;
+    if (src == "textMuted")
+        return secondary;
+    if (src == "osuPink")
+        return look.logoTint;
+    if (src == "osuGreen")
+        return look.light ? hex("#008F5B") : hex("#00FFA2");
+    return transparent;
+}
 
 // Complete unadapted dark/light Look defaults shared by palette, Flyout,
-// right sidebar, and notification cards so no fallback leaves mismatched fields.
+// right sidebar, bar, and notification cards so no fallback leaves mismatched fields.
 inline Look fallbackLook(bool light, bool glowEnabled = true) {
     Look l;
     l.light = light;
@@ -83,10 +118,21 @@ inline Look fallbackLook(bool light, bool glowEnabled = true) {
         l.tickHalo = glowColor(lazer::accent, l.railInk, true, glowEnabled);
         l.hoverWash = withAlpha(l.ink, 0x14 / 255.f);
         l.track = l.railInk;
-        l.sliderThumb = hex("#654CD9");
+        l.sliderThumb = qtDarker(lazer::accent, 1.15f);
         l.rowHover = l.hoverWash;
-    } else if (!glowEnabled) {
-        l.halo = l.tickHalo = transparent;
+        l.controlSurface = hex("#F4F2F8");
+        l.toggleOff = l.railInk;
+        l.resetSurface = blendColor(lazer::accent, hex("#FFFFFF"), 0.72f);
+        l.resetHover = blendColor(lazer::accent, hex("#FFFFFF"), 0.64f);
+        l.error = hex("#CC3355");
+        l.warning = hex("#966D12");
+        l.success = hex("#5A8500");
+        l.gold = qtDarker(hex("#FFD000"), 1.85f);
+        l.onPrimary = readableTextColorForBackground(l.accent);
+    } else {
+        l.halo = glowEnabled ? glowColor(l.ink, transparent, false, true) : transparent;
+        l.tickHalo = glowEnabled ? glowColor(l.accent, l.railInk, false, true) : transparent;
+        l.onPrimary = readableTextColorForBackground(l.accent);
     }
     return l;
 }
@@ -108,17 +154,29 @@ struct Pulse {
         bleed->setVisible(false);
         wash->setVisible(false);
     }
-    void recolor(const Look &look, Radii radius, bool mark = false) {
+    void recolor(const Look &look, Radii radius, bool mark = false, float spreadOverride = -1.f) {
         if (!bleed || !wash)
             return;
         Color glow = mark ? look.tickHalo : look.halo;
+        const float spread = spreadOverride > 0.f ? spreadOverride : (mark ? kIndicatorGlowSpread : kClickGlowSpread);
         bleed->setStyle({.fill = withAlpha(glow, glow.a * flashGlowEdge(look.light)),
                          .radius = radius,
-                         .softness = mark ? kIndicatorGlowSpread : kClickGlowSpread,
+                         .softness = spread,
                          .outerShadow = true,
                          .linearGlow = true});
         wash->setRadii(radius);
         wash->setFill(mark ? look.tick : look.wash);
+    }
+    void recolorCustom(Color washColor, Color glowColor, Radii radius, float spread, bool light) {
+        if (!bleed || !wash)
+            return;
+        bleed->setStyle({.fill = withAlpha(glowColor, glowColor.a * flashGlowEdge(light)),
+                         .radius = radius,
+                         .softness = spread,
+                         .outerShadow = true,
+                         .linearGlow = true});
+        wash->setRadii(radius);
+        wash->setFill(washColor);
     }
     void restart(bool reduced) { start = reduced ? 0 : micros(); }
     void cancel() {
@@ -127,6 +185,28 @@ struct Pulse {
             bleed->setVisible(false);
             wash->setVisible(false);
         }
+    }
+    bool drawCustom(float x, float y, float width, float height, float durationMs, Ease easeKind, float washPeak,
+                    float haloPeak = 1.f) {
+        if (!start || !bleed || !wash) {
+            start = 0;
+            return false;
+        }
+        const float t = lazer::unit(lazer::elapsed(start) / std::max(1.f, durationMs));
+        const float level = 1.f - lazer::applyEase(easeKind, t);
+        if (level <= 0.001f) {
+            start = 0;
+            bleed->setVisible(false);
+            wash->setVisible(false);
+            return false;
+        }
+        for (Node *node : std::array<Node *, 2>{bleed, wash}) {
+            node->setVisible(true);
+            lazer::place(*node, x, y, width, height);
+        }
+        bleed->setOpacity(std::min(1.f, haloPeak * level));
+        wash->setOpacity(washPeak * level);
+        return true;
     }
     bool draw(float x, float y, float width, float height, bool mark = false, bool light = false) {
         if (!start || !bleed || !wash) {

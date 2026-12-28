@@ -255,8 +255,7 @@ struct WindowHintView::Impl {
 
     // Indicator switch flash (320ms InOutQuad).
     long long indFlashStart = 0;
-    RectNode *indFlashBleed = nullptr;
-    Box *indFlashWash = nullptr;
+    Pulse indFlash;
 
     // Active column scroll & rubber-band overscroll.
     float scrollOffset = 0.f;
@@ -1006,8 +1005,7 @@ struct WindowHintView::Impl {
         columnsLayer = nullptr;
         focusFrame = nullptr;
         focusIndicator = nullptr;
-        indFlashBleed = nullptr;
-        indFlashWash = nullptr;
+        indFlash = {};
         columnNodes.clear();
         detachAllActiveRowNodes();
         sceneDirty = true;
@@ -1041,35 +1039,26 @@ struct WindowHintView::Impl {
         focusFrame->setHitTestVisible(false);
         focusFrame->setBorder(look.accent, 1.5f);
 
-        indFlashBleed = child<RectNode>(*stripNode);
-        indFlashBleed->setZIndex(6);
-        indFlashBleed->setHitTestVisible(false);
-        indFlashBleed->setVisible(false);
-
         focusIndicator = box(*stripNode, look.accent, kIndicatorRadius);
         focusIndicator->setZIndex(6);
         focusIndicator->setHitTestVisible(false);
 
-        indFlashWash = box(*stripNode, look.tick, kIndicatorRadius);
-        indFlashWash->setZIndex(7);
-        indFlashWash->setHitTestVisible(false);
-        indFlashWash->setVisible(false);
-
+        indFlash.mount(*stripNode, look, kIndicatorRadius, true);
+        if (indFlash.bleed) {
+            indFlash.bleed->setZIndex(6);
+            indFlash.bleed->setHitTestVisible(false);
+        }
+        if (indFlash.wash) {
+            indFlash.wash->setZIndex(7);
+            indFlash.wash->setHitTestVisible(false);
+        }
         syncIndicatorFlashStyle(look);
         rebuildColumnsScene(r, look);
         prepare(r, look, reduce);
     }
 
     void syncIndicatorFlashStyle(const Look &look) {
-        if (!indFlashBleed || !indFlashWash)
-            return;
-        // Shared Pulse indicator flash tokens: look.tick core + look.tickHalo bloom.
-        indFlashBleed->setStyle({.fill = withAlpha(look.tickHalo, look.tickHalo.a * flashGlowEdge(look.light)),
-                                 .radius = kIndicatorRadius,
-                                 .softness = kIndicatorGlowSpread,
-                                 .outerShadow = true,
-                                 .linearGlow = true});
-        indFlashWash->setFill(look.tick);
+        indFlash.recolor(look, kIndicatorRadius, true);
     }
 
     void populateEmptySlot(Node &parent, Renderer &r, const Look &look, EmptySlotNode &slot, const string &text,
@@ -1471,26 +1460,16 @@ struct WindowHintView::Impl {
             place(*focusIndicator, indX, barTop, kIndicatorThickness, barLen);
         }
 
-        // Indicator switch flash aligned to shared lazer::Pulse (480ms, 1 - sine).
-        if (indFlashStart > 0 && !reduce && indFlashBleed && indFlashWash) {
-            const float t = unit(elapsed(indFlashStart) / kFlashMs);
-            const float level = 1.f - sine(t);
-            if (level <= 0.001f) {
+        // Indicator switch flash delegated to shared lazer::Pulse (480ms, 1 - sine).
+        if (indFlashStart > 0 && !reduce) {
+            indFlash.start = indFlashStart;
+            if (!indFlash.draw(indX, barTop, kIndicatorThickness, barLen, true, look.light))
                 indFlashStart = 0;
-                indFlashBleed->setVisible(false);
-                indFlashWash->setVisible(false);
-            } else {
-                place(*indFlashBleed, indX, barTop, kIndicatorThickness, barLen);
-                place(*indFlashWash, indX, barTop, kIndicatorThickness, barLen);
-                indFlashBleed->setVisible(true);
-                indFlashWash->setVisible(true);
-                indFlashBleed->setOpacity(min(1.f, 2.f * 0.55f * level));
-                indFlashWash->setOpacity(indicatorWashPeak(look.light) * level);
+            else
                 moving = true;
-            }
-        } else if (indFlashBleed && indFlashWash) {
-            indFlashBleed->setVisible(false);
-            indFlashWash->setVisible(false);
+        } else {
+            indFlash.cancel();
+            indFlashStart = 0;
         }
 
         // Helper: update a card's exact 2D focus mask intersection with focusFrame.

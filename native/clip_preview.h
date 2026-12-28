@@ -36,6 +36,16 @@ class ClipPreview {
         caption = label(*footer, "", 11, look.muted);
     }
 
+    void recolor(const lazer::Look &look) {
+        if (!surface)
+            return;
+        surface->setFill(look.face);
+        backdrop->setFill(look.hoverFill);
+        text->label().setColor(look.ink);
+        footer->setFill(look.railInk);
+        caption->setColor(look.muted);
+    }
+
     bool contains(float x, float y) const { return surface->visible() && surface->containsScenePoint(x, y); }
     bool selectable(float x, float y) const {
         return contains(x, y) && viewport->containsScenePoint(x, y) && text->visible() && text->containsScenePoint(x, y);

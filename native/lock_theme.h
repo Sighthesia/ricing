@@ -231,7 +231,7 @@ inline Snapshot buildSnapshot(bool light, bool adapt, bool flashGlow, const Nati
     }
     s.active = sourceOver(activeOverlay, s.control);
     s.label = adapted ? p.onSurface : (light ? hex("#1D1B20") : hex("#E6E1E5"));
-    s.muted = light ? hex("#5F5A66") : (adapted ? p.onSurfaceVariant : hex("#B8B4BC"));
+    s.muted = adapted ? p.onSurfaceVariant : (light ? hex("#5F5A66") : hex("#B8B4BC"));
     const Color osuPink = adapted ? p.primary : hex("#FF66AA");
     s.pink = adapted ? osuPink : s.accent;
     s.focus = adapted ? osuPink : (light ? s.accent : hex("#FFF2F8"));
@@ -244,7 +244,7 @@ inline Snapshot buildSnapshot(bool light, bool adapt, bool flashGlow, const Nati
 
     const Color errColor = adapted ? p.error : hex("#DA4D27");
     s.errorFlash = mix(white, errColor, 0.5f);
-    s.notificationFlash = mix(white, accentLive, 0.5f);
+    s.notificationFlash = mix(white, s.accent, 0.5f);
 
     s.curtains[0] = adapted ? mix(osuPink, white, 0.30f) : hex("#F492B8");
     s.curtains[1] = adapted ? mix(osuPink, white, 0.12f) : hex("#E56E97");

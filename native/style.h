@@ -10,6 +10,7 @@
 // MotionTokens.qml + LazerTheme.qml. Keep component geometry in the scene.
 namespace lazer {
 constexpr float titleSize = 14, subtitleSize = 11, travel = 160;
+constexpr float cardRadius = 6.f, choiceRadius = 5.f;
 constexpr float sectionHeaderH = 48.f, sectionHeaderIconSize = 16.f, sectionHeaderInset = 16.f,
                 sectionHeaderTitleSize = 16.f, sectionGap = 4.f,
                 sectionHeaderTitleX = sectionHeaderInset + sectionHeaderIconSize + 8.f;
@@ -37,6 +38,7 @@ constexpr float windowListFall = 200, windowListReveal = 140, marqueeHold = 1400
 constexpr auto ink = hex("#FFFFFF"), muted = hex("#B8B4BC"), accent = hex("#765BFF"), railInk = hex("#131217");
 constexpr auto card = hex("#221F2B"), selectedFill = hex("#765BFF40"), inactive = hex("#8A8795");
 constexpr auto transparent = rgba(0, 0, 0, 0);
+constexpr float kClickFlashMs = 800.f, kEntryFlashMs = 2000.f;
 inline float unit(float x) { return std::clamp(x, 0.f, 1.f); }
 inline float ease(float t) { return 1 - powf(1 - unit(t), 5); }
 inline float easeOutQuad(float t) {
@@ -74,6 +76,27 @@ inline float elapsed(long long start) { return (micros() - start) * 0.001f; }
 inline Color blendColor(Color a, Color b, float t) {
     t = unit(t);
     return rgba(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t);
+}
+// Match Qt's QColor::lighter(factor * 100) / QColor::darker(factor * 100) in HSV
+// so highlights desaturate cleanly instead of clipping channels in linear RGB.
+inline Color qtLighter(const Color &c, float factor) {
+    if (factor <= 0.f)
+        return c;
+    float h = 0.f, s = 0.f, v = 0.f;
+    rgbToHsv(c, h, s, v);
+    v *= factor;
+    if (v > 1.f) {
+        s = std::max(0.f, s - (v - 1.f));
+        v = 1.f;
+    }
+    return hsv(h, std::clamp(s, 0.f, 1.f), std::clamp(v, 0.f, 1.f), c.a);
+}
+inline Color qtDarker(const Color &c, float factor) {
+    if (factor <= 0.f)
+        return c;
+    float h = 0.f, s = 0.f, v = 0.f;
+    rgbToHsv(c, h, s, v);
+    return hsv(h, std::clamp(s, 0.f, 1.f), std::clamp(v / factor, 0.f, 1.f), c.a);
 }
 
 template <typename T> T *child(Node &parent) { return static_cast<T *>(parent.addChild(std::make_unique<T>())); }

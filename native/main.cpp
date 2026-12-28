@@ -656,7 +656,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         cover.enabled = true;
         cover.labels = {"确认", "取消", "会话操作失败", "注销", "已请求 注销", "重启", "已请求 重启", "关机", "已请求 关机"};
         const Color border = look.light ? rgba(0, 0, 0, 0.14f) : rgba(1, 1, 1, 0.16f);
-        const Color error = look.light ? rgbHex(0xC62828) : rgbHex(0xFF8A8A);
+        const Color error = look.error;
         const array<Color, 4> colors{look.surface, border, look.hoverFill, error};
         for (size_t i = 0; i < colors.size(); ++i)
             cover.colors[i] = {colors[i].r, colors[i].g, colors[i].b, colors[i].a};
@@ -892,9 +892,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         if (palettes && palettes->valid()) {
             applyPalette();
         } else {
+            look = lazer::fallbackLook(wallpaperConfig.light, barHost->settings.flashGlow && !nextSuppress);
             look.reduce = nextReduce;
-            if (!barHost->settings.flashGlow || nextSuppress)
-                look.halo = look.tickHalo = lazer::transparent;
             barHost->controls.hostLook = look;
             barHost->controls.refresh();
             if (panel)
@@ -981,8 +980,9 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         const bool wallpaperChanged =
             old.wallpaperPath != next.wallpaperPath || old.wallpaperMode != next.wallpaperMode || oldLight != newLight;
         const bool themeChanged = old.themeScheme != next.themeScheme || old.presetScheme != next.presetScheme ||
-                                  old.themeAdaptation != next.themeAdaptation || old.flashGlow != next.flashGlow ||
+                                  old.themeAdaptation != next.themeAdaptation ||
                                   oldLight != newLight || wallpaperChanged;
+        const bool glowChanged = old.flashGlow != next.flashGlow;
         wallpaperConfig.light = newLight;
         if (wallpaperChanged) {
             wallpaperConfig.path = next.wallpaperPath;
@@ -1008,6 +1008,11 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         barHost->controls.ripple.setEnabled(next.ripplePulse);
         if (palettes && palettes->valid())
             applyPalette();
+        else if (glowChanged || oldLight != newLight) {
+            look = lazer::fallbackLook(newLight, next.flashGlow && !barHost->controls.suppressEffects);
+            look.reduce = lastEffectiveReducedMotion;
+            barHost->controls.hostLook = look;
+        }
         for (auto &b : bars) {
             if (moved || sectionsChanged)
                 b->onLayoutChanged(moved);
@@ -1491,6 +1496,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                         for (auto &w : wallpapers)
                             w->setConfig(wallpaperConfig);
                     }
+                    if (panel)
+                        panel->setLook(look);
                     trace("look", "light=%d reduce=%d glow=%d", look.light, look.reduce, look.halo.a > 0);
                 } else if (cmd.starts_with("ranks:")) {
                     if (!index.setRanks(cmd.substr(6)))
