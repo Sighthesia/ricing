@@ -57,12 +57,7 @@ Color actionHoverColor(const Look &look) {
 }
 
 Color glowForSurface(Color base, Color surface, bool light, bool enabled) {
-    if (!enabled)
-        return transparent;
-    const Color lit = light ? blendColor(base, hex("#FFFFFF"), 0.58f) : blendColor(base, hex("#FFFFFF"), 0.65f);
-    if (surface.a <= 0.001f)
-        return lit;
-    return blendColor(surface, lit, 0.85f);
+    return lazer::glowColor(base, surface, light, enabled);
 }
 
 float easeInOutQuart(float t) {
@@ -472,7 +467,7 @@ struct ToastStack::Impl {
             t.entryBleed = child<RectNode>(*t.node);
             t.entryBleed->setHitTestVisible(false);
             t.entryBleed->setZIndex(10);
-            t.entryBleed->setStyle({.fill = withAlpha(haloCol, haloCol.a * (look.light ? 1.f : 0.7f)),
+            t.entryBleed->setStyle({.fill = withAlpha(haloCol, haloCol.a * lazer::flashGlowEdge(look.light)),
                                     .radius = kCardRadius,
                                     .softness = kGlowInset * 1.25f,
                                     .outerShadow = true});

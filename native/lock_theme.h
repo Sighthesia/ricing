@@ -174,13 +174,7 @@ inline Color modeSurface(Color candidate, bool hasCandidate, bool light, Color f
 }
 
 inline Color glowFor(Color base, Color surface, bool light, bool flashGlowEnabled) {
-    if (!flashGlowEnabled)
-        return lazer::transparent;
-    const Color white = hex("#FFFFFF");
-    const Color lit = mix(base, white, 0.65f);
-    if (surface.a <= 0.001f)
-        return lit;
-    return mix(surface, lit, 0.85f);
+    return lazer::glowColor(base, surface, light, flashGlowEnabled);
 }
 
 struct Snapshot {
@@ -204,7 +198,7 @@ struct Snapshot {
     Color notificationFlash{};
     std::array<Color, 4> curtains{};
 
-    float flashGlowEdge() const { return light ? 1.0f : 0.7f; }
+    float flashGlowEdge() const { return lazer::flashGlowEdge(light); }
     Color glow(Color base, Color surf) const { return glowFor(base, surf, light, flashGlow); }
     void refreshClock(float luminance) { clock = clockThemeColor(accent, luminance, light); }
 };

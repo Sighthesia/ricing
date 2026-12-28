@@ -41,7 +41,7 @@ constexpr float kTrailHeadMs = 160.f;     // medium
 constexpr float kTrailTailMs = 480.f;     // slow * 2
 constexpr float kSlideMs = 160.f;         // medium OutQuad
 constexpr float kCrossingMs = 320.f;      // page InOutQuad
-constexpr float kFlashMs = 320.f;         // page InOutQuad (indicator switch flash)
+constexpr float kFlashMs = 2.f * slowMs;  // shared Pulse indicator flash (480ms, 1 - sine)
 constexpr float kFollowRate = 0.2f;       // motionFollowRate / trailCatchUp per 16ms tick
 constexpr float kEdgeTakeover = 80.f;
 constexpr float kOverscrollMax = 88.f;
@@ -1063,11 +1063,10 @@ struct WindowHintView::Impl {
     void syncIndicatorFlashStyle(const Look &look) {
         if (!indFlashBleed || !indFlashWash)
             return;
-        // Uses unified look.tick (pure white core) and look.tickHalo (pastel-accent
-        // bloom on light mode from palette.cpp / controls.cpp), keeping dark mode unchanged.
-        indFlashBleed->setStyle({.fill = withAlpha(look.tickHalo, look.tickHalo.a * (look.light ? 1.f : 0.7f)),
+        // Shared Pulse indicator flash tokens: look.tick core + look.tickHalo bloom.
+        indFlashBleed->setStyle({.fill = withAlpha(look.tickHalo, look.tickHalo.a * flashGlowEdge(look.light)),
                                  .radius = kIndicatorRadius,
-                                 .softness = (look.light ? 9.f : 8.f) * 1.25f,
+                                 .softness = kIndicatorGlowSoftness,
                                  .outerShadow = true});
         indFlashWash->setFill(look.tick);
     }
@@ -1471,22 +1470,21 @@ struct WindowHintView::Impl {
             place(*focusIndicator, indX, barTop, kIndicatorThickness, barLen);
         }
 
-        // Indicator switch flash (320ms InOutQuad).
+        // Indicator switch flash aligned to shared lazer::Pulse (480ms, 1 - sine).
         if (indFlashStart > 0 && !reduce && indFlashBleed && indFlashWash) {
             const float t = unit(elapsed(indFlashStart) / kFlashMs);
-            const float level = 1.f - easeInOutQuad(t);
+            const float level = 1.f - sine(t);
             if (level <= 0.001f) {
                 indFlashStart = 0;
                 indFlashBleed->setVisible(false);
                 indFlashWash->setVisible(false);
             } else {
-                const float washPeak = look.light ? 0.85f : 0.30f;
                 place(*indFlashBleed, indX, barTop, kIndicatorThickness, barLen);
                 place(*indFlashWash, indX, barTop, kIndicatorThickness, barLen);
                 indFlashBleed->setVisible(true);
                 indFlashWash->setVisible(true);
-                indFlashBleed->setOpacity(min(1.f, (look.light ? 1.35f : 1.1f) * level));
-                indFlashWash->setOpacity(washPeak * level);
+                indFlashBleed->setOpacity(min(1.f, 2.f * 0.55f * level));
+                indFlashWash->setOpacity(indicatorWashPeak(look.light) * level);
                 moving = true;
             }
         } else if (indFlashBleed && indFlashWash) {

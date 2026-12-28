@@ -3928,7 +3928,7 @@ class BarScene {
             }
             if (progressTrack && progressBeatWash && progressFill && progressTick && progressGlow) {
                 const Color fillGlow = spectrumGlowFor(accentColor, surface, light, glowEnabled);
-                const Color glowFill = withAlpha(fillGlow, fillGlow.a * (light ? 1.f : .7f));
+                const Color glowFill = withAlpha(fillGlow, fillGlow.a * lazer::flashGlowEdge(light));
                 if (!progressColorsSet || progressAccent != accentColor || progressTrackColor != withAlpha(text, .14f) ||
                     progressBeatColor != beatTrackWash || progressTickColor != tickWash) {
                     progressColorsSet = true;
@@ -3947,7 +3947,7 @@ class BarScene {
                     RoundedRectStyle style{};
                     style.fill = glowFill;
                     style.radius = 1.5f;
-                    style.softness = 6.25f;
+                    style.softness = lazer::kIndicatorGlowSoftness;
                     style.outerShadow = true;
                     progressGlow->setStyle(style);
                 }

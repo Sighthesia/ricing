@@ -1,4 +1,5 @@
 #pragma once
+#include "feedback.h"
 #include "panel.h"
 #include "spectrum.h"
 #include "style.h"
@@ -34,13 +35,7 @@ inline Color spectrumLighter(Color color, float factor) {
 }
 
 inline Color spectrumGlowFor(Color base, Color surface, bool light, bool enabled) {
-    if (!enabled)
-        return rgba(0.f, 0.f, 0.f, 0.f);
-    const Color white = hex("#FFFFFF");
-    const Color lit = light ? spectrumMixStraight(base, white, .72f) : spectrumMixStraight(base, white, .65f);
-    if (surface.a <= .001f)
-        return lit;
-    return spectrumMixStraight(surface, lit, .85f);
+    return lazer::glowColor(base, surface, light, enabled);
 }
 
 inline float spectrumBeatGlow(float pulse) {
@@ -199,7 +194,7 @@ class SpectrumView {
                 RoundedRectStyle style{};
                 style.fill = glowFill;
                 style.radius = 0.f;
-                style.softness = 6.25f;
+                style.softness = lazer::kIndicatorGlowSoftness;
                 style.outerShadow = true;
                 glow->setStyle(style);
             }

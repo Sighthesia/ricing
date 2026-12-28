@@ -45,6 +45,19 @@ struct Look {
     }
 };
 
+// Shared flash/glow tokens used by Pulse, indicators, media progress, spectrum, cards, and lock.
+constexpr float kIndicatorGlowSoftness = 6.25f, kClickGlowSoftness = 10.f;
+inline float flashGlowEdge(bool light) { return light ? 1.f : 0.7f; }
+inline float indicatorWashPeak(bool light) { return light ? 0.55f : 0.30f; }
+inline Color glowColor(Color base, Color surface, bool light, bool enabled = true) {
+    if (!enabled)
+        return transparent;
+    const Color lit = blendColor(base, hex("#FFFFFF"), light ? 0.72f : 0.65f);
+    if (surface.a <= 0.001f)
+        return lit;
+    return blendColor(surface, lit, 0.85f);
+}
+
 // Complete unadapted dark/light Look defaults shared by palette, Flyout,
 // right sidebar, and notification cards so no fallback leaves mismatched fields.
 inline Look fallbackLook(bool light, bool glowEnabled = true) {
@@ -63,11 +76,11 @@ inline Look fallbackLook(bool light, bool glowEnabled = true) {
         l.accent = lazer::accent;
         l.selectedFill = withAlpha(lazer::accent, 0x40 / 255.f);
         l.wash = lazer::accent;
-        l.halo = glowEnabled ? blendColor(lazer::accent, hex("#FFFFFF"), 0.65f) : transparent;
-        l.tick = hex("#FFFFFF");
-        l.tickHalo = glowEnabled ? blendColor(lazer::accent, hex("#FFFFFF"), 0.58f) : transparent;
-        l.hoverWash = withAlpha(l.ink, 0x14 / 255.f);
         l.section = hex("#ECE8F2");
+        l.halo = glowColor(lazer::accent, l.section, true, glowEnabled);
+        l.tick = hex("#FFFFFF");
+        l.tickHalo = glowColor(lazer::accent, l.railInk, true, glowEnabled);
+        l.hoverWash = withAlpha(l.ink, 0x14 / 255.f);
         l.track = l.railInk;
         l.sliderThumb = hex("#654CD9");
         l.rowHover = l.hoverWash;
@@ -98,9 +111,9 @@ struct Pulse {
         if (!bleed || !wash)
             return;
         Color glow = mark ? look.tickHalo : look.halo;
-        bleed->setStyle({.fill = withAlpha(glow, glow.a * (look.light ? 1.f : .7f)),
+        bleed->setStyle({.fill = withAlpha(glow, glow.a * flashGlowEdge(look.light)),
                          .radius = radius,
-                         .softness = (mark ? 6.f : 8.f) * 1.25f,
+                         .softness = mark ? kIndicatorGlowSoftness : kClickGlowSoftness,
                          .outerShadow = true});
         wash->setRadii(radius);
         wash->setFill(mark ? look.tick : look.wash);
@@ -131,7 +144,7 @@ struct Pulse {
             lazer::place(*node, x, y, width, height);
         }
         bleed->setOpacity(std::min(1.f, 2 * .55f * level));
-        wash->setOpacity((mark && light ? .55f : .3f) * level);
+        wash->setOpacity((mark ? indicatorWashPeak(light) : .3f) * level);
         return true;
     }
 };

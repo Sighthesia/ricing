@@ -304,12 +304,6 @@ lazer::Look NativePalette::look(bool reduce) const {
     const Color settingsRail = !adapted ? (light ? hex("#DDD8E6") : hex("#131217"))
                                         : (light ? mixColor(surfaceContainerHighest, surfaceContainerHigh, .55f)
                                                  : darker(surface, 1.15f));
-    auto glowFor = [&](Color base, const Color *surfaceColor, float lightMix) {
-        const Color lit = mixColor(base, white, light ? lightMix : .65f);
-        if (!surfaceColor || surfaceColor->a <= .001f)
-            return lit;
-        return mixColor(*surfaceColor, lit, .85f);
-    };
     const Color osuPink = adapted ? primary : hex("#FF66AA");
     l.surface = adapted ? (light ? surfaceContainerLow : darker(surface, 1.02f))
                         : (light ? hex("#F2F0F5") : hex("#1B1922"));
@@ -327,14 +321,15 @@ lazer::Look NativePalette::look(bool reduce) const {
                          : (light ? shade(textMuted, .72f) : hex("#A0A0A0"));
     l.accent = accentColor;
     l.selectedFill = adapted ? shade(primary, 0x40 / 255.f) : shade(accentColor, 0x40 / 255.f);
-    l.wash = clickFlash;
-    l.halo = light ? mixColor(accentColor, white, .65f) : glowFor(clickFlash, nullptr, .65f);
-    l.tick = flashWash;
-    l.tickHalo = light ? mixColor(accentColor, white, .58f) : glowFor(flashWash, &settingsRail, .58f);
-    l.logoTint = osuPink;
-    l.hoverWash = hoverFill;
     l.section = adapted ? (light ? mixColor(surfaceContainerHigh, surfaceContainerLow, .60f) : surfaceContainerHigh)
                         : (light ? hex("#ECE8F2") : hex("#282532"));
+    l.wash = clickFlash;
+    l.halo = light ? lazer::glowColor(accentColor, l.section, true)
+                   : lazer::glowColor(clickFlash, lazer::transparent, false);
+    l.tick = flashWash;
+    l.tickHalo = lazer::glowColor(accentColor, settingsRail, light);
+    l.logoTint = osuPink;
+    l.hoverWash = hoverFill;
     l.track = adapted ? (light ? settingsRail : surfaceContainerHighest)
                       : (light ? settingsRail : hex("#2E2A3A"));
     l.sliderThumb = adapted ? (light ? darker(primary, 1.15f) : lighter(primary, 1.35f))
