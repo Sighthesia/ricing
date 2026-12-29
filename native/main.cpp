@@ -690,6 +690,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             wallpaperConfig.parallaxVertical = settings.wallpaperParallaxVertical;
             wallpaperConfig.parallaxMode = settings.wallpaperParallaxMode;
             wallpaperConfig.parallaxSingleAlign = settings.wallpaperParallaxSingleAlign;
+            wallpaperConfig.parallaxCurve = settings.wallpaperParallaxCurve;
             wallpaperConfig.parallaxSpan = settings.wallpaperParallaxSpan;
             wallpaperConfig.parallaxZoom = settings.wallpaperParallaxZoom;
             GDateTime *dt = g_date_time_new_now_local();
@@ -1229,6 +1230,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             old.wallpaperParallaxVertical != next.wallpaperParallaxVertical ||
             old.wallpaperParallaxMode != next.wallpaperParallaxMode ||
             old.wallpaperParallaxSingleAlign != next.wallpaperParallaxSingleAlign ||
+            old.wallpaperParallaxCurve != next.wallpaperParallaxCurve ||
             old.wallpaperParallaxSpan != next.wallpaperParallaxSpan ||
             old.wallpaperParallaxZoom != next.wallpaperParallaxZoom;
         const bool overviewChanged =
@@ -1249,6 +1251,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             wallpaperConfig.parallaxVertical = next.wallpaperParallaxVertical;
             wallpaperConfig.parallaxMode = next.wallpaperParallaxMode;
             wallpaperConfig.parallaxSingleAlign = next.wallpaperParallaxSingleAlign;
+            wallpaperConfig.parallaxCurve = next.wallpaperParallaxCurve;
             wallpaperConfig.parallaxSpan = next.wallpaperParallaxSpan;
             wallpaperConfig.parallaxZoom = next.wallpaperParallaxZoom;
             for (auto &w : wallpapers)

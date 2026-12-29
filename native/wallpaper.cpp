@@ -31,9 +31,50 @@ constexpr float kFloorMs = 100.f;
 constexpr float kOverviewBlurCrossfade = 0.06f;
 constexpr float kOverviewBlurMaxFboRadius = 32.f;
 
-// Wallpaper parallax uses the project's backdrop motion token (`lazer::backdropEnter`
-// = 600ms) with `Ease::OutCubic` (zero overshoot, snappy front-loaded launch with a
-// silky far-plane settle ~120ms after Niri foreground lock, matching illogical-impulse).
+// Wallpaper parallax supports two user-selectable motion curves:
+// - "smooth" (default): `lazer::backdropEnter` (600ms) + `Ease::OutCubic`, snappy
+//   front-loaded launch with a silky far-plane trailing settle (~120ms after Niri lock).
+// - "sync": near-critically damped harmonic springs matching Niri's foreground tempo.
+constexpr SpringSpec kParallaxSyncSpringX{0.90f, 220.f, 0.0004f};
+constexpr SpringSpec kParallaxSyncSpringY{0.88f, 250.f, 0.0004f};
+
+struct ParallaxAnimator {
+    Tween tween;
+    Spring spring;
+    bool useSpring = false;
+    float current = 0.5f;
+    float targetValue = 0.5f;
+
+    void jump(float v) {
+        current = targetValue = v;
+        tween.jump(v);
+        spring.jump(v);
+    }
+
+    void target(float v, bool syncSpring, SpringSpec spec) {
+        if (useSpring != syncSpring) {
+            useSpring = syncSpring;
+            tween.jump(current);
+            spring.jump(current);
+        }
+        targetValue = v;
+        if (useSpring)
+            spring.target(v, spec);
+        else
+            tween.target(v);
+    }
+
+    bool advance(bool reduce, float duration, Ease ease) {
+        if (useSpring) {
+            const bool active = spring.advance(reduce);
+            current = spring.current;
+            return active;
+        }
+        const bool active = tween.advance(duration, reduce, ease);
+        current = tween.current;
+        return active;
+    }
+};
 
 Color floorFor(const WallpaperConfig &config) { return config.light ? config.floorLight : config.floorDark; }
 Color floorFor(const OverviewBackdropConfig &config) { return config.light ? config.floorLight : config.floorDark; }
@@ -660,7 +701,7 @@ struct WallpaperSurface::Impl {
     bool floorAnimating = false;
     bool moving = false;
 
-    Tween parallaxX, parallaxY, parallaxZoomX, parallaxZoomY;
+    ParallaxAnimator parallaxX, parallaxY, parallaxZoomX, parallaxZoomY;
     int parallaxCol = 1, parallaxColCount = 1;
     int parallaxWs = 1, parallaxWsCount = 1;
     bool parallaxInitialized = false;
@@ -885,9 +926,11 @@ struct WallpaperSurface::Impl {
         const float zx = computeWallpaperParallaxMinZoom(config, nextColCount);
         const float zy = computeWallpaperParallaxMinZoom(config, nextWsCount);
         const bool snap = immediate || !parallaxInitialized || !wallpaperParallaxEnabled(config);
+        const bool useSync = config.parallaxCurve == "sync";
         const bool changed = !parallaxInitialized || nextCol != parallaxCol || nextColCount != parallaxColCount ||
-                             nextWs != parallaxWs || nextWsCount != parallaxWsCount || parallaxX.to != tx ||
-                             parallaxY.to != ty || parallaxZoomX.to != zx || parallaxZoomY.to != zy;
+                             nextWs != parallaxWs || nextWsCount != parallaxWsCount || parallaxX.targetValue != tx ||
+                             parallaxY.targetValue != ty || parallaxZoomX.targetValue != zx ||
+                             parallaxZoomY.targetValue != zy || parallaxX.useSpring != useSync;
         parallaxInitialized = true;
         parallaxCol = nextCol;
         parallaxColCount = nextColCount;
@@ -899,10 +942,10 @@ struct WallpaperSurface::Impl {
             parallaxZoomX.jump(zx);
             parallaxZoomY.jump(zy);
         } else {
-            parallaxX.target(tx);
-            parallaxY.target(ty);
-            parallaxZoomX.target(zx);
-            parallaxZoomY.target(zy);
+            parallaxX.target(tx, useSync, kParallaxSyncSpringX);
+            parallaxY.target(ty, useSync, kParallaxSyncSpringY);
+            parallaxZoomX.target(zx, useSync, kParallaxSyncSpringX);
+            parallaxZoomY.target(zy, useSync, kParallaxSyncSpringY);
         }
         if (changed && configured)
             surface.requestUpdate();
@@ -918,6 +961,7 @@ struct WallpaperSurface::Impl {
                                      next.parallaxVertical != config.parallaxVertical ||
                                      next.parallaxMode != config.parallaxMode ||
                                      next.parallaxSingleAlign != config.parallaxSingleAlign ||
+                                     next.parallaxCurve != config.parallaxCurve ||
                                      next.parallaxSpan != config.parallaxSpan ||
                                      next.parallaxZoom != config.parallaxZoom ||
                                      next.reducedMotion != config.reducedMotion;
@@ -930,16 +974,17 @@ struct WallpaperSurface::Impl {
             const float ty = parallaxTargetFor(parallaxWs, parallaxWsCount);
             const float zx = computeWallpaperParallaxMinZoom(config, parallaxColCount);
             const float zy = computeWallpaperParallaxMinZoom(config, parallaxWsCount);
+            const bool useSync = config.parallaxCurve == "sync";
             if (!parallaxInitialized || !wallpaperParallaxEnabled(config)) {
                 parallaxX.jump(tx);
                 parallaxY.jump(ty);
                 parallaxZoomX.jump(zx);
                 parallaxZoomY.jump(zy);
             } else {
-                parallaxX.target(tx);
-                parallaxY.target(ty);
-                parallaxZoomX.target(zx);
-                parallaxZoomY.target(zy);
+                parallaxX.target(tx, useSync, kParallaxSyncSpringX);
+                parallaxY.target(ty, useSync, kParallaxSyncSpringY);
+                parallaxZoomX.target(zx, useSync, kParallaxSyncSpringX);
+                parallaxZoomY.target(zy, useSync, kParallaxSyncSpringY);
             }
         }
         if (!configured)
@@ -1228,10 +1273,10 @@ struct WallpaperSurface::Impl {
             advanceReveal();
             moving |= revealing;
         }
-        moving |= parallaxX.advance(backdropEnter, config.reducedMotion, Ease::OutCubic);
-        moving |= parallaxY.advance(backdropEnter, config.reducedMotion, Ease::OutCubic);
-        moving |= parallaxZoomX.advance(backdropEnter, config.reducedMotion, Ease::OutCubic);
-        moving |= parallaxZoomY.advance(backdropEnter, config.reducedMotion, Ease::OutCubic);
+        moving |= parallaxX.advance(config.reducedMotion, backdropEnter, Ease::OutCubic);
+        moving |= parallaxY.advance(config.reducedMotion, backdropEnter, Ease::OutCubic);
+        moving |= parallaxZoomX.advance(config.reducedMotion, backdropEnter, Ease::OutCubic);
+        moving |= parallaxZoomY.advance(config.reducedMotion, backdropEnter, Ease::OutCubic);
         ParallaxDrawParams parallaxParams;
         const bool pEnabled = wallpaperParallaxEnabled(config);
         parallaxParams.mode = pEnabled ? parallaxPolicyMode(config.parallax) : 0;

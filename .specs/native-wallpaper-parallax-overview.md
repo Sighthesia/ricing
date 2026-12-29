@@ -27,7 +27,7 @@ Implement workspace/column wallpaper parallax and full Quickshell-parity Niri ov
   - `tile`: seamless infinite UV pan without zoom (default stride `max(minZoom - 1, 0.15)`).
   - `fit` / `center`: subtle framed shift over theme floor without cropping.
 - **Motion & Power Saving**:
-  - Uses `lazer::Tween` with the project's backdrop duration token (`lazer::backdropEnter = 600ms`) and `lazer::Ease::OutCubic` (zero overshoot, immediate front-loaded launch, silky far-plane trailing settle ~120ms after Niri foreground lock, matching illogical-impulse).
+  - User-selectable curve (`appearance.wallpaperParallaxCurve`): `"smooth"` (`远景丝滑`, default: `lazer::Tween` with `lazer::backdropEnter = 600ms` + `lazer::Ease::OutCubic`) or `"sync"` (`紧跟窗口`: near-critically damped `lazer::Spring` `0.90/220` X, `0.88/250` Y matching Niri foreground tempo). Live switching preserves current position without jumping.
   - Initial Niri snapshot jumps directly without spurious startup slide.
   - When `reducedMotion` (or battery energy saving motion off) is active, or `wallpaperParallax == false`, parallax disables cleanly (centered `0.5`, zero extra zoom).
   - Zero redraws when settled (`moving == false`).
@@ -52,7 +52,7 @@ Implement workspace/column wallpaper parallax and full Quickshell-parity Niri ov
 
 ### 3. Settings UI (`native/standalone_prefs.cpp`)
 - Under `0 · 外观`:
-  - Parallax rows right after `wallpaperPreview`: `壁纸视差` (choice: `自动` / `自定义` / `关闭`), `横向视差` (toggle, custom-only), `纵向视差` (toggle, custom-only), `视差分配` (choice: `按窗口数均分` / `按固定列数`), `视差跨度` (slider `2–8 列`, fixed-only), `单窗/单区对齐` (choice: `居中` / `最左 / 最顶`), `放大留边上限` / `最小放大留边` (slider `0%–30%`), with clean linked enablement & hints.
+  - Parallax rows right after `wallpaperPreview`: `壁纸视差` (choice: `自动` / `自定义` / `关闭`), `横向视差` (toggle, custom-only), `纵向视差` (toggle, custom-only), `视差分配` (choice: `按窗口数均分` / `按固定列数`), `视差跨度` (slider `2–8 列`, fixed-only), `单窗/单区对齐` (choice: `居中` / `最左 / 最顶`), `放大留边上限` / `最小放大留边` (slider `0%–30%`), `视差动效` (choice: `远景丝滑` / `紧跟窗口`), with clean linked enablement & hints.
   - Overview rows matching Quickshell linkage & hints: `概览背景` (toggle), `概览纯色背景` (toggle), `概览模糊` (slider `0%–100%`), `概览着色` (slider `0%–100%`).
 
 ## Acceptance Criteria
@@ -78,3 +78,4 @@ Implement workspace/column wallpaper parallax and full Quickshell-parity Niri ov
 - [x] **AC-20**: Settings sidebar visually verified across `settings_adaptive.png`, `settings_force.png`, `settings_center_2d.png`, `rows_adaptive.png`, and `rows_force.png`: `横向视差`/`纵向视差` cleanly disable in `adaptive` and unlock in `force`; preview canvas accurately renders 3-tier crop/dead-mask/travel states and 2-row metadata across `crop` and `center` 2D modes.
 - [x] **AC-21**: Common-sense refinements verified in isolated Niri (`verify_refinements.py` + `rows_auto.png` / `rows_custom.png`): 3:2 DSLR photo on 16:10 stays horizontal (`dX=23.59`, `dY=0.01`); 4:3 (`baseScale.y=0.833 < 0.84`) flips to vertical with 0% extra zoom (`right=250.0`, `dX=0.00`, `dY=36.71`); 16:9 responds immediately to overscan cap (`0% -> bot=250.1 dR=22.01`, `30% -> bot=141.5 dR=42.60`); 21:9 remains 0% extra zoom even at 30% cap (`bot=249.8`); collision-free UI copy (`自动` / `自定义` / `关闭`, `按窗口数均分`, `放大留边上限`) verified visually.
 - [x] **AC-22**: Pure natural overflow zero-zoom in `自动` mode + live slider auto-disable verified in isolated Niri (`verify_pure_natural.py` + `rows_169_auto.png` / `rows_32_auto.png`): 16:9 with 5 tiled columns & `zoom=30%` stays 0% extra zoom (`bot=250.1`, `R=[181.95, 192.95, 203.96]`, `mid_err=0.00`), `放大留边上限` disables with `"当前壁纸已自然超出，无需额外放大"`; live-switching to 3:2 automatically re-enables the slider and activates horizontal zoom (`dR=28.71`); `自定义` mode on 16:9 honors `zoom=30%` (`bot=138.1`, `dR=50.79`).
+- [x] **AC-23**: Selectable parallax motion curve (`appearance.wallpaperParallaxCurve`: `"smooth"` / `"sync"`) verified in isolated Niri (`verify_curve.py` + `rows_curve.png`): both curves pass `--inspect-config` and pan cleanly (`delta=110.0`), and Settings displays `视差动效` (`远景丝滑` / `紧跟窗口`) right below `放大留边上限`.

@@ -17,6 +17,7 @@ struct WallpaperConfig {
     bool parallaxVertical = false;               // used when parallax == "force"
     std::string parallaxMode = "adaptive";       // "fixed", "adaptive"
     std::string parallaxSingleAlign = "center";  // "start", "center"
+    std::string parallaxCurve = "smooth";        // "smooth" (OutCubic), "sync" (spring)
     int parallaxSpan = 4;                        // 2..8
     float parallaxZoom = 0.15f;                  // 0..0.30
     // Theme floor fallbacks; a wallpaper palette replaces these with mSurface.

@@ -361,6 +361,10 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
     for (auto &c : parallaxSingle)
         c = char(g_ascii_tolower(c));
     out.wallpaperParallaxSingleAlign = (parallaxSingle == "start") ? "start" : "center";
+    auto parallaxCurve = textField("wallpaperParallaxCurve");
+    for (auto &c : parallaxCurve)
+        c = char(g_ascii_tolower(c));
+    out.wallpaperParallaxCurve = (parallaxCurve == "sync") ? "sync" : "smooth";
     out.wallpaperParallaxSpan = clamp(value(appearance, "wallpaperParallaxSpan", 4), 2, 8);
     out.wallpaperParallaxZoom = clamp(value(appearance, "wallpaperParallaxZoom", 0.15f), 0.f, 0.30f);
     out.overviewBackground = value(appearance, "overviewBackground", false);
