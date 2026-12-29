@@ -640,14 +640,24 @@ bool AppIndex::setPreferences(const string &snapshot, bool local) {
                 }
                 if (p.contains("mode") && p.at("mode").is_string())
                     wp.mode = p.at("mode").get<string>();
-                if (p.contains("parallax") && p.at("parallax").is_boolean())
-                    wp.parallax = p.at("parallax").get<bool>();
+                if (p.contains("parallax")) {
+                    if (p.at("parallax").is_string())
+                        wp.parallax = p.at("parallax").get<string>();
+                    else if (p.at("parallax").is_boolean())
+                        wp.parallax = p.at("parallax").get<bool>() ? "adaptive" : "off";
+                }
+                if (p.contains("parallaxHorizontal") && p.at("parallaxHorizontal").is_boolean())
+                    wp.parallaxHorizontal = p.at("parallaxHorizontal").get<bool>();
+                if (p.contains("parallaxVertical")) {
+                    if (p.at("parallaxVertical").is_boolean())
+                        wp.parallaxVertical = p.at("parallaxVertical").get<bool>();
+                    else if (p.at("parallaxVertical").is_string())
+                        wp.parallaxVertical = p.at("parallaxVertical").get<string>() == "on";
+                }
                 if (p.contains("parallaxMode") && p.at("parallaxMode").is_string())
                     wp.parallaxMode = p.at("parallaxMode").get<string>();
                 if (p.contains("parallaxSingleAlign") && p.at("parallaxSingleAlign").is_string())
                     wp.parallaxSingleAlign = p.at("parallaxSingleAlign").get<string>();
-                if (p.contains("parallaxVertical") && p.at("parallaxVertical").is_string())
-                    wp.parallaxVertical = p.at("parallaxVertical").get<string>();
                 if (p.contains("parallaxSpan") && p.at("parallaxSpan").is_number_integer())
                     wp.parallaxSpan = std::clamp(p.at("parallaxSpan").get<int>(), 2, 8);
                 if (p.contains("parallaxZoom") && p.at("parallaxZoom").is_number())

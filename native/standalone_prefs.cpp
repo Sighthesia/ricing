@@ -274,24 +274,43 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look,
     choice(0, "wallpaperMode", "壁纸显示", "appearance.wallpaperMode",
            {"crop", "fit", "stretch", "tile", "center"}, {"裁剪填充", "完整显示", "拉伸", "平铺", "居中"}, "crop",
            true, "", "壁纸 wallpaper mode");
-    const bool parallaxOn = boolean("appearance.wallpaperParallax", true);
+    bool parallaxVert = false;
+    bool legacyVertOn = false;
+    if (const Json v = value("appearance.wallpaperParallaxVertical", Json(false)); v.is_boolean()) {
+        parallaxVert = v.get<bool>();
+    } else if (v.is_string()) {
+        const string s = lowerText(v.get<string>());
+        legacyVertOn = (s == "on");
+        parallaxVert = legacyVertOn;
+    }
+    const bool parallaxHoriz = boolean("appearance.wallpaperParallaxHorizontal", true);
+    string parallaxPolicy = "adaptive";
+    if (const Json p = value("appearance.wallpaperParallax", Json("adaptive")); p.is_string()) {
+        const string s = lowerText(p.get<string>());
+        if (s == "off" || s == "force" || s == "adaptive")
+            parallaxPolicy = s;
+    } else if (p.is_boolean()) {
+        parallaxPolicy = p.get<bool>() ? (legacyVertOn ? "force" : "adaptive") : "off";
+    }
+    const bool parallaxForce = parallaxPolicy == "force";
+    const bool parallaxAnyActive =
+        parallaxPolicy == "adaptive" || (parallaxForce && (parallaxHoriz || parallaxVert));
     const string parallaxModeRaw = lowerText(stringValue("appearance.wallpaperParallaxMode", "adaptive"));
     const string parallaxMode = parallaxModeRaw == "fixed" ? "fixed" : "adaptive";
     const bool parallaxAdaptive = parallaxMode == "adaptive";
     const string parallaxSingleRaw = lowerText(stringValue("appearance.wallpaperParallaxSingleAlign", "center"));
     const string parallaxSingle = parallaxSingleRaw == "start" ? "start" : "center";
-    const string parallaxVertRaw = lowerText(stringValue("appearance.wallpaperParallaxVertical", "auto"));
-    const string parallaxVert = (parallaxVertRaw == "off" || parallaxVertRaw == "on") ? parallaxVertRaw : "auto";
     const int parallaxSpan = clamp(int(lround(value("appearance.wallpaperParallaxSpan", Json(4)).get<double>())), 2, 8);
     const float parallaxZoom =
         clamp(float(value("appearance.wallpaperParallaxZoom", Json(0.15)).get<double>()), 0.f, 0.30f);
 
     {
         WallpaperConfig previewCfg;
-        previewCfg.parallax = parallaxOn;
+        previewCfg.parallax = parallaxPolicy;
+        previewCfg.parallaxHorizontal = parallaxHoriz;
+        previewCfg.parallaxVertical = parallaxVert;
         previewCfg.parallaxMode = parallaxMode;
         previewCfg.parallaxSingleAlign = parallaxSingle;
-        previewCfg.parallaxVertical = parallaxVert;
         previewCfg.parallaxSpan = parallaxSpan;
         previewCfg.parallaxZoom = parallaxZoom;
         previewCfg.reducedMotion = context.reducedMotion;
@@ -317,10 +336,11 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look,
              {"preview",
               {{"imagePath", wallpaperPath},
                {"mode", wallpaperMode},
-               {"parallax", parallaxOn},
+               {"parallax", parallaxPolicy},
+               {"parallaxHorizontal", parallaxHoriz},
+               {"parallaxVertical", parallaxVert},
                {"parallaxMode", parallaxMode},
                {"parallaxSingleAlign", parallaxSingle},
-               {"parallaxVertical", parallaxVert},
                {"parallaxSpan", parallaxSpan},
                {"parallaxZoom", parallaxZoom},
                {"minZoomX", minZoomX},
@@ -337,24 +357,30 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look,
                {"floorColor", {floor.r, floor.g, floor.b, 1.f}}}}});
     }
 
-    toggle(0, "wallpaperParallax", "壁纸视差", "appearance.wallpaperParallax", true, true, "",
-           "壁纸 视差 横向 滚动 parallax wallpaper");
+    const string parallaxOffNote =
+        parallaxForce ? "开启「横向视差」或「纵向视差」后可用" : "开启「壁纸视差」后可用";
+    const string forceOnlyNote = "「壁纸视差」选「强制开启」后可用";
+    addRow(0, "wallpaperParallax", "壁纸视差", "choice", {Json("adaptive"), Json("force"), Json("off")},
+           {"自适应", "强制开启", "关闭"}, Json("adaptive"), Json(parallaxPolicy), "appearance.wallpaperParallax",
+           true, "", "壁纸 视差 自适应 强制 关闭 parallax wallpaper");
+    toggle(0, "wallpaperParallaxHorizontal", "横向视差", "appearance.wallpaperParallaxHorizontal", true,
+           parallaxForce, parallaxForce ? "" : forceOnlyNote, "壁纸 视差 横向 窗口 parallax horizontal");
+    addRow(0, "wallpaperParallaxVertical", "纵向视差", "toggle", {false, true}, {"", ""}, Json(false),
+           Json(parallaxVert), "appearance.wallpaperParallaxVertical", parallaxForce,
+           parallaxForce ? "" : forceOnlyNote, "壁纸 视差 纵向 工作区 parallax vertical workspace");
     choice(0, "wallpaperParallaxMode", "视差分配", "appearance.wallpaperParallaxMode",
-           {"adaptive", "fixed"}, {"自适应数量", "按固定列数"}, "adaptive", parallaxOn,
-           parallaxOn ? "" : "开启「壁纸视差」后可用", "壁纸 视差 自适应 固定 列数 百分比 parallax mode adaptive");
+           {"adaptive", "fixed"}, {"自适应数量", "按固定列数"}, "adaptive", parallaxAnyActive,
+           parallaxAnyActive ? "" : parallaxOffNote, "壁纸 视差 自适应 固定 列数 百分比 parallax mode adaptive");
     slider(0, "wallpaperParallaxSpan", "视差跨度", "appearance.wallpaperParallaxSpan", 2, 8, 1, 1.0, " 列", 4,
-           parallaxOn && !parallaxAdaptive,
-           parallaxOn ? (parallaxAdaptive ? "视差分配选「按固定列数」后可用" : "") : "开启「壁纸视差」后可用",
+           parallaxAnyActive && !parallaxAdaptive,
+           !parallaxAnyActive ? parallaxOffNote : (parallaxAdaptive ? "视差分配选「按固定列数」后可用" : ""),
            "壁纸 视差 列数 范围 parallax span columns");
     choice(0, "wallpaperParallaxSingleAlign", "单窗/单区对齐", "appearance.wallpaperParallaxSingleAlign",
-           {"center", "start"}, {"居中", "最左 / 最顶"}, "center", parallaxOn,
-           parallaxOn ? "" : "开启「壁纸视差」后可用", "壁纸 视差 单个 工作区 居中 左侧 parallax single align center");
-    choice(0, "wallpaperParallaxVertical", "纵向工作区视差", "appearance.wallpaperParallaxVertical",
-           {"auto", "off", "on"}, {"仅超界自动", "关闭", "始终开启"}, "auto", parallaxOn,
-           parallaxOn ? "" : "开启「壁纸视差」后可用", "壁纸 视差 纵向 工作区 parallax vertical workspace");
+           {"center", "start"}, {"居中", "最左 / 最顶"}, "center", parallaxAnyActive,
+           parallaxAnyActive ? "" : parallaxOffNote, "壁纸 视差 单个 工作区 居中 左侧 parallax single align center");
     slider(0, "wallpaperParallaxZoom", parallaxAdaptive ? "自适应留边上限" : "最小放大留边",
-           "appearance.wallpaperParallaxZoom", 0, 30, 5, 100.0, "%", 0.15, parallaxOn,
-           parallaxOn ? "" : "开启「壁纸视差」后可用", "壁纸 视差 放大 留边 自适应 parallax zoom overscan");
+           "appearance.wallpaperParallaxZoom", 0, 30, 5, 100.0, "%", 0.15, parallaxAnyActive,
+           parallaxAnyActive ? "" : parallaxOffNote, "壁纸 视差 放大 留边 自适应 parallax zoom overscan");
 
     const bool overviewBg = boolean("appearance.overviewBackground", false);
     const bool overviewSolid = boolean("appearance.overviewBackgroundSolid", false);

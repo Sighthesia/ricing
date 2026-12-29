@@ -10,10 +10,11 @@ struct WallpaperConfig {
     std::string mode = "crop";
     bool light = false;
     bool reducedMotion = false;
-    bool parallax = true;
+    std::string parallax = "adaptive";           // "adaptive", "force", "off"
+    bool parallaxHorizontal = true;              // used when parallax == "force"
+    bool parallaxVertical = false;               // used when parallax == "force"
     std::string parallaxMode = "adaptive";       // "fixed", "adaptive"
     std::string parallaxSingleAlign = "center";  // "start", "center"
-    std::string parallaxVertical = "auto";       // "auto", "off", "on"
     int parallaxSpan = 4;                        // 2..8
     float parallaxZoom = 0.15f;                  // 0..0.30
     // Theme floor fallbacks; a wallpaper palette replaces these with mSurface.
@@ -21,6 +22,14 @@ struct WallpaperConfig {
     Color floorLight = hex("#F2F0F5");
     bool operator==(const WallpaperConfig &) const = default;
 };
+
+inline bool wallpaperParallaxEnabled(const WallpaperConfig &config) {
+    if (config.reducedMotion || config.parallax == "off")
+        return false;
+    if (config.parallax == "force")
+        return config.parallaxHorizontal || config.parallaxVertical;
+    return true;
+}
 
 // Shared 1D parallax progress [0, 1] used by both WallpaperSurface and the
 // settings wallpaper crop preview. When count <= 1 (single column or single
@@ -34,12 +43,12 @@ inline float computeWallpaperParallaxProgress(const WallpaperConfig &config, int
 }
 
 // Effective minimum zoom factor (>= 1.0) for one parallax axis.
-// In "adaptive" mode, scales smoothly with item count so a single window /
-// workspace never needlessly crops a screen-matched wallpaper (0% extra zoom),
-// while 2 / 3 / 4+ items ramp gently up to the configured cap (`parallaxZoom`).
-// In "fixed" mode, applies the configured zoom directly.
+// In "adaptive" distribution mode, scales smoothly with item count so a single
+// window / workspace never needlessly crops a screen-matched wallpaper (0% extra
+// zoom), while 2 / 3 / 4+ items ramp gently up to the configured cap (`parallaxZoom`).
+// In "fixed" distribution mode, applies the configured zoom directly.
 inline float computeWallpaperParallaxMinZoom(const WallpaperConfig &config, int count) {
-    if (!config.parallax || config.reducedMotion)
+    if (!wallpaperParallaxEnabled(config))
         return 1.f;
     const float cap = std::clamp(config.parallaxZoom, 0.f, 0.30f);
     if (cap <= 0.001f)

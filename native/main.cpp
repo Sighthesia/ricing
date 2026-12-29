@@ -683,9 +683,10 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             wallpaperConfig.path = settings.wallpaperPath;
             wallpaperConfig.mode = settings.wallpaperMode;
             wallpaperConfig.parallax = settings.wallpaperParallax;
+            wallpaperConfig.parallaxHorizontal = settings.wallpaperParallaxHorizontal;
+            wallpaperConfig.parallaxVertical = settings.wallpaperParallaxVertical;
             wallpaperConfig.parallaxMode = settings.wallpaperParallaxMode;
             wallpaperConfig.parallaxSingleAlign = settings.wallpaperParallaxSingleAlign;
-            wallpaperConfig.parallaxVertical = settings.wallpaperParallaxVertical;
             wallpaperConfig.parallaxSpan = settings.wallpaperParallaxSpan;
             wallpaperConfig.parallaxZoom = settings.wallpaperParallaxZoom;
             GDateTime *dt = g_date_time_new_now_local();
@@ -1208,9 +1209,10 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             old.wallpaperPath != next.wallpaperPath || old.wallpaperMode != next.wallpaperMode || oldLight != newLight;
         const bool parallaxChanged =
             old.wallpaperParallax != next.wallpaperParallax ||
+            old.wallpaperParallaxHorizontal != next.wallpaperParallaxHorizontal ||
+            old.wallpaperParallaxVertical != next.wallpaperParallaxVertical ||
             old.wallpaperParallaxMode != next.wallpaperParallaxMode ||
             old.wallpaperParallaxSingleAlign != next.wallpaperParallaxSingleAlign ||
-            old.wallpaperParallaxVertical != next.wallpaperParallaxVertical ||
             old.wallpaperParallaxSpan != next.wallpaperParallaxSpan ||
             old.wallpaperParallaxZoom != next.wallpaperParallaxZoom;
         const bool overviewChanged =
@@ -1227,9 +1229,10 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             wallpaperConfig.path = next.wallpaperPath;
             wallpaperConfig.mode = next.wallpaperMode;
             wallpaperConfig.parallax = next.wallpaperParallax;
+            wallpaperConfig.parallaxHorizontal = next.wallpaperParallaxHorizontal;
+            wallpaperConfig.parallaxVertical = next.wallpaperParallaxVertical;
             wallpaperConfig.parallaxMode = next.wallpaperParallaxMode;
             wallpaperConfig.parallaxSingleAlign = next.wallpaperParallaxSingleAlign;
-            wallpaperConfig.parallaxVertical = next.wallpaperParallaxVertical;
             wallpaperConfig.parallaxSpan = next.wallpaperParallaxSpan;
             wallpaperConfig.parallaxZoom = next.wallpaperParallaxZoom;
             for (auto &w : wallpapers)

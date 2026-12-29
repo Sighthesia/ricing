@@ -45,10 +45,11 @@ class AppIndex {
     struct WallpaperPreview {
         std::string imagePath;
         std::string mode = "crop";
-        bool parallax = true;
+        std::string parallax = "adaptive";
+        bool parallaxHorizontal = true;
+        bool parallaxVertical = false;
         std::string parallaxMode = "adaptive";
         std::string parallaxSingleAlign = "center";
-        std::string parallaxVertical = "auto";
         int parallaxSpan = 4;
         float parallaxZoom = 0.15f;
         float minZoomX = 1.f;

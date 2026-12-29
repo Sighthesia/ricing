@@ -39,10 +39,11 @@ struct BarSettings {
     float uiFontScale = 1;
     bool clockRolling = true, clockHasSeconds = false;
     std::string wallpaperPath, wallpaperMode = "crop";
-    bool wallpaperParallax = true;
+    std::string wallpaperParallax = "adaptive";           // "adaptive", "force", "off"
+    bool wallpaperParallaxHorizontal = true;              // used in "force" mode
+    bool wallpaperParallaxVertical = false;               // used in "force" mode
     std::string wallpaperParallaxMode = "adaptive";       // "fixed", "adaptive"
     std::string wallpaperParallaxSingleAlign = "center";  // "start", "center"
-    std::string wallpaperParallaxVertical = "auto";       // "auto", "off", "on"
     int wallpaperParallaxSpan = 4;
     float wallpaperParallaxZoom = 0.15f;
     bool overviewBackground = false;

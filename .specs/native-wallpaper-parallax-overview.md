@@ -12,14 +12,15 @@ Implement workspace/column wallpaper parallax and full Quickshell-parity Niri ov
   - Column `N` (`N = appearance.wallpaperParallaxSpan`, range `2..8`, default `4`) maps to progress `1.0` (rightmost edge of wallpaper); columns `> N` clamp at `1.0`.
   - Stacked windows in the same column do not change column index; focusing a floating window (`pos_in_scrolling_layout == {~0u, ~0u}`) retains the workspace's last tiled column instead of snapping back.
   - Switching workspaces glides horizontally to the target workspace's active tiled column.
-- **Optional vertical workspace parallax (off for non-overflowing wallpapers by default)**:
-  - Controlled by `appearance.wallpaperParallaxVertical`: `"auto"` (default) | `"off"` | `"on"`.
-  - Workspace `idx = 1` maps to `0.0` (top edge), `idx >= N` maps to `1.0` (bottom edge).
-- **Auto-overflow parallax in `crop` mode**:
-  - When `appearance.wallpaperParallax` is enabled (`true`) and `wallpaperMode == "crop"`:
-    - Any axis where the image naturally exceeds the output aspect ratio (`baseScale < 1.0 - 0.008`, accounting for fractional-scale rounding such as `2880x1800` vs `1645x1028`) automatically pans across its full natural extent (`0.0..1.0`) without adding extra zoom if natural overflow already meets `minZoom`.
-    - For vertical axis: `"auto"` activates ONLY when `baseScale.y < 0.992` (zero artificial Y zoom); `"on"` forces vertical parallax with at least `minZoom`; `"off"` disables vertical parallax even on tall wallpapers.
-    - For horizontal axis: uses natural overflow and guarantees at least `minZoom = 1.0 + appearance.wallpaperParallaxZoom` (default `0.15`, range `0.0..0.30`). Setting `wallpaperParallaxZoom = 0` limits parallax strictly to naturally overflowing axes with zero artificial zoom.
+- **Adaptive / Force / Off policy (`appearance.wallpaperParallax`)**:
+  - `appearance.wallpaperParallax`: `"adaptive"` (default) | `"force"` | `"off"` (backward compatible with legacy boolean `true`/`false` + legacy `"on"`/`"auto"`/`"off"` vertical strings).
+  - **`"adaptive"` (default)**: inspects natural overflow per axis:
+    - Horizontal-only overflow (e.g. 16:9 / 21:9 on 16:10) → enables horizontal parallax only, **0% extra zoom**.
+    - Vertical-only overflow (e.g. 9:16 / 4:3 / 1:1 on 16:10) → enables vertical parallax only, **0% extra zoom**.
+    - Both-axes overflow (e.g. `center` mode with image wider and taller than screen) → enables both X and Y parallax across full natural overflow, **0% extra zoom**.
+    - Exact aspect match (neither axis overflows, e.g. 16:10 on 16:10) → falls back to horizontal parallax with user-adjustable dynamic overscan cap (`1 col -> 0%`, `2 cols -> 55%`, `3 cols -> 80%`, `4+ cols -> 100%` of `wallpaperParallaxZoom`), keeping vertical static.
+  - **`"force"`**: unlocks independent `appearance.wallpaperParallaxHorizontal` (bool, default `true`) and `appearance.wallpaperParallaxVertical` (bool, default `false`) toggles; enabled axes pan using natural overflow first and zoom uniformly only as needed up to `minZoom`.
+  - **`"off"`**: disables both axes completely (centered 100%, 0% zoom).
 - **Other wallpaper modes**:
   - `stretch`: zooms active axes by `minZoom` and pans `[0, 1]`.
   - `tile`: seamless infinite UV pan without zoom (default stride `max(minZoom - 1, 0.15)`).
@@ -50,7 +51,7 @@ Implement workspace/column wallpaper parallax and full Quickshell-parity Niri ov
 
 ### 3. Settings UI (`native/standalone_prefs.cpp`)
 - Under `0 · 外观`:
-  - Parallax rows right after `wallpaperMode`: `壁纸视差` (toggle), `纵向工作区视差` (choice: `仅超界自动` / `关闭` / `始终开启`), `视差跨度` (slider `2–8 列`), `最小放大留边` (slider `0%–30%`), with clean linked enablement & hints.
+  - Parallax rows right after `wallpaperPreview`: `壁纸视差` (choice: `自适应` / `强制开启` / `关闭`), `横向视差` (toggle, force-only), `纵向视差` (toggle, force-only), `视差分配` (choice: `自适应数量` / `按固定列数`), `视差跨度` (slider `2–8 列`, fixed-only), `单窗/单区对齐` (choice: `居中` / `最左 / 最顶`), `自适应留边上限` / `最小放大留边` (slider `0%–30%`), with clean linked enablement & hints.
   - Overview rows matching Quickshell linkage & hints: `概览背景` (toggle), `概览纯色背景` (toggle), `概览模糊` (slider `0%–100%`), `概览着色` (slider `0%–100%`).
 
 ## Acceptance Criteria
@@ -72,3 +73,5 @@ Implement workspace/column wallpaper parallax and full Quickshell-parity Niri ov
 - [x] **AC-16**: Changing wallpaper path, display mode, parallax mode/alignment/zoom, or active Niri column/workspace updates the sidebar wallpaper preview live without flicker; `视差跨度` disables cleanly with explanatory note in adaptive mode.
 - [x] **AC-17**: Pure defaults (without explicit `wallpaperParallax*` keys) activate `parallax=true`, `parallaxMode="adaptive"`, `parallaxSingleAlign="center"`, `parallaxVertical="auto"`, and adaptive overscan zoom (`1 col -> 0%` full uncropped `border=250.0`; `2 cols -> +8.25%` `delta=16.78`; `4 cols -> +15%` `delta=28.71`), spring-animated smoothly in `WallpaperSurface`.
 - [x] **AC-18**: Settings sidebar wallpaper preview displays concise 2-row metadata below the canvas: source resolution + simplified aspect ratio (`原图 2560×800 (16:5)` / `屏幕 16:10`) and active desktop display area + percentage/slice (`显示 1280×800 · 50%` / `横向 25%–75%`, `显示 1182×739 · 85%` / `留边 +8%`, etc.), visually verified across wide, matched 1-win/2-win, and tall captures.
+- [x] **AC-19**: Three-way `wallpaperParallax` (`adaptive` / `force` / `off`) verified end-to-end in isolated Niri (`verify_parallax_policy.py`): legacy boolean/string schemas pass `--inspect-config`; `adaptive` wide 16:9 (`bot=250.1`, `dX=22.01`, `dY=0.00`) and tall (`right=250.0`, `dX=0.00`, `dB=190.0`) use pure natural overflow with 0% extra zoom; `adaptive` exact 16:10 match falls back to user-adjustable X zoom (`dX=23.59`, `dY=0.00`, `zoom=0% -> border=250.0`); `adaptive` `center` 2400×1600 overflows and pans both X & Y (`dX=107.4`, `dY=115.1`); `force` honors independent X/Y toggles (`Y-only dX=0.00 dY=13.73`, `X-only dX=23.60 dY=0.00`, `X+Y dX=23.55 dY=20.17`); `off` stays static (`dX=0.00`).
+- [x] **AC-20**: Settings sidebar visually verified across `settings_adaptive.png`, `settings_force.png`, `settings_center_2d.png`, `rows_adaptive.png`, and `rows_force.png`: `横向视差`/`纵向视差` cleanly disable in `adaptive` and unlock in `force`; preview canvas accurately renders 3-tier crop/dead-mask/travel states and 2-row metadata across `crop` and `center` 2D modes.

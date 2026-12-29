@@ -328,7 +328,30 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
     if (wallpaperMode == "fit" || wallpaperMode == "stretch" || wallpaperMode == "tile" || wallpaperMode == "center" ||
         wallpaperMode == "crop")
         out.wallpaperMode = std::move(wallpaperMode);
-    out.wallpaperParallax = value(appearance, "wallpaperParallax", true);
+    auto legacyVertOn = false;
+    if (auto it = appearance.find("wallpaperParallaxVertical"); it != appearance.end()) {
+        if (it->is_boolean()) {
+            out.wallpaperParallaxVertical = it->get<bool>();
+        } else if (it->is_string()) {
+            string v = it->get<string>();
+            for (auto &c : v)
+                c = char(g_ascii_tolower(c));
+            legacyVertOn = (v == "on");
+            out.wallpaperParallaxVertical = legacyVertOn;
+        }
+    }
+    out.wallpaperParallaxHorizontal = value(appearance, "wallpaperParallaxHorizontal", true);
+    if (auto it = appearance.find("wallpaperParallax"); it != appearance.end()) {
+        if (it->is_string()) {
+            string p = it->get<string>();
+            for (auto &c : p)
+                c = char(g_ascii_tolower(c));
+            if (p == "off" || p == "force" || p == "adaptive")
+                out.wallpaperParallax = std::move(p);
+        } else if (it->is_boolean()) {
+            out.wallpaperParallax = it->get<bool>() ? (legacyVertOn ? "force" : "adaptive") : "off";
+        }
+    }
     auto parallaxMode = textField("wallpaperParallaxMode");
     for (auto &c : parallaxMode)
         c = char(g_ascii_tolower(c));
@@ -337,11 +360,6 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
     for (auto &c : parallaxSingle)
         c = char(g_ascii_tolower(c));
     out.wallpaperParallaxSingleAlign = (parallaxSingle == "start") ? "start" : "center";
-    auto parallaxVert = textField("wallpaperParallaxVertical");
-    for (auto &c : parallaxVert)
-        c = char(g_ascii_tolower(c));
-    out.wallpaperParallaxVertical =
-        (parallaxVert == "off" || parallaxVert == "on") ? parallaxVert : "auto";
     out.wallpaperParallaxSpan = clamp(value(appearance, "wallpaperParallaxSpan", 4), 2, 8);
     out.wallpaperParallaxZoom = clamp(value(appearance, "wallpaperParallaxZoom", 0.15f), 0.f, 0.30f);
     out.overviewBackground = value(appearance, "overviewBackground", false);

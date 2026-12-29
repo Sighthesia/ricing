@@ -1534,8 +1534,10 @@ struct PreferencesPage::Impl {
                 const float texAspect = max(0.05f, srcW / max(1.f, srcH));
                 infoSrcText = "原图  " + to_string(srcWi) + "×" + to_string(srcHi) + " (" +
                               formatAspectRatio(srcWi, srcHi) + ")";
-                const bool pEnabled = wp.parallax && !wp.reducedMotion;
-                const int pVertMode = wp.parallaxVertical == "off" ? 0 : (wp.parallaxVertical == "on" ? 2 : 1);
+                const int pMode = wp.reducedMotion ? 0 : (wp.parallax == "off" ? 0 : (wp.parallax == "force" ? 2 : 1));
+                const bool forceX = pMode == 2 && wp.parallaxHorizontal;
+                const bool forceY = pMode == 2 && wp.parallaxVertical;
+                const bool pEnabled = pMode == 1 || forceX || forceY;
                 const float minZoomX = pEnabled ? max(1.f, wp.minZoomX) : 1.f;
                 const float minZoomY = pEnabled ? max(1.f, wp.minZoomY) : 1.f;
                 const float progX = clamp(wp.progressX, 0.f, 1.f);
@@ -1569,37 +1571,44 @@ struct PreferencesPage::Impl {
                     if (showMasks) {
                         const float ix0 = imgRect.x, iy0 = imgRect.y;
                         const float ix1 = imgRect.x + imgRect.w, iy1 = imgRect.y + imgRect.h;
-                        const float topH = max(0.f, vy - iy0);
-                        const float botH = max(0.f, iy1 - (vy + vh));
-                        const float leftW = max(0.f, vx - ix0);
-                        const float rightW = max(0.f, ix1 - (vx + vw));
+                        const float topH = max(0.f, min(iy1, vy) - iy0);
+                        const float botY = max(iy0, vy + vh);
+                        const float botH = max(0.f, iy1 - botY);
+                        const float midY0 = max(iy0, vy);
+                        const float midY1 = min(iy1, vy + vh);
+                        const float midH = max(0.f, midY1 - midY0);
+                        const float leftW = max(0.f, min(ix1, vx) - ix0);
+                        const float rightX = max(ix0, vx + vw);
+                        const float rightW = max(0.f, ix1 - rightX);
                         p.cropMasks[0]->setVisible(topH > 0.5f);
                         place(*p.cropMasks[0], ix0, iy0, imgRect.w, topH);
                         p.cropMasks[1]->setVisible(botH > 0.5f);
-                        place(*p.cropMasks[1], ix0, vy + vh, imgRect.w, botH);
-                        p.cropMasks[2]->setVisible(leftW > 0.5f);
-                        place(*p.cropMasks[2], ix0, vy, leftW, vh);
-                        p.cropMasks[3]->setVisible(rightW > 0.5f);
-                        place(*p.cropMasks[3], vx + vw, vy, rightW, vh);
+                        place(*p.cropMasks[1], ix0, botY, imgRect.w, botH);
+                        p.cropMasks[2]->setVisible(leftW > 0.5f && midH > 0.5f);
+                        place(*p.cropMasks[2], ix0, midY0, leftW, midH);
+                        p.cropMasks[3]->setVisible(rightW > 0.5f && midH > 0.5f);
+                        place(*p.cropMasks[3], rightX, midY0, rightW, midH);
                     } else {
                         for (auto *m : p.cropMasks)
                             m->setVisible(false);
                     }
 
-                    if (showMasks && deadVert) {
-                        const float dTop = max(0.f, travel.y - imgRect.y);
-                        const float dBot = max(0.f, (imgRect.y + imgRect.h) - (travel.y + travel.h));
+                    if (showMasks && deadVert && !deadHoriz) {
+                        const float dTop = max(0.f, min(imgRect.y + imgRect.h, travel.y) - imgRect.y);
+                        const float dBotY = max(imgRect.y, travel.y + travel.h);
+                        const float dBot = max(0.f, (imgRect.y + imgRect.h) - dBotY);
                         p.deadMasks[0]->setVisible(dTop > 0.5f);
                         place(*p.deadMasks[0], imgRect.x, imgRect.y, imgRect.w, dTop);
                         p.deadMasks[1]->setVisible(dBot > 0.5f);
-                        place(*p.deadMasks[1], imgRect.x, travel.y + travel.h, imgRect.w, dBot);
-                    } else if (showMasks && deadHoriz) {
-                        const float dLeft = max(0.f, travel.x - imgRect.x);
-                        const float dRight = max(0.f, (imgRect.x + imgRect.w) - (travel.x + travel.w));
+                        place(*p.deadMasks[1], imgRect.x, dBotY, imgRect.w, dBot);
+                    } else if (showMasks && deadHoriz && !deadVert) {
+                        const float dLeft = max(0.f, min(imgRect.x + imgRect.w, travel.x) - imgRect.x);
+                        const float dRightX = max(imgRect.x, travel.x + travel.w);
+                        const float dRight = max(0.f, (imgRect.x + imgRect.w) - dRightX);
                         p.deadMasks[0]->setVisible(dLeft > 0.5f);
                         place(*p.deadMasks[0], imgRect.x, imgRect.y, dLeft, imgRect.h);
                         p.deadMasks[1]->setVisible(dRight > 0.5f);
-                        place(*p.deadMasks[1], travel.x + travel.w, imgRect.y, dRight, imgRect.h);
+                        place(*p.deadMasks[1], dRightX, imgRect.y, dRight, imgRect.h);
                     } else {
                         p.deadMasks[0]->setVisible(false);
                         p.deadMasks[1]->setVisible(false);
@@ -1622,13 +1631,26 @@ struct PreferencesPage::Impl {
                     const float baseScaleY = texAspect > rectAspect ? 1.f : texAspect / rectAspect;
                     const bool natOverflowX = baseScaleX < 0.992f;
                     const bool natOverflowY = baseScaleY < 0.992f;
-                    const bool activeX = pEnabled && (natOverflowX || minZoomX > 1.001f);
-                    const bool activeY = pEnabled && ((pVertMode == 2 && (natOverflowY || minZoomY > 1.001f)) ||
-                                                      (pVertMode == 1 && natOverflowY));
-                    const float zoomX = (pEnabled && minZoomX > 1.001f) ? max(1.f, baseScaleX * minZoomX) : 1.f;
-                    const float zoomY =
-                        (pEnabled && pVertMode == 2 && minZoomY > 1.001f) ? max(1.f, baseScaleY * minZoomY) : 1.f;
-                    const float zoom = max(zoomX, zoomY);
+                    bool activeX = false, activeY = false;
+                    float zoom = 1.f;
+                    if (pMode == 1) {
+                        if (natOverflowX || natOverflowY) {
+                            activeX = natOverflowX;
+                            activeY = natOverflowY;
+                            zoom = 1.f;
+                        } else {
+                            activeX = minZoomX > 1.001f;
+                            zoom = activeX ? minZoomX : 1.f;
+                        }
+                    } else if (pMode == 2) {
+                        activeX = forceX && (natOverflowX || minZoomX > 1.001f);
+                        activeY = forceY && (natOverflowY || minZoomY > 1.001f);
+                        const float zoomX =
+                            (forceX && minZoomX > 1.001f) ? max(1.f, baseScaleX * minZoomX) : 1.f;
+                        const float zoomY =
+                            (forceY && minZoomY > 1.001f) ? max(1.f, baseScaleY * minZoomY) : 1.f;
+                        zoom = max(zoomX, zoomY);
+                    }
                     const float scaleX = baseScaleX / zoom;
                     const float scaleY = baseScaleY / zoom;
                     const float slackX = max(0.f, 1.f - scaleX);
@@ -1691,8 +1713,8 @@ struct PreferencesPage::Impl {
                     p.image->setFit(ImageFit::Stretch);
                     place(*p.image, imgRect.x, imgRect.y, imgRect.w, imgRect.h);
 
-                    const bool activeX = pEnabled && minZoomX > 1.001f;
-                    const bool activeY = pEnabled && pVertMode == 2 && minZoomY > 1.001f;
+                    const bool activeX = (pMode == 1 || forceX) && minZoomX > 1.001f;
+                    const bool activeY = forceY && minZoomY > 1.001f;
                     const float scaleX = activeX ? 1.f / minZoomX : 1.f;
                     const float scaleY = activeY ? 1.f / minZoomY : 1.f;
                     const float slackX = max(0.f, 1.f - scaleX);
@@ -1730,22 +1752,64 @@ struct PreferencesPage::Impl {
                     const float unionH = max(srcH, wp.screenHeight);
                     const Rect unionRect = fitRect(unionW / max(1.f, unionH), inner);
                     const float k = unionRect.w / max(1.f, unionW);
-                    const Rect screen{unionRect.x + (unionW - wp.screenWidth) * 0.5f * k,
-                                      unionRect.y + (unionH - wp.screenHeight) * 0.5f * k,
-                                      wp.screenWidth * k, wp.screenHeight * k};
+                    const bool natOverflowX = srcW > wp.screenWidth + 1.f;
+                    const bool natOverflowY = srcH > wp.screenHeight + 1.f;
+                    bool activeX = false, activeY = false;
+                    if (pMode == 1) {
+                        if (natOverflowX || natOverflowY) {
+                            activeX = natOverflowX;
+                            activeY = natOverflowY;
+                        }
+                    } else if (pMode == 2) {
+                        activeX = forceX && natOverflowX;
+                        activeY = forceY && natOverflowY;
+                    }
                     const Rect imgRect{unionRect.x + (unionW - srcW) * 0.5f * k,
                                        unionRect.y + (unionH - srcH) * 0.5f * k, srcW * k, srcH * k};
-                    const bool cropped = srcW > wp.screenWidth + 1.f || srcH > wp.screenHeight + 1.f;
+                    const float offX = natOverflowX ? (activeX ? progX : 0.5f) * (srcW - wp.screenWidth)
+                                                    : (srcW - wp.screenWidth) * 0.5f;
+                    const float offY = natOverflowY ? (activeY ? progY : 0.5f) * (srcH - wp.screenHeight)
+                                                    : (srcH - wp.screenHeight) * 0.5f;
+                    const Rect screen{imgRect.x + offX * k, imgRect.y + offY * k, wp.screenWidth * k,
+                                      wp.screenHeight * k};
+                    const Rect travel{activeX ? imgRect.x : screen.x, activeY ? imgRect.y : screen.y,
+                                      activeX ? imgRect.w : screen.w, activeY ? imgRect.h : screen.h};
+                    const bool hasTravelX = activeX && natOverflowX;
+                    const bool hasTravelY = activeY && natOverflowY;
+                    const bool cropped = natOverflowX || natOverflowY;
+                    const bool deadVert = !activeY && natOverflowY;
+                    const bool deadHoriz = !activeX && natOverflowX;
                     p.floorPlate->setVisible(true);
                     p.floorPlate->setFill(floor);
                     place(*p.floorPlate, screen.x, screen.y, screen.w, screen.h);
                     p.image->setFit(ImageFit::Stretch);
                     place(*p.image, imgRect.x, imgRect.y, imgRect.w, imgRect.h);
-                    applyViewport(imgRect, screen, cropped, false, screen, false, false);
+                    applyViewport(imgRect, screen, cropped, hasTravelX || hasTravelY, travel, deadVert, deadHoriz);
                     const int visW = min(srcWi, scrW), visH = min(srcHi, scrH);
-                    infoViewText = "显示  " + to_string(visW) + "×" + to_string(visH);
-                    infoRegionText = cropped ? "居中裁剪" : "居中留边";
-                    badgeText = cropped ? "居中 · 有裁剪" : "居中 · 无裁剪";
+                    const int areaPct =
+                        clamp(int(lround(float(visW) * float(visH) / max(1.f, srcW * srcH) * 100.f)), 1, 100);
+                    infoViewText = "显示  " + to_string(visW) + "×" + to_string(visH) + " · " + to_string(areaPct) + "%";
+                    if (hasTravelX && hasTravelY) {
+                        infoRegionText = "双向自然视差";
+                        badgeText = wp.parallaxMode == "adaptive" ? "横纵 · 自适应" : "横纵视差";
+                    } else if (hasTravelX) {
+                        const int p0 = clamp(int(lround(offX / srcW * 100.f)), 0, 100);
+                        const int p1 = clamp(int(lround((offX + wp.screenWidth) / srcW * 100.f)), 0, 100);
+                        const int denom = wp.parallaxMode == "adaptive" ? wp.colCount : wp.parallaxSpan;
+                        infoRegionText = "横向 " + to_string(p0) + "%–" + to_string(p1) + "%";
+                        badgeText = (wp.parallaxMode == "adaptive" ? "横向自适应 " : "横向视差 ") +
+                                    to_string(wp.colIndex) + "/" + to_string(max(1, denom));
+                    } else if (hasTravelY) {
+                        const int p0 = clamp(int(lround(offY / srcH * 100.f)), 0, 100);
+                        const int p1 = clamp(int(lround((offY + wp.screenHeight) / srcH * 100.f)), 0, 100);
+                        const int denom = wp.parallaxMode == "adaptive" ? wp.wsCount : wp.parallaxSpan;
+                        infoRegionText = "纵向 " + to_string(p0) + "%–" + to_string(p1) + "%";
+                        badgeText = (wp.parallaxMode == "adaptive" ? "纵向自适应 " : "纵向视差 ") +
+                                    to_string(wp.wsIndex) + "/" + to_string(max(1, denom));
+                    } else {
+                        infoRegionText = cropped ? "居中裁剪" : "居中留边";
+                        badgeText = cropped ? "居中 · 有裁剪" : "居中 · 无裁剪";
+                    }
                 } else {
                     const Rect screen = fitRect(rectAspect, inner);
                     p.floorPlate->setVisible(true);
