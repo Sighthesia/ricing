@@ -379,9 +379,26 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look,
     choice(0, "wallpaperParallaxSingleAlign", "单窗/单区对齐", "appearance.wallpaperParallaxSingleAlign",
            {"center", "start"}, {"居中", "最左 / 最顶"}, "center", parallaxAnyActive,
            parallaxAnyActive ? "" : parallaxOffNote, "壁纸 视差 单个 工作区 居中 左侧 parallax single align center");
+    bool autoPureNatural = false;
+    if (parallaxPolicy == "adaptive" && context.wallpaperSourceWidth > 0 && context.wallpaperSourceHeight > 0 &&
+        context.outputWidth > 0.f && context.outputHeight > 0.f) {
+        if (wallpaperMode == "crop") {
+            const float rectAspect = context.outputWidth / context.outputHeight;
+            const float texAspect = float(context.wallpaperSourceWidth) / float(context.wallpaperSourceHeight);
+            const float baseScaleX = texAspect > rectAspect ? rectAspect / texAspect : 1.f;
+            const float baseScaleY = texAspect > rectAspect ? 1.f : texAspect / rectAspect;
+            autoPureNatural = (baseScaleX < 0.992f) || (baseScaleY < 0.84f);
+        } else if (wallpaperMode == "center") {
+            autoPureNatural = float(context.wallpaperSourceWidth) > context.outputWidth + 1.f ||
+                              float(context.wallpaperSourceHeight) > context.outputHeight + 1.f;
+        }
+    }
+    const bool zoomEnabled = parallaxAnyActive && !autoPureNatural;
+    const string zoomNote = !parallaxAnyActive ? parallaxOffNote
+                                               : (autoPureNatural ? "当前壁纸已自然超出，无需额外放大" : "");
     slider(0, "wallpaperParallaxZoom", parallaxAdaptive ? "放大留边上限" : "最小放大留边",
-           "appearance.wallpaperParallaxZoom", 0, 30, 5, 100.0, "%", 0.15, parallaxAnyActive,
-           parallaxAnyActive ? "" : parallaxOffNote, "壁纸 视差 放大 留边 parallax zoom overscan");
+           "appearance.wallpaperParallaxZoom", 0, 30, 5, 100.0, "%", 0.15, zoomEnabled,
+           zoomNote, "壁纸 视差 放大 留边 parallax zoom overscan");
 
     const bool overviewBg = boolean("appearance.overviewBackground", false);
     const bool overviewSolid = boolean("appearance.overviewBackgroundSolid", false);

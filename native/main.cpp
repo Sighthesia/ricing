@@ -328,6 +328,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     bool wallpapersAllowed = !managed;
     bool outputsDirty = true;
     bool fullscreenDirty = true;
+    bool wallpaperSourceDirty = false;
     uint64_t lastNiriRevision = ~0ULL;
     auto resolveParallaxForOutput = [&](const string &outName, int &colOut, int &colCountOut, int &wsIdxOut,
                                         int &wsCountOut) {
@@ -508,6 +509,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             }
             auto created =
                 make_unique<WallpaperSurface>(wayland, renderer, wo.output, wo.connectorName, wallpaperConfig, managed);
+            created->onSourceReady = [&] { wallpaperSourceDirty = true; };
             if (!created->initialize()) {
                 trace("wallpaper_output_failed", "output=%s", wo.connectorName.c_str());
                 continue;
@@ -995,6 +997,16 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 ctx.outputHeight = float(oh);
             }
             previewOutName = wo.connectorName;
+            break;
+        }
+        for (const auto &wp : wallpapers) {
+            if (!wp)
+                continue;
+            if (previewOut && wp->targetOutput() != previewOut)
+                continue;
+            const auto [sw, sh] = wp->sourceSize();
+            ctx.wallpaperSourceWidth = sw;
+            ctx.wallpaperSourceHeight = sh;
             break;
         }
         resolveParallaxForOutput(previewOutName, ctx.parallaxCol, ctx.parallaxColCount, ctx.parallaxWs,
@@ -2050,6 +2062,14 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             }
         }
         textures.dispatch(fds, texIdx);
+        if (wallpaperSourceDirty) {
+            wallpaperSourceDirty = false;
+            if (!managed && barHost && refreshPrefs) {
+                refreshPrefs();
+                if (panel)
+                    panel->preferencesChanged();
+            }
+        }
         // An opening may arrive on either the launcher socket or the
         // managed host pipe. Service both before each bounded warm slice.
         if (idlePrime && !result && !done && !Surface::hasPendingFrameWork() && !Surface::hasPendingRenders()) {

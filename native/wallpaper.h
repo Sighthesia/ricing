@@ -2,8 +2,10 @@
 
 #include "panel.h"
 #include "render/core/color.h"
+#include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 
 struct WallpaperConfig {
     std::string path;
@@ -93,6 +95,8 @@ class WallpaperSurface final : public Surface {
     void setOutputName(std::string value) { name = std::move(value); }
     void setConfig(const WallpaperConfig &);
     void setParallaxTarget(int colIndex, int colCount, int workspaceIndex, int workspaceCount, bool immediate = false);
+    std::pair<int, int> sourceSize() const;
+    std::function<void()> onSourceReady;
     bool finished = false;
 
   private:

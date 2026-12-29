@@ -220,10 +220,13 @@ void main() {
         }
     } else {
         // crop:
-        // - auto (1): significantly tall images (baseScale.y < 0.84: 4:3, 1:1, portrait)
-        //   pan vertically; landscape / matched / slightly-taller (e.g. 3:2) pan
-        //   horizontally. On the chosen axis, natural overflow is used first and
-        //   minZoom acts as a guaranteed minimum travel floor (0% cap -> pure natural).
+        // - auto (1):
+        //   * significantly tall (baseScale.y < 0.84: 4:3, 1:1, portrait) -> vertical
+        //     parallax using pure natural overflow (0% extra zoom for any workspace count).
+        //   * naturally wide (baseScale.x < 0.992: 16:9, 21:9, etc.) -> horizontal
+        //     parallax using pure natural overflow (0% extra zoom for any column count).
+        //   * matched or slightly taller landscape (16:10, 3:2) -> horizontal parallax
+        //     with dynamic overscan zoom (`minZoomX`) to create travel space.
         // - custom (2): honor independent X/Y toggles and zoom uniformly only as needed
         //   to meet minZoom on enabled axes.
         float rectAspect = rectSize.x / rectSize.y;
@@ -243,10 +246,13 @@ void main() {
         if (pMode == 1) {
             if (strongOverflowY) {
                 activeY = true;
-                zoom = (minZoomY > 1.001) ? max(1.0, baseScale.y * minZoomY) : 1.0;
+                zoom = 1.0;
+            } else if (natOverflowX) {
+                activeX = true;
+                zoom = 1.0;
             } else {
-                activeX = natOverflowX || minZoomX > 1.001;
-                zoom = (minZoomX > 1.001) ? max(1.0, baseScale.x * minZoomX) : 1.0;
+                activeX = minZoomX > 1.001;
+                zoom = activeX ? minZoomX : 1.0;
             }
         } else if (pMode == 2) {
             activeX = forceX && (natOverflowX || minZoomX > 1.001);
@@ -1123,6 +1129,8 @@ struct WallpaperSurface::Impl {
         }
         if (!s.texture.valid())
             return;
+        if (surface.onSourceReady)
+            surface.onSourceReady();
         if (directSettle) {
             directSettle = false;
             promoteIncoming();
@@ -1317,6 +1325,20 @@ void WallpaperSurface::setConfig(const WallpaperConfig &next) { impl->setConfig(
 void WallpaperSurface::setParallaxTarget(int colIndex, int colCount, int workspaceIndex, int workspaceCount,
                                          bool immediate) {
     impl->setParallaxTarget(colIndex, colCount, workspaceIndex, workspaceCount, immediate);
+}
+
+pair<int, int> WallpaperSurface::sourceSize() const {
+    const auto &in = impl->slots[impl->incomingSlot];
+    if (!impl->config.path.empty() && in.path == impl->config.path && in.texture.valid()) {
+        return {in.texture.sourceWidth > 0 ? in.texture.sourceWidth : int(in.texture.width),
+                in.texture.sourceHeight > 0 ? in.texture.sourceHeight : int(in.texture.height)};
+    }
+    const auto &cur = impl->slots[impl->settledSlot];
+    if (!impl->config.path.empty() && cur.path == impl->config.path && cur.texture.valid()) {
+        return {cur.texture.sourceWidth > 0 ? cur.texture.sourceWidth : int(cur.texture.width),
+                cur.texture.sourceHeight > 0 ? cur.texture.sourceHeight : int(cur.texture.height)};
+    }
+    return {0, 0};
 }
 
 void WallpaperSurface::onFrameCallbackDone() {

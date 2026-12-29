@@ -1658,10 +1658,13 @@ struct PreferencesPage::Impl {
                     if (pMode == 1) {
                         if (strongOverflowY) {
                             activeY = true;
-                            zoom = (minZoomY > 1.001f) ? max(1.f, baseScaleY * minZoomY) : 1.f;
+                            zoom = 1.f;
+                        } else if (natOverflowX) {
+                            activeX = true;
+                            zoom = 1.f;
                         } else {
-                            activeX = natOverflowX || minZoomX > 1.001f;
-                            zoom = (minZoomX > 1.001f) ? max(1.f, baseScaleX * minZoomX) : 1.f;
+                            activeX = minZoomX > 1.001f;
+                            zoom = activeX ? minZoomX : 1.f;
                         }
                     } else if (pMode == 2) {
                         activeX = forceX && (natOverflowX || minZoomX > 1.001f);

@@ -15,6 +15,8 @@ struct StandalonePrefsContext {
     const std::string *locationError = nullptr;
     float outputWidth = 0.f;
     float outputHeight = 0.f;
+    int wallpaperSourceWidth = 0;
+    int wallpaperSourceHeight = 0;
     int parallaxCol = 1;
     int parallaxColCount = 1;
     int parallaxWs = 1;
