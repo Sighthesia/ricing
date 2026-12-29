@@ -44,7 +44,7 @@ struct BarSettings {
     bool wallpaperParallaxVertical = false;               // used in "force" mode
     std::string wallpaperParallaxMode = "adaptive";       // "fixed", "adaptive"
     std::string wallpaperParallaxSingleAlign = "center";  // "start", "center"
-    std::string wallpaperParallaxCurve = "smooth";        // "smooth" (OutCubic), "sync" (spring)
+    std::string wallpaperParallaxCurve = "smooth";        // "smooth" (OutCubic), "heavy" (heavy spring), "sync" (tight spring)
     int wallpaperParallaxSpan = 4;
     float wallpaperParallaxZoom = 0.15f;
     bool overviewBackground = false;

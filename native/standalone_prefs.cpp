@@ -400,9 +400,9 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look,
            "appearance.wallpaperParallaxZoom", 0, 30, 5, 100.0, "%", 0.15, zoomEnabled,
            zoomNote, "壁纸 视差 放大 留边 parallax zoom overscan");
     choice(0, "wallpaperParallaxCurve", "视差动效", "appearance.wallpaperParallaxCurve",
-           {"smooth", "sync"}, {"远景丝滑", "紧跟窗口"}, "smooth", parallaxAnyActive,
+           {"smooth", "heavy", "sync"}, {"远景丝滑", "远景弹簧", "紧跟窗口"}, "smooth", parallaxAnyActive,
            parallaxAnyActive ? "" : parallaxOffNote,
-           "壁纸 视差 动效 动画 曲线 丝滑 同步 弹簧 parallax curve animation");
+           "壁纸 视差 动效 动画 曲线 丝滑 厚重 同步 弹簧 parallax curve animation");
 
     const bool overviewBg = boolean("appearance.overviewBackground", false);
     const bool overviewSolid = boolean("appearance.overviewBackgroundSolid", false);

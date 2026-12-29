@@ -364,7 +364,8 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
     auto parallaxCurve = textField("wallpaperParallaxCurve");
     for (auto &c : parallaxCurve)
         c = char(g_ascii_tolower(c));
-    out.wallpaperParallaxCurve = (parallaxCurve == "sync") ? "sync" : "smooth";
+    out.wallpaperParallaxCurve =
+        (parallaxCurve == "sync" || parallaxCurve == "heavy") ? parallaxCurve : "smooth";
     out.wallpaperParallaxSpan = clamp(value(appearance, "wallpaperParallaxSpan", 4), 2, 8);
     out.wallpaperParallaxZoom = clamp(value(appearance, "wallpaperParallaxZoom", 0.15f), 0.f, 0.30f);
     out.overviewBackground = value(appearance, "overviewBackground", false);

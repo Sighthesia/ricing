@@ -31,17 +31,22 @@ constexpr float kFloorMs = 100.f;
 constexpr float kOverviewBlurCrossfade = 0.06f;
 constexpr float kOverviewBlurMaxFboRadius = 32.f;
 
-// Wallpaper parallax supports two user-selectable motion curves:
+// Wallpaper parallax supports three user-selectable motion curves:
 // - "smooth" (default): `lazer::backdropEnter` (600ms) + `Ease::OutCubic`, snappy
 //   front-loaded launch with a silky far-plane trailing settle (~120ms after Niri lock).
+// - "heavy": heavy far-plane harmonic springs (0.94/135 X, 0.94/150 Y, 0.96/115 zoom),
+//   physical curved takeoff with ~110-140ms velvety trailing settle and C1 continuity.
 // - "sync": near-critically damped harmonic springs matching Niri's foreground tempo.
+constexpr SpringSpec kParallaxHeavySpringX{0.94f, 135.f, 0.0004f};
+constexpr SpringSpec kParallaxHeavySpringY{0.94f, 150.f, 0.0004f};
+constexpr SpringSpec kParallaxHeavySpringZoom{0.96f, 115.f, 0.0004f};
 constexpr SpringSpec kParallaxSyncSpringX{0.90f, 220.f, 0.0004f};
 constexpr SpringSpec kParallaxSyncSpringY{0.88f, 250.f, 0.0004f};
 
 struct ParallaxAnimator {
     Tween tween;
     Spring spring;
-    bool useSpring = false;
+    int curveMode = 0; // 0=smooth, 1=heavy, 2=sync
     float current = 0.5f;
     float targetValue = 0.5f;
 
@@ -51,21 +56,23 @@ struct ParallaxAnimator {
         spring.jump(v);
     }
 
-    void target(float v, bool syncSpring, SpringSpec spec) {
-        if (useSpring != syncSpring) {
-            useSpring = syncSpring;
+    void target(float v, int nextCurve, SpringSpec spec) {
+        const bool wasSpring = curveMode != 0;
+        const bool nextSpring = nextCurve != 0;
+        if (wasSpring != nextSpring) {
             tween.jump(current);
             spring.jump(current);
         }
+        curveMode = nextCurve;
         targetValue = v;
-        if (useSpring)
+        if (nextSpring)
             spring.target(v, spec);
         else
             tween.target(v);
     }
 
     bool advance(bool reduce, float duration, Ease ease) {
-        if (useSpring) {
+        if (curveMode != 0) {
             const bool active = spring.advance(reduce);
             current = spring.current;
             return active;
@@ -75,6 +82,14 @@ struct ParallaxAnimator {
         return active;
     }
 };
+
+int parallaxCurveMode(string_view curve) {
+    if (curve == "heavy")
+        return 1;
+    if (curve == "sync")
+        return 2;
+    return 0; // "smooth"
+}
 
 Color floorFor(const WallpaperConfig &config) { return config.light ? config.floorLight : config.floorDark; }
 Color floorFor(const OverviewBackdropConfig &config) { return config.light ? config.floorLight : config.floorDark; }
@@ -926,11 +941,14 @@ struct WallpaperSurface::Impl {
         const float zx = computeWallpaperParallaxMinZoom(config, nextColCount);
         const float zy = computeWallpaperParallaxMinZoom(config, nextWsCount);
         const bool snap = immediate || !parallaxInitialized || !wallpaperParallaxEnabled(config);
-        const bool useSync = config.parallaxCurve == "sync";
+        const int curve = parallaxCurveMode(config.parallaxCurve);
+        const SpringSpec specX = curve == 1 ? kParallaxHeavySpringX : kParallaxSyncSpringX;
+        const SpringSpec specY = curve == 1 ? kParallaxHeavySpringY : kParallaxSyncSpringY;
+        const SpringSpec specZoom = curve == 1 ? kParallaxHeavySpringZoom : kParallaxSyncSpringX;
         const bool changed = !parallaxInitialized || nextCol != parallaxCol || nextColCount != parallaxColCount ||
                              nextWs != parallaxWs || nextWsCount != parallaxWsCount || parallaxX.targetValue != tx ||
                              parallaxY.targetValue != ty || parallaxZoomX.targetValue != zx ||
-                             parallaxZoomY.targetValue != zy || parallaxX.useSpring != useSync;
+                             parallaxZoomY.targetValue != zy || parallaxX.curveMode != curve;
         parallaxInitialized = true;
         parallaxCol = nextCol;
         parallaxColCount = nextColCount;
@@ -942,10 +960,10 @@ struct WallpaperSurface::Impl {
             parallaxZoomX.jump(zx);
             parallaxZoomY.jump(zy);
         } else {
-            parallaxX.target(tx, useSync, kParallaxSyncSpringX);
-            parallaxY.target(ty, useSync, kParallaxSyncSpringY);
-            parallaxZoomX.target(zx, useSync, kParallaxSyncSpringX);
-            parallaxZoomY.target(zy, useSync, kParallaxSyncSpringY);
+            parallaxX.target(tx, curve, specX);
+            parallaxY.target(ty, curve, specY);
+            parallaxZoomX.target(zx, curve, specZoom);
+            parallaxZoomY.target(zy, curve, specZoom);
         }
         if (changed && configured)
             surface.requestUpdate();
@@ -974,17 +992,20 @@ struct WallpaperSurface::Impl {
             const float ty = parallaxTargetFor(parallaxWs, parallaxWsCount);
             const float zx = computeWallpaperParallaxMinZoom(config, parallaxColCount);
             const float zy = computeWallpaperParallaxMinZoom(config, parallaxWsCount);
-            const bool useSync = config.parallaxCurve == "sync";
+            const int curve = parallaxCurveMode(config.parallaxCurve);
+            const SpringSpec specX = curve == 1 ? kParallaxHeavySpringX : kParallaxSyncSpringX;
+            const SpringSpec specY = curve == 1 ? kParallaxHeavySpringY : kParallaxSyncSpringY;
+            const SpringSpec specZoom = curve == 1 ? kParallaxHeavySpringZoom : kParallaxSyncSpringX;
             if (!parallaxInitialized || !wallpaperParallaxEnabled(config)) {
                 parallaxX.jump(tx);
                 parallaxY.jump(ty);
                 parallaxZoomX.jump(zx);
                 parallaxZoomY.jump(zy);
             } else {
-                parallaxX.target(tx, useSync, kParallaxSyncSpringX);
-                parallaxY.target(ty, useSync, kParallaxSyncSpringY);
-                parallaxZoomX.target(zx, useSync, kParallaxSyncSpringX);
-                parallaxZoomY.target(zy, useSync, kParallaxSyncSpringY);
+                parallaxX.target(tx, curve, specX);
+                parallaxY.target(ty, curve, specY);
+                parallaxZoomX.target(zx, curve, specZoom);
+                parallaxZoomY.target(zy, curve, specZoom);
             }
         }
         if (!configured)
