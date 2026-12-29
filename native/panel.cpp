@@ -64,8 +64,8 @@ pair<Sources::Mode, string> parseQuery(const string &value) {
 }
 
 struct Row : Node {
-    Box *cardFace = box(*this, card, cardRadius), *hover = box(*this, card, cardRadius);
-    Box *highlight = box(*this, selectedFill, cardRadius), *strip = box(*this, railInk, cardRadius);
+    Box *cardFace = box(*this, card, cardRadius), *highlight = box(*this, selectedFill, cardRadius);
+    Box *hover = box(*this, actionHoverVeil({}), cardRadius), *strip = box(*this, railInk, cardRadius);
     Label *name = label(*this, "", titleSize, ink, FontWeight::SemiBold),
           *description = label(*this, "", subtitleSize, muted);
     Image *icon = child<Image>(*this);
@@ -83,7 +83,7 @@ struct Row : Node {
     }
     void recolor(const lazer::Look &look) {
         cardFace->setFill(look.face);
-        hover->setFill(look.hoverFill);
+        hover->setFill(actionHoverVeil(look));
         highlight->setFill(look.selectedFill);
         strip->setFill(look.railInk);
         name->setColor(look.ink);
@@ -354,11 +354,11 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         header = box(*body, headerFill);
         title = label(*header, "启动器", 20, ink, FontWeight::Bold);
         subtitle = label(*header, "搜索应用", 12, inactive);
-        closeWash = box(*header, hoverWash);
+        closeWash = box(*header, actionHoverVeil(*this));
         closeText = label(*header, "x", 14, muted);
         rail = box(*body, railInk);
         for (int k = 0; k < navCount(); ++k)
-            navWash[k] = box(*rail, hoverWash, 10);
+            navWash[k] = box(*rail, actionHoverVeil(*this), 10);
         activeNav = box(*rail, selectedFill, 10);
         for (int k = 0; k < navCount(); ++k)
             navLabel[k] = label(*rail, navTitles[k], 14, k == 0 ? ink : inactive);
@@ -381,7 +381,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         editor->setOnCompositionChange([](bool active) { trace("preedit", "active=%d", active); });
         for (int k = 0; k < 10; ++k) {
             auto &c = tabs[k];
-            c.highlight = box(*query, hoverWash);
+            c.highlight = box(*query, actionHoverVeil(*this));
             c.content = child<Node>(*query);
             c.title = label(*c.content, chips[k], 12, muted);
             c.count = label(*c.content, "", 10, muted);
@@ -431,14 +431,14 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         if (subtitle)
             subtitle->setColor(inactive);
         if (closeWash)
-            closeWash->setFill(hoverWash);
+            closeWash->setFill(actionHoverVeil(*this));
         if (closeText)
             closeText->setColor(muted);
         if (rail)
             rail->setFill(railInk);
         for (int k = 0; k < navCount(); ++k) {
             if (navWash[k])
-                navWash[k]->setFill(hoverWash);
+                navWash[k]->setFill(actionHoverVeil(*this));
             if (navLabel[k])
                 navLabel[k]->setColor(k == sources.mode ? ink : inactive);
             if (navIcon[k])
@@ -453,7 +453,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             editingFx.recolor(*editor, *this);
         for (int k = 0; k < 10; ++k) {
             if (tabs[k].highlight)
-                tabs[k].highlight->setFill(hoverWash);
+                tabs[k].highlight->setFill(actionHoverVeil(*this));
             if (tabs[k].title)
                 tabs[k].title->setColor(muted);
             if (tabs[k].count)

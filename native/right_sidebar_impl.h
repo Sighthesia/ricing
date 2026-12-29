@@ -4,9 +4,11 @@
 #include "config_snapshot.h"
 #include "config_store.h"
 #include "launcher_motion.h"
+#include "power_policy.h"
 #include "right_sidebar.h"
 #include "sidebar_chart.h"
 #include "style.h"
+#include "ui_controls.h"
 #include "wayland/text_input_service.h"
 #include "core/ui_phase.h"
 #include "render/core/texture_manager.h"
@@ -258,8 +260,8 @@ struct SAction {
         BatterySpan,
         BatteryRefresh,
         LidToggle,
-        ReducedMotionSet,
-        ReduceEffectsToggle,
+        EnergyModeSet,
+        EnergyOptionToggle,
         PowerProfileSet,
         PowerKeepOnRebootToggle,
         ChargeThresholdToggle,
@@ -315,7 +317,8 @@ struct SRegion {
     SliderTick slider{};
     Node *pressNode = nullptr;
     Tween pressT{};
-    Box *toggleCapsule = nullptr;
+    ui_controls::SwitchHandles toggleSw{};
+    float toggleX = 0.f, toggleY = 0.f;
     bool toggleChecked = false;
 };
 
@@ -585,7 +588,6 @@ struct RightSidebar::Impl : TextInputClient {
     void splitSliderRow(Node &parent, Renderer &r, float x, float y, float w, string_view labelTxt,
                         string_view valueTxt, float frac, SAction act, int sliderVal, bool muted = false,
                         bool enabled = true, SRegion::Layer layer = SRegion::Content);
-    Box *switchTrack(Node &row, float w, float y, bool checked);
     void toggleRow(Node &parent, Renderer &r, float x, float y, float w, string_view labelTxt, bool checked,
                    SAction act, bool enabled = true, SRegion::Layer layer = SRegion::Content);
     void twoLineToggleRow(Node &parent, Renderer &r, float x, float y, float w, string_view titleTxt,

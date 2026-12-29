@@ -6,8 +6,10 @@
 #include "config_store.h"
 #include "launcher_motion.h"
 #include "layout_edit.h"
+#include "power_policy.h"
 #include "style.h"
 #include "spectrum_view.h"
+#include "ui_controls.h"
 #include "widget_settings.h"
 #include "window_hint_view.h"
 #include "core/ui_phase.h"
@@ -55,7 +57,9 @@ struct Action {
         MediaPin,
         BrightnessSet,
         LidToggle,
-        ReducedMotionSet,
+        EnergyFold,
+        EnergyModeSet,
+        EnergyOptionToggle,
         PowerProfileSet,
         WifiToggle,
         WifiScan,
@@ -103,8 +107,11 @@ struct Region {
     SliderTick slider{};
     Node *pressNode = nullptr;
     Tween pressT{};
-    Box *toggleCapsule = nullptr;
+    ui_controls::SwitchHandles toggleSw{};
+    float toggleX = 0.f, toggleY = 0.f;
     bool toggleChecked = false;
+    string settingKey{};
+    bool settingReset = false;
 };
 string percent(int n) { return n < 0 ? "—" : to_string(n) + "%"; }
 string encodeToken(string_view text) {
@@ -123,15 +130,6 @@ string encodeToken(string_view text) {
     }
     return out;
 }
-string formatDuration(int seconds) {
-    if (seconds <= 0)
-        return "—";
-    int mins = (seconds + 30) / 60;
-    int h = mins / 60, m = mins % 60;
-    if (h > 0)
-        return to_string(h) + "h " + to_string(m) + "m";
-    return to_string(max(1, m)) + "m";
-}
 string formatMediaUs(int64_t us) {
     if (us <= 0)
         return "0:00";
@@ -144,11 +142,6 @@ string formatMediaUs(int64_t us) {
         snprintf(buf, sizeof(buf), "%lld:%02lld:%02lld", (long long)h, (long long)m, (long long)s);
     else
         snprintf(buf, sizeof(buf), "%lld:%02lld", (long long)m, (long long)s);
-    return buf;
-}
-string formatWatts(double w) {
-    char buf[32];
-    snprintf(buf, sizeof(buf), "%.1f W", w);
     return buf;
 }
 void sendHost(string_view line) {
@@ -249,6 +242,9 @@ class Flyout final : public Surface {
     float tabSlideSign = 1.f;
     Node *spinNode = nullptr;
     long long spinStart = 0;
+    bool flyoutEnergyOpen = false, flyoutModeInit = false;
+    Tween flyoutEnergySlide{}, flyoutProfileSlide{}, flyoutEnergyModeSlide{};
+    string flyoutPowerError;
     string wifiPromptSsid, wifiPassword;
     bool leafDismissPending = false;
     struct PopClockDigit {
@@ -268,6 +264,7 @@ class Flyout final : public Surface {
     vector<Region> regions;
     vector<int> path;
     optional<Action> pressed, highlight, flash;
+    int highlightIdx = -1;
     long long flashStart = 0;
     optional<Region> drag;
     Rect mainRect{}, subRect{};
@@ -343,7 +340,8 @@ class Flyout final : public Surface {
         Box *revertBg = nullptr;
         Image *revertIcon = nullptr;
         Box *cardBg = nullptr;
-        Box *toggleCapsule = nullptr;
+        ui_controls::SwitchHandles toggleSw{};
+        float toggleX = 0.f, toggleY = 0.f;
         bool toggleVal = false;
         Node *sliderTrack = nullptr;
         Box *sliderFill = nullptr;
@@ -382,8 +380,8 @@ class Flyout final : public Surface {
         mark->measure(r);
         mark->setPosition(round(cx - mark->width() / 2), round(cy - mark->height() / 2));
     }
-    void action(Node &n, Rect rect, Action a, float radius = 0.f) {
-        auto hover = box(n, look.hoverWash, radius);
+    void action(Node &n, Rect rect, Action a, float radius = 0.f, Color hoverColor = transparent) {
+        auto hover = box(n, hoverColor.a > 0.001f ? hoverColor : actionHoverVeil(look), radius);
         place(*hover, rect.x, rect.y, rect.w, rect.h);
         hover->setOpacity(0);
         rect.x += originX;
@@ -425,123 +423,85 @@ class Flyout final : public Surface {
     void splitSliderRow(Node &parent, Renderer &r, float x, float y, float w, string_view labelTxt,
                         string_view valueTxt, float frac, Action act, int sliderVal, bool muted = false,
                         bool enabled = true) {
-        place(*box(parent, look.face, 6.f), x, y, w, 52.f);
-        const float contentW = max(1.f, w - 24.f);
-        const float trackW = min(240.f, floor(contentW * 0.55f));
-        const float labelMaxW = max(1.f, contentW - trackW - 8.f);
-        auto *lbl = label(parent, labelTxt, 11.f, look.inactive, FontWeight::Normal);
-        lbl->setMaxWidth(labelMaxW);
-        alignText(r, *lbl, x + 12.f, y + 17.f);
-        auto *val = label(parent, valueTxt, 14.f, muted ? secondary : inkColor, FontWeight::SemiBold);
-        val->setMaxWidth(labelMaxW);
-        alignText(r, *val, x + 12.f, y + 35.f);
-        const float tx = x + w - 12.f - trackW;
-        const float ty = y + 11.f;
-        if (enabled)
-            action(parent, {tx, ty, trackW, 30.f}, std::move(act), 4.f);
-        auto *track = child<Node>(parent);
-        place(*track, tx, ty, trackW, 30.f);
-        track->setTransformOrigin(trackW / 2.f, 15.f);
-        place(*box(*track, look.track, 4.f), 0.f, 0.f, trackW, 30.f);
-        constexpr float rangePad = 8.f;
-        const float usable = max(0.f, trackW - 2.f * rangePad);
-        const float fillW = rangePad + clamp(frac, 0.f, 1.f) * usable;
-        auto *fill = box(*track, muted ? secondary : accent, 4.f);
-        place(*fill, 0.f, 0.f, fillW, 30.f);
-        const float thumbX = clamp(fillW - 5.f, 0.f, max(0.f, trackW - 10.f));
-        place(*box(*track, muted ? secondary : look.sliderThumb, 5.f), thumbX, 0.f, 10.f, 30.f);
-        if (enabled)
-            regions.back().slider = {track, fill, sliderVal};
+        auto built = ui_controls::buildSplitSliderRow(parent, r, x, y, w, labelTxt, valueTxt, frac, look,
+                                                      host.config.monoFontFamily, muted, enabled);
+        if (enabled) {
+            action(parent, {built.layout.trackX, built.layout.trackY, built.layout.trackW, built.layout.trackH},
+                   std::move(act), built.radius);
+            regions.back().slider = {built.track, built.fill, sliderVal};
+        }
     }
-    // Shared LazerSettingsRow (inline, 44px) + LazerSettingsToggle (44x20 capsule, no knob).
-    void toggleRow(Node &parent, Renderer &r, float x, float y, float w, string_view labelTxt, bool checked,
-                   Action act, bool enabled = true) {
-        auto *row = child<Node>(parent);
-        place(*row, x, y, w, 44.f);
-        row->setTransformOrigin(w / 2.f, 22.f);
-        place(*box(*row, look.face, 6.f), 0.f, 0.f, w, 44.f);
-        auto *capsule = box(*row, checked ? accent : look.track, 10.f);
-        if (checked)
-            capsule->setBorder(accent, 1.5f);
-        place(*capsule, w - 12.f - 44.f, 12.f, 44.f, 20.f);
+    // Shared LazerSettingsRow (44px single-line / measured two-line) + 44x20 switch with 14px knob.
+    float toggleRow(Node &parent, Renderer &r, float x, float y, float w, string_view labelTxt, bool checked,
+                    Action act, bool enabled = true, string_view subtitle = {}) {
+        auto built = ui_controls::buildToggleCard(parent, r, x, y, w, labelTxt, subtitle, checked, look, enabled, true);
         if (enabled) {
             const float savedX = originX, savedY = originY;
             originX += x;
             originY += y;
-            action(*row, {0.f, 0.f, w, 44.f}, std::move(act), 6.f);
+            action(*built.row, {0.f, 0.f, w, built.height}, std::move(act), built.radius);
             originX = savedX;
             originY = savedY;
-            regions.back().pressNode = row;
-            regions.back().toggleCapsule = capsule;
+            regions.back().pressNode = built.row;
+            regions.back().toggleSw = built.sw;
+            regions.back().toggleX = w - 12.f - ui_controls::kSwitchTrackW;
+            regions.back().toggleY = round((built.height - ui_controls::kSwitchTrackH) * 0.5f);
             regions.back().toggleChecked = checked;
         }
-        line(*row, r, labelTxt, 12.f, 22.f, w - 76.f, 14.f, FontWeight::Normal, !enabled);
+        return built.height;
     }
-    // Shared LazerSettingsActionButton (40px centered icon/spinner + bold 11px label).
+    // Shared action row (scan / disclosure) with left-aligned icon or spinner.
+    float actionRow(Node &parent, Renderer &r, float x, float y, float w, string_view title, string_view icon,
+                    Action act, bool busy = false, bool enabled = true, optional<float> expansion = nullopt) {
+        auto built = ui_controls::buildActionRow(parent, r, x, y, w, title, icon, look, busy, enabled, expansion, true);
+        if (built.spinner) {
+            spinNode = built.spinner;
+            if (!spinStart)
+                spinStart = micros();
+        } else if (enabled) {
+            const float savedX = originX, savedY = originY;
+            originX += x;
+            originY += y;
+            action(*built.row, {0.f, 0.f, w, built.height}, std::move(act), built.radius);
+            originX = savedX;
+            originY = savedY;
+            regions.back().pressNode = built.row;
+        }
+        return built.height;
+    }
+    // Shared LazerSettingsActionButton (compact 36px centered icon/spinner + bold label).
     void actionButton(Node &parent, Renderer &r, float x, float y, float w, string_view labelTxt,
-                      string_view iconSvg, Action act, bool active = false, bool enabled = true, bool busy = false) {
-        auto *row = child<Node>(parent);
-        place(*row, x, y, w, 40.f);
-        row->setTransformOrigin(w / 2.f, 20.f);
-        place(*box(*row, active ? selectedFill : look.face, 6.f), 0.f, 0.f, w, 40.f);
+                      string_view iconSvg, Action act, bool active = false, bool enabled = true, bool busy = false,
+                      bool danger = false) {
+        auto built = ui_controls::buildActionButton(parent, r, x, y, w, labelTxt, iconSvg, look, active, enabled, busy,
+                                                    danger, false, true);
+        if (built.spinner) {
+            spinNode = built.spinner;
+            if (!spinStart)
+                spinStart = micros();
+        }
         if (enabled) {
             const float savedX = originX, savedY = originY;
             originX += x;
             originY += y;
-            action(*row, {0.f, 0.f, w, 40.f}, std::move(act), 6.f);
+            action(*built.row, {0.f, 0.f, w, built.height}, std::move(act), built.radius, built.hoverColor);
             originX = savedX;
             originY = savedY;
-            regions.back().pressNode = row;
+            regions.back().pressNode = built.row;
         }
-        auto *lbl = label(*row, labelTxt, 11.f, enabled ? inkColor : secondary, FontWeight::Bold);
-        lbl->measure(r);
-        const bool hasLead = busy || !iconSvg.empty();
-        const float groupW = lbl->width() + (hasLead ? 14.f + 6.f : 0.f);
-        const float gx = round((w - groupW) / 2.f);
-        if (busy) {
-            // LazerLoadingRing-style rotating orbital dots next to the label.
-            auto *sp = child<Node>(*row);
-            place(*sp, gx, 13.f, 14.f, 14.f);
-            sp->setTransformOrigin(7.f, 7.f);
-            auto *ringBg = box(*sp, transparent, 7.f);
-            ringBg->setBorder(withAlpha(accent, .28f), 1.8f);
-            place(*ringBg, 0.f, 0.f, 14.f, 14.f);
-            place(*box(*sp, accent, 2.f), 5.f, 0.f, 4.f, 4.f);
-            spinNode = sp;
-            if (!spinStart)
-                spinStart = micros();
-        } else if (!iconSvg.empty()) {
-            svg(*row, r, string(iconSvg), 14.f, enabled ? inkColor : secondary)->setPosition(gx, 13.f);
-        }
-        lbl->setPosition(gx + (hasLead ? 20.f : 0.f), round(20.f - lbl->height() / 2.f));
     }
-    // Shared LazerSelectableRow (36px card, trailing check when selected).
+    // Shared LazerSelectableRow (36px card, trailing check when selected, bold only when selected).
     void selectableRow(Node &parent, Renderer &r, float x, float y, float w, string_view labelTxt,
                        string_view stateTxt, bool selected, Action act, optional<Color> stateColor = nullopt) {
-        auto *row = child<Node>(parent);
-        place(*row, x, y, w, 36.f);
-        row->setTransformOrigin(w / 2.f, 18.f);
-        place(*box(*row, selected ? selectedFill : look.face, 6.f), 0.f, 0.f, w, 36.f);
+        auto built =
+            ui_controls::buildSelectableRow(parent, r, x, y, w, labelTxt, stateTxt, selected, look, stateColor, true);
         const float savedX = originX, savedY = originY;
         originX += x;
         originY += y;
-        action(*row, {0.f, 0.f, w, 36.f}, std::move(act), 6.f);
+        action(*built.row, {0.f, 0.f, w, built.height}, std::move(act), built.radius);
         originX = savedX;
         originY = savedY;
-        regions.back().pressNode = row;
-        float rightEdge = w - 10.f;
-        if (selected) {
-            svg(*row, r, "check.svg", 14.f, accent)->setPosition(round(rightEdge - 14.f), 11.f);
-            rightEdge -= 20.f;
-        }
-        if (!stateTxt.empty()) {
-            auto *st = label(*row, stateTxt, 10.f, stateColor.value_or(selected ? accent : secondary),
-                             FontWeight::Normal);
-            st->measure(r);
-            st->setPosition(round(rightEdge - st->width()), round(18.f - st->height() / 2.f));
-            rightEdge -= st->width() + 8.f;
-        }
-        line(*row, r, labelTxt, 10.f, 18.f, max(1.f, rightEdge - 10.f), 11.f, FontWeight::Bold);
+        regions.back().pressNode = built.row;
     }
     // Shared SegmentedTabBar with dual-speed TrailIndicator (launcher::Trail).
     struct TabSpec {
@@ -1458,71 +1418,101 @@ class Flyout final : public Surface {
     }
     void batteryPanel(Renderer &r) {
         const auto &b = host.devices.battery;
-        const bool useHost = b.known && b.available;
-        const bool avail = useHost || host.status.battery >= 0;
-        const bool ready = useHost ? b.ready : host.status.battery >= 0;
-        const int pct = useHost ? b.percent : host.status.battery;
-        const bool charging = useHost ? b.charging : host.status.charging;
-        const bool full = useHost && b.full;
-        const bool plugged = useHost && b.pluggedIn;
-        const bool warn = useHost ? (b.low || b.critical) : (pct >= 0 && pct <= 20 && !charging);
+        const auto sum = power_policy::summarizeBattery(b, host.status);
+        const auto lid = power_policy::lidRowInfo(b);
+        const bool avail = sum.avail;
+        const bool ready = sum.ready;
+        const int pct = sum.percent;
         const Color amber = look.warning;
         const Color pink = look.error;
-        const Color stateColor = (charging || plugged) ? amber : warn ? pink : accent;
-        const string stateText = !avail       ? "无电池"
-                                 : !ready     ? "读取中"
-                                 : charging   ? "充电中"
-                                 : full       ? "已充满"
-                                 : plugged    ? "已接电源"
-                                 : b.critical ? "电量极低"
-                                 : b.low      ? "电量低"
-                                              : "使用电池";
-        const bool showRate = avail && ready && !(full && b.rateW <= 0.05) && b.rateW > 0.05;
-        const bool showTime = avail && ready && !full && b.timeSec > 0;
-        const float cardH = 68.f + (showRate ? 18.f : 0.f) + (showTime ? 18.f : 0.f) + ((showRate || showTime) ? 12.f : 0.f);
-        const float modeCardH = 56.f;
-        const float profileCardH = 56.f;
-        const float lidH = 44.f;
+        const Color stateColor = sum.tone == power_policy::BatterySummary::Tone::Charging ? amber
+                                 : sum.tone == power_policy::BatterySummary::Tone::Warning ? pink
+                                                                                           : accent;
+        const bool profileEditable = !host.config.managed && host.standalone != nullptr;
+        const bool energyEditable = !host.config.managed;
+        const bool lidEditable = lid.available && (host.config.managed || host.standalone != nullptr);
         const float w = 260.f;
         const float innerW = w - 16.f;
-        const float totalBodyH = 8.f + cardH + 8.f + modeCardH + 8.f + profileCardH + 8.f + lidH + 8.f;
-        rootPanel(w, 48.f + totalBodyH);
-        header(r, "电池", charging ? "battery-charging" : "battery-3", w, false, "battery");
+
+        const auto &cfg = host.config;
+        const string policy = power_policy::resolveEnergyMode(cfg.energyMode, cfg.reduceEffectsOnBattery);
+        const int profileIdx = b.powerGovernorMode == power_policy::kPowerModeOptions[0].first   ? 0
+                               : b.powerGovernorMode == power_policy::kPowerModeOptions[2].first ? 2
+                                                                                                 : 1;
+        const int energyIdx = policy == power_policy::kEnergyModeOptions[0].first   ? 0
+                              : policy == power_policy::kEnergyModeOptions[2].first ? 2
+                                                                                    : 1;
+        if (!flyoutModeInit) {
+            flyoutProfileSlide.jump(float(profileIdx));
+            flyoutEnergyModeSlide.jump(float(energyIdx));
+            flyoutEnergySlide.jump(flyoutEnergyOpen ? 1.f : 0.f);
+            flyoutModeInit = true;
+        }
+        if (flyoutEnergySlide.current < 1.f)
+            flyoutEnergyModeSlide.jump(float(energyIdx));
+        flyoutProfileSlide.target(float(profileIdx));
+        flyoutEnergyModeSlide.target(float(energyIdx));
+        flyoutEnergySlide.target(flyoutEnergyOpen ? 1.f : 0.f);
+        moving |= flyoutProfileSlide.current != flyoutProfileSlide.to ||
+                  flyoutEnergyModeSlide.current != flyoutEnergyModeSlide.to ||
+                  flyoutEnergySlide.current != flyoutEnergySlide.to;
+
+        // Pre-measure exact layout heights so rootPanel, clip, and inputRegion match content.
+        const float cardH =
+            68.f + (sum.showRate ? 18.f : 0.f) + (sum.showTime ? 18.f : 0.f) + ((sum.showRate || sum.showTime) ? 12.f : 0.f);
+        const float segH = ui_controls::segmentedModeHeight(true);
+        const float profileCardH = 26.f + segH;
+        const float discHdrH = ui_controls::actionRowHeight(true);
+        const float checkH = ui_controls::energyChecklistHeight(true);
+        const float fullEnergyBodyH = 6.f + segH + 6.f + checkH;
+        const float openFrac = clamp(flyoutEnergySlide.current, 0.f, 1.f);
+        const float energyDrawerH = round(fullEnergyBodyH * openFrac);
+        const float errH = flyoutPowerError.empty() ? 0.f : 22.f;
+        const float lidH = ui_controls::measureToggleCardHeight(r, innerW, lid.subtitle);
+        const float totalBodyH =
+            8.f + cardH + 8.f + profileCardH + 8.f + discHdrH + energyDrawerH + 8.f + errH + lidH + 8.f;
+        const float maxWinH = max(180.f, float(height()) - 16.f);
+        const bool scrollable = (48.f + totalBodyH) > maxWinH;
+        rootPanel(w, min(48.f + totalBodyH, maxWinH));
+        header(r, "电池", sum.charging ? "battery-charging" : "battery-3", w, false, "battery");
+        Node &body = scrollable ? pane(*bodyLayer, w, bodyHeight(), 0.f, totalBodyH, 0) : *bodyLayer;
+
         float y = 8.f;
-        place(*box(*bodyLayer, look.face, 6.f), 8.f, y, innerW, cardH);
+        place(*box(body, look.face, cardRadius), 8.f, y, innerW, cardH);
         if (!avail) {
-            line(*bodyLayer, r, b.reason.empty() ? "无电池" : b.reason, 20.f, y + 24.f, innerW - 24.f, 12.f,
+            line(body, r, b.reason.empty() ? "无电池" : b.reason, 20.f, y + 24.f, innerW - 24.f, 12.f,
                  FontWeight::Normal, true);
         } else {
-            auto pctLabel = label(*bodyLayer, ready && pct >= 0 ? to_string(pct) + "%" : "—", 24.f,
-                                  (charging || plugged) ? amber : warn ? pink : inkColor, FontWeight::Bold);
-            pctLabel->setFontFamily("monospace");
+            auto pctLabel = label(body, ready && pct >= 0 ? to_string(pct) + "%" : "—", 24.f,
+                                  (sum.charging || sum.plugged) ? amber : sum.warn ? pink : inkColor, FontWeight::Bold);
+            pctLabel->setFontFamily(host.config.monoFontFamily.empty() ? "monospace" : host.config.monoFontFamily);
             alignText(r, *pctLabel, 20.f, y + 24.f);
-            auto *stLbl = label(*bodyLayer, stateText, 11.f,
-                                (charging || plugged) ? amber : warn ? pink : secondary, FontWeight::SemiBold);
+            auto *stLbl = label(body, sum.stateText, 11.f,
+                                (sum.charging || sum.plugged) ? amber : sum.warn ? pink : secondary,
+                                FontWeight::SemiBold);
             stLbl->measure(r);
             stLbl->setPosition(round(w - 20.f - stLbl->width()), round(y + 24.f - stLbl->height() / 2.f));
-            place(*box(*bodyLayer, look.track, 3.f), 20.f, y + 48.f, innerW - 24.f, 6.f);
+            place(*box(body, look.track, 3.f), 20.f, y + 48.f, innerW - 24.f, 6.f);
             float fillW = ready && pct >= 0 ? (innerW - 24.f) * clamp(pct / 100.f, 0.f, 1.f) : 0.f;
             if (fillW > 0)
-                place(*box(*bodyLayer, stateColor, 3.f), 20.f, y + 48.f, fillW, 6.f);
+                place(*box(body, stateColor, 3.f), 20.f, y + 48.f, fillW, 6.f);
             float ty = y + 66.f;
-            if (showRate || showTime) {
-                place(*box(*bodyLayer, withAlpha(secondary, .2f)), 20.f, ty - 4.f, innerW - 24.f, 1.f);
-                if (showRate) {
-                    line(*bodyLayer, r, charging ? "充电功率" : "放电功率", 20.f, ty + 8.f, 120.f, 10.f,
+            if (sum.showRate || sum.showTime) {
+                place(*box(body, withAlpha(secondary, .2f)), 20.f, ty - 4.f, innerW - 24.f, 1.f);
+                if (sum.showRate) {
+                    line(body, r, sum.charging ? "充电功率" : "放电功率", 20.f, ty + 8.f, 120.f, 10.f,
                          FontWeight::Normal, true);
-                    auto *v = label(*bodyLayer, formatWatts(b.rateW), 10.f, inkColor, FontWeight::Normal);
-                    v->setFontFamily("monospace");
+                    auto *v = label(body, sum.rateText, 10.f, inkColor, FontWeight::Normal);
+                    v->setFontFamily(host.config.monoFontFamily.empty() ? "monospace" : host.config.monoFontFamily);
                     v->measure(r);
                     v->setPosition(round(w - 20.f - v->width()), round(ty + 8.f - v->height() / 2.f));
                     ty += 18.f;
                 }
-                if (showTime) {
-                    line(*bodyLayer, r, charging ? "预计充满" : "预计剩余", 20.f, ty + 8.f, 120.f, 10.f,
+                if (sum.showTime) {
+                    line(body, r, sum.charging ? "预计充满" : "预计剩余", 20.f, ty + 8.f, 120.f, 10.f,
                          FontWeight::Normal, true);
-                    auto *v = label(*bodyLayer, formatDuration(b.timeSec), 10.f, inkColor, FontWeight::Normal);
-                    v->setFontFamily("monospace");
+                    auto *v = label(body, sum.timeText, 10.f, inkColor, FontWeight::Normal);
+                    v->setFontFamily(host.config.monoFontFamily.empty() ? "monospace" : host.config.monoFontFamily);
                     v->measure(r);
                     v->setPosition(round(w - 20.f - v->width()), round(ty + 8.f - v->height() / 2.f));
                 }
@@ -1530,70 +1520,81 @@ class Flyout final : public Surface {
         }
         y += cardH + 8.f;
 
-        // Visual power-saving (reduced motion) mode selector.
+        // Shared power mode selector (no duplicate right-side active profile label).
+        line(body, r, "电源模式", 12.f, y + 11.f, innerW - 8.f, 12.f, FontWeight::Bold);
+        y += 26.f;
         {
-            place(*box(*bodyLayer, look.face, 6.f), 8.f, y, innerW, modeCardH);
-            const string &rm = host.config.reducedMotionMode;
-            const bool activeNow = reduce;
-            const string rmStatus = (rm == "on")     ? "已开启"
-                                    : (rm == "auto") ? (activeNow ? "省电中" : "插电待命")
-                                                     : "已关闭";
-            line(*bodyLayer, r, "省电模式", 20.f, y + 14.f, 130.f, 12.f, FontWeight::Normal);
-            auto *st = label(*bodyLayer, rmStatus, 10.f, activeNow ? accent : secondary, FontWeight::SemiBold);
-            st->measure(r);
-            st->setPosition(round(w - 20.f - st->width()), round(y + 14.f - st->height() / 2.f));
-            static constexpr pair<const char *, const char *> opts[3] = {
-                {"off", "关闭"}, {"auto", "自动"}, {"on", "开启"}};
-            const float gap = 6.f;
-            const float pillW = (innerW - 24.f - 2.f * gap) / 3.f;
-            for (int i = 0; i < 3; ++i) {
-                const bool sel = (rm == opts[i].first);
-                const float px0 = 20.f + float(i) * (pillW + gap);
-                const float py0 = y + 26.f;
-                place(*box(*bodyLayer, sel ? selectedFill : look.track, 4.f), px0, py0, pillW, 22.f);
-                action(*bodyLayer, {px0, py0, pillW, 22.f}, {Action::ReducedMotionSet, i, Audio::Output, 0, opts[i].first},
-                       4.f);
-                auto *pl = label(*bodyLayer, opts[i].second, 10.f, sel ? inkColor : secondary,
-                                 sel ? FontWeight::Bold : FontWeight::Normal);
-                alignText(r, *pl, px0 + pillW / 2.f, py0 + 11.f, true);
+            auto seg = ui_controls::buildSegmentedMode(body, r, 8.f, y, innerW, power_policy::kPowerModeOptions,
+                                                       flyoutProfileSlide.current, look, profileEditable, true);
+            if (profileEditable) {
+                for (int i = 0; i < 3; ++i) {
+                    const auto &it = seg.items[size_t(i)];
+                    action(body, {it.x, it.y, it.w, it.h},
+                           {Action::PowerProfileSet, i, Audio::Output, 0, power_policy::kPowerModeOptions[size_t(i)].first},
+                           it.radius, it.hoverColor);
+                }
             }
-            y += modeCardH + 8.f;
+            y += seg.height + 8.f;
         }
 
-        // apu-ac-cap governor mode: auto follows AC state, forced modes pin the profile.
+        // Shared UI energy-saving disclosure ("界面节能"), strictly separate from appearance.reducedMotionMode.
         {
-            place(*box(*bodyLayer, look.face, 6.f), 8.f, y, innerW, profileCardH);
-            const string profLabel = !b.powerProfileAvailable            ? "未知"
-                                     : b.powerProfile == "power-saver"   ? "节能"
-                                     : b.powerProfile == "performance"   ? "性能"
-                                                                         : "平衡";
-            const string statusLabel = b.powerGovernorMode == "auto" ? profLabel + "·跟随电源" : profLabel;
-            line(*bodyLayer, r, "电源模式", 20.f, y + 14.f, 130.f, 12.f, FontWeight::Normal);
-            auto *st = label(*bodyLayer, statusLabel, 10.f,
-                             b.powerProfile == "power-saver" ? accent : secondary, FontWeight::SemiBold);
-            st->measure(r);
-            st->setPosition(round(w - 20.f - st->width()), round(y + 14.f - st->height() / 2.f));
-            static constexpr pair<const char *, const char *> modes[3] = {
-                {"power-saver", "省电"}, {"auto", "自动"}, {"performance", "高性能"}};
-            const float gap = 6.f;
-            const float pillW = (innerW - 24.f - 2.f * gap) / 3.f;
-            for (int i = 0; i < 3; ++i) {
-                const bool sel = (b.powerGovernorMode == modes[i].first);
-                const float px0 = 20.f + float(i) * (pillW + gap);
-                const float py0 = y + 26.f;
-                place(*box(*bodyLayer, sel ? selectedFill : look.track, 4.f), px0, py0, pillW, 22.f);
-                action(*bodyLayer, {px0, py0, pillW, 22.f},
-                       {Action::PowerProfileSet, i, Audio::Output, 0, modes[i].first}, 4.f);
-                auto *pl = label(*bodyLayer, modes[i].second, 10.f, sel ? inkColor : secondary,
-                                 sel ? FontWeight::Bold : FontWeight::Normal);
-                alignText(r, *pl, px0 + pillW / 2.f, py0 + 11.f, true);
+            actionRow(body, r, 8.f, y, innerW, "界面节能", "power.svg", {Action::EnergyFold}, false, true, openFrac);
+            y += discHdrH;
+            if (energyDrawerH > 0.5f) {
+                auto *clip = child<Node>(body);
+                place(*clip, 8.f, y, innerW, energyDrawerH);
+                clip->setClipChildren(true);
+                const float savedOx = originX, savedOy = originY;
+                originX = savedOx + 8.f;
+                originY = savedOy + y;
+                const size_t first = regions.size();
+                float dy = 6.f;
+                auto seg = ui_controls::buildSegmentedMode(*clip, r, 0.f, dy, innerW, power_policy::kEnergyModeOptions,
+                                                           flyoutEnergyModeSlide.current, look, energyEditable, true);
+                if (energyEditable) {
+                    for (int i = 0; i < 3; ++i) {
+                        const auto &it = seg.items[size_t(i)];
+                        action(*clip, {it.x, it.y, it.w, it.h},
+                               {Action::EnergyModeSet, i, Audio::Output, 0,
+                                power_policy::kEnergyModeOptions[size_t(i)].first},
+                               it.radius, it.hoverColor);
+                    }
+                }
+                dy += seg.height + 6.f;
+                const std::array<bool, 3> vals{cfg.energyMotion, cfg.energyGlow, cfg.energySpectrum};
+                auto chk =
+                    ui_controls::buildEnergyChecklistCard(*clip, r, 0.f, dy, innerW, vals, look, energyEditable, true);
+                if (energyEditable) {
+                    for (int i = 0; i < 3; ++i) {
+                        const auto [ry, rh] = chk.rowSpans[size_t(i)];
+                        action(*clip, {0.f, ry, innerW, rh},
+                               {Action::EnergyOptionToggle, i, Audio::Output, 0,
+                                power_policy::kEnergySubOptions[size_t(i)].first},
+                               chk.radius);
+                    }
+                }
+                // Only exposed drawer rows may intercept clicks; collapse hides hits immediately.
+                const float edge = originY + energyDrawerH;
+                for (size_t i = first; i < regions.size(); ++i) {
+                    auto &rect = regions[i].rect;
+                    rect.h = flyoutEnergySlide.to > 0.f ? clamp(edge - rect.y, 0.f, rect.h) : 0.f;
+                }
+                originX = savedOx;
+                originY = savedOy;
+                y += energyDrawerH;
             }
-            y += profileCardH + 8.f;
+            y += 8.f;
         }
 
-        toggleRow(*bodyLayer, r, 8.f, y, innerW,
-                  b.lidAvailable ? (b.lidReason.empty() ? "合盖关屏不休眠" : b.lidReason) : "合盖策略不可用",
-                  b.lidAvailable && b.lidEnabled, {Action::LidToggle}, b.lidAvailable);
+        if (!flyoutPowerError.empty()) {
+            auto *el = label(body, flyoutPowerError, 11.f, look.error, FontWeight::Normal);
+            el->setMaxWidth(innerW - 8.f);
+            alignText(r, *el, 12.f, y + 8.f);
+            y += errH;
+        }
+
+        toggleRow(body, r, 8.f, y, innerW, lid.title, lid.active, {Action::LidToggle}, lidEditable, lid.subtitle);
     }
     void networkPanel(Renderer &r) {
         const auto &n = host.devices.network;
@@ -1660,19 +1661,18 @@ class Flyout final : public Surface {
         toggleRow(body, r, 8.f, y, innerW, "Wi-Fi", wifiOn, {Action::WifiToggle}, n.wifiAvailable || !n.known);
         y += 52.f;
         if (!wifiPromptSsid.empty()) {
-            // Inline Wi-Fi password row (BarPopupActions.qml wifiPasswordPanel).
-            auto *pwCard = box(body, look.face, 5.f);
-            pwCard->setBorder(accent, 1.5f);
-            place(*pwCard, 8.f, y, innerW, 48.f);
-            glyph(body, r, "lock", 24.f, y + 24.f, 15.f, accent);
-            string masked;
-            for (size_t i = 0; i < wifiPassword.size(); ++i)
-                masked += "•";
-            const bool emptyPw = masked.empty();
-            line(body, r, emptyPw ? ("输入 " + wifiPromptSsid + " 密码…") : masked, 38.f, y + 24.f, innerW - 108.f,
-                 11.f, FontWeight::Normal, emptyPw);
-            action(body, {w - 72.f, y + 8.f, 28.f, 32.f}, {Action::WifiPasswordSubmit}, 4.f);
-            svg(body, r, "check.svg", 14.f, emptyPw ? secondary : accent)->setPosition(w - 65.f, y + 17.f);
+            // Shared password well + compact submit/cancel controls (empty submit disabled).
+            place(*box(body, look.face, cardRadius), 8.f, y, innerW, 48.f);
+            glyph(body, r, "lock", 22.f, y + 24.f, 14.f, accent);
+            ui_controls::buildPasswordWell(body, r, 34.f, y + 7.f, innerW - 104.f, 34.f, wifiPassword,
+                                           "输入 " + wifiPromptSsid + " 密码…", true, false, look);
+            const bool canSubmit = !wifiPassword.empty();
+            auto *subBtn = child<Node>(body);
+            place(*subBtn, w - 72.f, y + 8.f, 28.f, 32.f);
+            subBtn->setOpacity(canSubmit ? 1.f : kDisabledButtonOpacity);
+            if (canSubmit)
+                action(body, {w - 72.f, y + 8.f, 28.f, 32.f}, {Action::WifiPasswordSubmit}, 4.f);
+            svg(*subBtn, r, "check.svg", 14.f, canSubmit ? accent : secondary)->setPosition(7.f, 9.f);
             action(body, {w - 40.f, y + 8.f, 28.f, 32.f}, {Action::WifiPasswordCancel}, 4.f);
             glyph(body, r, "x", w - 26.f, y + 24.f, 14.f, secondary);
             y += 56.f;
@@ -1695,8 +1695,8 @@ class Flyout final : public Surface {
                 y -= 6.f;
             }
             y += 8.f;
-            actionButton(body, r, 8.f, y, innerW, n.scanning ? "正在扫描…" : "扫描设备", "search.svg",
-                         {Action::WifiScan}, n.scanning, true, n.scanning);
+            actionRow(body, r, 8.f, y, innerW, n.scanning ? "正在扫描…" : "扫描网络", "search.svg",
+                      {Action::WifiScan}, n.scanning, true);
         }
     }
     void bluetoothPanel(Renderer &r) {
@@ -1731,8 +1731,9 @@ class Flyout final : public Surface {
         auto &body = pane(*bodyLayer, w, bodyHeight(), pinnedTop, pageLen, 0);
         float y = 0.f;
         if (!avail) {
-            alignText(r, *label(body, bt.reason.empty() ? "无蓝牙适配器" : bt.reason, 11.f, secondary), w / 2.f,
-                      y + 14.f, true);
+            auto *errLbl = label(body, bt.reason.empty() ? "无蓝牙适配器" : bt.reason, 11.f, secondary);
+            errLbl->setMaxWidth(innerW - 16.f);
+            alignText(r, *errLbl, w / 2.f, y + 14.f, true);
             return;
         }
         if (!on)
@@ -1752,8 +1753,8 @@ class Flyout final : public Surface {
             y -= 8.f;
         }
         y += 8.f;
-        actionButton(body, r, 8.f, y, innerW, bt.scanning ? "正在扫描…" : "扫描设备", "search.svg", {Action::BtScan},
-                     bt.scanning, true, bt.scanning);
+        actionRow(body, r, 8.f, y, innerW, bt.scanning ? "正在扫描…" : "扫描附近设备", "search.svg",
+                  {Action::BtScan}, bt.scanning, true);
     }
     void clearCtxHandles() {
         ctxHeaderNode = ctxPageClip = nullptr;
@@ -1835,12 +1836,11 @@ class Flyout final : public Surface {
                 const bool nextVal = v.is_boolean() ? v.get<bool>() : live.spec.defaultBool;
                 live.toggleVal = nextVal;
                 live.isDefault = (nextVal == live.spec.defaultBool);
-                if (live.toggleCapsule) {
-                    live.toggleCapsule->setFill(nextVal ? accent : look.track);
-                    if (nextVal)
-                        live.toggleCapsule->setBorder(accent, 1.5f);
-                    else
-                        live.toggleCapsule->clearBorder();
+                if (live.toggleSw.track) {
+                    ui_controls::syncSwitch(live.toggleSw, live.toggleX, live.toggleY, nextVal, look);
+                    for (auto &reg : regions)
+                        if (reg.action.type == Action::CtxSettingToggle && reg.action.key == live.spec.settingKey)
+                            reg.toggleChecked = nextVal;
                 }
             } else if (live.spec.kind == WidgetControlSpec::Kind::Slider) {
                 const int nextVal = clamp(v.is_number() ? int(lround(v.get<double>())) : live.spec.defaultInt,
@@ -2192,18 +2192,21 @@ class Flyout final : public Surface {
                         const bool val = liveVal.is_boolean() ? liveVal.get<bool>() : spec.defaultBool;
                         live.toggleVal = val;
                         live.isDefault = (val == spec.defaultBool);
-                        auto *capsule = box(*cardNode, val ? accent : look.toggleOff, 10.f);
-                        if (val)
-                            capsule->setBorder(accent, 1.5f);
-                        place(*capsule, bodyW - innerPad - 44.f, 12.f, 44.f, 20.f);
+                        const float swX = bodyW - innerPad - ui_controls::kSwitchTrackW;
+                        const float swY = 12.f;
+                        auto sw = ui_controls::mountSwitch(*cardNode, swX, swY, val, look);
                         line(*cardNode, r, spec.label, innerPad, 22.f, bodyW - innerPad * 2.f - 54.f, 13.f);
-                        live.toggleCapsule = capsule;
+                        live.toggleSw = sw;
+                        live.toggleX = swX;
+                        live.toggleY = swY;
                         if (isIn && regEnabled) {
                             originX = baseOx + pad;
                             originY = baseOy + clipTop + y;
                             action(*cardNode, {0.f, 0.f, bodyW, mainH},
                                    {Action::CtxSettingToggle, 0, Audio::Output, 0, string(spec.settingKey)}, cardR);
-                            regions.back().toggleCapsule = capsule;
+                            regions.back().toggleSw = sw;
+                            regions.back().toggleX = swX;
+                            regions.back().toggleY = swY;
                             regions.back().toggleChecked = val;
                         }
                     } else if (spec.kind == WidgetControlSpec::Kind::Slider) {
@@ -2887,6 +2890,7 @@ class Flyout final : public Surface {
     void updateHover() {
         auto h = hit();
         highlight = h ? optional(h->action) : nullopt;
+        highlightIdx = h ? int(h - regions.data()) : -1;
         if (leafDismissPending) {
             hoveredParent = -2;
             submenuDue = 0;
@@ -3112,6 +3116,7 @@ class Flyout final : public Surface {
         if (!keyboardMode) {
             auto h = hit();
             highlight = h ? optional(h->action) : nullopt;
+            highlightIdx = h ? int(h - regions.data()) : -1;
         }
         if (!pinned && !closing) {
             vector<InputRect> next{mainRect.input()};
@@ -3266,6 +3271,16 @@ class Flyout final : public Surface {
                 refresh();
             }
         }
+        if (owner.type == Control::Battery) {
+            bool batMoving = false;
+            batMoving |= flyoutEnergySlide.advance(slowMs, reduce, Ease::OutCubic);
+            batMoving |= flyoutProfileSlide.advance(barFillSettle, reduce);
+            batMoving |= flyoutEnergyModeSlide.advance(barFillSettle, reduce);
+            if (batMoving) {
+                moving = true;
+                dirty = true;
+            }
+        }
         if (owner.type == Control::Context && ctxHeaderNode && ctxPageClip) {
             if (ctxSwapActive) {
                 moving |= ctxSlide.advance(slowMs, reduce, Ease::OutCubic);
@@ -3337,11 +3352,8 @@ class Flyout final : public Surface {
                         live.swatchRings[oi]->setOpacity(sh ? 0.35f : 0.f);
                     }
                 }
-                if (live.cardBg && live.spec.kind != WidgetControlSpec::Kind::Choice) {
-                    const bool ch = highlight && highlight->key == live.spec.settingKey &&
-                                    highlight->type != Action::CtxSettingReset;
-                    live.cardBg->setFill(ch ? look.hoverFill : look.face);
-                }
+                if (live.cardBg)
+                    live.cardBg->setFill(look.face);
             }
         }
         if (owner.type == Control::Hint && hintView && hintView->mounted()) {
@@ -3395,10 +3407,14 @@ class Flyout final : public Surface {
                 moving |= needs || (enabled && (!sp.idle() || sp.pulse() > .001f));
             }
         }
-        for (auto &h : regions) {
+        const Region *hoveredPtr = keyboardMode ? nullptr : hit();
+        for (size_t ri = 0; ri < regions.size(); ++ri) {
+            auto &h = regions[ri];
             bool parent = !collapsing && !h.column && h.action.type == Action::Submenu && !path.empty() &&
                           path.back() == h.action.id;
-            h.level.target(highlight == h.action || parent ? 1 : 0);
+            const bool isHover =
+                keyboardMode ? (int(ri) == highlightIdx && highlight == h.action) : (hoveredPtr == &h);
+            h.level.target(isHover || parent ? 1 : 0);
             moving |= h.level.advance(fast, reduce);
             h.hover->setOpacity(h.level.current);
             if (h.pressNode) {
@@ -3406,11 +3422,8 @@ class Flyout final : public Surface {
                 moving |= h.pressT.advance(fast, reduce);
                 h.pressNode->setScale(h.pressT.current);
             }
-            if (h.toggleCapsule && !h.toggleChecked) {
-                if (h.level.current > .01f)
-                    h.toggleCapsule->setBorder(withAlpha(accent, h.level.current), 1.5f);
-                else
-                    h.toggleCapsule->clearBorder();
+            if (h.toggleSw.track && !h.toggleChecked) {
+                ui_controls::syncSwitch(h.toggleSw, h.toggleX, h.toggleY, false, look, h.level.current);
             }
             if (h.slider.track) {
                 moving |= h.slider.draw(h.pulse, look, reduce || closing);
@@ -3806,11 +3819,27 @@ class Flyout final : public Surface {
             else if (host.standalone)
                 host.standalone->toggleLid();
             break;
-        case Action::ReducedMotionSet:
+        case Action::EnergyFold:
+            flyoutEnergyOpen = !flyoutEnergyOpen;
+            flyoutEnergySlide.target(flyoutEnergyOpen ? 1.f : 0.f);
+            refresh();
+            break;
+        case Action::EnergyModeSet:
+        case Action::EnergyOptionToggle:
             if (!host.config.managed && !a.key.empty()) {
-                auto written = ConfigStore::set("settings", "appearance.reducedMotionMode", nlohmann::json(a.key).dump());
-                if (written.ok && host.onStandaloneConfigChanged)
+                flyoutPowerError.clear();
+                bool changed = false;
+                auto written = ConfigStore::update("settings", [&](nlohmann::ordered_json &doc) {
+                    changed = a.type == Action::EnergyModeSet
+                                  ? power_policy::applyEnergyModeUpdate(doc, a.key)
+                                  : power_policy::applyEnergyOptionToggle(doc, a.key);
+                });
+                if (!written.ok || !changed) {
+                    flyoutPowerError = "未能保存节能设置";
+                } else if (host.onStandaloneConfigChanged) {
                     host.onStandaloneConfigChanged();
+                }
+                refresh();
             }
             break;
         case Action::PowerProfileSet:
@@ -4448,16 +4477,21 @@ class Flyout final : public Surface {
         }
         if (regions.empty())
             return;
-        int i = 0;
-        for (; i < int(regions.size()); ++i)
-            if (regions[i].action == highlight)
-                break;
+        int i = (highlightIdx >= 0 && highlightIdx < int(regions.size()) && regions[highlightIdx].action == highlight)
+                    ? highlightIdx
+                    : 0;
+        if (regions[i].action != highlight) {
+            for (i = 0; i < int(regions.size()); ++i)
+                if (regions[i].action == highlight)
+                    break;
+        }
         if (e.sym == XKB_KEY_Down || e.sym == XKB_KEY_Up || e.sym == XKB_KEY_Tab) {
             int direction = e.sym == XKB_KEY_Up ? -1 : 1;
             int count = regions.size();
             i = i == count ? (direction == 1 ? 0 : count - 1) : (i + count + direction) % count;
             auto &h = regions[i];
             highlight = h.action;
+            highlightIdx = i;
             keyboardMode = true;
             submenuDue = 0;
             auto bounds = h.column ? subRect : mainRect;

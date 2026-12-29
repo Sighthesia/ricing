@@ -247,15 +247,7 @@ void RightSidebar::Impl::addAction(Node &n, SRect rect, SAction a, float radius,
 }
 
 void RightSidebar::Impl::addSpinner(Node &parent, float x, float y, float size) {
-    auto *sp = child<Node>(parent);
-    place(*sp, x, y, size, size);
-    sp->setTransformOrigin(size / 2.f, size / 2.f);
-    auto *ringBg = box(*sp, transparent, size / 2.f);
-    ringBg->setBorder(withAlpha(accent, .28f), 1.8f);
-    place(*ringBg, 0.f, 0.f, size, size);
-    const float dot = max(3.f, round(size * 0.28f));
-    place(*box(*sp, accent, dot / 2.f), round((size - dot) / 2.f), 0.f, dot, dot);
-    spinNodes.push_back(sp);
+    spinNodes.push_back(ui_controls::addSpinner(parent, x, y, size, look));
     if (!spinStart)
         spinStart = micros();
 }
@@ -407,162 +399,87 @@ float RightSidebar::Impl::finishSection(SectionBuild &sb, float bodyContentH, fl
 void RightSidebar::Impl::splitSliderRow(Node &parent, Renderer &r, float x, float y, float w, string_view labelTxt,
                                         string_view valueTxt, float frac, SAction act, int sliderVal, bool muted,
                                         bool enabled, SRegion::Layer layer) {
-    auto *card = box(parent, cardBg, 6.f);
-    place(*card, x, y, w, 52.f);
-    if (!enabled)
-        card->setOpacity(0.55f);
-    const float contentW = max(1.f, w - 24.f);
-    const float trackW = min(210.f, floor(contentW * 0.54f));
-    const float labelMaxW = max(1.f, contentW - trackW - 8.f);
-    auto *lbl = label(parent, labelTxt, 11.f, look.inactive, FontWeight::Normal);
-    lbl->setMaxWidth(labelMaxW);
-    alignText(r, *lbl, x + 12.f, y + 17.f);
-    auto *val = label(parent, valueTxt, 14.f, (muted || !enabled) ? secondary : inkColor, FontWeight::SemiBold);
-    val->setFontFamily(host.config.monoFontFamily.empty() ? "monospace" : host.config.monoFontFamily);
-    val->setMaxWidth(labelMaxW);
-    alignText(r, *val, x + 12.f, y + 35.f);
-    const float tx = x + w - 12.f - trackW;
-    const float ty = y + 11.f;
-    if (enabled)
-        addAction(parent, {tx, ty, trackW, 30.f}, std::move(act), 4.f, layer);
-    auto *track = child<Node>(parent);
-    place(*track, tx, ty, trackW, 30.f);
-    track->setTransformOrigin(trackW / 2.f, 15.f);
-    if (!enabled)
-        track->setOpacity(0.5f);
-    place(*box(*track, look.track, 4.f), 0.f, 0.f, trackW, 30.f);
-    constexpr float rangePad = 8.f;
-    const float fillW = rangePad + clamp(frac, 0.f, 1.f) * max(0.f, trackW - 2.f * rangePad);
-    auto *fill = box(*track, (muted || !enabled) ? secondary : accent, 4.f);
-    place(*fill, 0.f, 0.f, fillW, 30.f);
-    const float thumbX = clamp(fillW - 5.f, 0.f, max(0.f, trackW - 10.f));
-    place(*box(*track, (muted || !enabled) ? secondary : look.sliderThumb, 5.f), thumbX, 0.f, 10.f, 30.f);
-    if (enabled)
-        regions.back().slider = {track, fill, sliderVal};
-}
-
-Box *RightSidebar::Impl::switchTrack(Node &row, float w, float y, bool checked) {
-    auto *track = box(row, checked ? accent : look.toggleOff, 10.f);
-    place(*track, w - 56.f, y, 44.f, 20.f);
-    place(*box(row, checked ? look.onPrimary : secondary, 7.f), w - (checked ? 29.f : 53.f), y + 3.f, 14.f, 14.f);
-    return track;
+    auto built = ui_controls::buildSplitSliderRow(parent, r, x, y, w, labelTxt, valueTxt, frac, look,
+                                                  host.config.monoFontFamily, muted, enabled);
+    if (enabled) {
+        addAction(parent, {built.layout.trackX, built.layout.trackY, built.layout.trackW, built.layout.trackH},
+                  std::move(act), built.radius, layer);
+        regions.back().slider = {built.track, built.fill, sliderVal};
+    }
 }
 
 void RightSidebar::Impl::toggleRow(Node &parent, Renderer &r, float x, float y, float w, string_view labelTxt,
                                    bool checked, SAction act, bool enabled, SRegion::Layer layer) {
-    auto *row = child<Node>(parent);
-    place(*row, x, y, w, 44.f);
-    row->setTransformOrigin(w / 2.f, 22.f);
-    if (!enabled)
-        row->setOpacity(0.55f);
-    place(*box(*row, cardBg, 6.f), 0.f, 0.f, w, 44.f);
-    auto *capsule = switchTrack(*row, w, 12.f, checked);
+    auto built = ui_controls::buildToggleCard(parent, r, x, y, w, labelTxt, {}, checked, look, enabled, false);
     if (enabled) {
         const float sx = originX, sy = originY;
         originX += x;
         originY += y;
-        addAction(*row, {0.f, 0.f, w, 44.f}, std::move(act), 6.f, layer);
+        addAction(*built.row, {0.f, 0.f, w, built.height}, std::move(act), built.radius, layer);
         originX = sx;
         originY = sy;
-        regions.back().pressNode = row;
-        regions.back().toggleCapsule = capsule;
+        regions.back().pressNode = built.row;
+        regions.back().toggleSw = built.sw;
+        regions.back().toggleX = w - 12.f - ui_controls::kSwitchTrackW;
+        regions.back().toggleY = round((built.height - ui_controls::kSwitchTrackH) * 0.5f);
         regions.back().toggleChecked = checked;
     }
-    line(*row, r, labelTxt, 12.f, 22.f, w - 76.f, 13.f, FontWeight::Normal, !enabled);
 }
 
 void RightSidebar::Impl::twoLineToggleRow(Node &parent, Renderer &r, float x, float y, float w, string_view titleTxt,
                                           string_view subTxt, bool checked, SAction act, bool enabled,
                                           SRegion::Layer layer) {
-    auto *row = child<Node>(parent);
-    place(*row, x, y, w, 48.f);
-    row->setTransformOrigin(w / 2.f, 24.f);
-    if (!enabled)
-        row->setOpacity(0.55f);
-    place(*box(*row, cardBg, 6.f), 0.f, 0.f, w, 48.f);
-    auto *capsule = switchTrack(*row, w, 14.f, checked);
+    auto built = ui_controls::buildToggleCard(parent, r, x, y, w, titleTxt, subTxt, checked, look, enabled, false);
     if (enabled) {
         const float sx = originX, sy = originY;
         originX += x;
         originY += y;
-        addAction(*row, {0.f, 0.f, w, 48.f}, std::move(act), 6.f, layer);
+        addAction(*built.row, {0.f, 0.f, w, built.height}, std::move(act), built.radius, layer);
         originX = sx;
         originY = sy;
-        regions.back().pressNode = row;
-        regions.back().toggleCapsule = capsule;
+        regions.back().pressNode = built.row;
+        regions.back().toggleSw = built.sw;
+        regions.back().toggleX = w - 12.f - ui_controls::kSwitchTrackW;
+        regions.back().toggleY = round((built.height - ui_controls::kSwitchTrackH) * 0.5f);
         regions.back().toggleChecked = checked;
     }
-    line(*row, r, titleTxt, 12.f, 17.f, w - 76.f, 12.f, FontWeight::Normal, !enabled);
-    line(*row, r, subTxt, 12.f, 33.f, w - 76.f, 10.f, FontWeight::Normal, true);
 }
 
 void RightSidebar::Impl::actionButton(Node &parent, Renderer &r, float x, float y, float w, string_view labelTxt,
                                       string_view iconSvg, SAction act, bool active, bool enabled, bool busy,
                                       bool danger, SRegion::Layer layer) {
-    auto *row = child<Node>(parent);
-    place(*row, x, y, w, 38.f);
-    row->setTransformOrigin(w / 2.f, 19.f);
-    if (!enabled)
-        row->setOpacity(0.5f);
     const bool selected = active && act.type == SAction::ProfileMethodSet;
-    const bool primary = active && enabled && !danger && !selected;
-    const Color fill = danger ? blendColor(look.controlSurface, errorCol, .10f)
-                              : selected ? selectedFill : primary ? accent : actionBg;
-    auto *bg = box(*row, fill, 5.f);
-    place(*bg, 0.f, 0.f, w, 38.f);
+    auto built = ui_controls::buildActionButton(parent, r, x, y, w, labelTxt, iconSvg, look, active, enabled, busy,
+                                                danger, selected, false);
+    if (built.spinner) {
+        spinNodes.push_back(built.spinner);
+        if (!spinStart)
+            spinStart = micros();
+    }
     if (enabled) {
         const float sx = originX, sy = originY;
         originX += x;
         originY += y;
-        addAction(*row, {0.f, 0.f, w, 38.f}, std::move(act), 5.f, layer);
+        addAction(*built.row, {0.f, 0.f, w, built.height}, std::move(act), built.radius, layer);
         originX = sx;
         originY = sy;
-        regions.back().pressNode = row;
-        if (primary)
-            regions.back().hover->setFill(primaryHover);
+        regions.back().pressNode = built.row;
+        regions.back().hover->setFill(built.hoverColor);
     }
-    const Color fg = danger ? errorCol : primary ? look.onPrimary : enabled ? inkColor : secondary;
-    auto *lbl = label(*row, labelTxt, 12.f, fg, FontWeight::Bold);
-    lbl->setMaxWidth(max(1.f, w - (iconSvg.empty() && !busy ? 12.f : 34.f)));
-    lbl->measure(r);
-    const bool hasLead = busy || !iconSvg.empty();
-    const float groupW = lbl->width() + (hasLead ? 20.f : 0.f);
-    const float gx = round((w - groupW) / 2.f);
-    if (busy) {
-        addSpinner(*row, gx, 12.f, 14.f);
-    } else if (!iconSvg.empty()) {
-        sidebarSvg(*row, r, iconSvg, 14.f, fg)->setPosition(gx, 12.f);
-    }
-    lbl->setPosition(gx + (hasLead ? 20.f : 0.f), round(19.f - lbl->height() / 2.f));
 }
 
 void RightSidebar::Impl::selectableRow(Node &parent, Renderer &r, float x, float y, float w, string_view labelTxt,
                                        string_view stateTxt, bool selected, SAction act, optional<Color> stateColor,
                                        SRegion::Layer layer) {
-    auto *row = child<Node>(parent);
-    place(*row, x, y, w, 36.f);
-    row->setTransformOrigin(w / 2.f, 18.f);
-    place(*box(*row, selected ? selectedFill : cardBg, 6.f), 0.f, 0.f, w, 36.f);
+    auto built =
+        ui_controls::buildSelectableRow(parent, r, x, y, w, labelTxt, stateTxt, selected, look, stateColor, false);
     const float sx = originX, sy = originY;
     originX += x;
     originY += y;
-    addAction(*row, {0.f, 0.f, w, 36.f}, std::move(act), 6.f, layer);
+    addAction(*built.row, {0.f, 0.f, w, built.height}, std::move(act), built.radius, layer);
     originX = sx;
     originY = sy;
-    regions.back().pressNode = row;
-    float rightEdge = w - 12.f;
-    if (selected) {
-        svg(*row, r, "check.svg", 14.f, accent)->setPosition(round(rightEdge - 14.f), 11.f);
-        rightEdge -= 20.f;
-    }
-    if (!stateTxt.empty()) {
-        auto *st = label(*row, stateTxt, 11.f, stateColor.value_or(selected ? accent : secondary), FontWeight::Normal);
-        st->measure(r);
-        st->setPosition(round(rightEdge - st->width()), round(18.f - st->height() / 2.f));
-        rightEdge -= st->width() + 8.f;
-    }
-    line(*row, r, labelTxt, 12.f, 18.f, max(1.f, rightEdge - 12.f), 12.f,
-         selected ? FontWeight::Bold : FontWeight::Normal);
+    regions.back().pressNode = built.row;
 }
 
 static bool validEventTime(string_view time) {
@@ -603,8 +520,7 @@ void RightSidebar::Impl::textFieldRow(Node &parent, Renderer &r, float x, float 
     const bool invalid = (field == TextField::EventTime && (!focused || value.size() >= 5) && !validEventTime(value)) ||
                          (field == TextField::TickTickUrl && !focused && !value.empty() && !validSubscription());
     const Color mark = invalid ? errorCol : accent;
-    const Color well = look.light ? blendColor(look.controlSurface, accent, .095f)
-                                  : blendColor(look.controlSurface, hex("#000000"), .32f);
+    const Color well = inputWellSurface(look);
     auto *bg = box(parent, focused ? blendColor(well, mark, .13f) : well, 5.f);
     place(*bg, x, y, w, 34.f);
     if (focused || invalid)
@@ -620,9 +536,7 @@ void RightSidebar::Impl::textFieldRow(Node &parent, Renderer &r, float x, float 
     } else if (value.empty()) {
         shown = string(placeholder);
     } else if (secret) {
-        for (unsigned char c : value)
-            if ((c & 0xc0) != 0x80)
-                shown += "•";
+        shown = ui_controls::maskUtf8Password(value);
     } else {
         shown = string(value);
     }
@@ -827,15 +741,10 @@ void RightSidebar::Impl::rebuild(Renderer &r) {
     reduce = look.reduce;
     sectionBg = look.section;
     cardBg = look.face;
-    actionBg = look.light ? blendColor(hex("#FFFFFF"), accent, .105f)
-                          : blendColor(cardBg, inkColor, .09f);
-    actionHover = look.light ? withAlpha(blendColor(accent, inkColor, .32f), .24f)
-                             : withAlpha(blendColor(inkColor, accent, .25f), .18f);
-    // Shift solid accent fills away from the label, not towards it.
-    primaryHover = withAlpha(readableTextColorForBackground(look.onPrimary), .22f);
-    // Keep panelBg halfway between railInk and tinted section (railInk < panelBg < section < face)
-    // so section gaps and the Notifications bed stay clearly stepped without double-darkening.
-    panelBg = look.light ? blendColor(look.railInk, sectionBg, .50f) : look.surface;
+    actionBg = actionSurface(look);
+    actionHover = actionHoverVeil(look);
+    primaryHover = primaryHoverVeil(look);
+    panelBg = panelSurface(look);
     dividerCol = withAlpha(look.ink, look.light ? 0.14f : 0.12f);
     notifRailBg = lazer::notifRailColor(look);
     greenCol = look.success;
@@ -1504,11 +1413,8 @@ void RightSidebar::Impl::prepare() {
             moving |= reg.pressT.advance(fast, reduce);
             reg.pressNode->setScale(reg.pressT.current);
         }
-        if (reg.toggleCapsule && !reg.toggleChecked) {
-            if (reg.level.current > .01f)
-                reg.toggleCapsule->setBorder(withAlpha(accent, reg.level.current), 1.5f);
-            else
-                reg.toggleCapsule->clearBorder();
+        if (reg.toggleSw.track && !reg.toggleChecked) {
+            ui_controls::syncSwitch(reg.toggleSw, reg.toggleX, reg.toggleY, false, look, reg.level.current);
         }
         if (reg.slider.track) {
             moving |= reg.slider.draw(reg.pulse, look, reduce || closing);
@@ -2071,8 +1977,25 @@ void RightSidebar::Impl::invoke(const SAction &a) {
         if (host.standalone)
             host.standalone->toggleLid();
         break;
-    case SAction::ReducedMotionSet:
-    case SAction::ReduceEffectsToggle:
+    case SAction::EnergyModeSet:
+    case SAction::EnergyOptionToggle: {
+        if (host.config.managed)
+            break;
+        powerError.clear();
+        bool changed = false;
+        auto result = ConfigStore::update("settings", [&](nlohmann::ordered_json &doc) {
+            changed = a.type == SAction::EnergyModeSet
+                          ? power_policy::applyEnergyModeUpdate(doc, a.key)
+                          : power_policy::applyEnergyOptionToggle(doc, a.key);
+        });
+        if (!result.ok || !changed) {
+            powerError = "未能保存节能设置";
+        } else if (host.onStandaloneConfigChanged) {
+            host.onStandaloneConfigChanged();
+        }
+        dirty = true;
+        break;
+    }
     case SAction::ChargeScheduleToggle:
     case SAction::ChargeDay:
     case SAction::ChargeScheduleStep:
@@ -2085,16 +2008,6 @@ void RightSidebar::Impl::invoke(const SAction &a) {
             auto &pw = doc["power"];
             if (!pw.is_object())
                 pw = nlohmann::ordered_json::object();
-            if (a.type == SAction::ReducedMotionSet || a.type == SAction::ReduceEffectsToggle) {
-                if (a.type == SAction::ReducedMotionSet)
-                    pw["energyMode"] = a.key;
-                else {
-                    if (!pw.contains("energyMode"))
-                        pw["energyMode"] = "auto";
-                    pw[a.key] = !pw.value(a.key, true);
-                }
-                return;
-            }
             int mask = pw.value("chargeAllowDays", 79);
             string start = pw.value("chargeScheduleStart", bat.chargeScheduleStart);
             string end = pw.value("chargeScheduleEnd", bat.chargeScheduleEnd);

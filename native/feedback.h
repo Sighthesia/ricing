@@ -76,6 +76,30 @@ inline Color notifRailColor(const Look &look) {
                       : rgba(std::clamp(look.face.r / 1.4f, 0.f, 1.f), std::clamp(look.face.g / 1.4f, 0.f, 1.f),
                              std::clamp(look.face.b / 1.4f, 0.f, 1.f), 1.f);
 }
+// Derived interaction roles shared across Launcher, Settings, Flyout, Menus, and RightSidebar.
+// Always computed from Look so 20-slot managed decoding and theme flips never leave stale tints.
+constexpr float kDisabledOpacity = 0.55f;
+constexpr float kDisabledButtonOpacity = 0.50f;
+inline Color panelSurface(const Look &look) {
+    return look.light ? blendColor(look.railInk, look.section, .50f) : look.surface;
+}
+inline Color actionSurface(const Look &look) {
+    return look.light ? blendColor(hex("#FFFFFF"), look.accent, .105f) : blendColor(look.face, look.ink, .09f);
+}
+inline Color actionHoverVeil(const Look &look) {
+    return look.light ? withAlpha(blendColor(look.accent, look.ink, .32f), .24f)
+                      : withAlpha(blendColor(look.ink, look.accent, .25f), .18f);
+}
+inline Color primaryHoverVeil(const Look &look) {
+    return withAlpha(readableTextColorForBackground(look.onPrimary), .22f);
+}
+inline Color dangerSurface(const Look &look) {
+    return blendColor(look.controlSurface, look.error, .10f);
+}
+inline Color inputWellSurface(const Look &look) {
+    return look.light ? blendColor(look.controlSurface, look.accent, .095f)
+                      : blendColor(look.controlSurface, hex("#000000"), .32f);
+}
 inline Color actionRestColor(const Look &look) {
     return look.light ? withAlpha(look.ink, 0x0A / 255.f) : rgba(1.f, 1.f, 1.f, 0x0F / 255.f);
 }

@@ -10,6 +10,7 @@
 #include "layout_edit.h"
 #include "lock_client.h"
 #include "palette.h"
+#include "power_policy.h"
 #include "session_actions.h"
 #include "standalone_prefs.h"
 #include "theme_schedule.h"
@@ -1088,14 +1089,11 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         const auto &b = barHost->controls.devices.battery;
         const bool onBattery = b.known && b.available && !b.onAcPower;
         const auto &rm = barHost->settings.reducedMotionMode;
-        const auto &cfg = barHost->settings;
-        const bool legacy = cfg.energyMode.empty();
-        const bool saving = cfg.energyMode == "on" || (cfg.energyMode == "auto" && onBattery);
-        const bool motion = rm == "on" || (rm == "auto" && onBattery);
-        const bool nextReduce = g_strcmp0(g_getenv("AFLOAT_REDUCED_MOTION"), "1") == 0 || motion ||
-                                (saving && cfg.energyMotion);
-        const bool nextSuppress = legacy ? cfg.reduceEffectsOnBattery && onBattery : saving && cfg.energyGlow;
-        const bool spectrum = legacy ? nextReduce || nextSuppress : saving && cfg.energySpectrum;
+        const auto eval = power_policy::evaluatePowerSaving(barHost->settings, onBattery,
+                                                            g_strcmp0(g_getenv("AFLOAT_REDUCED_MOTION"), "1") == 0);
+        const bool nextReduce = eval.reduceMotion;
+        const bool nextSuppress = eval.suppressEffects;
+        const bool spectrum = eval.suppressSpectrum;
         if (nextReduce == lastEffectiveReducedMotion && nextSuppress == lastEffectiveEffectsSuppressed &&
             spectrum == barHost->controls.suppressSpectrum)
             return;
@@ -1134,8 +1132,14 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
               nextReduce ? 1 : 0, nextSuppress ? 1 : 0, onBattery ? 1 : 0, rm.c_str());
     };
     syncPowerSavingState();
-    if (palettes && palettes->valid())
+    if (palettes && palettes->valid()) {
         applyPalette();
+    } else if (!managed && barHost) {
+        look = lazer::fallbackLook(wallpaperConfig.light,
+                                   barHost->settings.flashGlow && !barHost->controls.suppressEffects);
+        look.reduce = lastEffectiveReducedMotion;
+        barHost->controls.hostLook = look;
+    }
     if (syncAppThemes)
         syncAppThemes();
     if (!managed && barHost && !index.preferences.revision)

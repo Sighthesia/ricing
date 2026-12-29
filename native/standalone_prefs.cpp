@@ -3,6 +3,7 @@
 #include "clock_placement.h"
 #include "config_snapshot.h"
 #include "palette.h"
+#include "power_policy.h"
 #include "theme_schedule.h"
 #include "wallpaper.h"
 #include <algorithm>
@@ -590,9 +591,13 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look,
     slider(3, "brightnessStep", "亮度步长", "controls.brightnessStep", 1, 20, 1, 100.0, "%", 0.05);
 
     // 4 · 电源
-    toggle(4, "lidScreenOff", "合盖熄屏", "power.lidScreenOff", true);
-    choice(4, "energyMode", "界面节能", "power.energyMode", {"off", "auto", "on"},
-           {"关闭", "使用电池时", "始终"}, "auto", true, "", "省电 节能");
+    toggle(4, "lidScreenOff", "合盖保持运行", "power.lidScreenOff", true, true, "合盖仅关闭屏幕，不进入休眠",
+           "合盖 熄屏 不休眠 lid");
+    const string effectiveEnergy = power_policy::resolveEnergyMode(stringValue("power.energyMode", ""),
+                                                                   boolean("power.reduceEffectsOnBattery", true));
+    addRow(4, "energyMode", "界面节能", "choice", {Json("off"), Json("auto"), Json("on")},
+           {"关闭", "使用电池时", "始终"}, Json("auto"), Json(effectiveEnergy), "power.energyMode", true, "",
+           "省电 节能");
     toggle(4, "energyMotion", "节能时减弱动效", "power.energyMotion", true);
     toggle(4, "energyGlow", "节能时关闭光晕", "power.energyGlow", true);
     toggle(4, "energySpectrum", "节能时关闭频谱", "power.energySpectrum", true);
@@ -640,7 +645,7 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look,
     const Color sectionC = look.section;
     const Color navC = adapted ? withAlpha(palette->onSurfaceVariant, .72f)
                                : (light ? withAlpha(look.muted, .72f) : lazer::inactive);
-    const Color warningC = light ? lazer::qtDarker(hex("#E8A91C"), 1.6f) : hex("#E8A91C");
+    const Color warningC = look.warning;
     const Color toggleOffC = look.toggleOff;
     const Color trackC = look.track;
     const Color thumbC = look.sliderThumb;

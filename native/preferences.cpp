@@ -3,7 +3,9 @@
 #include "config_store.h"
 #include "editor_feedback.h"
 #include "launcher_motion.h"
+#include "power_policy.h"
 #include "theme_schedule.h"
+#include "ui_controls.h"
 #include "core/ui_phase.h"
 #include <linux/input-event-codes.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
@@ -336,10 +338,10 @@ struct PreferencesPage::Impl {
         resetHover = role(8);
         // Match RightSidebar light ladder (railInk < panelBg < section < face)
         // so gaps stay evenly stepped between rail and tinted section blocks.
-        panelBg = look.light ? lerpColor(look.railInk, sectionColor, .50f) : look.surface;
-        rowHover = look.rowHover;
+        panelBg = panelSurface(look);
+        rowHover = actionHoverVeil(look);
         menuBg = withAlpha(look.surface, 0xF5 / 255.f);
-        menuHover = look.light ? look.hoverWash : hex("#FFFFFF24");
+        menuHover = actionHoverVeil(look);
         if (scrollShadow) {
             const float shA = look.light ? 0x22 / 255.f : 0x55 / 255.f;
             scrollShadow->setStyle(RoundedRectStyle{
@@ -609,8 +611,9 @@ struct PreferencesPage::Impl {
             row.caret = make_unique<EditorFeedback>();
             row.caret->mount(*row.field, *row.control, look);
         } else if (f.kind == "toggle") {
-            row.control = box(*row.card, off, 10);
-            row.flash.mount(*row.card, look, 10);
+            row.control = box(*row.card, off, ui_controls::kSwitchTrackH * 0.5f);
+            row.knob = box(*row.control, look.muted, ui_controls::kSwitchKnobSz * 0.5f);
+            row.flash.mount(*row.card, look, ui_controls::kSwitchTrackH * 0.5f);
         } else if (f.kind == "slider") {
             row.control = box(*row.card, track, 4);
             row.tick.track = row.control;
@@ -801,7 +804,25 @@ struct PreferencesPage::Impl {
             }
         };
         if (!managed && !f.path.empty() && targetVal >= 0 && targetVal < int(f.json.size())) {
-            const auto written = ConfigStore::set("settings", f.path, f.json[targetVal]);
+            ConfigStore::Result written;
+            const std::string_view energyPrefix = "power.";
+            const std::string_view subKey = f.path.starts_with(energyPrefix)
+                                                ? std::string_view(f.path).substr(energyPrefix.size())
+                                                : std::string_view{};
+            if (power_policy::isEnergyOptionKey(subKey)) {
+                bool parsedVal = true;
+                try {
+                    auto j = Json::parse(f.json[targetVal]);
+                    if (j.is_boolean())
+                        parsedVal = j.get<bool>();
+                } catch (...) {
+                }
+                written = ConfigStore::update("settings", [&](nlohmann::ordered_json &doc) {
+                    power_policy::applyEnergyOptionValue(doc, subKey, parsedVal);
+                });
+            } else {
+                written = ConfigStore::set("settings", f.path, f.json[targetVal]);
+            }
             if (written.ok) {
                 trace("config_write", "domain=settings ok=1 created=%d backup=%d row=%d via=standalone",
                       written.created ? 1 : 0, written.backup.empty() ? 0 : 1, i);
@@ -2051,12 +2072,17 @@ struct PreferencesPage::Impl {
             place(*row.marker, markerX - 2, (30.f - mh) * .5f, 4, mh);
             moving |= row.tick.draw(row.flash, look, look.reduce);
         } else if (row.control) {
-            place(*row.control, width - 68, 12, 44, 20);
-            row.control->setTransformOrigin(22, 10);
+            place(*row.control, width - 68, 12, ui_controls::kSwitchTrackW, ui_controls::kSwitchTrackH);
+            row.control->setTransformOrigin(ui_controls::kSwitchTrackW * 0.5f, ui_controls::kSwitchTrackH * 0.5f);
             row.control->setScale(1 - .015f * row.pressed.current);
             row.control->setFill(lerpColor(off, look.accent, row.position.current));
             row.control->setBorder(withAlpha(look.accent, max(row.hover.current, row.position.current)), 1.5f);
-            moving |= row.flash.draw(width - 68, 12, 44, 20);
+            if (row.knob) {
+                row.knob->setFill(lerpColor(look.muted, look.onPrimary, row.position.current));
+                place(*row.knob, ui_controls::switchKnobX(0.f, row.position.current), 3.f,
+                      ui_controls::kSwitchKnobSz, ui_controls::kSwitchKnobSz);
+            }
+            moving |= row.flash.draw(width - 68, 12, ui_controls::kSwitchTrackW, ui_controls::kSwitchTrackH);
         } else {
             const bool openHere = isChoice && dropdown == i;
             if (row.arrow) {
@@ -2081,6 +2107,8 @@ struct PreferencesPage::Impl {
         const float mw = w - 44;
         const float mh = menuReveal.current * activeMenuTargetHeight;
         const Color hoverTransparent = withAlpha(menuHover, 0.f);
+        const Color activeVeil = primaryHoverVeil(look);
+        const Color activeHoverFill = blendColor(look.accent, withAlpha(activeVeil, 1.f), activeVeil.a);
         for (int n = 0; n < menuLimit; ++n) {
             auto &choice = choices[n];
             choice.face->setVisible(n < menuCount);
@@ -2088,9 +2116,10 @@ struct PreferencesPage::Impl {
                 continue;
             const int k = firstOption + n;
             const bool isCurrent = k == f.value;
-            choice.hover.target(!isCurrent && dropdown >= 0 && k == highlighted);
+            choice.hover.target(dropdown >= 0 && k == highlighted);
             moving |= choice.hover.advance(fast, look.reduce);
-            choice.face->setFill(isCurrent ? look.accent : lerpColor(hoverTransparent, menuHover, choice.hover.current));
+            choice.face->setFill(isCurrent ? blendColor(look.accent, activeHoverFill, choice.hover.current)
+                                           : lerpColor(hoverTransparent, menuHover, choice.hover.current));
             place(*choice.face, menuPadding, menuPadding + n * menuPitch, max(0.f, mw - menuPadding * 2.f), menuPitch);
             choice.text->setText(f.labels[k]);
             choice.text->setFontWeight(isCurrent ? FontWeight::SemiBold : FontWeight::Normal);

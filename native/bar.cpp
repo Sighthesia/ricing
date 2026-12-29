@@ -474,10 +474,10 @@ class BarScene {
     static constexpr FontWeight kSubtitleWeight = FontWeight::Medium;
     static constexpr FontWeight kMonoSubtitleWeight = FontWeight::SemiBold;
     Color errorTone() const {
-        return host.controls.hostLook ? host.controls.hostLook->error : (light ? hex("#BA1A1A") : hex("#FFB4AB"));
+        return host.controls.hostLook ? host.controls.hostLook->error : fallbackLook(light).error;
     }
     Color powerTone() const {
-        return host.controls.hostLook ? host.controls.hostLook->warning : (light ? hex("#966D12") : hex("#F0C078"));
+        return host.controls.hostLook ? host.controls.hostLook->warning : fallbackLook(light).warning;
     }
     Color secondaryTone() const {
         return light ? withAlpha(text, .55f) : blendColor(accentColor, hex("#FFFFFF"), .46f);

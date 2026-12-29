@@ -555,24 +555,20 @@ float RightSidebar::Impl::buildBluetooth(Node &body, Renderer &r, float viewH) {
 // ============================================================================
 void RightSidebar::Impl::actionRow(Node &parent, Renderer &r, float y, float w, string_view title,
                                    string_view icon, SAction action, bool busy, optional<float> expansion) {
-    const Color tint = blendColor(accent, inkColor, look.light ? .36f : .32f);
-    place(*box(parent, actionBg, lazer::cardRadius), 0.f, y, w, 42.f);
-    if (busy) {
-        addSpinner(parent, 14.f, y + 13.f, 16.f);
+    if (expansion)
+        action.origin = SAction::Disclosure;
+    auto built = ui_controls::buildActionRow(parent, r, 0.f, y, w, title, icon, look, busy, true, expansion, false);
+    if (built.spinner) {
+        spinNodes.push_back(built.spinner);
+        if (!spinStart)
+            spinStart = micros();
     } else {
-        if (expansion)
-            action.origin = SAction::Disclosure;
-        addAction(parent, {0.f, y, w, 42.f}, std::move(action), lazer::cardRadius);
-        sidebarSvg(parent, r, icon, 16.f, tint)->setPosition(14.f, y + 13.f);
+        const float sy = originY;
+        originY += y;
+        addAction(*built.row, {0.f, 0.f, w, built.height}, std::move(action), built.radius);
+        originY = sy;
+        regions.back().pressNode = built.row;
     }
-    line(parent, r, title, 40.f, y + 21.f, w - 80.f, 13.f, FontWeight::SemiBold);
-    if (!expansion)
-        return;
-    auto *arrow = child<Node>(parent);
-    place(*arrow, w - 30.f, y + 14.f, 14.f, 14.f);
-    arrow->setTransformOrigin(7.f, 7.f);
-    arrow->setRotation(-1.5707963f * (1.f - *expansion));
-    svg(*arrow, r, "chevron-down.svg", 14.f, tint)->setPosition(0.f, 0.f);
 }
 
 float RightSidebar::Impl::disclosure(Node &parent, Renderer &r, float y, float w, Fold id,
@@ -605,23 +601,13 @@ float RightSidebar::Impl::disclosure(Node &parent, Renderer &r, float y, float w
 
 float RightSidebar::Impl::buildBattery(Node &body, Renderer &r, float viewH) {
     const auto &b = host.devices.battery;
-    const bool useHost = b.known && b.available;
-    const bool avail = useHost || host.status.battery >= 0;
-    const bool ready = useHost ? b.ready : host.status.battery >= 0;
-    const int pct = useHost ? b.percent : host.status.battery;
-    const bool charging = useHost ? b.charging : host.status.charging;
-    const bool full = useHost && b.full;
-    const bool plugged = useHost && b.pluggedIn;
-    const bool warn = useHost ? (b.low || b.critical) : (pct >= 0 && pct <= 20 && !charging);
-    const Color levelColor = (charging || plugged) ? amberCol : warn ? errorCol : accent;
-    const string stateText = !avail       ? "无电池"
-                             : !ready     ? "读取中"
-                             : charging   ? "充电中"
-                             : full       ? "已充满"
-                             : plugged    ? "已接电源"
-                             : b.critical ? "电量极低"
-                             : b.low      ? "电量低"
-                                          : "放电中";
+    const auto sum = power_policy::summarizeBattery(b, host.status);
+    const bool avail = sum.avail;
+    const bool ready = sum.ready;
+    const int pct = sum.percent;
+    const Color levelColor = sum.tone == power_policy::BatterySummary::Tone::Charging ? amberCol
+                             : sum.tone == power_policy::BatterySummary::Tone::Warning ? errorCol
+                                                                                       : accent;
     const float innerW = kSectionW - 20.f;
     float y = 0.f;
 
@@ -633,17 +619,17 @@ float RightSidebar::Impl::buildBattery(Node &body, Renderer &r, float viewH) {
         place(*box(*hero, cardBg, 6.f), 0.f, 0.f, kSectionW, heroH);
         monoLine(*hero, r, ready && pct >= 0 ? (to_string(pct) + "%") : "--%", 12.f, 25.f, 120.f, 24.f,
                  FontWeight::Bold);
-        auto *st = label(*hero, stateText, 11.f, levelColor, FontWeight::SemiBold);
+        auto *st = label(*hero, sum.stateText, 11.f, levelColor, FontWeight::SemiBold);
         st->measure(r);
         st->setPosition(round(kSectionW - 12.f - st->width()), 10.f);
 
         string sub;
-        if (avail && ready && !(full && b.rateW <= 0.05) && b.rateW > 0.05)
-            sub += string(charging ? "+" : "-") + fmtFixed1(b.rateW) + " W";
-        if (avail && ready && !full && b.timeSec > 0) {
+        if (sum.showRate)
+            sub += string(sum.charging ? "+" : "-") + sum.rateText;
+        if (sum.showTime) {
             if (!sub.empty())
                 sub += " · ";
-            sub += fmtDuration(b.timeSec);
+            sub += sum.timeText;
         }
         if (!sub.empty())
             monoLine(*hero, r, sub, kSectionW - 12.f, 34.f, 180.f, 10.f, FontWeight::Normal, true, nullopt, true);
@@ -768,66 +754,57 @@ float RightSidebar::Impl::buildBattery(Node &body, Renderer &r, float viewH) {
         } else if (secKey == "power") {
             auto sb = beginSection(body, r, y, "power", "电源选项", "../bar/icons/power-bolt.svg");
             float cy = 0.f;
-            auto mode = [&](Node &target, float &cy, string_view current, bool energy, Tween &slide) {
-                const array<const char *, 3> keys = energy ? array{"off", "auto", "on"}
-                                                          : array{"power-saver", "auto", "performance"};
-                const array<const char *, 3> names = energy ? array{"关闭", "使用电池时", "始终"}
-                                                           : array{"节能", "自动", "性能"};
-                const int index = current == keys[0] ? 0 : current == keys[2] ? 2 : 1;
+            const bool profileEditable = !host.config.managed && host.standalone != nullptr;
+            const bool energyEditable = !host.config.managed;
+            auto mode = [&](Node &target, float &cy, string_view current, bool energy, Tween &slide, bool editable) {
+                const auto &opts = energy ? power_policy::kEnergyModeOptions : power_policy::kPowerModeOptions;
+                const int index = current == opts[0].first ? 0 : current == opts[2].first ? 2 : 1;
                 if (!modeInit || (energy && folds[Energy].current < 1.f))
                     slide.jump(float(index));
                 slide.target(float(index));
                 moving |= slide.current != slide.to;
-                const float cell = (innerW - 8.f) / 3.f;
-                place(*box(target, cardBg, 7.f), 0.f, cy, innerW, 42.f);
-                place(*box(target, accent, 5.f), 4.f + slide.current * cell, cy + 4.f, cell, 34.f);
-                for (int i = 0; i < 3; ++i) {
-                    const float x = 4.f + i * cell;
-                    addAction(target, {x, cy + 4.f, cell, 34.f},
-                              {energy ? SAction::ReducedMotionSet : SAction::PowerProfileSet, i, Audio::Output, 0, keys[i]}, 5.f);
-                    const bool selected = fabsf(slide.current - i) < .5f;
-                    if (selected)
-                        regions.back().hover->setFill(primaryHover);
-                    const Color fg = selected ? look.onPrimary : inkColor;
-                    alignText(r, *label(target, names[i], 12.f, fg, FontWeight::SemiBold), x + cell / 2.f, cy + 21.f, true);
+                auto built = ui_controls::buildSegmentedMode(target, r, 0.f, cy, innerW, opts, slide.current, look,
+                                                             editable, false);
+                if (editable) {
+                    for (int i = 0; i < 3; ++i) {
+                        const auto &it = built.items[size_t(i)];
+                        addAction(target, {it.x, it.y, it.w, it.h},
+                                  {energy ? SAction::EnergyModeSet : SAction::PowerProfileSet, i, Audio::Output, 0,
+                                   opts[size_t(i)].first},
+                                  it.radius);
+                        regions.back().hover->setFill(it.hoverColor);
+                    }
                 }
-                cy += 48.f;
+                cy += built.height + 6.f;
             };
             line(*sb.body, r, "电源模式", 4.f, cy + 15.f, innerW - 8.f, 13.f, FontWeight::Bold);
             cy += 34.f;
-            mode(*sb.body, cy, b.powerGovernorMode, false, profileSlide);
+            mode(*sb.body, cy, b.powerGovernorMode, false, profileSlide, profileEditable);
             if (b.powerGovernorMode != "auto") {
                 toggleRow(*sb.body, r, 0.f, cy, innerW, "重启后保留选择", b.powerKeepOnReboot,
-                          {SAction::PowerKeepOnRebootToggle});
+                          {SAction::PowerKeepOnRebootToggle}, profileEditable);
                 cy += 50.f;
             }
             const auto &cfg = host.config;
-            const string policy = cfg.energyMode.empty() ? (cfg.reduceEffectsOnBattery ? "auto" : "off") : cfg.energyMode;
+            const string policy = power_policy::resolveEnergyMode(cfg.energyMode, cfg.reduceEffectsOnBattery);
             cy += 6.f;
             cy += disclosure(*sb.body, r, cy, innerW, Energy, "界面节能", "power.svg",
                              {SAction::ToggleFold, Energy}, [&](Node &list) {
                 float offset = 0.f;
-                mode(list, offset, policy, true, energySlide);
-                constexpr const char *titles[] = {"减弱动效", "关闭光晕", "关闭音频频谱"};
-                constexpr const char *keys[] = {"energyMotion", "energyGlow", "energySpectrum"};
-                const bool values[] = {cfg.energyMotion, cfg.energyGlow, cfg.energySpectrum};
-                place(*box(list, cardBg, 6.f), 0.f, offset, innerW, 120.f);
-                for (int i = 0; i < 3; ++i) {
-                    const bool on = values[i];
-                    addAction(list, {0.f, offset, innerW, 40.f},
-                              {SAction::ReduceEffectsToggle, i, Audio::Output, 0, keys[i]}, 5.f);
-                    line(list, r, titles[i], 16.f, offset + 20.f, innerW - 62.f, 12.f, FontWeight::SemiBold);
-                    auto *check = box(list, on ? accent : transparent, 4.f);
-                    if (!on)
-                        check->setBorder(withAlpha(secondary, .65f), 1.5f);
-                    place(*check, innerW - 32.f, offset + 11.f, 18.f, 18.f);
-                    if (on)
-                        svg(list, r, "check.svg", 14.f, look.onPrimary)->setPosition(innerW - 30.f, offset + 13.f);
-                    offset += 40.f;
-                    if (i < 2)
-                        place(*box(list, dividerCol), 16.f, offset, innerW - 32.f, 1.f);
+                mode(list, offset, policy, true, energySlide, energyEditable);
+                const std::array<bool, 3> values{cfg.energyMotion, cfg.energyGlow, cfg.energySpectrum};
+                auto chk = ui_controls::buildEnergyChecklistCard(list, r, 0.f, offset, innerW, values, look,
+                                                                 energyEditable, false);
+                if (energyEditable) {
+                    for (int i = 0; i < 3; ++i) {
+                        const auto [ry, rh] = chk.rowSpans[size_t(i)];
+                        addAction(list, {0.f, ry, innerW, rh},
+                                  {SAction::EnergyOptionToggle, i, Audio::Output, 0,
+                                   power_policy::kEnergySubOptions[size_t(i)].first},
+                                  chk.radius);
+                    }
                 }
-                return offset + 6.f;
+                return offset + chk.height + 6.f;
             });
             modeInit = true;
             if (b.chargeThresholdSupported) {
@@ -930,11 +907,12 @@ float RightSidebar::Impl::buildBattery(Node &body, Renderer &r, float viewH) {
             }
             cy += 8.f;
             // LidPolicyRow
-            twoLineToggleRow(*sb.body, r, 0.f, cy, innerW, "合盖保持运行",
-                             b.lidAvailable ? (b.lidReason.empty() ? "合盖仅关闭屏幕，不进入休眠" : b.lidReason)
-                                            : "未检测到合盖开关",
-                             b.lidAvailable && b.lidEnabled, {SAction::LidToggle}, b.lidAvailable);
-            cy += 54.f;
+            const auto lid = power_policy::lidRowInfo(b);
+            const bool lidEditable = lid.available && (host.config.managed || host.standalone != nullptr);
+            const float lidH = ui_controls::measureToggleCardHeight(r, innerW, lid.subtitle);
+            twoLineToggleRow(*sb.body, r, 0.f, cy, innerW, lid.title, lid.subtitle, lid.active, {SAction::LidToggle},
+                             lidEditable);
+            cy += lidH + 6.f;
 
             y = finishSection(sb, cy > 6.f ? cy - 6.f : cy, viewH);
         }
