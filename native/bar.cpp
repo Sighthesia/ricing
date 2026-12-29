@@ -4451,7 +4451,7 @@ bool BarHost::applyStandalone(const BarSettings &nextInput, bool &moved, bool &s
     }
     if (moved || sectionsChanged) {
         if (moved || !controls.keepContextOpen())
-            controls.dismiss(false);
+            controls.dismissPopups(false);
         else
             controls.syncContextAfterLayout();
     }

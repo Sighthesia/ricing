@@ -1129,6 +1129,15 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         if (syncAppThemes)
             syncAppThemes();
     };
+    auto syncFallbackPalette = [&] {
+        auto next = palette;
+        next.primary = look.accent;
+        next.primaryContainer = look.logoTint;
+        next.onSurface = look.ink;
+        next.onSurfaceVariant = look.muted;
+        next.surface = look.railInk;
+        setPalette(next);
+    };
     syncPowerSavingState = [&] {
         if (managed || !barHost)
             return;
@@ -1167,6 +1176,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             look = lazer::fallbackLook(wallpaperConfig.light, barHost->settings.flashGlow && !nextSuppress);
             look.reduce = nextReduce;
             barHost->controls.hostLook = look;
+            syncFallbackPalette();
             barHost->controls.refresh();
             if (panel)
                 panel->setLook(look);
@@ -1185,6 +1195,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                                    barHost->settings.flashGlow && !barHost->controls.suppressEffects);
         look.reduce = lastEffectiveReducedMotion;
         barHost->controls.hostLook = look;
+        syncFallbackPalette();
     }
     if (syncAppThemes)
         syncAppThemes();
@@ -1317,6 +1328,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             look = lazer::fallbackLook(newLight, next.flashGlow && !barHost->controls.suppressEffects);
             look.reduce = lastEffectiveReducedMotion;
             barHost->controls.hostLook = look;
+            syncFallbackPalette();
         }
         for (auto &b : bars) {
             if (moved || sectionsChanged)

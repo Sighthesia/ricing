@@ -482,6 +482,8 @@ struct SidebarShell::Impl {
     }
 
     void releaseEditor() {
+        if (editorOwner == EditorOwner::None && !keyboardExclusive)
+            return;
         if (editorOwner == EditorOwner::TopSearch || editorOwner == EditorOwner::DispatcherField) {
             dispatch.setFocus(nullptr);
         } else if (editorOwner == EditorOwner::LegacyPageClient) {
@@ -501,6 +503,7 @@ struct SidebarShell::Impl {
     void focusSearch() {
         if (closing)
             return;
+        host.yieldOtherSidebarEditor(self.wlSurface());
         if (editorOwner == EditorOwner::LegacyPageClient)
             delegate.releaseLegacyEditor();
         editorOwner = EditorOwner::TopSearch;
@@ -514,6 +517,7 @@ struct SidebarShell::Impl {
     void focusDispatcherField(Input *field) {
         if (closing || !field)
             return;
+        host.yieldOtherSidebarEditor(self.wlSurface());
         if (editorOwner == EditorOwner::LegacyPageClient)
             delegate.releaseLegacyEditor();
         editorOwner = EditorOwner::DispatcherField;
@@ -526,6 +530,7 @@ struct SidebarShell::Impl {
     void claimLegacyEditor() {
         if (closing)
             return;
+        host.yieldOtherSidebarEditor(self.wlSurface());
         if (editorOwner == EditorOwner::TopSearch || editorOwner == EditorOwner::DispatcherField)
             dispatch.setFocus(nullptr);
         editorOwner = EditorOwner::LegacyPageClient;
@@ -1645,6 +1650,8 @@ struct SidebarShell::Impl {
             handleWheel(e);
             return;
         }
+        if (e.type == P::Button && e.pressed)
+            host.yieldOtherSidebarEditor(self.wlSurface());
 
         const float cx = contentNode ? contentNode->x() : 0.f;
         const float localX = e.sx - cx;

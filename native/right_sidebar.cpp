@@ -603,11 +603,6 @@ vector<BottomAction> RightSidebar::Impl::bottomActions(int idx) const {
 }
 
 float RightSidebar::Impl::buildImmediatePage(int idx, Node &body, Renderer &r, float viewH, string_view foldedQuery) {
-    previousRegions = std::move(regions);
-    regions.clear();
-    for (auto &cd : clockDigits)
-        cd.strip = nullptr;
-
     originX = 0.f;
     buildOriginY = shell->topChromeHeight() - shell->scrollY();
     originY = buildOriginY;
@@ -633,6 +628,10 @@ float RightSidebar::Impl::buildImmediatePage(int idx, Node &body, Renderer &r, f
 }
 
 void RightSidebar::Impl::clearOverlayNodes() {
+    previousRegions = std::move(regions);
+    regions.clear();
+    for (auto &cd : clockDigits)
+        cd.strip = nullptr;
     if (auto *cn = shell->contentNode()) {
         if (waitLayer) cn->removeChild(waitLayer);
         if (flingLayer) cn->removeChild(flingLayer);
@@ -1935,6 +1934,7 @@ void RightSidebar::hide() { d->shell->hide(); }
 void RightSidebar::refresh() { d->shell->refresh(); }
 void RightSidebar::setInsets(int top, int bottom) { d->shell->setInsets(top, bottom); }
 void RightSidebar::setKeyboardFocused(bool focused) { d->shell->setKeyboardFocused(focused); }
+void RightSidebar::yieldEditor() { d->shell->releaseEditor(); }
 long long RightSidebar::due() const { return d->shell->due(); }
 void RightSidebar::tick() { d->shell->tick(); }
 void RightSidebar::pointer(const PointerEvent &e) { d->shell->pointer(e); }

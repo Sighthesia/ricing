@@ -30,6 +30,7 @@ class RightSidebar final {
     void refresh();
     void setInsets(int top, int bottom);
     void setKeyboardFocused(bool focused);
+    void yieldEditor();
     long long due() const;
     void tick();
     void pointer(const PointerEvent &e);

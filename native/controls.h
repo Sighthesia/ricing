@@ -171,8 +171,10 @@ class Controls {
     wl_output *leftSidebarTargetOutput() const;
     void setSidebarInsets(int top, int bottom);
     void setKeyboardFocus(wl_surface *surface, bool entered);
+    void yieldOtherSidebarEditor(wl_surface *claimingSurface);
     void preferencesChanged();
     void wheel(Control, const PointerEvent &);
+    void dismissPopups(bool immediate = false);
     void dismiss(bool immediate = false);
     void dismissForOverlay();
     void outputRemoved(wl_output *output);

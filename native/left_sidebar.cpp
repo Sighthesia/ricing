@@ -175,6 +175,7 @@ void LeftSidebar::preferencesChanged() {
 
 void LeftSidebar::setInsets(int top, int bottom) { d->shell->setInsets(top, bottom); }
 void LeftSidebar::setKeyboardFocused(bool focused) { d->shell->setKeyboardFocused(focused); }
+void LeftSidebar::yieldEditor() { d->shell->releaseEditor(); }
 long long LeftSidebar::due() const { return d->shell->due(); }
 void LeftSidebar::tick() { d->shell->tick(); }
 void LeftSidebar::pointer(const PointerEvent &e) { d->shell->pointer(e); }

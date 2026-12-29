@@ -3198,7 +3198,7 @@ class Flyout final : public Surface {
             const bool dismissAfter = leafDismissPending;
             resetSubmenuState();
             if (dismissAfter) {
-                host.dismiss();
+                host.dismissPopups();
                 return;
             }
             dirty = true;
@@ -3760,7 +3760,7 @@ class Flyout final : public Surface {
             break;
         }
         case Action::Dismiss:
-            host.dismiss();
+            host.dismissPopups();
             break;
         case Action::Submenu:
             branch(a.id, level);
@@ -3779,7 +3779,7 @@ class Flyout final : public Surface {
                 // Root toggle keeps the menu open so multiple flags can be flipped.
                 break;
             } else {
-                host.dismiss();
+                host.dismissPopups();
             }
             break;
         }
@@ -3799,7 +3799,7 @@ class Flyout final : public Surface {
                     invoke({Action::DrawerOpenMenu, 0, Audio::Output, 0, a.key}, 0);
                 } else if (host.tray) {
                     host.tray->activate(a.key, false);
-                    host.dismiss();
+                    host.dismissPopups();
                 }
             }
             break;
@@ -4084,7 +4084,7 @@ class Flyout final : public Surface {
                     const bool cur = host.isLayoutMode ? host.isLayoutMode() : false;
                     if (host.onSetLayoutMode)
                         host.onSetLayoutMode(!cur);
-                    host.dismiss();
+                    host.dismissPopups();
                     break;
                 }
                 if (a.key == "shell-settings" || a.key == "open-settings") {
@@ -4094,7 +4094,7 @@ class Flyout final : public Surface {
                 }
                 if (a.key == "remove") {
                     const string ik = owner.instanceKey;
-                    host.dismiss();
+                    host.dismissPopups();
                     if (!ik.empty())
                         commitCtxRemoveWidget(ik);
                     break;
@@ -4517,7 +4517,7 @@ class Flyout final : public Surface {
             } else if (owner.type == Control::Drawer && drawerPage == "menu") {
                 invoke({Action::DrawerBack}, 0);
             } else
-                host.dismiss();
+                host.dismissPopups();
             return;
         }
         if (regions.empty())
@@ -4587,7 +4587,7 @@ class Flyout final : public Surface {
                 needUpdate = hintView->pointerMove(bx, by);
             } else if (e.type == P::Button) {
                 if (e.pressed && !mainRect.contains(px, py)) {
-                    host.dismiss();
+                    host.dismissPopups();
                     return;
                 }
                 needUpdate = hintView->pointerButton(bx, by, e.button, e.pressed);
@@ -4606,7 +4606,7 @@ class Flyout final : public Surface {
         auto h = hit();
         if (e.type == P::Button) {
             if (e.pressed && !mainRect.contains(px, py) && !subRect.contains(px, py) && !bridgeRect.contains(px, py)) {
-                host.dismiss();
+                host.dismissPopups();
                 return;
             }
             if (e.button == BTN_RIGHT) {
@@ -4624,7 +4624,7 @@ class Flyout final : public Surface {
                 if (e.pressed && h && (h->action.type == Action::TrayIcon || h->action.type == Action::DrawerRow) &&
                     host.tray) {
                     host.tray->activate(h->action.key, true);
-                    host.dismiss();
+                    host.dismissPopups();
                 }
                 return;
             }
@@ -5425,6 +5425,12 @@ void Controls::setKeyboardFocus(wl_surface *surface, bool entered) {
     if (leftSidebar && leftSidebar->wlSurface() == surface)
         leftSidebar->setKeyboardFocused(entered);
 }
+void Controls::yieldOtherSidebarEditor(wl_surface *claimingSurface) {
+    if (sidebar && !sidebar->isFinished() && sidebar->wlSurface() != claimingSurface)
+        sidebar->yieldEditor();
+    if (leftSidebar && !leftSidebar->isFinished() && leftSidebar->wlSurface() != claimingSurface)
+        leftSidebar->yieldEditor();
+}
 void Controls::preferencesChanged() {
     if (leftSidebar && !leftSidebar->isClosing() && !leftSidebar->isFinished())
         leftSidebar->preferencesChanged();
@@ -5478,10 +5484,10 @@ bool Controls::updateWindowHint(WindowHintState next, wl_output *output, float c
                 } else {
                     trace("window_hint_restore_skip", "type=%d hovered=%d from_widget=%d", int(ret.control.type),
                           int(hovered.type), ret.fromWidget ? 1 : 0);
-                    dismiss(false);
+                    dismissPopups(false);
                 }
             } else {
-                dismiss(false);
+                dismissPopups(false);
             }
         } else if (flyout && flyout->isPendingHint()) {
             hintReturn = {};
@@ -5721,7 +5727,7 @@ void Controls::click(Control c, float x, uint32_t button, wl_output *output) {
             return;
         if (button == BTN_MIDDLE || (button == BTN_LEFT && !p->menuOnly) || !p->hasMenu) {
             tray->activate(c.key, button == BTN_MIDDLE);
-            dismiss();
+            dismissPopups();
             return;
         }
     }
@@ -5744,7 +5750,7 @@ void Controls::click(Control c, float x, uint32_t button, wl_output *output) {
         }
     }
     if (flyout && flyout->owner == c && flyout->pinned && (!output || flyout->targetOutput() == output)) {
-        dismiss();
+        dismissPopups();
         return;
     }
     show(c, x, true, output);
@@ -5766,7 +5772,7 @@ void Controls::wheel(Control c, const PointerEvent &e) {
     } else if (c.type == Control::Item)
         tray->scroll(c.key, e.axisValue120 ? -e.axisValue120 : direction * 120);
 }
-void Controls::dismiss(bool immediate) {
+void Controls::dismissPopups(bool immediate) {
     deadline = 0;
     hintReturn = {};
     if (immediate) {
@@ -5780,6 +5786,9 @@ void Controls::dismiss(bool immediate) {
     }
     if (overlay)
         closeMusicOverlay(immediate);
+}
+void Controls::dismiss(bool immediate) {
+    dismissPopups(immediate);
     if (sidebar)
         closeSidebar(immediate);
     if (leftSidebar)
@@ -5827,7 +5836,7 @@ void Controls::setElidedTrayKeys(wl_output *output, vector<string> keys) {
                 return pk.empty() || ranges::find(config.pinnedTrayKeys, pk) == config.pinnedTrayKeys.end();
             });
             if (!hasUnpinned) {
-                dismiss();
+                dismissPopups();
                 return;
             }
         }
@@ -6142,7 +6151,7 @@ bool Controls::tick() {
         trace("tray_state", "items=%zu rows=%zu", tray->items.size(), tray->menu.size());
         if (flyout && ((flyout->owner.type == Control::Item && !item(flyout->owner.key)) ||
                        (flyout->owner.type == Control::Drawer && tray->items.empty())))
-            dismiss();
+            dismissPopups();
         if (itemsRevision != tray->itemsRevision) {
             itemsRevision = tray->itemsRevision;
             changed = true;
@@ -6180,8 +6189,10 @@ bool Controls::tick() {
         leftSidebar->tick();
     if (deadline && micros() >= deadline) {
         deadline = 0;
-        if (hovered.type == Control::None || suppressed)
+        if (suppressed)
             dismiss();
+        else if (hovered.type == Control::None)
+            dismissPopups();
         else
             show(hovered, anchor, false, hoverOutput);
     }
