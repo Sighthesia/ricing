@@ -1260,8 +1260,11 @@ struct SidebarShell::Impl {
             immediateBody->setVisible(true);
             const float totalLen = buildCrossPageResults(*immediateBody, r, viewH, topChromeH);
             maxScroll = max(0.f, totalLen - viewH);
-            if (!reboundAt && (scrollT.to > maxScroll || scrollT.current > maxScroll))
-                scrollT.jump(maxScroll);
+            if (!reboundAt && scrollT.to > maxScroll) {
+                scrollDuration = 260.f;
+                scrollT.target(maxScroll);
+                moving = true;
+            }
             place(*immediateBody, 0.f, -round(scrollT.current), kContentW, max(viewH, totalLen));
         } else if (meta.retainedBody) {
             scrollClip->setClipChildren(true);
@@ -1272,8 +1275,11 @@ struct SidebarShell::Impl {
                 delegate.layoutRetainedPage(pageIdx, *retainedHost, r, viewH, scrollT.current, foldedQ, dummyMoving);
             moving |= dummyMoving;
             maxScroll = max(0.f, totalLen - viewH);
-            if (!reboundAt && (scrollT.to > maxScroll || scrollT.current > maxScroll))
-                scrollT.jump(maxScroll);
+            if (!reboundAt && scrollT.to > maxScroll) {
+                scrollDuration = 260.f;
+                scrollT.target(maxScroll);
+                moving = true;
+            }
             place(*retainedHost, 0.f, -round(scrollT.current), kContentW, max(viewH, totalLen));
         } else {
             scrollClip->setClipChildren(!meta.allowUnclippedContent);
@@ -1284,8 +1290,11 @@ struct SidebarShell::Impl {
             followBottom = 0.f;
             const float totalLen = delegate.buildImmediatePage(pageIdx, *immediateBody, r, viewH, foldedQ);
             maxScroll = max(0.f, totalLen - viewH);
-            if (!reboundAt && (scrollT.to > maxScroll || scrollT.current > maxScroll))
-                scrollT.jump(maxScroll);
+            if (!reboundAt && scrollT.to > maxScroll) {
+                scrollDuration = 260.f;
+                scrollT.target(maxScroll);
+                moving = true;
+            }
             if (hasFollowBottom) {
                 const float next = clamp(followBottom + 12.f - viewH, 0.f, maxScroll);
                 if (next > scrollT.current)
@@ -1490,6 +1499,8 @@ struct SidebarShell::Impl {
             moving |= railW.advance(scrollMs, reduce, Ease::OutQuint);
             dirty = true;
         }
+        const bool crossModeNow = isCrossPageSearch(delegate.pageCount(), !foldedQ.empty(), scope);
+        const bool isRetainedNow = !crossModeNow && delegate.pageMeta(pageIdx).retainedBody;
         if (reboundAt) {
             if (elapsed(reboundAt) >= 80.f) {
                 scrollT.target(clamp(scrollT.to, 0.f, maxScroll));
@@ -1501,7 +1512,8 @@ struct SidebarShell::Impl {
         }
         if (scrollT.to != scrollT.current) {
             moving |= scrollT.advance(scrollDuration, reduce, Ease::OutQuint);
-            dirty = true;
+            if (!isRetainedNow)
+                dirty = true;
         }
 
         for (auto &t : railSubT) {
@@ -1519,8 +1531,6 @@ struct SidebarShell::Impl {
         }
         erase_if(bottomSlots, [](const auto &kv) { return kv.second.slotT.to <= 0.f && kv.second.slotT.current <= 0.005f; });
 
-        const bool crossModeNow = isCrossPageSearch(delegate.pageCount(), !foldedQ.empty(), scope);
-        const bool isRetainedNow = !crossModeNow && delegate.pageMeta(pageIdx).retainedBody;
         if (pageIdx >= 0 && pageIdx < int(sectionStates.size())) {
             for (auto &[key, st] : sectionStates[size_t(pageIdx)]) {
                 if (st.openT.to != st.openT.current) {
@@ -1559,8 +1569,11 @@ struct SidebarShell::Impl {
             const float totalLen =
                 delegate.layoutRetainedPage(pageIdx, *retainedHost, renderer, viewH, scrollT.current, foldedQ, moving);
             maxScroll = max(0.f, totalLen - viewH);
-            if (!reboundAt && (scrollT.to > maxScroll || scrollT.current > maxScroll))
-                scrollT.jump(maxScroll);
+            if (!reboundAt && scrollT.to > maxScroll) {
+                scrollDuration = 260.f;
+                scrollT.target(maxScroll);
+                moving = true;
+            }
             place(*retainedHost, 0.f, -round(scrollT.current), kContentW, max(viewH, totalLen));
             const bool showThumb = maxScroll > 0.5f;
             scrollThumb->setVisible(showThumb);
