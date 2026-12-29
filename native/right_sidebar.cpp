@@ -236,7 +236,7 @@ void RightSidebar::Impl::glyph(Node &parent, Renderer &r, string_view name, floa
 }
 
 void RightSidebar::Impl::addAction(Node &n, SRect rect, SAction a, float radius, SRegion::Layer layer) {
-    auto *hover = box(n, look.hoverWash, radius);
+    auto *hover = box(n, look.light ? withAlpha(accent, .105f) : look.hoverWash, radius);
     place(*hover, rect.x, rect.y, rect.w, rect.h);
     hover->setOpacity(0.f);
     rect.x += originX;
@@ -505,7 +505,8 @@ void RightSidebar::Impl::actionButton(Node &parent, Renderer &r, float x, float 
         row->setOpacity(0.5f);
     const bool selected = active && act.type == SAction::ProfileMethodSet;
     const bool primary = active && enabled && !danger && !selected;
-    const Color neutral = blendColor(cardBg, inkColor, look.light ? .08f : .09f);
+    const Color neutral = look.light ? blendColor(hex("#FFFFFF"), accent, .065f)
+                                     : blendColor(cardBg, inkColor, .09f);
     const Color fill = danger ? blendColor(look.controlSurface, errorCol, .10f)
                               : selected ? selectedFill : primary ? accent : neutral;
     auto *bg = box(*row, fill, 5.f);
@@ -601,7 +602,8 @@ void RightSidebar::Impl::textFieldRow(Node &parent, Renderer &r, float x, float 
     const bool invalid = (field == TextField::EventTime && (!focused || value.size() >= 5) && !validEventTime(value)) ||
                          (field == TextField::TickTickUrl && !focused && !value.empty() && !validSubscription());
     const Color mark = invalid ? errorCol : accent;
-    const Color well = blendColor(look.controlSurface, look.light ? inkColor : hex("#000000"), look.light ? .08f : .32f);
+    const Color well = look.light ? blendColor(look.controlSurface, accent, .095f)
+                                  : blendColor(look.controlSurface, hex("#000000"), .32f);
     auto *bg = box(parent, focused ? blendColor(well, mark, .13f) : well, 5.f);
     place(*bg, x, y, w, 34.f);
     if (focused || invalid)
@@ -855,6 +857,7 @@ void RightSidebar::Impl::rebuild(Renderer &r) {
     originX = 0.f;
     originY = kTitleBandH - scrollT.current;
 
+    followBottom = 0.f;
     float totalLen = 0.f;
     switch (pageIdx) {
     case 0:
@@ -881,30 +884,18 @@ void RightSidebar::Impl::rebuild(Renderer &r) {
     maxScroll = max(0.f, totalLen - viewH);
     if (scrollT.to > maxScroll || scrollT.current > maxScroll)
         scrollT.jump(maxScroll);
-    // Reveal the complete newly opened form once, without fighting later manual scrolling.
-    if (revealEditor) {
-        revealEditor = false;
-        float top = totalLen, bottom = 0.f;
-        for (const auto &reg : regions) {
-            const auto type = reg.action.type;
-            if (reg.layer != SRegion::Content)
-                continue;
-            const bool match = activeField == TextField::TickTickUrl
-                ? type == SAction::TickTickToggle
-                : activeField == TextField::None
-                    ? type == SAction::CalAddZone || type == SAction::CalToggleAddZone
-                    : type == SAction::CalStepEditDate || type == SAction::CalAddEventCancel;
-            if (!match)
-                continue;
-            top = min(top, reg.rect.y - originY);
-            bottom = max(bottom, reg.rect.y - originY + reg.rect.h);
-        }
-        if (bottom > top) {
-            const float target = clamp(min(top - 12.f, max(scrollT.to, bottom + 12.f - viewH)), 0.f, maxScroll);
-            scrollT.target(target);
-            moving |= scrollT.current != scrollT.to;
-        }
+    // Follow the growing edge, not a second tween chasing a moving target.
+    if (followingFold != FoldCount) {
+        const float next = clamp(followBottom + 12.f - viewH, 0.f, maxScroll);
+        if (next > scrollT.current)
+            scrollT.jump(next);
+        if (folds[followingFold].current == 1.f)
+            followingFold = FoldCount;
     }
+    // Sections were built against the previous scroll offset.
+    for (auto &reg : regions)
+        if (reg.layer == SRegion::Content)
+            reg.rect.y += kTitleBandH - scrollT.current - originY;
     place(*scrollBody, 0.f, -scrollT.current, kContentW, max(viewH, totalLen));
     scrollThumb = mountScrollbar(*scrollClip, kContentW, viewH, totalLen, scrollT.current, maxScroll, look,
                                  fabsf(scrollT.to - scrollT.current) > 0.5f);
@@ -1254,6 +1245,12 @@ void RightSidebar::Impl::prepare() {
     moving = closing ? reveal.advance(revDur, reduce, Ease::InQuad)
                      : reveal.advance(revDur, reduce, Ease::OutQuint);
 
+    for (auto &slide : folds) {
+        if (slide.current != slide.to) {
+            moving |= slide.advance(slowMs, reduce, Ease::OutCubic);
+            dirty = true;
+        }
+    }
     for (auto *slide : {&profileSlide, &energySlide}) {
         if (slide->current != slide->to) {
             moving |= slide->advance(barFillSettle, reduce);
@@ -1676,6 +1673,13 @@ void RightSidebar::Impl::submitActiveField() {
     }
 }
 
+void RightSidebar::Impl::setFold(Fold id, bool open) {
+    folds[id].target(open ? 1.f : 0.f);
+    followingFold = open ? id : FoldCount;
+    dirty = true;
+    self.requestUpdate();
+}
+
 void RightSidebar::Impl::invoke(const SAction &a) {
     if (a.type != SAction::ProfileDelete)
         confirmDelete = false;
@@ -1703,6 +1707,7 @@ void RightSidebar::Impl::invoke(const SAction &a) {
             pageSlideSign = a.id >= pageIdx ? 1 : -1;
             outgoingTitle = kPages[pageIdx].title;
             pageIdx = a.id;
+            followingFold = FoldCount;
             closeDrawer();
             activeField = TextField::None;
             syncKeyboardMode();
@@ -2192,13 +2197,13 @@ void RightSidebar::Impl::invoke(const SAction &a) {
         break;
     case SAction::CalToggleAddEvent:
         addEventOpen = !addEventOpen;
+        setFold(Agenda, addEventOpen);
         if (addEventOpen) {
             newEventTitle.clear();
             newEventTime.clear();
             remoteEvent = false;
             editingEventId.clear();
             editDateKey = selectedDate;
-            revealEditor = true;
             activeField = TextField::EventTitle;
             caretStartUs = micros();
         } else {
@@ -2217,6 +2222,7 @@ void RightSidebar::Impl::invoke(const SAction &a) {
             viewYear = atoi(selectedDate.c_str());
             viewMonth = atoi(selectedDate.c_str() + 5);
             editingEventId.clear();
+            setFold(Agenda, false);
             addEventOpen = false;
             newEventTitle.clear();
             newEventTime.clear();
@@ -2227,6 +2233,7 @@ void RightSidebar::Impl::invoke(const SAction &a) {
         break;
     case SAction::CalAddEventCancel:
         editingEventId.clear();
+        setFold(Agenda, false);
         addEventOpen = false;
         newEventTitle.clear();
         newEventTime.clear();
@@ -2255,7 +2262,7 @@ void RightSidebar::Impl::invoke(const SAction &a) {
             if (ev.id != a.key)
                 continue;
             addEventOpen = true;
-            revealEditor = true;
+            setFold(Agenda, true);
             remoteEvent = ev.readOnly;
             editingEventId = ev.id;
             editDateKey = ev.date;
@@ -2284,7 +2291,7 @@ void RightSidebar::Impl::invoke(const SAction &a) {
     }
     case SAction::TickTickToggle:
         addUrlOpen = !addUrlOpen;
-        revealEditor = addUrlOpen;
+        setFold(Subscription, addUrlOpen);
         activeField = addUrlOpen ? TextField::TickTickUrl : TextField::None;
         if (!addUrlOpen)
             ticktickNewUrl.clear();
@@ -2292,17 +2299,22 @@ void RightSidebar::Impl::invoke(const SAction &a) {
         syncKeyboardMode();
         dirty = true;
         break;
-    case SAction::CalToggleAddZone:
+    case SAction::ToggleFold: {
+        const auto id = Fold(a.id);
+        if (activeField == TextField::ChargeStart || activeField == TextField::ChargeEnd) {
+            invoke({SAction::ChargeScheduleSave});
+            if (!powerError.empty())
+                break;
+        }
         activeField = TextField::None;
         syncKeyboardMode();
-        addZoneOpen = !addZoneOpen;
-        revealEditor = addZoneOpen;
-        dirty = true;
+        setFold(id, folds[id].to == 0.f);
         break;
+    }
     case SAction::CalAddZone:
         if (host.calendarStore && !a.key.empty()) {
             host.calendarStore->addWorldClock(a.key);
-            addZoneOpen = false;
+            setFold(Cities, false);
             dirty = true;
         }
         break;
@@ -2315,6 +2327,7 @@ void RightSidebar::Impl::invoke(const SAction &a) {
     case SAction::TickTickAddUrl:
         if (host.calendarStore && validSubscription()) {
             if (host.calendarStore->addTickTickUrl(ticktickNewUrl)) {
+                setFold(Subscription, false);
                 addUrlOpen = false;
                 ticktickNewUrl.clear();
                 activeField = TextField::None;
@@ -2799,6 +2812,7 @@ void RightSidebar::pointer(const PointerEvent &e) {
         if (!delta || (e.time && e.time == d->lastWheel))
             return;
         d->lastWheel = e.time;
+        d->followingFold = Impl::FoldCount;
         if (h && h->action.type == SAction::FocusField &&
             (TextField(h->action.id) == TextField::ChargeStart || TextField(h->action.id) == TextField::ChargeEnd)) {
             d->invoke({SAction::ChargeScheduleStep, delta > 0 ? -1 : 1, Audio::Output, 0,

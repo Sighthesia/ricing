@@ -282,7 +282,7 @@ struct SAction {
         CalDeleteEvent,
         CalOpenTimeEdit,
         CalStepEditDate,
-        CalToggleAddZone,
+        ToggleFold,
         CalAddZone,
         CalRemoveZone,
         TickTickToggle,
@@ -470,7 +470,6 @@ struct RightSidebar::Impl : TextInputClient {
     string routeStreamTitle;
     // Network profile drawer payload
     bool profileChanged() const;
-    bool revealEditor = false;
     bool confirmDelete = false, addUrlOpen = false, remoteEvent = false;
     string editProfileUuid;
     string editProfileName;
@@ -504,7 +503,13 @@ struct RightSidebar::Impl : TextInputClient {
     bool addEventOpen = false;
     string newEventTitle, newEventTime;
     string editingEventId, editDateKey;
-    bool addZoneOpen = false;
+    enum Fold { Energy, Charging, Cities, Agenda, Subscription, FoldCount };
+    array<Tween, FoldCount> folds{};
+    Fold followingFold = FoldCount;
+    float followBottom = 0.f;
+    void setFold(Fold id, bool open);
+    float disclosure(Node &parent, Renderer &r, float y, float w, Fold id, string_view title, string_view icon,
+                     SAction action, const std::function<float(Node &)> &draw);
     string ticktickNewUrl;
     long long clockDue = 0;
     gint64 lastClockSec = 0;
