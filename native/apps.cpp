@@ -497,6 +497,26 @@ bool AppIndex::setPreferences(const string &snapshot, bool local) {
                 section.get_ref<const string &>().size() > 64)
                 return false;
         next.sections = sections.get<vector<string>>();
+        if (data.contains("sectionKeys")) {
+            const auto &keys = data.at("sectionKeys");
+            if (!keys.is_array() || keys.size() != next.sections.size())
+                return false;
+            for (const auto &key : keys) {
+                if (!key.is_string())
+                    return false;
+                const auto &s = key.get_ref<const string &>();
+                if (s.empty() || s.size() > 64)
+                    return false;
+                for (unsigned char c : s)
+                    if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_'))
+                        return false;
+            }
+            next.sectionKeys = keys.get<vector<string>>();
+        } else {
+            next.sectionKeys.reserve(next.sections.size());
+            for (size_t k = 0; k < next.sections.size(); ++k)
+                next.sectionKeys.push_back("section-" + to_string(k));
+        }
         if (data.contains("icons")) {
             const auto &icons = data.at("icons");
             if (!icons.is_array() || icons.size() != next.sections.size())

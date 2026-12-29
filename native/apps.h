@@ -82,7 +82,7 @@ class AppIndex {
     };
     struct Preferences {
         int revision = 0;
-        std::vector<std::string> sections, icons;
+        std::vector<std::string> sections, sectionKeys, icons;
         std::string title, empty, placeholder;
         std::array<std::array<float, 4>, 9> colors;
         std::vector<Preference> rows;

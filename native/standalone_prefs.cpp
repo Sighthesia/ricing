@@ -679,6 +679,7 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look,
     }
 
     Json view = {{"sections", {"外观", "顶部栏", "通知", "操控", "电源", "组件"}},
+                 {"sectionKeys", {"appearance", "bar", "notifications", "controls", "power", "widgets"}},
                  {"icons", {"settings.svg", "podium.svg", "bell.svg", "control-center.svg", "power.svg",
                             "widget-add.svg"}},
                  {"title", "壳层设置"},
