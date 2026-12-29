@@ -8,9 +8,11 @@
 #include <linux/input-event-codes.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <glib.h>
 #include <numbers>
+#include <numeric>
 
 using namespace std;
 
@@ -100,6 +102,36 @@ struct CardNode {
     Tween hover, border, busyDim;
 };
 
+string formatAspectRatio(int w, int h) {
+    if (w <= 0 || h <= 0)
+        return {};
+    const float r = float(w) / float(h);
+    struct Preset {
+        float ratio;
+        const char *label;
+    };
+    static constexpr Preset presets[] = {
+        {32.f / 9.f, "32:9"},      {3440.f / 1440.f, "21:9"}, {21.f / 9.f, "21:9"}, {16.f / 9.f, "16:9"},
+        {16.f / 10.f, "16:10"},    {3.f / 2.f, "3:2"},        {4.f / 3.f, "4:3"},   {5.f / 4.f, "5:4"},
+        {1.f, "1:1"},              {4.f / 5.f, "4:5"},        {3.f / 4.f, "3:4"},   {2.f / 3.f, "2:3"},
+        {10.f / 16.f, "10:16"},    {9.f / 16.f, "9:16"},      {9.f / 21.f, "9:21"},
+    };
+    for (const auto &p : presets) {
+        if (fabsf(r - p.ratio) / p.ratio <= 0.015f)
+            return p.label;
+    }
+    const int g = std::gcd(w, h);
+    const int rw = w / g, rh = h / g;
+    if (rw <= 32 && rh <= 32)
+        return to_string(rw) + ":" + to_string(rh);
+    char buf[24];
+    if (r >= 1.f)
+        snprintf(buf, sizeof(buf), "%.2f:1", r);
+    else
+        snprintf(buf, sizeof(buf), "1:%.2f", 1.f / r);
+    return buf;
+}
+
 struct WallpaperPreviewNodes {
     Box *canvas = nullptr;
     Box *floorPlate = nullptr;
@@ -110,6 +142,10 @@ struct WallpaperPreviewNodes {
     Box *viewFrame = nullptr;
     Label *badge = nullptr;
     Label *emptyLabel = nullptr;
+    Label *infoSrc = nullptr;
+    Label *infoScreen = nullptr;
+    Label *infoView = nullptr;
+    Label *infoRegion = nullptr;
     string loadedPath;
     string lastMode;
     Tween viewX, viewY, viewW, viewH;
@@ -364,6 +400,11 @@ struct PreferencesPage::Impl {
                 row.preview->canvas->setFill(sectionColor);
                 row.preview->badge->setColor(look.muted);
                 row.preview->emptyLabel->setColor(look.muted);
+                const Color infoPrimary = lerpColor(look.muted, look.ink, 0.55f);
+                row.preview->infoSrc->setColor(infoPrimary);
+                row.preview->infoScreen->setColor(look.muted);
+                row.preview->infoView->setColor(infoPrimary);
+                row.preview->infoRegion->setColor(look.muted);
                 row.preview->viewFrame->setBorder(look.accent, 2.f);
                 continue;
             }
@@ -472,7 +513,7 @@ struct PreferencesPage::Impl {
         }
     }
 
-    static constexpr float wallpaperPreviewHeight = 190.f;
+    static constexpr float wallpaperPreviewHeight = 228.f;
 
     void mountWallpaperPreview(Row &row, const AppIndex::Preference &f) {
         row.root = child<Node>(*stack);
@@ -519,6 +560,15 @@ struct PreferencesPage::Impl {
         p->emptyLabel = label(*p->canvas, "", 12, look.muted);
         p->emptyLabel->setZIndex(6);
         p->emptyLabel->setVisible(false);
+        const Color infoPrimary = lerpColor(look.muted, look.ink, 0.55f);
+        p->infoSrc = label(*row.card, "", 11, infoPrimary);
+        p->infoSrc->setZIndex(2);
+        p->infoScreen = label(*row.card, "", 11, look.muted);
+        p->infoScreen->setZIndex(2);
+        p->infoView = label(*row.card, "", 11, infoPrimary);
+        p->infoView->setZIndex(2);
+        p->infoRegion = label(*row.card, "", 11, look.muted);
+        p->infoRegion->setZIndex(2);
         row.preview = std::move(p);
     }
 
@@ -1397,7 +1447,7 @@ struct PreferencesPage::Impl {
             alignText(r, *row.title, 12.f, 15.f);
 
             const float canvasX = 12.f, canvasY = 30.f;
-            const float canvasW = max(40.f, width - 24.f), canvasH = max(40.f, row.height - 42.f);
+            const float canvasW = max(40.f, width - 24.f), canvasH = max(40.f, row.height - 80.f);
             p.canvas->setFill(sectionColor);
             place(*p.canvas, canvasX, canvasY, canvasW, canvasH);
 
@@ -1418,7 +1468,10 @@ struct PreferencesPage::Impl {
             const float pad = 6.f;
             const float innerX = pad, innerY = pad;
             const float innerW = max(20.f, canvasW - pad * 2.f), innerH = max(20.f, canvasH - pad * 2.f);
+            const int scrW = max(1, int(lround(wp.screenWidth)));
+            const int scrH = max(1, int(lround(wp.screenHeight)));
             const float rectAspect = max(0.1f, wp.screenWidth / max(1.f, wp.screenHeight));
+            const string screenRatio = formatAspectRatio(scrW, scrH);
 
             struct Rect {
                 float x, y, w, h;
@@ -1443,6 +1496,8 @@ struct PreferencesPage::Impl {
             };
 
             string badgeText;
+            string infoSrcText, infoScreenText = "屏幕 " + screenRatio;
+            string infoViewText, infoRegionText;
             if (wp.imagePath.empty() || !p.image->hasImage()) {
                 p.image->setVisible(false);
                 hideMasks();
@@ -1454,24 +1509,35 @@ struct PreferencesPage::Impl {
                 p.viewFrame->setBorder(withAlpha(look.muted, 0.45f), 1.5f);
                 place(*p.viewFrame, screen.x, screen.y, screen.w, screen.h);
                 p.emptyLabel->setVisible(true);
-                if (wp.imagePath.empty())
+                if (wp.imagePath.empty()) {
                     p.emptyLabel->setText("未设置壁纸");
-                else if (p.image->loadState() == ImageLoadState::Loading)
+                    infoSrcText = "原图  未选择";
+                    infoViewText = "显示  主题纯色底";
+                } else if (p.image->loadState() == ImageLoadState::Loading) {
                     p.emptyLabel->setText("加载预览…");
-                else
+                    infoSrcText = "原图  读取中…";
+                    infoViewText = "显示  计算中…";
+                } else {
                     p.emptyLabel->setText("壁纸不可用");
+                    infoSrcText = "原图  无法读取";
+                    infoViewText = "显示  主题纯色底";
+                }
                 p.emptyLabel->setColor(look.muted);
                 alignText(r, *p.emptyLabel, canvasW * 0.5f, canvasH * 0.5f, true);
                 p.geomInit = false;
             } else {
                 p.emptyLabel->setVisible(false);
                 p.image->setVisible(true);
-                const float srcW = float(p.image->sourceWidth() > 0 ? p.image->sourceWidth() : 16);
-                const float srcH = float(p.image->sourceHeight() > 0 ? p.image->sourceHeight() : 10);
+                const int srcWi = p.image->sourceWidth() > 0 ? p.image->sourceWidth() : 16;
+                const int srcHi = p.image->sourceHeight() > 0 ? p.image->sourceHeight() : 10;
+                const float srcW = float(srcWi), srcH = float(srcHi);
                 const float texAspect = max(0.05f, srcW / max(1.f, srcH));
+                infoSrcText = "原图  " + to_string(srcWi) + "×" + to_string(srcHi) + " (" +
+                              formatAspectRatio(srcWi, srcHi) + ")";
                 const bool pEnabled = wp.parallax && !wp.reducedMotion;
                 const int pVertMode = wp.parallaxVertical == "off" ? 0 : (wp.parallaxVertical == "on" ? 2 : 1);
-                const float minZoom = pEnabled ? (1.f + clamp(wp.parallaxZoom, 0.f, 0.30f)) : 1.f;
+                const float minZoomX = pEnabled ? max(1.f, wp.minZoomX) : 1.f;
+                const float minZoomY = pEnabled ? max(1.f, wp.minZoomY) : 1.f;
                 const float progX = clamp(wp.progressX, 0.f, 1.f);
                 const float progY = clamp(wp.progressY, 0.f, 1.f);
 
@@ -1556,11 +1622,12 @@ struct PreferencesPage::Impl {
                     const float baseScaleY = texAspect > rectAspect ? 1.f : texAspect / rectAspect;
                     const bool natOverflowX = baseScaleX < 0.992f;
                     const bool natOverflowY = baseScaleY < 0.992f;
-                    const bool activeX = pEnabled && (natOverflowX || minZoom > 1.001f);
-                    const bool activeY = pEnabled && (pVertMode == 2 || (pVertMode == 1 && natOverflowY));
-                    const float zoomX = (pEnabled && minZoom > 1.001f) ? max(1.f, baseScaleX * minZoom) : 1.f;
+                    const bool activeX = pEnabled && (natOverflowX || minZoomX > 1.001f);
+                    const bool activeY = pEnabled && ((pVertMode == 2 && (natOverflowY || minZoomY > 1.001f)) ||
+                                                      (pVertMode == 1 && natOverflowY));
+                    const float zoomX = (pEnabled && minZoomX > 1.001f) ? max(1.f, baseScaleX * minZoomX) : 1.f;
                     const float zoomY =
-                        (pEnabled && pVertMode == 2 && minZoom > 1.001f) ? max(1.f, baseScaleY * minZoom) : 1.f;
+                        (pEnabled && pVertMode == 2 && minZoomY > 1.001f) ? max(1.f, baseScaleY * minZoomY) : 1.f;
                     const float zoom = max(zoomX, zoomY);
                     const float scaleX = baseScaleX / zoom;
                     const float scaleY = baseScaleY / zoom;
@@ -1568,7 +1635,8 @@ struct PreferencesPage::Impl {
                     const float slackY = max(0.f, 1.f - scaleY);
                     const float px = activeX ? progX : 0.5f;
                     const float py = activeY ? progY : 0.5f;
-                    const Rect targetView{imgRect.x + px * slackX * imgRect.w, imgRect.y + py * slackY * imgRect.h,
+                    const float u0 = px * slackX, v0 = py * slackY;
+                    const Rect targetView{imgRect.x + u0 * imgRect.w, imgRect.y + v0 * imgRect.h,
                                           scaleX * imgRect.w, scaleY * imgRect.h};
                     const Rect travel{activeX ? imgRect.x : targetView.x, activeY ? imgRect.y : targetView.y,
                                       activeX ? imgRect.w : targetView.w, activeY ? imgRect.h : targetView.h};
@@ -1578,6 +1646,27 @@ struct PreferencesPage::Impl {
                     const bool deadVert = !activeY && slackY > 0.008f;
                     const bool deadHoriz = !activeX && slackX > 0.008f;
                     applyViewport(imgRect, targetView, true, showTravel, travel, deadVert, deadHoriz);
+
+                    const int visW = max(1, int(lround(srcW * scaleX)));
+                    const int visH = max(1, int(lround(srcH * scaleY)));
+                    const int areaPct = clamp(int(lround(scaleX * scaleY * 100.f)), 1, 100);
+                    infoViewText = "显示  " + to_string(visW) + "×" + to_string(visH) + " · " + to_string(areaPct) + "%";
+                    const bool cropX = slackX > 0.008f, cropY = slackY > 0.008f;
+                    if (!cropX && !cropY) {
+                        infoRegionText = "完整显示";
+                    } else if (cropX && !cropY) {
+                        const int p0 = clamp(int(lround(u0 * 100.f)), 0, 100);
+                        const int p1 = clamp(int(lround((u0 + scaleX) * 100.f)), 0, 100);
+                        infoRegionText = "横向 " + to_string(p0) + "%–" + to_string(p1) + "%";
+                    } else if (cropY && !cropX) {
+                        const int p0 = clamp(int(lround(v0 * 100.f)), 0, 100);
+                        const int p1 = clamp(int(lround((v0 + scaleY) * 100.f)), 0, 100);
+                        infoRegionText = "纵向 " + to_string(p0) + "%–" + to_string(p1) + "%";
+                    } else if (zoom > 1.005f) {
+                        infoRegionText = "留边 +" + to_string(max(1, int(lround((zoom - 1.f) * 100.f)))) + "%";
+                    } else {
+                        infoRegionText = "双向裁剪";
+                    }
 
                     if (hasTravelX && hasTravelY)
                         badgeText = wp.parallaxMode == "adaptive" ? "横纵 · 自适应" : "横纵视差";
@@ -1589,7 +1678,7 @@ struct PreferencesPage::Impl {
                         const int denom = wp.parallaxMode == "adaptive" ? wp.wsCount : wp.parallaxSpan;
                         badgeText = (wp.parallaxMode == "adaptive" ? "纵向自适应 " : "纵向视差 ") +
                                     to_string(wp.wsIndex) + "/" + to_string(max(1, denom));
-                    } else if (slackX > 0.008f || slackY > 0.008f) {
+                    } else if (cropX || cropY) {
                         badgeText = "裁剪 · 居中";
                     } else {
                         badgeText = "无裁剪";
@@ -1602,10 +1691,10 @@ struct PreferencesPage::Impl {
                     p.image->setFit(ImageFit::Stretch);
                     place(*p.image, imgRect.x, imgRect.y, imgRect.w, imgRect.h);
 
-                    const bool activeX = pEnabled && minZoom > 1.001f;
-                    const bool activeY = pEnabled && pVertMode == 2 && minZoom > 1.001f;
-                    const float scaleX = activeX ? 1.f / minZoom : 1.f;
-                    const float scaleY = activeY ? 1.f / minZoom : 1.f;
+                    const bool activeX = pEnabled && minZoomX > 1.001f;
+                    const bool activeY = pEnabled && pVertMode == 2 && minZoomY > 1.001f;
+                    const float scaleX = activeX ? 1.f / minZoomX : 1.f;
+                    const float scaleY = activeY ? 1.f / minZoomY : 1.f;
                     const float slackX = max(0.f, 1.f - scaleX);
                     const float slackY = max(0.f, 1.f - scaleY);
                     const Rect targetView{imgRect.x + (activeX ? progX : 0.5f) * slackX * imgRect.w,
@@ -1614,6 +1703,13 @@ struct PreferencesPage::Impl {
                     const Rect travel{activeX ? imgRect.x : targetView.x, activeY ? imgRect.y : targetView.y,
                                       activeX ? imgRect.w : targetView.w, activeY ? imgRect.h : targetView.h};
                     applyViewport(imgRect, targetView, activeX || activeY, activeX || activeY, travel, false, false);
+                    const int visW = max(1, int(lround(srcW * scaleX)));
+                    const int visH = max(1, int(lround(srcH * scaleY)));
+                    const int areaPct = clamp(int(lround(scaleX * scaleY * 100.f)), 1, 100);
+                    infoViewText = "显示  " + to_string(visW) + "×" + to_string(visH) + " · " + to_string(areaPct) + "%";
+                    const float extra = max(activeX ? minZoomX : 1.f, activeY ? minZoomY : 1.f);
+                    infoRegionText = extra > 1.005f ? "留边 +" + to_string(max(1, int(lround((extra - 1.f) * 100.f)))) + "%"
+                                                    : "拉伸全屏";
                     badgeText = (activeX || activeY) ? "拉伸 · 视差" : "拉伸 · 无裁剪";
                 } else if (wp.mode == "fit") {
                     const Rect screen = fitRect(rectAspect, inner);
@@ -1624,6 +1720,10 @@ struct PreferencesPage::Impl {
                     p.image->setFit(ImageFit::Stretch);
                     place(*p.image, imgRect.x, imgRect.y, imgRect.w, imgRect.h);
                     applyViewport(screen, screen, false, false, screen, false, false);
+                    infoViewText = "显示  " + to_string(srcWi) + "×" + to_string(srcHi) + " · 100%";
+                    infoRegionText = texAspect > rectAspect + 0.01f   ? "上下留底色"
+                                     : texAspect < rectAspect - 0.01f ? "左右留底色"
+                                                                      : "贴合屏幕";
                     badgeText = "完整显示 · 无裁剪";
                 } else if (wp.mode == "center") {
                     const float unionW = max(srcW, wp.screenWidth);
@@ -1642,6 +1742,9 @@ struct PreferencesPage::Impl {
                     p.image->setFit(ImageFit::Stretch);
                     place(*p.image, imgRect.x, imgRect.y, imgRect.w, imgRect.h);
                     applyViewport(imgRect, screen, cropped, false, screen, false, false);
+                    const int visW = min(srcWi, scrW), visH = min(srcHi, scrH);
+                    infoViewText = "显示  " + to_string(visW) + "×" + to_string(visH);
+                    infoRegionText = cropped ? "居中裁剪" : "居中留边";
                     badgeText = cropped ? "居中 · 有裁剪" : "居中 · 无裁剪";
                 } else {
                     const Rect screen = fitRect(rectAspect, inner);
@@ -1651,6 +1754,8 @@ struct PreferencesPage::Impl {
                     p.image->setFit(ImageFit::Cover);
                     place(*p.image, screen.x, screen.y, screen.w, screen.h);
                     applyViewport(screen, screen, false, false, screen, false, false);
+                    infoViewText = "显示  " + to_string(scrW) + "×" + to_string(scrH) + " · 平铺";
+                    infoRegionText = "无缝平铺";
                     badgeText = "平铺 · 无裁剪";
                 }
             }
@@ -1659,6 +1764,27 @@ struct PreferencesPage::Impl {
             p.badge->setColor(look.muted);
             p.badge->measure(r);
             p.badge->setPosition(round(width - 12.f - p.badge->width()), round(15.f - p.badge->height() * 0.5f));
+
+            const Color infoPrimary = lerpColor(look.muted, look.ink, 0.55f);
+            const float infoY1 = canvasY + canvasH + 15.f;
+            const float infoY2 = infoY1 + 19.f;
+            p.infoSrc->setText(infoSrcText);
+            p.infoSrc->setColor(infoPrimary);
+            alignText(r, *p.infoSrc, 12.f, infoY1);
+            p.infoScreen->setText(infoScreenText);
+            p.infoScreen->setColor(look.muted);
+            p.infoScreen->measure(r);
+            p.infoScreen->setPosition(round(width - 12.f - p.infoScreen->width()),
+                                      round(infoY1 - p.infoScreen->height() * 0.5f));
+
+            p.infoView->setText(infoViewText);
+            p.infoView->setColor(infoPrimary);
+            alignText(r, *p.infoView, 12.f, infoY2);
+            p.infoRegion->setText(infoRegionText);
+            p.infoRegion->setColor(look.muted);
+            p.infoRegion->measure(r);
+            p.infoRegion->setPosition(round(width - 12.f - p.infoRegion->width()),
+                                      round(infoY2 - p.infoRegion->height() * 0.5f));
             return moving;
         }
         if (f.kind == "cards") {

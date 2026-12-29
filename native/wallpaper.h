@@ -11,11 +11,11 @@ struct WallpaperConfig {
     bool light = false;
     bool reducedMotion = false;
     bool parallax = true;
-    std::string parallaxMode = "fixed";        // "fixed", "adaptive"
-    std::string parallaxSingleAlign = "start"; // "start", "center"
-    std::string parallaxVertical = "auto";     // "auto", "off", "on"
-    int parallaxSpan = 4;                      // 2..8
-    float parallaxZoom = 0.15f;                // 0..0.30
+    std::string parallaxMode = "adaptive";       // "fixed", "adaptive"
+    std::string parallaxSingleAlign = "center";  // "start", "center"
+    std::string parallaxVertical = "auto";       // "auto", "off", "on"
+    int parallaxSpan = 4;                        // 2..8
+    float parallaxZoom = 0.15f;                  // 0..0.30
     // Theme floor fallbacks; a wallpaper palette replaces these with mSurface.
     Color floorDark = hex("#1c1b1f");
     Color floorLight = hex("#F2F0F5");
@@ -31,6 +31,25 @@ inline float computeWallpaperParallaxProgress(const WallpaperConfig &config, int
     const int denom = config.parallaxMode == "adaptive" ? std::max(2, count) - 1
                                                         : std::clamp(config.parallaxSpan, 2, 8) - 1;
     return std::clamp(float(std::max(1, index) - 1) / float(denom), 0.f, 1.f);
+}
+
+// Effective minimum zoom factor (>= 1.0) for one parallax axis.
+// In "adaptive" mode, scales smoothly with item count so a single window /
+// workspace never needlessly crops a screen-matched wallpaper (0% extra zoom),
+// while 2 / 3 / 4+ items ramp gently up to the configured cap (`parallaxZoom`).
+// In "fixed" mode, applies the configured zoom directly.
+inline float computeWallpaperParallaxMinZoom(const WallpaperConfig &config, int count) {
+    if (!config.parallax || config.reducedMotion)
+        return 1.f;
+    const float cap = std::clamp(config.parallaxZoom, 0.f, 0.30f);
+    if (cap <= 0.001f)
+        return 1.f;
+    if (config.parallaxMode != "adaptive")
+        return 1.f + cap;
+    if (count <= 1)
+        return 1.f;
+    const float factor = count == 2 ? 0.55f : count == 3 ? 0.80f : 1.0f;
+    return 1.f + cap * factor;
 }
 
 struct OverviewBackdropConfig {

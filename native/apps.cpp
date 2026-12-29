@@ -652,6 +652,10 @@ bool AppIndex::setPreferences(const string &snapshot, bool local) {
                     wp.parallaxSpan = std::clamp(p.at("parallaxSpan").get<int>(), 2, 8);
                 if (p.contains("parallaxZoom") && p.at("parallaxZoom").is_number())
                     wp.parallaxZoom = std::clamp(float(p.at("parallaxZoom").get<double>()), 0.f, 0.30f);
+                if (p.contains("minZoomX") && p.at("minZoomX").is_number())
+                    wp.minZoomX = std::clamp(float(p.at("minZoomX").get<double>()), 1.f, 1.35f);
+                if (p.contains("minZoomY") && p.at("minZoomY").is_number())
+                    wp.minZoomY = std::clamp(float(p.at("minZoomY").get<double>()), 1.f, 1.35f);
                 if (p.contains("reducedMotion") && p.at("reducedMotion").is_boolean())
                     wp.reducedMotion = p.at("reducedMotion").get<bool>();
                 if (p.contains("screenWidth") && p.at("screenWidth").is_number())

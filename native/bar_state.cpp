@@ -332,11 +332,11 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
     auto parallaxMode = textField("wallpaperParallaxMode");
     for (auto &c : parallaxMode)
         c = char(g_ascii_tolower(c));
-    out.wallpaperParallaxMode = (parallaxMode == "adaptive") ? "adaptive" : "fixed";
+    out.wallpaperParallaxMode = (parallaxMode == "fixed") ? "fixed" : "adaptive";
     auto parallaxSingle = textField("wallpaperParallaxSingleAlign");
     for (auto &c : parallaxSingle)
         c = char(g_ascii_tolower(c));
-    out.wallpaperParallaxSingleAlign = (parallaxSingle == "center") ? "center" : "start";
+    out.wallpaperParallaxSingleAlign = (parallaxSingle == "start") ? "start" : "center";
     auto parallaxVert = textField("wallpaperParallaxVertical");
     for (auto &c : parallaxVert)
         c = char(g_ascii_tolower(c));

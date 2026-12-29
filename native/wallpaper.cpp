@@ -85,7 +85,8 @@ int computeWallpaperDecodeTarget(uint32_t sw, uint32_t sh, float effectiveScale)
 struct ParallaxDrawParams {
     bool enabled = false;
     int verticalMode = 1; // 0=off, 1=auto, 2=on
-    float minZoom = 1.f;
+    float minZoomX = 1.f;
+    float minZoomY = 1.f;
     float progressX = 0.5f;
     float progressY = 0.5f;
 };
@@ -126,7 +127,7 @@ uniform float u_opacity;
 uniform int u_reveal;
 uniform float u_radius;
 uniform vec2 u_origin;
-uniform vec3 u_parallax_params;
+uniform vec4 u_parallax_params;
 uniform vec2 u_parallax_progress;
 varying vec2 v_pixel;
 
@@ -135,7 +136,8 @@ void main() {
     vec2 rectSize = max(u_surface_size, vec2(1.0));
     bool pEnabled = u_parallax_params.x > 0.5;
     int pVertMode = int(u_parallax_params.y + 0.5);
-    float minZoom = max(1.0, u_parallax_params.z);
+    float minZoomX = max(1.0, u_parallax_params.z);
+    float minZoomY = max(1.0, u_parallax_params.w);
     vec2 prog = clamp(u_parallax_progress, vec2(0.0), vec2(1.0));
     vec2 uv = vec2(0.0);
     if (u_mode == 5) {
@@ -143,9 +145,9 @@ void main() {
         uv = vec2(local.x / rectSize.x, 1.0 - local.y / rectSize.y);
     } else if (u_mode == 2) {
         // stretch
-        bool activeX = pEnabled && minZoom > 1.001;
-        bool activeY = pEnabled && pVertMode == 2 && minZoom > 1.001;
-        vec2 scale = vec2(activeX ? 1.0 / minZoom : 1.0, activeY ? 1.0 / minZoom : 1.0);
+        bool activeX = pEnabled && minZoomX > 1.001;
+        bool activeY = pEnabled && pVertMode == 2 && minZoomY > 1.001;
+        vec2 scale = vec2(activeX ? 1.0 / minZoomX : 1.0, activeY ? 1.0 / minZoomY : 1.0);
         vec2 slack = max(vec2(0.0), vec2(1.0) - scale);
         vec2 p = vec2(activeX ? prog.x : 0.5, activeY ? prog.y : 0.5);
         uv = p * slack + (local / rectSize) * scale;
@@ -153,17 +155,19 @@ void main() {
         // tile: seamless wrap without zoom
         vec2 tile = max(u_texture_size, vec2(1.0));
         vec2 start = (rectSize - tile) * 0.5;
-        float pan = max(minZoom - 1.0, 0.15);
-        vec2 shift = vec2(pEnabled ? prog.x * pan * rectSize.x : 0.0,
-                          (pEnabled && pVertMode == 2) ? prog.y * pan * rectSize.y : 0.0);
+        float panX = max(minZoomX - 1.0, 0.15);
+        float panY = max(minZoomY - 1.0, 0.15);
+        vec2 shift = vec2(pEnabled ? prog.x * panX * rectSize.x : 0.0,
+                          (pEnabled && pVertMode == 2) ? prog.y * panY * rectSize.y : 0.0);
         uv = fract((local + shift - start) / tile);
     } else if (u_mode == 4) {
         // center: subtle framed shift without cropping
         vec2 tile = max(u_texture_size, vec2(1.0));
         vec2 start = (rectSize - tile) * 0.5;
-        float pan = max(0.0, minZoom - 1.0) * 0.5;
-        vec2 shift = vec2(pEnabled ? (prog.x - 0.5) * pan * rectSize.x : 0.0,
-                          (pEnabled && pVertMode == 2) ? (prog.y - 0.5) * pan * rectSize.y : 0.0);
+        float panX = max(0.0, minZoomX - 1.0) * 0.5;
+        float panY = max(0.0, minZoomY - 1.0) * 0.5;
+        vec2 shift = vec2(pEnabled ? (prog.x - 0.5) * panX * rectSize.x : 0.0,
+                          (pEnabled && pVertMode == 2) ? (prog.y - 0.5) * panY * rectSize.y : 0.0);
         vec2 q = local + shift - start;
         if (q.x < 0.0 || q.y < 0.0 || q.x > tile.x || q.y > tile.y) {
             discard;
@@ -179,9 +183,10 @@ void main() {
         } else {
             scale.x = rectAspect / texAspect;
         }
-        float pan = max(0.0, minZoom - 1.0) * 0.5;
-        vec2 shift = vec2(pEnabled ? (prog.x - 0.5) * pan : 0.0,
-                          (pEnabled && pVertMode == 2) ? (prog.y - 0.5) * pan : 0.0);
+        float panX = max(0.0, minZoomX - 1.0) * 0.5;
+        float panY = max(0.0, minZoomY - 1.0) * 0.5;
+        vec2 shift = vec2(pEnabled ? (prog.x - 0.5) * panX : 0.0,
+                          (pEnabled && pVertMode == 2) ? (prog.y - 0.5) * panY : 0.0);
         vec2 offset = (vec2(1.0) - scale) * 0.5;
         uv = offset + (local / rectSize + shift) * scale;
         if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) {
@@ -189,7 +194,7 @@ void main() {
         }
     } else {
         // crop: auto-enable parallax on naturally overflowing axis; zoom uniformly
-        // only when needed to meet minZoom on explicitly active axes.
+        // only when needed to meet adaptive minZoom on explicitly active axes.
         float rectAspect = rectSize.x / rectSize.y;
         float texAspect = u_texture_size.x / max(u_texture_size.y, 1.0);
         vec2 baseScale = vec2(1.0);
@@ -200,10 +205,11 @@ void main() {
         }
         bool natOverflowX = baseScale.x < 0.992;
         bool natOverflowY = baseScale.y < 0.992;
-        bool activeX = pEnabled && (natOverflowX || minZoom > 1.001);
-        bool activeY = pEnabled && (pVertMode == 2 || (pVertMode == 1 && natOverflowY));
-        float zoomX = (pEnabled && minZoom > 1.001) ? max(1.0, baseScale.x * minZoom) : 1.0;
-        float zoomY = (pEnabled && pVertMode == 2 && minZoom > 1.001) ? max(1.0, baseScale.y * minZoom) : 1.0;
+        bool activeX = pEnabled && (natOverflowX || minZoomX > 1.001);
+        bool activeY = pEnabled && ((pVertMode == 2 && (natOverflowY || minZoomY > 1.001)) ||
+                                    (pVertMode == 1 && natOverflowY));
+        float zoomX = (pEnabled && minZoomX > 1.001) ? max(1.0, baseScale.x * minZoomX) : 1.0;
+        float zoomY = (pEnabled && pVertMode == 2 && minZoomY > 1.001) ? max(1.0, baseScale.y * minZoomY) : 1.0;
         float zoom = max(zoomX, zoomY);
         vec2 scale = baseScale / zoom;
         vec2 slack = max(vec2(0.0), vec2(1.0) - scale);
@@ -320,8 +326,9 @@ void WallpaperProgram::draw(const CustomDrawContext &context, TextureId texture,
     glUniform1i(m_reveal, reveal ? 1 : 0);
     glUniform1f(m_radius, radius);
     glUniform2f(m_origin, originX, originY);
-    glUniform3f(m_parallaxParams, parallax.enabled ? 1.f : 0.f,
-                parallax.enabled ? float(parallax.verticalMode) : 0.f, max(1.f, parallax.minZoom));
+    glUniform4f(m_parallaxParams, parallax.enabled ? 1.f : 0.f,
+                parallax.enabled ? float(parallax.verticalMode) : 0.f, max(1.f, parallax.minZoomX),
+                max(1.f, parallax.minZoomY));
     glUniform2f(m_parallaxProgress, clamp(parallax.progressX, 0.f, 1.f), clamp(parallax.progressY, 0.f, 1.f));
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(texture.value()));
@@ -604,7 +611,7 @@ struct WallpaperSurface::Impl {
     bool floorAnimating = false;
     bool moving = false;
 
-    Spring parallaxX, parallaxY;
+    Spring parallaxX, parallaxY, parallaxZoomX, parallaxZoomY;
     int parallaxCol = 1, parallaxColCount = 1;
     int parallaxWs = 1, parallaxWsCount = 1;
     bool parallaxInitialized = false;
@@ -619,8 +626,10 @@ struct WallpaperSurface::Impl {
         revealLayer->setVisible(false);
         settledLayer->setHitTestVisible(false);
         revealLayer->setHitTestVisible(false);
-        parallaxX.jump(0.f);
-        parallaxY.jump(0.f);
+        parallaxX.jump(computeWallpaperParallaxProgress(config, 1, 1));
+        parallaxY.jump(computeWallpaperParallaxProgress(config, 1, 1));
+        parallaxZoomX.jump(computeWallpaperParallaxMinZoom(config, 1));
+        parallaxZoomY.jump(computeWallpaperParallaxMinZoom(config, 1));
     }
     ~Impl() {
         clearSlot(0);
@@ -824,10 +833,12 @@ struct WallpaperSurface::Impl {
         const int nextWsCount = max(1, workspaceCount);
         const float tx = parallaxTargetFor(nextCol, nextColCount);
         const float ty = parallaxTargetFor(nextWs, nextWsCount);
+        const float zx = computeWallpaperParallaxMinZoom(config, nextColCount);
+        const float zy = computeWallpaperParallaxMinZoom(config, nextWsCount);
         const bool snap = immediate || !parallaxInitialized || config.reducedMotion || !config.parallax;
         const bool changed = !parallaxInitialized || nextCol != parallaxCol || nextColCount != parallaxColCount ||
                              nextWs != parallaxWs || nextWsCount != parallaxWsCount || parallaxX.to != tx ||
-                             parallaxY.to != ty;
+                             parallaxY.to != ty || parallaxZoomX.to != zx || parallaxZoomY.to != zy;
         parallaxInitialized = true;
         parallaxCol = nextCol;
         parallaxColCount = nextColCount;
@@ -836,9 +847,13 @@ struct WallpaperSurface::Impl {
         if (snap) {
             parallaxX.jump(tx);
             parallaxY.jump(ty);
+            parallaxZoomX.jump(zx);
+            parallaxZoomY.jump(zy);
         } else {
             parallaxX.target(tx, kParallaxSpringX);
             parallaxY.target(ty, kParallaxSpringY);
+            parallaxZoomX.target(zx, kParallaxSpringX);
+            parallaxZoomY.target(zy, kParallaxSpringY);
         }
         if (changed && configured)
             surface.requestUpdate();
@@ -852,6 +867,7 @@ struct WallpaperSurface::Impl {
         const bool parallaxChanged = next.parallax != config.parallax || next.parallaxMode != config.parallaxMode ||
                                      next.parallaxSingleAlign != config.parallaxSingleAlign ||
                                      next.parallaxSpan != config.parallaxSpan ||
+                                     next.parallaxZoom != config.parallaxZoom ||
                                      next.reducedMotion != config.reducedMotion;
         const Color previousFloor = floorFor(config);
         config = next;
@@ -860,12 +876,18 @@ struct WallpaperSurface::Impl {
         if (parallaxChanged) {
             const float tx = parallaxTargetFor(parallaxCol, parallaxColCount);
             const float ty = parallaxTargetFor(parallaxWs, parallaxWsCount);
+            const float zx = computeWallpaperParallaxMinZoom(config, parallaxColCount);
+            const float zy = computeWallpaperParallaxMinZoom(config, parallaxWsCount);
             if (!parallaxInitialized || config.reducedMotion || !config.parallax) {
                 parallaxX.jump(tx);
                 parallaxY.jump(ty);
+                parallaxZoomX.jump(zx);
+                parallaxZoomY.jump(zy);
             } else {
                 parallaxX.target(tx, kParallaxSpringX);
                 parallaxY.target(ty, kParallaxSpringY);
+                parallaxZoomX.target(zx, kParallaxSpringX);
+                parallaxZoomY.target(zy, kParallaxSpringY);
             }
         }
         if (!configured)
@@ -1154,10 +1176,13 @@ struct WallpaperSurface::Impl {
         }
         moving |= parallaxX.advance(config.reducedMotion);
         moving |= parallaxY.advance(config.reducedMotion);
+        moving |= parallaxZoomX.advance(config.reducedMotion);
+        moving |= parallaxZoomY.advance(config.reducedMotion);
         ParallaxDrawParams parallaxParams;
         parallaxParams.enabled = config.parallax && !config.reducedMotion;
         parallaxParams.verticalMode = parallaxParams.enabled ? verticalParallaxMode(config.parallaxVertical) : 0;
-        parallaxParams.minZoom = parallaxParams.enabled ? (1.f + clamp(config.parallaxZoom, 0.f, 0.30f)) : 1.f;
+        parallaxParams.minZoomX = parallaxParams.enabled ? max(1.f, parallaxZoomX.current) : 1.f;
+        parallaxParams.minZoomY = parallaxParams.enabled ? max(1.f, parallaxZoomY.current) : 1.f;
         parallaxParams.progressX = clamp(parallaxX.current, 0.f, 1.f);
         parallaxParams.progressY = clamp(parallaxY.current, 0.f, 1.f);
         const float w = float(surface.width()), h = float(surface.height());
