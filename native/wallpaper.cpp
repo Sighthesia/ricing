@@ -222,10 +222,12 @@ void main() {
         }
     } else {
         // crop:
-        // - adaptive (1): auto-enable naturally overflowing axis with zero extra zoom;
-        //   if exact aspect match (neither axis overflows), fall back to horizontal minZoomX.
-        // - force (2): honor independent X/Y toggles and zoom uniformly only as needed to
-        //   meet minZoom on enabled axes.
+        // - auto (1): significantly tall images (baseScale.y < 0.84: 4:3, 1:1, portrait)
+        //   pan vertically; landscape / matched / slightly-taller (e.g. 3:2) pan
+        //   horizontally. On the chosen axis, natural overflow is used first and
+        //   minZoom acts as a guaranteed minimum travel floor (0% cap -> pure natural).
+        // - custom (2): honor independent X/Y toggles and zoom uniformly only as needed
+        //   to meet minZoom on enabled axes.
         float rectAspect = rectSize.x / rectSize.y;
         float texAspect = u_texture_size.x / max(u_texture_size.y, 1.0);
         vec2 baseScale = vec2(1.0);
@@ -236,17 +238,17 @@ void main() {
         }
         bool natOverflowX = baseScale.x < 0.992;
         bool natOverflowY = baseScale.y < 0.992;
+        bool strongOverflowY = baseScale.y < 0.84;
         bool activeX = false;
         bool activeY = false;
         float zoom = 1.0;
         if (pMode == 1) {
-            if (natOverflowX || natOverflowY) {
-                activeX = natOverflowX;
-                activeY = natOverflowY;
-                zoom = 1.0;
+            if (strongOverflowY) {
+                activeY = true;
+                zoom = (minZoomY > 1.001) ? max(1.0, baseScale.y * minZoomY) : 1.0;
             } else {
-                activeX = minZoomX > 1.001;
-                zoom = activeX ? minZoomX : 1.0;
+                activeX = natOverflowX || minZoomX > 1.001;
+                zoom = (minZoomX > 1.001) ? max(1.0, baseScale.x * minZoomX) : 1.0;
             }
         } else if (pMode == 2) {
             activeX = forceX && (natOverflowX || minZoomX > 1.001);

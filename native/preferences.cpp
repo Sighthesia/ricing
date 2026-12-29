@@ -1631,16 +1631,16 @@ struct PreferencesPage::Impl {
                     const float baseScaleY = texAspect > rectAspect ? 1.f : texAspect / rectAspect;
                     const bool natOverflowX = baseScaleX < 0.992f;
                     const bool natOverflowY = baseScaleY < 0.992f;
+                    const bool strongOverflowY = baseScaleY < 0.84f;
                     bool activeX = false, activeY = false;
                     float zoom = 1.f;
                     if (pMode == 1) {
-                        if (natOverflowX || natOverflowY) {
-                            activeX = natOverflowX;
-                            activeY = natOverflowY;
-                            zoom = 1.f;
+                        if (strongOverflowY) {
+                            activeY = true;
+                            zoom = (minZoomY > 1.001f) ? max(1.f, baseScaleY * minZoomY) : 1.f;
                         } else {
-                            activeX = minZoomX > 1.001f;
-                            zoom = activeX ? minZoomX : 1.f;
+                            activeX = natOverflowX || minZoomX > 1.001f;
+                            zoom = (minZoomX > 1.001f) ? max(1.f, baseScaleX * minZoomX) : 1.f;
                         }
                     } else if (pMode == 2) {
                         activeX = forceX && (natOverflowX || minZoomX > 1.001f);
@@ -1691,15 +1691,13 @@ struct PreferencesPage::Impl {
                     }
 
                     if (hasTravelX && hasTravelY)
-                        badgeText = wp.parallaxMode == "adaptive" ? "横纵 · 自适应" : "横纵视差";
+                        badgeText = "横纵视差";
                     else if (hasTravelX) {
                         const int denom = wp.parallaxMode == "adaptive" ? wp.colCount : wp.parallaxSpan;
-                        badgeText = (wp.parallaxMode == "adaptive" ? "横向自适应 " : "横向视差 ") +
-                                    to_string(wp.colIndex) + "/" + to_string(max(1, denom));
+                        badgeText = "横向视差 " + to_string(wp.colIndex) + "/" + to_string(max(1, denom));
                     } else if (hasTravelY) {
                         const int denom = wp.parallaxMode == "adaptive" ? wp.wsCount : wp.parallaxSpan;
-                        badgeText = (wp.parallaxMode == "adaptive" ? "纵向自适应 " : "纵向视差 ") +
-                                    to_string(wp.wsIndex) + "/" + to_string(max(1, denom));
+                        badgeText = "纵向视差 " + to_string(wp.wsIndex) + "/" + to_string(max(1, denom));
                     } else if (cropX || cropY) {
                         badgeText = "裁剪 · 居中";
                     } else {
@@ -1791,21 +1789,19 @@ struct PreferencesPage::Impl {
                     infoViewText = "显示  " + to_string(visW) + "×" + to_string(visH) + " · " + to_string(areaPct) + "%";
                     if (hasTravelX && hasTravelY) {
                         infoRegionText = "双向自然视差";
-                        badgeText = wp.parallaxMode == "adaptive" ? "横纵 · 自适应" : "横纵视差";
+                        badgeText = "横纵视差";
                     } else if (hasTravelX) {
                         const int p0 = clamp(int(lround(offX / srcW * 100.f)), 0, 100);
                         const int p1 = clamp(int(lround((offX + wp.screenWidth) / srcW * 100.f)), 0, 100);
                         const int denom = wp.parallaxMode == "adaptive" ? wp.colCount : wp.parallaxSpan;
                         infoRegionText = "横向 " + to_string(p0) + "%–" + to_string(p1) + "%";
-                        badgeText = (wp.parallaxMode == "adaptive" ? "横向自适应 " : "横向视差 ") +
-                                    to_string(wp.colIndex) + "/" + to_string(max(1, denom));
+                        badgeText = "横向视差 " + to_string(wp.colIndex) + "/" + to_string(max(1, denom));
                     } else if (hasTravelY) {
                         const int p0 = clamp(int(lround(offY / srcH * 100.f)), 0, 100);
                         const int p1 = clamp(int(lround((offY + wp.screenHeight) / srcH * 100.f)), 0, 100);
                         const int denom = wp.parallaxMode == "adaptive" ? wp.wsCount : wp.parallaxSpan;
                         infoRegionText = "纵向 " + to_string(p0) + "%–" + to_string(p1) + "%";
-                        badgeText = (wp.parallaxMode == "adaptive" ? "纵向自适应 " : "纵向视差 ") +
-                                    to_string(wp.wsIndex) + "/" + to_string(max(1, denom));
+                        badgeText = "纵向视差 " + to_string(wp.wsIndex) + "/" + to_string(max(1, denom));
                     } else {
                         infoRegionText = cropped ? "居中裁剪" : "居中留边";
                         badgeText = cropped ? "居中 · 有裁剪" : "居中 · 无裁剪";

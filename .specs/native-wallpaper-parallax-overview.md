@@ -12,15 +12,14 @@ Implement workspace/column wallpaper parallax and full Quickshell-parity Niri ov
   - Column `N` (`N = appearance.wallpaperParallaxSpan`, range `2..8`, default `4`) maps to progress `1.0` (rightmost edge of wallpaper); columns `> N` clamp at `1.0`.
   - Stacked windows in the same column do not change column index; focusing a floating window (`pos_in_scrolling_layout == {~0u, ~0u}`) retains the workspace's last tiled column instead of snapping back.
   - Switching workspaces glides horizontally to the target workspace's active tiled column.
-- **Adaptive / Force / Off policy (`appearance.wallpaperParallax`)**:
-  - `appearance.wallpaperParallax`: `"adaptive"` (default) | `"force"` | `"off"` (backward compatible with legacy boolean `true`/`false` + legacy `"on"`/`"auto"`/`"off"` vertical strings).
-  - **`"adaptive"` (default)**: inspects natural overflow per axis:
-    - Horizontal-only overflow (e.g. 16:9 / 21:9 on 16:10) → enables horizontal parallax only, **0% extra zoom**.
-    - Vertical-only overflow (e.g. 9:16 / 4:3 / 1:1 on 16:10) → enables vertical parallax only, **0% extra zoom**.
-    - Both-axes overflow (e.g. `center` mode with image wider and taller than screen) → enables both X and Y parallax across full natural overflow, **0% extra zoom**.
-    - Exact aspect match (neither axis overflows, e.g. 16:10 on 16:10) → falls back to horizontal parallax with user-adjustable dynamic overscan cap (`1 col -> 0%`, `2 cols -> 55%`, `3 cols -> 80%`, `4+ cols -> 100%` of `wallpaperParallaxZoom`), keeping vertical static.
-  - **`"force"`**: unlocks independent `appearance.wallpaperParallaxHorizontal` (bool, default `true`) and `appearance.wallpaperParallaxVertical` (bool, default `false`) toggles; enabled axes pan using natural overflow first and zoom uniformly only as needed up to `minZoom`.
-  - **`"off"`**: disables both axes completely (centered 100%, 0% zoom).
+- **Auto / Custom / Off policy (`appearance.wallpaperParallax`)**:
+  - `appearance.wallpaperParallax`: `"adaptive"` (`自动`, default) | `"force"` (`自定义`) | `"off"` (`关闭`), backward compatible with legacy boolean `true`/`false` + legacy `"on"`/`"auto"`/`"off"` vertical strings.
+  - **`"adaptive"` (`自动`, default)**:
+    - Significantly tall wallpapers in `crop` (`baseScale.y < 0.84`, i.e., ≥19% natural vertical overflow: 4:3, 1:1, 3:4, 9:16) → enables vertical parallax only; natural overflow is used first and `minZoomY` acts as minimum travel floor.
+    - Landscape, exact-match, or slightly-taller landscape wallpapers (`baseScale.y >= 0.84`, including 21:9, 16:9, 16:10, and 3:2 photos on 16:10/16:9) → enables horizontal parallax only; natural overflow is used first (`21:9` stays 0% extra zoom) and `minZoomX` acts as minimum travel floor so adjusting `放大留边上限` gives immediate visual feedback (setting `0%` enforces strict zero extra zoom).
+    - Both-axes overflow in `center` mode (image wider and taller than screen) → enables both X and Y natural parallax with 0% extra zoom.
+  - **`"force"` (`自定义`)**: unlocks independent `appearance.wallpaperParallaxHorizontal` (bool, default `true`) and `appearance.wallpaperParallaxVertical` (bool, default `false`) toggles; enabled axes pan using natural overflow first and zoom uniformly only as needed up to `minZoom`.
+  - **`"off"` (`关闭`)**: disables both axes completely (centered 100%, 0% zoom).
 - **Other wallpaper modes**:
   - `stretch`: zooms active axes by `minZoom` and pans `[0, 1]`.
   - `tile`: seamless infinite UV pan without zoom (default stride `max(minZoom - 1, 0.15)`).
@@ -51,7 +50,7 @@ Implement workspace/column wallpaper parallax and full Quickshell-parity Niri ov
 
 ### 3. Settings UI (`native/standalone_prefs.cpp`)
 - Under `0 · 外观`:
-  - Parallax rows right after `wallpaperPreview`: `壁纸视差` (choice: `自适应` / `强制开启` / `关闭`), `横向视差` (toggle, force-only), `纵向视差` (toggle, force-only), `视差分配` (choice: `自适应数量` / `按固定列数`), `视差跨度` (slider `2–8 列`, fixed-only), `单窗/单区对齐` (choice: `居中` / `最左 / 最顶`), `自适应留边上限` / `最小放大留边` (slider `0%–30%`), with clean linked enablement & hints.
+  - Parallax rows right after `wallpaperPreview`: `壁纸视差` (choice: `自动` / `自定义` / `关闭`), `横向视差` (toggle, custom-only), `纵向视差` (toggle, custom-only), `视差分配` (choice: `按窗口数均分` / `按固定列数`), `视差跨度` (slider `2–8 列`, fixed-only), `单窗/单区对齐` (choice: `居中` / `最左 / 最顶`), `放大留边上限` / `最小放大留边` (slider `0%–30%`), with clean linked enablement & hints.
   - Overview rows matching Quickshell linkage & hints: `概览背景` (toggle), `概览纯色背景` (toggle), `概览模糊` (slider `0%–100%`), `概览着色` (slider `0%–100%`).
 
 ## Acceptance Criteria
@@ -75,3 +74,4 @@ Implement workspace/column wallpaper parallax and full Quickshell-parity Niri ov
 - [x] **AC-18**: Settings sidebar wallpaper preview displays concise 2-row metadata below the canvas: source resolution + simplified aspect ratio (`原图 2560×800 (16:5)` / `屏幕 16:10`) and active desktop display area + percentage/slice (`显示 1280×800 · 50%` / `横向 25%–75%`, `显示 1182×739 · 85%` / `留边 +8%`, etc.), visually verified across wide, matched 1-win/2-win, and tall captures.
 - [x] **AC-19**: Three-way `wallpaperParallax` (`adaptive` / `force` / `off`) verified end-to-end in isolated Niri (`verify_parallax_policy.py`): legacy boolean/string schemas pass `--inspect-config`; `adaptive` wide 16:9 (`bot=250.1`, `dX=22.01`, `dY=0.00`) and tall (`right=250.0`, `dX=0.00`, `dB=190.0`) use pure natural overflow with 0% extra zoom; `adaptive` exact 16:10 match falls back to user-adjustable X zoom (`dX=23.59`, `dY=0.00`, `zoom=0% -> border=250.0`); `adaptive` `center` 2400×1600 overflows and pans both X & Y (`dX=107.4`, `dY=115.1`); `force` honors independent X/Y toggles (`Y-only dX=0.00 dY=13.73`, `X-only dX=23.60 dY=0.00`, `X+Y dX=23.55 dY=20.17`); `off` stays static (`dX=0.00`).
 - [x] **AC-20**: Settings sidebar visually verified across `settings_adaptive.png`, `settings_force.png`, `settings_center_2d.png`, `rows_adaptive.png`, and `rows_force.png`: `横向视差`/`纵向视差` cleanly disable in `adaptive` and unlock in `force`; preview canvas accurately renders 3-tier crop/dead-mask/travel states and 2-row metadata across `crop` and `center` 2D modes.
+- [x] **AC-21**: Common-sense refinements verified in isolated Niri (`verify_refinements.py` + `rows_auto.png` / `rows_custom.png`): 3:2 DSLR photo on 16:10 stays horizontal (`dX=23.59`, `dY=0.01`); 4:3 (`baseScale.y=0.833 < 0.84`) flips to vertical with 0% extra zoom (`right=250.0`, `dX=0.00`, `dY=36.71`); 16:9 responds immediately to overscan cap (`0% -> bot=250.1 dR=22.01`, `30% -> bot=141.5 dR=42.60`); 21:9 remains 0% extra zoom even at 30% cap (`bot=249.8`); collision-free UI copy (`自动` / `自定义` / `关闭`, `按窗口数均分`, `放大留边上限`) verified visually.
