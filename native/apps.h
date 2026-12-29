@@ -42,6 +42,25 @@ class AppIndex {
         bool hasPalette = false;
         bool busy = false;
     };
+    struct WallpaperPreview {
+        std::string imagePath;
+        std::string mode = "crop";
+        bool parallax = true;
+        std::string parallaxMode = "fixed";
+        std::string parallaxSingleAlign = "start";
+        std::string parallaxVertical = "auto";
+        int parallaxSpan = 4;
+        float parallaxZoom = 0.15f;
+        bool reducedMotion = false;
+        float screenWidth = 1600.f;
+        float screenHeight = 1000.f;
+        float progressX = 0.f;
+        float progressY = 0.f;
+        int colIndex = 1, colCount = 1;
+        int wsIndex = 1, wsCount = 1;
+        std::array<float, 4> floorColor{0.11f, 0.106f, 0.122f, 1.f};
+        bool operator==(const WallpaperPreview &) const = default;
+    };
     struct Preference {
         int group, value, reset;
         int changedAt = 0;
@@ -54,6 +73,7 @@ class AppIndex {
         std::vector<Card> cards;
         bool cardsActive = true;
         std::string cardsBlockedNote;
+        WallpaperPreview wallpaperPreview;
         std::string defaultText; // standalone text row reset value
         std::string keywords;    // extra folded search terms (card names, aliases)
     };

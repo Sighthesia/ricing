@@ -11,14 +11,27 @@ struct WallpaperConfig {
     bool light = false;
     bool reducedMotion = false;
     bool parallax = true;
-    std::string parallaxVertical = "auto"; // "auto", "off", "on"
-    int parallaxSpan = 4;                  // 2..8
-    float parallaxZoom = 0.15f;            // 0..0.30
+    std::string parallaxMode = "fixed";        // "fixed", "adaptive"
+    std::string parallaxSingleAlign = "start"; // "start", "center"
+    std::string parallaxVertical = "auto";     // "auto", "off", "on"
+    int parallaxSpan = 4;                      // 2..8
+    float parallaxZoom = 0.15f;                // 0..0.30
     // Theme floor fallbacks; a wallpaper palette replaces these with mSurface.
     Color floorDark = hex("#1c1b1f");
     Color floorLight = hex("#F2F0F5");
     bool operator==(const WallpaperConfig &) const = default;
 };
+
+// Shared 1D parallax progress [0, 1] used by both WallpaperSurface and the
+// settings wallpaper crop preview. When count <= 1 (single column or single
+// effective workspace), honors parallaxSingleAlign ("center" -> 0.5, "start" -> 0).
+inline float computeWallpaperParallaxProgress(const WallpaperConfig &config, int index, int count) {
+    if (count <= 1)
+        return config.parallaxSingleAlign == "center" ? 0.5f : 0.f;
+    const int denom = config.parallaxMode == "adaptive" ? std::max(2, count) - 1
+                                                        : std::clamp(config.parallaxSpan, 2, 8) - 1;
+    return std::clamp(float(std::max(1, index) - 1) / float(denom), 0.f, 1.f);
+}
 
 struct OverviewBackdropConfig {
     bool enabled = false;
@@ -51,7 +64,7 @@ class WallpaperSurface final : public Surface {
     const std::string &outputName() const { return name; }
     void setOutputName(std::string value) { name = std::move(value); }
     void setConfig(const WallpaperConfig &);
-    void setParallaxTarget(int colIndex, int workspaceIndex, bool immediate = false);
+    void setParallaxTarget(int colIndex, int colCount, int workspaceIndex, int workspaceCount, bool immediate = false);
     bool finished = false;
 
   private:

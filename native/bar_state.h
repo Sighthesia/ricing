@@ -40,7 +40,9 @@ struct BarSettings {
     bool clockRolling = true, clockHasSeconds = false;
     std::string wallpaperPath, wallpaperMode = "crop";
     bool wallpaperParallax = true;
-    std::string wallpaperParallaxVertical = "auto"; // "auto", "off", "on"
+    std::string wallpaperParallaxMode = "fixed";        // "fixed", "adaptive"
+    std::string wallpaperParallaxSingleAlign = "start"; // "start", "center"
+    std::string wallpaperParallaxVertical = "auto";     // "auto", "off", "on"
     int wallpaperParallaxSpan = 4;
     float wallpaperParallaxZoom = 0.15f;
     bool overviewBackground = false;

@@ -328,9 +328,12 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     bool outputsDirty = true;
     bool fullscreenDirty = true;
     uint64_t lastNiriRevision = ~0ULL;
-    auto resolveParallaxForOutput = [&](const string &outName, int &colOut, int &wsIdxOut) {
+    auto resolveParallaxForOutput = [&](const string &outName, int &colOut, int &colCountOut, int &wsIdxOut,
+                                        int &wsCountOut) {
         colOut = 1;
+        colCountOut = 1;
         wsIdxOut = 1;
+        wsCountOut = 1;
         const Niri::Workspace *activeWs = nullptr;
         for (const auto &ws : niri.workspaces) {
             if (!outName.empty() && ws.output == outName && ws.active) {
@@ -354,11 +357,33 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 }
             }
         }
-        if (activeWs) {
-            wsIdxOut = max(1, activeWs->index);
-            if (auto it = lastTiledColByWorkspace.find(activeWs->id); it != lastTiledColByWorkspace.end())
-                colOut = max(1, it->second);
+        if (!activeWs)
+            return;
+        wsIdxOut = max(1, activeWs->index);
+        const string &targetOutput = !outName.empty() ? outName : activeWs->output;
+        int maxEffectiveWs = wsIdxOut;
+        for (const auto &ws : niri.workspaces) {
+            if (!targetOutput.empty() && ws.output != targetOutput)
+                continue;
+            bool hasWindow = ws.activeWindow != 0;
+            if (!hasWindow) {
+                for (const auto &w : niri.windows)
+                    if (w.workspace == ws.id) {
+                        hasWindow = true;
+                        break;
+                    }
+            }
+            if (ws.active || hasWindow)
+                maxEffectiveWs = max(maxEffectiveWs, max(1, ws.index));
         }
+        wsCountOut = max(1, maxEffectiveWs);
+        int maxTiledCol = 0;
+        for (const auto &w : niri.windows)
+            if (w.workspace == activeWs->id && w.position.first != ~0u && w.position.first >= 1)
+                maxTiledCol = max(maxTiledCol, int(w.position.first));
+        colCountOut = max(1, maxTiledCol);
+        if (auto it = lastTiledColByWorkspace.find(activeWs->id); it != lastTiledColByWorkspace.end())
+            colOut = clamp(it->second, 1, colCountOut);
     };
     auto syncWallpaperParallax = [&](bool immediate = false) {
         if (niri.workspaces.empty())
@@ -412,9 +437,9 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             }
         }
         for (auto &wp : wallpapers) {
-            int col = 1, wsIdx = 1;
-            resolveParallaxForOutput(wp->outputName(), col, wsIdx);
-            wp->setParallaxTarget(col, wsIdx, immediate);
+            int col = 1, colCount = 1, wsIdx = 1, wsCount = 1;
+            resolveParallaxForOutput(wp->outputName(), col, colCount, wsIdx, wsCount);
+            wp->setParallaxTarget(col, colCount, wsIdx, wsCount, immediate);
         }
     };
     auto syncOverviewBackdrops = [&] {
@@ -487,9 +512,9 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 continue;
             }
             if (niriReadyForParallax) {
-                int col = 1, wsIdx = 1;
-                resolveParallaxForOutput(wo.connectorName, col, wsIdx);
-                created->setParallaxTarget(col, wsIdx, true);
+                int col = 1, colCount = 1, wsIdx = 1, wsCount = 1;
+                resolveParallaxForOutput(wo.connectorName, col, colCount, wsIdx, wsCount);
+                created->setParallaxTarget(col, colCount, wsIdx, wsCount, true);
             }
             trace("wallpaper_output_added", "output=%s total=%zu", created->outputName().c_str(), wallpapers.size() + 1);
             wallpapers.push_back(std::move(created));
@@ -658,6 +683,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             wallpaperConfig.path = settings.wallpaperPath;
             wallpaperConfig.mode = settings.wallpaperMode;
             wallpaperConfig.parallax = settings.wallpaperParallax;
+            wallpaperConfig.parallaxMode = settings.wallpaperParallaxMode;
+            wallpaperConfig.parallaxSingleAlign = settings.wallpaperParallaxSingleAlign;
             wallpaperConfig.parallaxVertical = settings.wallpaperParallaxVertical;
             wallpaperConfig.parallaxSpan = settings.wallpaperParallaxSpan;
             wallpaperConfig.parallaxZoom = settings.wallpaperParallaxZoom;
@@ -950,6 +977,26 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         ctx.fonts = &fontCatalog;
         ctx.clockPlacement = clockPlacement.get();
         ctx.locationError = &geocoder.error();
+        ctx.reducedMotion = wallpaperConfig.reducedMotion;
+        ctx.floorColor = wallpaperConfig.light ? wallpaperConfig.floorLight : wallpaperConfig.floorDark;
+        wl_output *previewOut = resolveTargetOutput(panel ? panel->targetOutput() : nullptr);
+        string previewOutName;
+        for (const auto &wo : wayland.outputs()) {
+            if (!wo.output)
+                continue;
+            if (previewOut && wo.output != previewOut)
+                continue;
+            const double ow = wo.logicalWidth > 0 ? wo.logicalWidth : wo.effectiveLogicalWidth();
+            const double oh = wo.logicalHeight > 0 ? wo.logicalHeight : wo.effectiveLogicalHeight();
+            if (ow > 0 && oh > 0) {
+                ctx.outputWidth = float(ow);
+                ctx.outputHeight = float(oh);
+            }
+            previewOutName = wo.connectorName;
+            break;
+        }
+        resolveParallaxForOutput(previewOutName, ctx.parallaxCol, ctx.parallaxColCount, ctx.parallaxWs,
+                                 ctx.parallaxWsCount);
         refreshStandalonePreferences(index, barHost->controls.hostLook.value_or(look), ctx);
     };
     auto applyPalette = [&] {
@@ -1161,6 +1208,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             old.wallpaperPath != next.wallpaperPath || old.wallpaperMode != next.wallpaperMode || oldLight != newLight;
         const bool parallaxChanged =
             old.wallpaperParallax != next.wallpaperParallax ||
+            old.wallpaperParallaxMode != next.wallpaperParallaxMode ||
+            old.wallpaperParallaxSingleAlign != next.wallpaperParallaxSingleAlign ||
             old.wallpaperParallaxVertical != next.wallpaperParallaxVertical ||
             old.wallpaperParallaxSpan != next.wallpaperParallaxSpan ||
             old.wallpaperParallaxZoom != next.wallpaperParallaxZoom;
@@ -1178,6 +1227,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             wallpaperConfig.path = next.wallpaperPath;
             wallpaperConfig.mode = next.wallpaperMode;
             wallpaperConfig.parallax = next.wallpaperParallax;
+            wallpaperConfig.parallaxMode = next.wallpaperParallaxMode;
+            wallpaperConfig.parallaxSingleAlign = next.wallpaperParallaxSingleAlign;
             wallpaperConfig.parallaxVertical = next.wallpaperParallaxVertical;
             wallpaperConfig.parallaxSpan = next.wallpaperParallaxSpan;
             wallpaperConfig.parallaxZoom = next.wallpaperParallaxZoom;
@@ -1922,8 +1973,13 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 fullscreenDirty = false;
                 lastNiriRevision = niri.revision;
                 recomputeStandaloneFullscreen();
-                if (niriChanged)
+                if (niriChanged) {
                     syncWallpaperParallax();
+                    if (panel && panel->open && panel->editingPreferences()) {
+                        refreshPrefs();
+                        panel->preferencesChanged();
+                    }
+                }
                 if (niriChanged && windowHint && windowHint->onNiriChanged(niri, index, hintSuppressed()))
                     publishWindowHint();
             }

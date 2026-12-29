@@ -13,6 +13,14 @@ struct StandalonePrefsContext {
     const FontCatalog *fonts = nullptr;
     const ClockPlacementService *clockPlacement = nullptr;
     const std::string *locationError = nullptr;
+    float outputWidth = 0.f;
+    float outputHeight = 0.f;
+    int parallaxCol = 1;
+    int parallaxColCount = 1;
+    int parallaxWs = 1;
+    int parallaxWsCount = 1;
+    bool reducedMotion = false;
+    Color floorColor = hex("#1c1b1f");
 };
 
 // Rebuild the native settings page from settings.json for a standalone desktop

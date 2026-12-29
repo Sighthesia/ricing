@@ -4,6 +4,7 @@
 #include "config_snapshot.h"
 #include "palette.h"
 #include "theme_schedule.h"
+#include "wallpaper.h"
 #include <algorithm>
 #include <cmath>
 #include <glib.h>
@@ -261,19 +262,91 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look,
     scaleSlider("fontDefaultScale", "普通字号", "appearance.fontDefaultScale");
     scaleSlider("fontFixedScale", "等宽字号", "appearance.fontFixedScale");
 
+    const string wallpaperPath = stringValue("appearance.wallpaperPath", "");
+    const string wallpaperModeRaw = lowerText(stringValue("appearance.wallpaperMode", "crop"));
+    const string wallpaperMode =
+        (wallpaperModeRaw == "fit" || wallpaperModeRaw == "stretch" || wallpaperModeRaw == "tile" ||
+         wallpaperModeRaw == "center")
+            ? wallpaperModeRaw
+            : "crop";
     textRow(0, "wallpaperPath", "壁纸路径", "appearance.wallpaperPath", "文件路径", "",
-            stringValue("appearance.wallpaperPath", ""), true, "", "壁纸 wallpaper path");
+            wallpaperPath, true, "", "壁纸 wallpaper path");
     choice(0, "wallpaperMode", "壁纸显示", "appearance.wallpaperMode",
            {"crop", "fit", "stretch", "tile", "center"}, {"裁剪填充", "完整显示", "拉伸", "平铺", "居中"}, "crop",
            true, "", "壁纸 wallpaper mode");
     const bool parallaxOn = boolean("appearance.wallpaperParallax", true);
+    const string parallaxModeRaw = lowerText(stringValue("appearance.wallpaperParallaxMode", "fixed"));
+    const string parallaxMode = parallaxModeRaw == "adaptive" ? "adaptive" : "fixed";
+    const bool parallaxAdaptive = parallaxMode == "adaptive";
+    const string parallaxSingleRaw = lowerText(stringValue("appearance.wallpaperParallaxSingleAlign", "start"));
+    const string parallaxSingle = parallaxSingleRaw == "center" ? "center" : "start";
+    const string parallaxVertRaw = lowerText(stringValue("appearance.wallpaperParallaxVertical", "auto"));
+    const string parallaxVert = (parallaxVertRaw == "off" || parallaxVertRaw == "on") ? parallaxVertRaw : "auto";
+    const int parallaxSpan = clamp(int(lround(value("appearance.wallpaperParallaxSpan", Json(4)).get<double>())), 2, 8);
+    const float parallaxZoom =
+        clamp(float(value("appearance.wallpaperParallaxZoom", Json(0.15)).get<double>()), 0.f, 0.30f);
+
+    {
+        WallpaperConfig previewCfg;
+        previewCfg.parallax = parallaxOn;
+        previewCfg.parallaxMode = parallaxMode;
+        previewCfg.parallaxSingleAlign = parallaxSingle;
+        previewCfg.parallaxVertical = parallaxVert;
+        previewCfg.parallaxSpan = parallaxSpan;
+        previewCfg.parallaxZoom = parallaxZoom;
+        const float progX =
+            computeWallpaperParallaxProgress(previewCfg, context.parallaxCol, context.parallaxColCount);
+        const float progY =
+            computeWallpaperParallaxProgress(previewCfg, context.parallaxWs, context.parallaxWsCount);
+        const Color floor = context.palette ? context.palette->surface : context.floorColor;
+        rows.push_back(
+            {{"group", 0},
+             {"key", "wallpaperPreview"},
+             {"title", "壁纸预览"},
+             {"kind", "wallpaperPreview"},
+             {"note", ""},
+             {"keywords", "壁纸 预览 裁剪 视差 wallpaper preview crop viewport"},
+             {"labels", Json::array()},
+             {"value", 0},
+             {"reset", -1},
+             {"enabled", false},
+             {"changed", false},
+             {"preview",
+              {{"imagePath", wallpaperPath},
+               {"mode", wallpaperMode},
+               {"parallax", parallaxOn},
+               {"parallaxMode", parallaxMode},
+               {"parallaxSingleAlign", parallaxSingle},
+               {"parallaxVertical", parallaxVert},
+               {"parallaxSpan", parallaxSpan},
+               {"parallaxZoom", parallaxZoom},
+               {"reducedMotion", context.reducedMotion},
+               {"screenWidth", context.outputWidth > 0.f ? context.outputWidth : 1600.f},
+               {"screenHeight", context.outputHeight > 0.f ? context.outputHeight : 1000.f},
+               {"progressX", progX},
+               {"progressY", progY},
+               {"colIndex", max(1, context.parallaxCol)},
+               {"colCount", max(1, context.parallaxColCount)},
+               {"wsIndex", max(1, context.parallaxWs)},
+               {"wsCount", max(1, context.parallaxWsCount)},
+               {"floorColor", {floor.r, floor.g, floor.b, 1.f}}}}});
+    }
+
     toggle(0, "wallpaperParallax", "壁纸视差", "appearance.wallpaperParallax", true, true, "",
            "壁纸 视差 横向 滚动 parallax wallpaper");
+    choice(0, "wallpaperParallaxMode", "视差分配", "appearance.wallpaperParallaxMode",
+           {"fixed", "adaptive"}, {"按固定列数", "自适应数量"}, "fixed", parallaxOn,
+           parallaxOn ? "" : "开启「壁纸视差」后可用", "壁纸 视差 自适应 固定 列数 百分比 parallax mode adaptive");
+    slider(0, "wallpaperParallaxSpan", "视差跨度", "appearance.wallpaperParallaxSpan", 2, 8, 1, 1.0, " 列", 4,
+           parallaxOn && !parallaxAdaptive,
+           parallaxOn ? (parallaxAdaptive ? "视差分配选「按固定列数」后可用" : "") : "开启「壁纸视差」后可用",
+           "壁纸 视差 列数 范围 parallax span columns");
+    choice(0, "wallpaperParallaxSingleAlign", "单窗/单区对齐", "appearance.wallpaperParallaxSingleAlign",
+           {"start", "center"}, {"最左 / 最顶", "居中"}, "start", parallaxOn,
+           parallaxOn ? "" : "开启「壁纸视差」后可用", "壁纸 视差 单个 工作区 居中 左侧 parallax single align center");
     choice(0, "wallpaperParallaxVertical", "纵向工作区视差", "appearance.wallpaperParallaxVertical",
            {"auto", "off", "on"}, {"仅超界自动", "关闭", "始终开启"}, "auto", parallaxOn,
            parallaxOn ? "" : "开启「壁纸视差」后可用", "壁纸 视差 纵向 工作区 parallax vertical workspace");
-    slider(0, "wallpaperParallaxSpan", "视差跨度", "appearance.wallpaperParallaxSpan", 2, 8, 1, 1.0, " 列", 4,
-           parallaxOn, parallaxOn ? "" : "开启「壁纸视差」后可用", "壁纸 视差 列数 范围 parallax span columns");
     slider(0, "wallpaperParallaxZoom", "最小放大留边", "appearance.wallpaperParallaxZoom", 0, 30, 5, 100.0, "%", 0.15,
            parallaxOn, parallaxOn ? "" : "开启「壁纸视差」后可用", "壁纸 视差 放大 留边 parallax zoom overscan");
 

@@ -605,7 +605,8 @@ struct WallpaperSurface::Impl {
     bool moving = false;
 
     Spring parallaxX, parallaxY;
-    int parallaxCol = 1, parallaxWs = 1;
+    int parallaxCol = 1, parallaxColCount = 1;
+    int parallaxWs = 1, parallaxWsCount = 1;
     bool parallaxInitialized = false;
 
     Impl(WallpaperSurface &s, RenderContext &renderer, const WallpaperConfig &initial, bool takeover)
@@ -812,22 +813,26 @@ struct WallpaperSurface::Impl {
         surface.requestUpdate();
     }
 
-    float parallaxTargetFor(int index) const {
-        const int span = clamp(config.parallaxSpan, 2, 8);
-        return clamp(float(max(1, index) - 1) / float(span - 1), 0.f, 1.f);
+    float parallaxTargetFor(int index, int count) const {
+        return computeWallpaperParallaxProgress(config, index, count);
     }
 
-    void setParallaxTarget(int colIndex, int workspaceIndex, bool immediate) {
+    void setParallaxTarget(int colIndex, int colCount, int workspaceIndex, int workspaceCount, bool immediate) {
         const int nextCol = max(1, colIndex);
+        const int nextColCount = max(1, colCount);
         const int nextWs = max(1, workspaceIndex);
-        const float tx = parallaxTargetFor(nextCol);
-        const float ty = parallaxTargetFor(nextWs);
+        const int nextWsCount = max(1, workspaceCount);
+        const float tx = parallaxTargetFor(nextCol, nextColCount);
+        const float ty = parallaxTargetFor(nextWs, nextWsCount);
         const bool snap = immediate || !parallaxInitialized || config.reducedMotion || !config.parallax;
-        const bool changed = !parallaxInitialized || nextCol != parallaxCol || nextWs != parallaxWs ||
-                             parallaxX.to != tx || parallaxY.to != ty;
+        const bool changed = !parallaxInitialized || nextCol != parallaxCol || nextColCount != parallaxColCount ||
+                             nextWs != parallaxWs || nextWsCount != parallaxWsCount || parallaxX.to != tx ||
+                             parallaxY.to != ty;
         parallaxInitialized = true;
         parallaxCol = nextCol;
+        parallaxColCount = nextColCount;
         parallaxWs = nextWs;
+        parallaxWsCount = nextWsCount;
         if (snap) {
             parallaxX.jump(tx);
             parallaxY.jump(ty);
@@ -844,15 +849,17 @@ struct WallpaperSurface::Impl {
             return;
         const bool pathChanged = next.path != config.path;
         const bool lightChanged = next.light != config.light;
-        const bool parallaxChanged = next.parallax != config.parallax || next.parallaxSpan != config.parallaxSpan ||
+        const bool parallaxChanged = next.parallax != config.parallax || next.parallaxMode != config.parallaxMode ||
+                                     next.parallaxSingleAlign != config.parallaxSingleAlign ||
+                                     next.parallaxSpan != config.parallaxSpan ||
                                      next.reducedMotion != config.reducedMotion;
         const Color previousFloor = floorFor(config);
         config = next;
         if (lightChanged || !(floorFor(config) == previousFloor))
             animateFloor();
         if (parallaxChanged) {
-            const float tx = parallaxTargetFor(parallaxCol);
-            const float ty = parallaxTargetFor(parallaxWs);
+            const float tx = parallaxTargetFor(parallaxCol, parallaxColCount);
+            const float ty = parallaxTargetFor(parallaxWs, parallaxWsCount);
             if (!parallaxInitialized || config.reducedMotion || !config.parallax) {
                 parallaxX.jump(tx);
                 parallaxY.jump(ty);
@@ -1234,8 +1241,9 @@ bool WallpaperSurface::initialize() {
 
 void WallpaperSurface::setConfig(const WallpaperConfig &next) { impl->setConfig(next); }
 
-void WallpaperSurface::setParallaxTarget(int colIndex, int workspaceIndex, bool immediate) {
-    impl->setParallaxTarget(colIndex, workspaceIndex, immediate);
+void WallpaperSurface::setParallaxTarget(int colIndex, int colCount, int workspaceIndex, int workspaceCount,
+                                         bool immediate) {
+    impl->setParallaxTarget(colIndex, colCount, workspaceIndex, workspaceCount, immediate);
 }
 
 void WallpaperSurface::onFrameCallbackDone() {

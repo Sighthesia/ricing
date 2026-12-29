@@ -540,6 +540,7 @@ bool AppIndex::setPreferences(const string &snapshot, bool local) {
             item.at("kind").get_to(f.kind);
             const bool isText = f.kind == "text";
             const bool isCards = f.kind == "cards";
+            const bool isPreview = f.kind == "wallpaperPreview";
             if (isText)
                 item.at("text").get_to(f.text);
             item.at("note").get_to(f.note);
@@ -627,6 +628,54 @@ bool AppIndex::setPreferences(const string &snapshot, bool local) {
                     }
                 }
             }
+            if (isPreview) {
+                if (!item.contains("preview") || !item.at("preview").is_object())
+                    return false;
+                const auto &p = item.at("preview");
+                auto &wp = f.wallpaperPreview;
+                if (p.contains("imagePath") && p.at("imagePath").is_string()) {
+                    wp.imagePath = p.at("imagePath").get<string>();
+                    if (wp.imagePath.size() > 4096)
+                        return false;
+                }
+                if (p.contains("mode") && p.at("mode").is_string())
+                    wp.mode = p.at("mode").get<string>();
+                if (p.contains("parallax") && p.at("parallax").is_boolean())
+                    wp.parallax = p.at("parallax").get<bool>();
+                if (p.contains("parallaxMode") && p.at("parallaxMode").is_string())
+                    wp.parallaxMode = p.at("parallaxMode").get<string>();
+                if (p.contains("parallaxSingleAlign") && p.at("parallaxSingleAlign").is_string())
+                    wp.parallaxSingleAlign = p.at("parallaxSingleAlign").get<string>();
+                if (p.contains("parallaxVertical") && p.at("parallaxVertical").is_string())
+                    wp.parallaxVertical = p.at("parallaxVertical").get<string>();
+                if (p.contains("parallaxSpan") && p.at("parallaxSpan").is_number_integer())
+                    wp.parallaxSpan = std::clamp(p.at("parallaxSpan").get<int>(), 2, 8);
+                if (p.contains("parallaxZoom") && p.at("parallaxZoom").is_number())
+                    wp.parallaxZoom = std::clamp(float(p.at("parallaxZoom").get<double>()), 0.f, 0.30f);
+                if (p.contains("reducedMotion") && p.at("reducedMotion").is_boolean())
+                    wp.reducedMotion = p.at("reducedMotion").get<bool>();
+                if (p.contains("screenWidth") && p.at("screenWidth").is_number())
+                    wp.screenWidth = std::max(1.f, float(p.at("screenWidth").get<double>()));
+                if (p.contains("screenHeight") && p.at("screenHeight").is_number())
+                    wp.screenHeight = std::max(1.f, float(p.at("screenHeight").get<double>()));
+                if (p.contains("progressX") && p.at("progressX").is_number())
+                    wp.progressX = std::clamp(float(p.at("progressX").get<double>()), 0.f, 1.f);
+                if (p.contains("progressY") && p.at("progressY").is_number())
+                    wp.progressY = std::clamp(float(p.at("progressY").get<double>()), 0.f, 1.f);
+                if (p.contains("colIndex") && p.at("colIndex").is_number_integer())
+                    wp.colIndex = std::max(1, p.at("colIndex").get<int>());
+                if (p.contains("colCount") && p.at("colCount").is_number_integer())
+                    wp.colCount = std::max(1, p.at("colCount").get<int>());
+                if (p.contains("wsIndex") && p.at("wsIndex").is_number_integer())
+                    wp.wsIndex = std::max(1, p.at("wsIndex").get<int>());
+                if (p.contains("wsCount") && p.at("wsCount").is_number_integer())
+                    wp.wsCount = std::max(1, p.at("wsCount").get<int>());
+                if (p.contains("floorColor") && p.at("floorColor").is_array() && p.at("floorColor").size() == 4) {
+                    for (size_t k = 0; k < 4; ++k)
+                        if (p.at("floorColor")[k].is_number())
+                            wp.floorColor[k] = std::clamp(float(p.at("floorColor")[k].get<double>()), 0.f, 1.f);
+                }
+            }
             if (item.contains("path")) {
                 if (!item.at("path").is_string())
                     return false;
@@ -659,7 +708,9 @@ bool AppIndex::setPreferences(const string &snapshot, bool local) {
             }
             if (f.group < 0 || f.group >= int(next.sections.size()))
                 return false;
-            if (isCards) {
+            if (isPreview) {
+                // Non-interactive visual preview row; value/reset stay 0/-1.
+            } else if (isCards) {
                 if (f.value < -1 || f.value >= int(f.cards.size()) || f.reset < -1 ||
                     f.reset >= int(f.cards.size()))
                     return false;
@@ -685,10 +736,12 @@ bool AppIndex::setPreferences(const string &snapshot, bool local) {
                 if (old.value == f.value && old.labels == f.labels && old.text == f.text &&
                     old.note == f.note && old.enabled == f.enabled && old.reset == f.reset &&
                     old.changed == f.changed && old.cardsActive == f.cardsActive &&
-                    old.cardsBlockedNote == f.cardsBlockedNote && cardsSame)
+                    old.cardsBlockedNote == f.cardsBlockedNote && old.wallpaperPreview == f.wallpaperPreview &&
+                    cardsSame)
                     f.changedAt = old.changedAt;
             }
-            entry(i, f.title, next.title + " · " + next.sections[f.group], f.key);
+            if (!isPreview)
+                entry(i, f.title, next.title + " · " + next.sections[f.group], f.key);
         }
     } catch (const Json::exception &) {
         return false;

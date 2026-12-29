@@ -100,6 +100,22 @@ struct CardNode {
     Tween hover, border, busyDim;
 };
 
+struct WallpaperPreviewNodes {
+    Box *canvas = nullptr;
+    Box *floorPlate = nullptr;
+    Image *image = nullptr;
+    array<Box *, 4> cropMasks{};
+    array<Box *, 2> deadMasks{};
+    Box *travelFrame = nullptr;
+    Box *viewFrame = nullptr;
+    Label *badge = nullptr;
+    Label *emptyLabel = nullptr;
+    string loadedPath;
+    string lastMode;
+    Tween viewX, viewY, viewW, viewH;
+    bool geomInit = false;
+};
+
 struct Row {
     Node *root = nullptr;
     Box *card = nullptr, *reset = nullptr, *control = nullptr, *knob = nullptr, *marker = nullptr;
@@ -107,6 +123,7 @@ struct Row {
     Label *cardsTitle = nullptr, *cardsSubtitle = nullptr;
     vector<CardNode> cards;
     Tween cardsDim;
+    unique_ptr<WallpaperPreviewNodes> preview;
     Input *field = nullptr;
     unique_ptr<EditorFeedback> caret;
     Label *title = nullptr, *value = nullptr, *note = nullptr, *warning = nullptr;
@@ -341,6 +358,15 @@ struct PreferencesPage::Impl {
                     card.flash.recolor(look, 4);
                 continue;
             }
+            if (f.kind == "wallpaperPreview" && row.preview) {
+                row.card->setFill(look.face);
+                row.title->setColor(inactive);
+                row.preview->canvas->setFill(sectionColor);
+                row.preview->badge->setColor(look.muted);
+                row.preview->emptyLabel->setColor(look.muted);
+                row.preview->viewFrame->setBorder(look.accent, 2.f);
+                continue;
+            }
             const float radius = f.kind == "choice" ? lazer::choiceRadius : lazer::cardRadius;
             row.value->setColor(look.ink);
             row.note->setColor(look.muted);
@@ -446,11 +472,65 @@ struct PreferencesPage::Impl {
         }
     }
 
+    static constexpr float wallpaperPreviewHeight = 190.f;
+
+    void mountWallpaperPreview(Row &row, const AppIndex::Preference &f) {
+        row.root = child<Node>(*stack);
+        row.card = box(*row.root, look.face, lazer::cardRadius);
+        row.card->setZIndex(1);
+        row.title = label(*row.card, f.title, 11, inactive);
+        row.title->setZIndex(2);
+        auto p = make_unique<WallpaperPreviewNodes>();
+        p->badge = label(*row.card, "", 11, look.muted);
+        p->badge->setZIndex(2);
+        p->canvas = box(*row.card, sectionColor, 4.f);
+        p->canvas->setClipChildren(true);
+        p->canvas->setZIndex(2);
+        p->floorPlate = box(*p->canvas, hex("#1c1b1f"), 2.f);
+        p->floorPlate->setZIndex(0);
+        p->floorPlate->setHitTestVisible(false);
+        p->image = child<Image>(*p->canvas);
+        p->image->setFit(ImageFit::Stretch);
+        p->image->setZIndex(1);
+        p->image->setHitTestVisible(false);
+        p->image->setAsyncReadyCallback([this] { panel.requestUpdate(); });
+        for (int k = 0; k < 4; ++k) {
+            p->cropMasks[k] = box(*p->canvas, rgba(0, 0, 0, 0.44f), 0.f);
+            p->cropMasks[k]->setZIndex(2);
+            p->cropMasks[k]->setHitTestVisible(false);
+            p->cropMasks[k]->setVisible(false);
+        }
+        for (int k = 0; k < 2; ++k) {
+            p->deadMasks[k] = box(*p->canvas, rgba(0, 0, 0, 0.34f), 0.f);
+            p->deadMasks[k]->setZIndex(3);
+            p->deadMasks[k]->setHitTestVisible(false);
+            p->deadMasks[k]->setVisible(false);
+        }
+        p->travelFrame = box(*p->canvas, transparent, 1.f);
+        p->travelFrame->setBorder(rgba(1.f, 1.f, 1.f, 0.42f), 1.f);
+        p->travelFrame->setZIndex(4);
+        p->travelFrame->setHitTestVisible(false);
+        p->travelFrame->setVisible(false);
+        p->viewFrame = box(*p->canvas, transparent, 2.f);
+        p->viewFrame->setBorder(look.accent, 2.f);
+        p->viewFrame->setZIndex(5);
+        p->viewFrame->setHitTestVisible(false);
+        p->viewFrame->setVisible(false);
+        p->emptyLabel = label(*p->canvas, "", 12, look.muted);
+        p->emptyLabel->setZIndex(6);
+        p->emptyLabel->setVisible(false);
+        row.preview = std::move(p);
+    }
+
     // Allocate only rows reached by the viewport. Its controls survive
     // scrolling, so changing the selected row cannot reset another flash.
     void mountRow(Renderer &r, Row &row, const AppIndex::Preference &f) {
         if (f.kind == "cards") {
             mountCards(r, row, f);
+            return;
+        }
+        if (f.kind == "wallpaperPreview") {
+            mountWallpaperPreview(row, f);
             return;
         }
         const float cardRadius = f.kind == "choice" ? lazer::choiceRadius : lazer::cardRadius;
@@ -550,6 +630,8 @@ struct PreferencesPage::Impl {
                 row.y = y;
                 if (f.kind == "cards") {
                     row.baseHeight = row.height = cardsHeight(f);
+                } else if (f.kind == "wallpaperPreview") {
+                    row.baseHeight = row.height = wallpaperPreviewHeight;
                 } else {
                     row.baseHeight = f.kind == "toggle" ? 44.f : f.kind == "text" ? 78.f : choiceHeaderHeight;
                     const float menuExtra =
@@ -1297,6 +1379,288 @@ struct PreferencesPage::Impl {
         if (!row.root)
             mountRow(r, row, f);
         row.root->setVisible(true);
+        if (f.kind == "wallpaperPreview" && row.preview) {
+            row.reveal.target(1);
+            bool moving = row.reveal.advance(slow, look.reduce);
+            const float alpha = row.reveal.current * progress;
+            row.root->setOpacity(alpha);
+            const float width = w - 44.f;
+            place(*row.root, 8.f - (1.f - alpha) * 8.f, row.y, w - 16.f, row.height);
+            place(*row.card, 0, 0, width, row.height);
+            row.card->setFill(look.face);
+            row.card->setOpacity(1.f);
+
+            auto &p = *row.preview;
+            const auto &wp = f.wallpaperPreview;
+            row.title->setText(f.title);
+            row.title->setColor(inactive);
+            alignText(r, *row.title, 12.f, 15.f);
+
+            const float canvasX = 12.f, canvasY = 30.f;
+            const float canvasW = max(40.f, width - 24.f), canvasH = max(40.f, row.height - 42.f);
+            p.canvas->setFill(sectionColor);
+            place(*p.canvas, canvasX, canvasY, canvasW, canvasH);
+
+            if (p.loadedPath != wp.imagePath) {
+                p.loadedPath = wp.imagePath;
+                p.geomInit = false;
+                if (wp.imagePath.empty())
+                    p.image->clear(r);
+                else
+                    p.image->setSourceFile(r, wp.imagePath, {.targetSize = 512});
+            }
+            if (p.lastMode != wp.mode) {
+                p.lastMode = wp.mode;
+                p.geomInit = false;
+            }
+
+            const Color floor = rgba(wp.floorColor[0], wp.floorColor[1], wp.floorColor[2], 1.f);
+            const float pad = 6.f;
+            const float innerX = pad, innerY = pad;
+            const float innerW = max(20.f, canvasW - pad * 2.f), innerH = max(20.f, canvasH - pad * 2.f);
+            const float rectAspect = max(0.1f, wp.screenWidth / max(1.f, wp.screenHeight));
+
+            struct Rect {
+                float x, y, w, h;
+            };
+            auto fitRect = [](float aspect, Rect box) -> Rect {
+                const float boxAspect = box.w / max(1.f, box.h);
+                float rw = box.w, rh = box.h;
+                if (aspect > boxAspect)
+                    rh = rw / max(0.05f, aspect);
+                else
+                    rw = rh * aspect;
+                return {box.x + (box.w - rw) * 0.5f, box.y + (box.h - rh) * 0.5f, rw, rh};
+            };
+            const Rect inner{innerX, innerY, innerW, innerH};
+
+            auto hideMasks = [&] {
+                for (auto *m : p.cropMasks)
+                    m->setVisible(false);
+                for (auto *m : p.deadMasks)
+                    m->setVisible(false);
+                p.travelFrame->setVisible(false);
+            };
+
+            string badgeText;
+            if (wp.imagePath.empty() || !p.image->hasImage()) {
+                p.image->setVisible(false);
+                hideMasks();
+                const Rect screen = fitRect(rectAspect, inner);
+                p.floorPlate->setVisible(true);
+                p.floorPlate->setFill(floor);
+                place(*p.floorPlate, screen.x, screen.y, screen.w, screen.h);
+                p.viewFrame->setVisible(true);
+                p.viewFrame->setBorder(withAlpha(look.muted, 0.45f), 1.5f);
+                place(*p.viewFrame, screen.x, screen.y, screen.w, screen.h);
+                p.emptyLabel->setVisible(true);
+                if (wp.imagePath.empty())
+                    p.emptyLabel->setText("未设置壁纸");
+                else if (p.image->loadState() == ImageLoadState::Loading)
+                    p.emptyLabel->setText("加载预览…");
+                else
+                    p.emptyLabel->setText("壁纸不可用");
+                p.emptyLabel->setColor(look.muted);
+                alignText(r, *p.emptyLabel, canvasW * 0.5f, canvasH * 0.5f, true);
+                p.geomInit = false;
+            } else {
+                p.emptyLabel->setVisible(false);
+                p.image->setVisible(true);
+                const float srcW = float(p.image->sourceWidth() > 0 ? p.image->sourceWidth() : 16);
+                const float srcH = float(p.image->sourceHeight() > 0 ? p.image->sourceHeight() : 10);
+                const float texAspect = max(0.05f, srcW / max(1.f, srcH));
+                const bool pEnabled = wp.parallax && !wp.reducedMotion;
+                const int pVertMode = wp.parallaxVertical == "off" ? 0 : (wp.parallaxVertical == "on" ? 2 : 1);
+                const float minZoom = pEnabled ? (1.f + clamp(wp.parallaxZoom, 0.f, 0.30f)) : 1.f;
+                const float progX = clamp(wp.progressX, 0.f, 1.f);
+                const float progY = clamp(wp.progressY, 0.f, 1.f);
+
+                auto applyViewport = [&](Rect imgRect, Rect targetView, bool showMasks, bool showTravel, Rect travel,
+                                         bool deadVert, bool deadHoriz) {
+                    if (!p.geomInit) {
+                        p.viewX.jump(targetView.x);
+                        p.viewY.jump(targetView.y);
+                        p.viewW.jump(targetView.w);
+                        p.viewH.jump(targetView.h);
+                        p.geomInit = true;
+                    } else {
+                        p.viewX.target(targetView.x);
+                        p.viewY.target(targetView.y);
+                        p.viewW.target(targetView.w);
+                        p.viewH.target(targetView.h);
+                    }
+                    moving |= p.viewX.advance(fast, look.reduce);
+                    moving |= p.viewY.advance(fast, look.reduce);
+                    moving |= p.viewW.advance(fast, look.reduce);
+                    moving |= p.viewH.advance(fast, look.reduce);
+
+                    const float vx = p.viewX.current, vy = p.viewY.current;
+                    const float vw = max(2.f, p.viewW.current), vh = max(2.f, p.viewH.current);
+                    p.viewFrame->setVisible(true);
+                    p.viewFrame->setBorder(look.accent, 2.f);
+                    place(*p.viewFrame, vx, vy, vw, vh);
+
+                    if (showMasks) {
+                        const float ix0 = imgRect.x, iy0 = imgRect.y;
+                        const float ix1 = imgRect.x + imgRect.w, iy1 = imgRect.y + imgRect.h;
+                        const float topH = max(0.f, vy - iy0);
+                        const float botH = max(0.f, iy1 - (vy + vh));
+                        const float leftW = max(0.f, vx - ix0);
+                        const float rightW = max(0.f, ix1 - (vx + vw));
+                        p.cropMasks[0]->setVisible(topH > 0.5f);
+                        place(*p.cropMasks[0], ix0, iy0, imgRect.w, topH);
+                        p.cropMasks[1]->setVisible(botH > 0.5f);
+                        place(*p.cropMasks[1], ix0, vy + vh, imgRect.w, botH);
+                        p.cropMasks[2]->setVisible(leftW > 0.5f);
+                        place(*p.cropMasks[2], ix0, vy, leftW, vh);
+                        p.cropMasks[3]->setVisible(rightW > 0.5f);
+                        place(*p.cropMasks[3], vx + vw, vy, rightW, vh);
+                    } else {
+                        for (auto *m : p.cropMasks)
+                            m->setVisible(false);
+                    }
+
+                    if (showMasks && deadVert) {
+                        const float dTop = max(0.f, travel.y - imgRect.y);
+                        const float dBot = max(0.f, (imgRect.y + imgRect.h) - (travel.y + travel.h));
+                        p.deadMasks[0]->setVisible(dTop > 0.5f);
+                        place(*p.deadMasks[0], imgRect.x, imgRect.y, imgRect.w, dTop);
+                        p.deadMasks[1]->setVisible(dBot > 0.5f);
+                        place(*p.deadMasks[1], imgRect.x, travel.y + travel.h, imgRect.w, dBot);
+                    } else if (showMasks && deadHoriz) {
+                        const float dLeft = max(0.f, travel.x - imgRect.x);
+                        const float dRight = max(0.f, (imgRect.x + imgRect.w) - (travel.x + travel.w));
+                        p.deadMasks[0]->setVisible(dLeft > 0.5f);
+                        place(*p.deadMasks[0], imgRect.x, imgRect.y, dLeft, imgRect.h);
+                        p.deadMasks[1]->setVisible(dRight > 0.5f);
+                        place(*p.deadMasks[1], travel.x + travel.w, imgRect.y, dRight, imgRect.h);
+                    } else {
+                        p.deadMasks[0]->setVisible(false);
+                        p.deadMasks[1]->setVisible(false);
+                    }
+
+                    p.travelFrame->setVisible(showTravel);
+                    if (showTravel)
+                        place(*p.travelFrame, travel.x, travel.y, travel.w, travel.h);
+                };
+
+                if (wp.mode == "crop") {
+                    const Rect imgRect = fitRect(texAspect, inner);
+                    p.floorPlate->setVisible(true);
+                    p.floorPlate->setFill(floor);
+                    place(*p.floorPlate, imgRect.x, imgRect.y, imgRect.w, imgRect.h);
+                    p.image->setFit(ImageFit::Stretch);
+                    place(*p.image, imgRect.x, imgRect.y, imgRect.w, imgRect.h);
+
+                    const float baseScaleX = texAspect > rectAspect ? rectAspect / texAspect : 1.f;
+                    const float baseScaleY = texAspect > rectAspect ? 1.f : texAspect / rectAspect;
+                    const bool natOverflowX = baseScaleX < 0.992f;
+                    const bool natOverflowY = baseScaleY < 0.992f;
+                    const bool activeX = pEnabled && (natOverflowX || minZoom > 1.001f);
+                    const bool activeY = pEnabled && (pVertMode == 2 || (pVertMode == 1 && natOverflowY));
+                    const float zoomX = (pEnabled && minZoom > 1.001f) ? max(1.f, baseScaleX * minZoom) : 1.f;
+                    const float zoomY =
+                        (pEnabled && pVertMode == 2 && minZoom > 1.001f) ? max(1.f, baseScaleY * minZoom) : 1.f;
+                    const float zoom = max(zoomX, zoomY);
+                    const float scaleX = baseScaleX / zoom;
+                    const float scaleY = baseScaleY / zoom;
+                    const float slackX = max(0.f, 1.f - scaleX);
+                    const float slackY = max(0.f, 1.f - scaleY);
+                    const float px = activeX ? progX : 0.5f;
+                    const float py = activeY ? progY : 0.5f;
+                    const Rect targetView{imgRect.x + px * slackX * imgRect.w, imgRect.y + py * slackY * imgRect.h,
+                                          scaleX * imgRect.w, scaleY * imgRect.h};
+                    const Rect travel{activeX ? imgRect.x : targetView.x, activeY ? imgRect.y : targetView.y,
+                                      activeX ? imgRect.w : targetView.w, activeY ? imgRect.h : targetView.h};
+                    const bool hasTravelX = activeX && slackX > 0.008f;
+                    const bool hasTravelY = activeY && slackY > 0.008f;
+                    const bool showTravel = hasTravelX || hasTravelY;
+                    const bool deadVert = !activeY && slackY > 0.008f;
+                    const bool deadHoriz = !activeX && slackX > 0.008f;
+                    applyViewport(imgRect, targetView, true, showTravel, travel, deadVert, deadHoriz);
+
+                    if (hasTravelX && hasTravelY)
+                        badgeText = wp.parallaxMode == "adaptive" ? "横纵 · 自适应" : "横纵视差";
+                    else if (hasTravelX) {
+                        const int denom = wp.parallaxMode == "adaptive" ? wp.colCount : wp.parallaxSpan;
+                        badgeText = (wp.parallaxMode == "adaptive" ? "横向自适应 " : "横向视差 ") +
+                                    to_string(wp.colIndex) + "/" + to_string(max(1, denom));
+                    } else if (hasTravelY) {
+                        const int denom = wp.parallaxMode == "adaptive" ? wp.wsCount : wp.parallaxSpan;
+                        badgeText = (wp.parallaxMode == "adaptive" ? "纵向自适应 " : "纵向视差 ") +
+                                    to_string(wp.wsIndex) + "/" + to_string(max(1, denom));
+                    } else if (slackX > 0.008f || slackY > 0.008f) {
+                        badgeText = "裁剪 · 居中";
+                    } else {
+                        badgeText = "无裁剪";
+                    }
+                } else if (wp.mode == "stretch") {
+                    const Rect imgRect = fitRect(rectAspect, inner);
+                    p.floorPlate->setVisible(true);
+                    p.floorPlate->setFill(floor);
+                    place(*p.floorPlate, imgRect.x, imgRect.y, imgRect.w, imgRect.h);
+                    p.image->setFit(ImageFit::Stretch);
+                    place(*p.image, imgRect.x, imgRect.y, imgRect.w, imgRect.h);
+
+                    const bool activeX = pEnabled && minZoom > 1.001f;
+                    const bool activeY = pEnabled && pVertMode == 2 && minZoom > 1.001f;
+                    const float scaleX = activeX ? 1.f / minZoom : 1.f;
+                    const float scaleY = activeY ? 1.f / minZoom : 1.f;
+                    const float slackX = max(0.f, 1.f - scaleX);
+                    const float slackY = max(0.f, 1.f - scaleY);
+                    const Rect targetView{imgRect.x + (activeX ? progX : 0.5f) * slackX * imgRect.w,
+                                          imgRect.y + (activeY ? progY : 0.5f) * slackY * imgRect.h,
+                                          scaleX * imgRect.w, scaleY * imgRect.h};
+                    const Rect travel{activeX ? imgRect.x : targetView.x, activeY ? imgRect.y : targetView.y,
+                                      activeX ? imgRect.w : targetView.w, activeY ? imgRect.h : targetView.h};
+                    applyViewport(imgRect, targetView, activeX || activeY, activeX || activeY, travel, false, false);
+                    badgeText = (activeX || activeY) ? "拉伸 · 视差" : "拉伸 · 无裁剪";
+                } else if (wp.mode == "fit") {
+                    const Rect screen = fitRect(rectAspect, inner);
+                    const Rect imgRect = fitRect(texAspect, screen);
+                    p.floorPlate->setVisible(true);
+                    p.floorPlate->setFill(floor);
+                    place(*p.floorPlate, screen.x, screen.y, screen.w, screen.h);
+                    p.image->setFit(ImageFit::Stretch);
+                    place(*p.image, imgRect.x, imgRect.y, imgRect.w, imgRect.h);
+                    applyViewport(screen, screen, false, false, screen, false, false);
+                    badgeText = "完整显示 · 无裁剪";
+                } else if (wp.mode == "center") {
+                    const float unionW = max(srcW, wp.screenWidth);
+                    const float unionH = max(srcH, wp.screenHeight);
+                    const Rect unionRect = fitRect(unionW / max(1.f, unionH), inner);
+                    const float k = unionRect.w / max(1.f, unionW);
+                    const Rect screen{unionRect.x + (unionW - wp.screenWidth) * 0.5f * k,
+                                      unionRect.y + (unionH - wp.screenHeight) * 0.5f * k,
+                                      wp.screenWidth * k, wp.screenHeight * k};
+                    const Rect imgRect{unionRect.x + (unionW - srcW) * 0.5f * k,
+                                       unionRect.y + (unionH - srcH) * 0.5f * k, srcW * k, srcH * k};
+                    const bool cropped = srcW > wp.screenWidth + 1.f || srcH > wp.screenHeight + 1.f;
+                    p.floorPlate->setVisible(true);
+                    p.floorPlate->setFill(floor);
+                    place(*p.floorPlate, screen.x, screen.y, screen.w, screen.h);
+                    p.image->setFit(ImageFit::Stretch);
+                    place(*p.image, imgRect.x, imgRect.y, imgRect.w, imgRect.h);
+                    applyViewport(imgRect, screen, cropped, false, screen, false, false);
+                    badgeText = cropped ? "居中 · 有裁剪" : "居中 · 无裁剪";
+                } else {
+                    const Rect screen = fitRect(rectAspect, inner);
+                    p.floorPlate->setVisible(true);
+                    p.floorPlate->setFill(floor);
+                    place(*p.floorPlate, screen.x, screen.y, screen.w, screen.h);
+                    p.image->setFit(ImageFit::Cover);
+                    place(*p.image, screen.x, screen.y, screen.w, screen.h);
+                    applyViewport(screen, screen, false, false, screen, false, false);
+                    badgeText = "平铺 · 无裁剪";
+                }
+            }
+
+            p.badge->setText(badgeText);
+            p.badge->setColor(look.muted);
+            p.badge->measure(r);
+            p.badge->setPosition(round(width - 12.f - p.badge->width()), round(15.f - p.badge->height() * 0.5f));
+            return moving;
+        }
         if (f.kind == "cards") {
             row.reveal.target(1);
             bool moving = row.reveal.advance(slow, look.reduce);

@@ -329,6 +329,14 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
         wallpaperMode == "crop")
         out.wallpaperMode = std::move(wallpaperMode);
     out.wallpaperParallax = value(appearance, "wallpaperParallax", true);
+    auto parallaxMode = textField("wallpaperParallaxMode");
+    for (auto &c : parallaxMode)
+        c = char(g_ascii_tolower(c));
+    out.wallpaperParallaxMode = (parallaxMode == "adaptive") ? "adaptive" : "fixed";
+    auto parallaxSingle = textField("wallpaperParallaxSingleAlign");
+    for (auto &c : parallaxSingle)
+        c = char(g_ascii_tolower(c));
+    out.wallpaperParallaxSingleAlign = (parallaxSingle == "center") ? "center" : "start";
     auto parallaxVert = textField("wallpaperParallaxVertical");
     for (auto &c : parallaxVert)
         c = char(g_ascii_tolower(c));
