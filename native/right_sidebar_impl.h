@@ -298,6 +298,8 @@ struct SAction {
     uint32_t device = 0;
     string key{};
     string extra{};
+    // Distinguish controls that invoke the same command across scene rebuilds.
+    enum Origin { Regular, Disclosure, Shortcut } origin = Regular;
     bool operator==(const SAction &) const = default;
 };
 
@@ -418,7 +420,7 @@ struct RightSidebar::Impl : TextInputClient {
 
     vector<SRegion> regions;
     vector<WaveSlot> waveSlots;
-    optional<SAction> highlight, pressed, flash, dragAction;
+    optional<SAction> pressed, flash, dragAction;
     SRect dragRect{};
     long long flashStart = 0;
 
@@ -487,7 +489,7 @@ struct RightSidebar::Impl : TextInputClient {
     TextField activeField = TextField::None;
     long long caretStartUs = 0;
     string wifiPromptSsid, wifiPassword;
-    bool hiddenWifiOpen = false;
+    void resetWifiForms();
     string hiddenSsid, hiddenPassword;
 
     // Battery schedule text draft
@@ -503,7 +505,7 @@ struct RightSidebar::Impl : TextInputClient {
     bool addEventOpen = false;
     string newEventTitle, newEventTime;
     string editingEventId, editDateKey;
-    enum Fold { Energy, Charging, Cities, Agenda, Subscription, FoldCount };
+    enum Fold { Energy, Charging, Cities, Agenda, Subscription, HiddenNetwork, FoldCount };
     array<Tween, FoldCount> folds{};
     Fold followingFold = FoldCount;
     float followBottom = 0.f;
@@ -581,6 +583,7 @@ struct RightSidebar::Impl : TextInputClient {
     void splitSliderRow(Node &parent, Renderer &r, float x, float y, float w, string_view labelTxt,
                         string_view valueTxt, float frac, SAction act, int sliderVal, bool muted = false,
                         bool enabled = true, SRegion::Layer layer = SRegion::Content);
+    Box *switchTrack(Node &row, float w, float y, bool checked);
     void toggleRow(Node &parent, Renderer &r, float x, float y, float w, string_view labelTxt, bool checked,
                    SAction act, bool enabled = true, SRegion::Layer layer = SRegion::Content);
     void twoLineToggleRow(Node &parent, Renderer &r, float x, float y, float w, string_view titleTxt,

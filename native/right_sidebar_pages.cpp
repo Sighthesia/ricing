@@ -223,6 +223,14 @@ float RightSidebar::Impl::buildNetwork(Node &body, Renderer &r, float viewH) {
     const auto &n = host.devices.network;
     const bool wired = n.known ? n.ethernetConnected : host.status.network == "ethernet";
     const bool wifiOn = n.known ? n.wifiEnabled : host.status.network == "wifi";
+    if (!wifiOn && (folds[HiddenNetwork].to > 0.f || !wifiPromptSsid.empty())) {
+        resetWifiForms();
+        if (activeField == TextField::HiddenSsid || activeField == TextField::HiddenPassword ||
+            activeField == TextField::WifiPassword) {
+            activeField = TextField::None;
+            syncKeyboardMode();
+        }
+    }
     const bool wifiUp = n.known ? n.wifiConnected : host.status.network == "wifi";
     const float innerW = kSectionW - 20.f;
     float y = 0.f;
@@ -280,7 +288,6 @@ float RightSidebar::Impl::buildNetwork(Node &body, Renderer &r, float viewH) {
                 const bool canForget = !n.wifiErrorSsid.empty();
                 const float errH = canForget ? 82.f : 42.f;
                 auto *eb = box(*sb.body, withAlpha(errorCol, 0.14f), 6.f);
-                eb->setBorder(withAlpha(errorCol, 0.45f), 1.f);
                 place(*eb, 0.f, cy, innerW, errH);
                 line(*sb.body, r, n.wifiError, 10.f, cy + 19.f, innerW - 44.f, 11.f, FontWeight::SemiBold, false,
                      errorCol);
@@ -307,23 +314,6 @@ float RightSidebar::Impl::buildNetwork(Node &body, Renderer &r, float viewH) {
                 actionButton(*sb.body, r, 16.f + hw, cy + 68.f, hw, "连接", "check.svg", {SAction::WifiPwSubmit}, true,
                              !wifiPassword.empty());
                 cy += pwH + 6.f;
-            }
-
-            // Inline Hidden Wi-Fi Form Drawer
-            if (hiddenWifiOpen) {
-                const float hh = 156.f;
-                auto *hc = box(*sb.body, cardBg, 6.f);
-                place(*hc, 0.f, cy, innerW, hh);
-                line(*sb.body, r, "加入隐藏无线网络", 10.f, cy + 14.f, innerW - 20.f, 11.f, FontWeight::SemiBold);
-                textFieldRow(*sb.body, r, 10.f, cy + 26.f, innerW - 20.f, TextField::HiddenSsid, hiddenSsid,
-                             "网络名称 (SSID)");
-                textFieldRow(*sb.body, r, 10.f, cy + 66.f, innerW - 20.f, TextField::HiddenPassword, hiddenPassword,
-                             "密码（开放网络留空）", true);
-                const float hw = (innerW - 26.f) / 2.f;
-                actionButton(*sb.body, r, 10.f, cy + 108.f, hw, "取消", "", {SAction::HiddenCancel});
-                actionButton(*sb.body, r, 16.f + hw, cy + 108.f, hw, "加入", "check.svg", {SAction::HiddenSubmit}, true,
-                             !hiddenSsid.empty());
-                cy += hh + 6.f;
             }
 
             if (wifiOn) {
@@ -353,12 +343,22 @@ float RightSidebar::Impl::buildNetwork(Node &body, Renderer &r, float viewH) {
                         cy += 42.f;
                     }
                 }
-                const float halfW = (innerW - 6.f) / 2.f;
-                actionButton(*sb.body, r, 0.f, cy, halfW, n.scanning ? "正在扫描…" : "扫描设备", "search.svg",
-                             {SAction::WifiScan}, n.scanning, true, n.scanning);
-                actionButton(*sb.body, r, halfW + 6.f, cy, halfW, "加入隐藏网络", "widget-add.svg",
-                             {SAction::HiddenToggle}, hiddenWifiOpen);
+                actionButton(*sb.body, r, 0.f, cy, innerW, n.scanning ? "正在扫描…" : "扫描网络", "search.svg",
+                             {SAction::WifiScan}, false, !n.scanning, n.scanning);
                 cy += 44.f;
+                cy += disclosure(*sb.body, r, cy, innerW, HiddenNetwork, "加入隐藏网络", "../bar/icons/wifi.svg",
+                                 {SAction::HiddenToggle}, [&](Node &list) {
+                    place(*box(list, cardBg, lazer::cardRadius), 0.f, 0.f, innerW, 146.f);
+                    textFieldRow(list, r, 12.f, 12.f, innerW - 24.f, TextField::HiddenSsid, hiddenSsid,
+                                 "网络名称 (SSID)");
+                    textFieldRow(list, r, 12.f, 54.f, innerW - 24.f, TextField::HiddenPassword, hiddenPassword,
+                                 "密码（开放网络留空）", true);
+                    const float hw = (innerW - 32.f) / 2.f;
+                    actionButton(list, r, 12.f, 96.f, hw, "取消", "", {SAction::HiddenCancel});
+                    actionButton(list, r, 20.f + hw, 96.f, hw, "加入", "check.svg", {SAction::HiddenSubmit},
+                                 true, !hiddenSsid.empty());
+                    return 152.f;
+                });
             }
             y = finishSection(sb, cy > 6.f ? cy - 6.f : cy, viewH);
         } else if (secKey == "wired") {
@@ -541,7 +541,7 @@ float RightSidebar::Impl::buildBluetooth(Node &body, Renderer &r, float viewH) {
         originX = kSectionX;
         originY = sy + y;
         actionButton(*scanWrap, r, 0.f, 0.f, kSectionW, bt.scanning ? "正在扫描…" : "扫描附近设备", "search.svg",
-                     {SAction::BtScan}, bt.scanning, true, bt.scanning);
+                     {SAction::BtScan}, false, !bt.scanning, bt.scanning);
         originX = sx;
         originY = sy;
         registerWave(scanWrap, kSectionX, y);
@@ -561,6 +561,7 @@ float RightSidebar::Impl::disclosure(Node &parent, Renderer &r, float y, float w
     const Color face = look.light ? blendColor(hex("#FFFFFF"), accent, .055f) : cardBg;
     const Color tint = look.light ? blendColor(accent, inkColor, .36f) : accent;
     place(*box(parent, blendColor(face, accent, .10f * t), 6.f), 0.f, y, w, 42.f);
+    action.origin = SAction::Disclosure;
     addAction(parent, {0.f, y, w, 42.f}, std::move(action), 6.f);
     sidebarSvg(parent, r, icon, 16.f, tint)->setPosition(14.f, y + 13.f);
     line(parent, r, title, 40.f, y + 21.f, w - 80.f, 13.f, FontWeight::SemiBold);
@@ -1092,7 +1093,7 @@ float RightSidebar::Impl::buildCalendar(Node &body, Renderer &r, float viewH) {
                 auto *chk = box(*sb.body, ev.done ? accent : look.track, 4.f);
                 place(*chk, 10.f, cy + 11.f, 16.f, 16.f);
                 if (ev.done)
-                    svg(*sb.body, r, "check.svg", 10.f, inkColor)->setPosition(13.f, cy + 14.f);
+                    svg(*sb.body, r, "check.svg", 10.f, look.onPrimary)->setPosition(13.f, cy + 14.f);
                 addAction(*sb.body, {4.f, cy + 2.f, 30.f, 34.f},
                           {SAction::CalToggleEventDone, 0, Audio::Output, 0, ev.id}, 4.f);
                 // The title and time open the same editor.
@@ -1102,13 +1103,11 @@ float RightSidebar::Impl::buildCalendar(Node &body, Renderer &r, float viewH) {
                 const float pillX = innerW - delW - pillW - 6.f;
                 place(*box(*sb.body, look.track, 4.f), pillX, cy + 7.f,
                       pillW, 24.f);
-                addAction(*sb.body, {pillX, cy + 7.f, pillW, 24.f},
-                          {SAction::CalOpenTimeEdit, 0, Audio::Output, 0, ev.id}, 4.f);
                 auto *tl = label(*sb.body, tStr, 10.f, secondary,
                                  FontWeight::SemiBold);
                 tl->setFontFamily(host.config.monoFontFamily.empty() ? "monospace" : host.config.monoFontFamily);
                 alignText(r, *tl, pillX + pillW / 2.f, cy + 19.f, true);
-                addAction(*sb.body, {34.f, cy, pillX - 34.f, 38.f},
+                addAction(*sb.body, {34.f, cy, pillX + pillW - 34.f, 38.f},
                           {SAction::CalOpenTimeEdit, 0, Audio::Output, 0, ev.id}, 4.f);
                 // Title (with strikethrough bar when done)
                 auto *titleL = line(*sb.body, r, ev.title, 34.f, cy + 19.f, max(1.f, pillX - 40.f), 12.f,

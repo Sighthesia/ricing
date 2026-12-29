@@ -441,6 +441,13 @@ void RightSidebar::Impl::splitSliderRow(Node &parent, Renderer &r, float x, floa
         regions.back().slider = {track, fill, sliderVal};
 }
 
+Box *RightSidebar::Impl::switchTrack(Node &row, float w, float y, bool checked) {
+    auto *track = box(row, checked ? accent : look.toggleOff, 10.f);
+    place(*track, w - 56.f, y, 44.f, 20.f);
+    place(*box(row, checked ? look.onPrimary : secondary, 7.f), w - (checked ? 29.f : 53.f), y + 3.f, 14.f, 14.f);
+    return track;
+}
+
 void RightSidebar::Impl::toggleRow(Node &parent, Renderer &r, float x, float y, float w, string_view labelTxt,
                                    bool checked, SAction act, bool enabled, SRegion::Layer layer) {
     auto *row = child<Node>(parent);
@@ -449,10 +456,7 @@ void RightSidebar::Impl::toggleRow(Node &parent, Renderer &r, float x, float y, 
     if (!enabled)
         row->setOpacity(0.55f);
     place(*box(*row, cardBg, 6.f), 0.f, 0.f, w, 44.f);
-    auto *capsule = box(*row, checked ? accent : look.track, 10.f);
-    if (checked)
-        capsule->setBorder(accent, 1.5f);
-    place(*capsule, w - 12.f - 44.f, 12.f, 44.f, 20.f);
+    auto *capsule = switchTrack(*row, w, 12.f, checked);
     if (enabled) {
         const float sx = originX, sy = originY;
         originX += x;
@@ -476,10 +480,7 @@ void RightSidebar::Impl::twoLineToggleRow(Node &parent, Renderer &r, float x, fl
     if (!enabled)
         row->setOpacity(0.55f);
     place(*box(*row, cardBg, 6.f), 0.f, 0.f, w, 48.f);
-    auto *capsule = box(*row, checked ? accent : look.track, 10.f);
-    if (checked)
-        capsule->setBorder(accent, 1.5f);
-    place(*capsule, w - 12.f - 44.f, 14.f, 44.f, 20.f);
+    auto *capsule = switchTrack(*row, w, 14.f, checked);
     if (enabled) {
         const float sx = originX, sy = originY;
         originX += x;
@@ -505,7 +506,7 @@ void RightSidebar::Impl::actionButton(Node &parent, Renderer &r, float x, float 
         row->setOpacity(0.5f);
     const bool selected = active && act.type == SAction::ProfileMethodSet;
     const bool primary = active && enabled && !danger && !selected;
-    const Color neutral = look.light ? blendColor(hex("#FFFFFF"), accent, .065f)
+    const Color neutral = look.light ? blendColor(hex("#FFFFFF"), accent, .115f)
                                      : blendColor(cardBg, inkColor, .09f);
     const Color fill = danger ? blendColor(look.controlSurface, errorCol, .10f)
                               : selected ? selectedFill : primary ? accent : neutral;
@@ -519,6 +520,8 @@ void RightSidebar::Impl::actionButton(Node &parent, Renderer &r, float x, float 
         originX = sx;
         originY = sy;
         regions.back().pressNode = row;
+        if (primary)
+            regions.back().hover->setFill(withAlpha(look.onPrimary, .10f));
     }
     const Color fg = danger ? errorCol : primary ? look.onPrimary : enabled ? inkColor : secondary;
     auto *lbl = label(*row, labelTxt, 12.f, fg, FontWeight::Bold);
@@ -1133,7 +1136,9 @@ void RightSidebar::Impl::rebuild(Renderer &r) {
         originY = y;
         if (active)
             place(*box(*slot, selectedFill, 12.f), 12.f, 0.f, max(1.f, rw - 24.f), 40.f);
-        addAction(*slot, {12.f, 0.f, max(1.f, rw - 24.f), 40.f}, std::move(act), 12.f, SRegion::Rail);
+        act.origin = SAction::Shortcut;
+        if (!busy)
+            addAction(*slot, {12.f, 0.f, max(1.f, rw - 24.f), 40.f}, std::move(act), 12.f, SRegion::Rail);
         const float ix = round(10.f + 15.f + 10.f * expProg);
         if (busy)
             addSpinner(*slot, ix + 1.f, 11.f, 18.f);
@@ -1165,7 +1170,7 @@ void RightSidebar::Impl::rebuild(Renderer &r) {
         const float hSlot = round(44.f * netScanSlotT.current);
         botY -= hSlot;
         const bool scanning = host.devices.network.scanning;
-        bottomActionBtn(botY, netScanSlotT.current, "icons/search.svg", scanning ? "正在扫描…" : "扫描设备",
+        bottomActionBtn(botY, netScanSlotT.current, "icons/search.svg", scanning ? "正在扫描…" : "扫描网络",
                         {SAction::WifiScan}, scanning, scanning);
     }
     if (clearSlotT.current > 0.01f) {
@@ -1486,8 +1491,9 @@ void RightSidebar::Impl::prepare() {
     }
 
     // Hover, press scale, off-toggle hover border, slider ticks & click flashes
+    const auto *hovered = hit();
     for (auto &reg : regions) {
-        reg.level.target(highlight == reg.action ? 1.f : 0.f);
+        reg.level.target(hovered == &reg ? 1.f : 0.f);
         moving |= reg.level.advance(fast, reduce);
         reg.hover->setOpacity(reg.level.current);
         if (reg.pressNode) {
@@ -1673,6 +1679,16 @@ void RightSidebar::Impl::submitActiveField() {
     }
 }
 
+void RightSidebar::Impl::resetWifiForms() {
+    wifiPromptSsid.clear();
+    wifiPassword.clear();
+    hiddenSsid.clear();
+    hiddenPassword.clear();
+    folds[HiddenNetwork].jump(0.f);
+    if (followingFold == HiddenNetwork)
+        followingFold = FoldCount;
+}
+
 void RightSidebar::Impl::setFold(Fold id, bool open) {
     folds[id].target(open ? 1.f : 0.f);
     followingFold = open ? id : FoldCount;
@@ -1714,9 +1730,7 @@ void RightSidebar::Impl::invoke(const SAction &a) {
             scrollT.jump(0.f);
             jumpedSectionKey.clear();
             jumpedSeen = false;
-            wifiPromptSsid.clear();
-            wifiPassword.clear();
-            hiddenWifiOpen = false;
+            resetWifiForms();
             clockInit = false;
             titleSwapT.jump(reduce ? 1.f : 0.f);
             titleSwapT.target(1.f);
@@ -1845,6 +1859,10 @@ void RightSidebar::Impl::invoke(const SAction &a) {
             host.audio->setCardProfile(a.device, a.key);
         break;
     case SAction::WifiToggle:
+        resetWifiForms();
+        activeField = TextField::None;
+        syncKeyboardMode();
+        dirty = true;
         if (host.standalone)
             host.standalone->toggleWifi();
         break;
@@ -1854,9 +1872,8 @@ void RightSidebar::Impl::invoke(const SAction &a) {
         break;
     case SAction::WifiConnect:
         if (a.id == 1 && !a.key.empty()) {
+            resetWifiForms();
             wifiPromptSsid = a.key;
-            wifiPassword.clear();
-            hiddenWifiOpen = false;
             activeField = TextField::WifiPassword;
             caretStartUs = micros();
             syncKeyboardMode();
@@ -1882,8 +1899,8 @@ void RightSidebar::Impl::invoke(const SAction &a) {
         if (host.standalone && !a.key.empty()) {
             const string ssid = a.key;
             host.standalone->forgetWifi(ssid);
+            resetWifiForms();
             wifiPromptSsid = ssid;
-            wifiPassword.clear();
             activeField = TextField::WifiPassword;
             caretStartUs = micros();
             syncKeyboardMode();
@@ -1909,38 +1926,29 @@ void RightSidebar::Impl::invoke(const SAction &a) {
         dirty = true;
         break;
     case SAction::HiddenToggle:
-        hiddenWifiOpen = !hiddenWifiOpen;
-        if (hiddenWifiOpen) {
+        if (folds[HiddenNetwork].to == 0.f) {
             wifiPromptSsid.clear();
-            hiddenSsid.clear();
-            hiddenPassword.clear();
+            wifiPassword.clear();
             activeField = TextField::HiddenSsid;
             caretStartUs = micros();
-        } else {
-            activeField = TextField::None;
+            syncKeyboardMode();
+            setFold(HiddenNetwork, true);
+            break;
         }
-        syncKeyboardMode();
-        dirty = true;
-        break;
+        [[fallthrough]];
+    case SAction::HiddenCancel:
     case SAction::HiddenSubmit:
-        if (!hiddenSsid.empty()) {
+        if (a.type == SAction::HiddenSubmit) {
+            if (hiddenSsid.empty())
+                break;
             if (host.standalone)
                 host.standalone->connectWifi(hiddenSsid, hiddenPassword, true);
-            hiddenWifiOpen = false;
-            hiddenSsid.clear();
-            hiddenPassword.clear();
-            activeField = TextField::None;
-            syncKeyboardMode();
-            dirty = true;
         }
-        break;
-    case SAction::HiddenCancel:
-        hiddenWifiOpen = false;
         hiddenSsid.clear();
         hiddenPassword.clear();
         activeField = TextField::None;
         syncKeyboardMode();
-        dirty = true;
+        setFold(HiddenNetwork, false);
         break;
     case SAction::WiredProfileToggle:
     case SAction::VpnToggle:
@@ -2625,9 +2633,7 @@ void RightSidebar::open(string_view page) {
     d->closingDrawerKind = SubDrawerKind::None;
     d->drawerT.jump(0.f);
     d->activeField = TextField::None;
-    d->wifiPromptSsid.clear();
-    d->wifiPassword.clear();
-    d->hiddenWifiOpen = false;
+    d->resetWifiForms();
     d->outgoingTitle.clear();
     d->titleSwapT.jump(1.f);
     d->waveT.jump(1.f);
@@ -2673,9 +2679,7 @@ void RightSidebar::hide() {
     d->pressed.reset();
     d->reorder = {};
     d->activeField = TextField::None;
-    d->wifiPromptSsid.clear();
-    d->wifiPassword.clear();
-    d->hiddenWifiOpen = false;
+    d->resetWifiForms();
     d->syncKeyboardMode();
     d->syncInputRegion();
     d->reveal.target(0.f);
@@ -2728,7 +2732,6 @@ void RightSidebar::pointer(const PointerEvent &e) {
     d->py = e.sy;
     if (e.type == P::Leave) {
         d->px = d->py = -1.f;
-        d->highlight.reset();
         d->pressed.reset();
         d->dragAction.reset();
         d->reorder = {};
@@ -2826,10 +2829,6 @@ void RightSidebar::pointer(const PointerEvent &e) {
         } else {
             d->scrollT.target(clamp(d->scrollT.to + (delta > 0 ? 1.f : -1.f) * 80.f, 0.f, d->maxScroll));
         }
-    }
-    if (!d->dragAction && !d->reorder.dragging) {
-        const auto *nh = d->hit();
-        d->highlight = nh ? optional(nh->action) : nullopt;
     }
     requestUpdate();
 }
