@@ -331,6 +331,11 @@ class Flyout final : public Surface {
     unordered_map<string, Node *> ctxPageNodes;
     unordered_map<string, float> ctxPageHeights;
     unordered_map<string, bool> ctxChoiceOpen;
+    struct OutFlash {
+        Pulse pulse{};
+        float w = 0.f, h = 0.f;
+    };
+    vector<OutFlash> ctxOutFlashes;
     struct CtxSettingLive {
         WidgetControlSpec spec;
         float y = 0.f, bodyH = 0.f, rowW = 244.f;
@@ -1761,6 +1766,7 @@ class Flyout final : public Surface {
         ctxPageNodes.clear();
         ctxPageHeights.clear();
         ctxSettingsLive.clear();
+        ctxOutFlashes.clear();
     }
     void resetCtxMenuState() {
         ctxPage.clear();
@@ -2044,16 +2050,23 @@ class Flyout final : public Surface {
             originX = baseOx + pad;
             originY = baseOy + pad;
             action(*ctxHeaderNode, {0.f, 0.f, 32.f, 32.f}, {Action::CtxPage, -1, Audio::Output, 0, ""}, cardR);
+        } else if (ctxSwapActive && !reduce && flash && flash->type == Action::CtxPage && flash->id < 0 &&
+                   elapsed(flashStart) < clickFlashDuration) {
+            OutFlash of;
+            of.pulse.mount(*ctxHeaderNode, look, cardR);
+            of.w = 32.f;
+            of.h = 32.f;
+            ctxOutFlashes.push_back(of);
         }
         drawIconSpec(*ctxHeaderNode, r, "lazer:chevron-left.svg", 16.f, 16.f, 16.f, inkColor);
         const string subTitle = ctxPageTitle(!ctxPage.empty() ? ctxPage : ctxOutgoingPage);
         line(*ctxHeaderNode, r, subTitle, 36.f, 16.f, contentW - 46.f, 13.f, FontWeight::Bold);
 
-        // Clip viewport for stacked pages.
+        // Clip viewport for stacked pages only during slide transitions so rest-state outer glows stay unclipped.
         const float clipTop = pad + headerH + headerGap;
         ctxPageClip = child<Node>(*body);
         place(*ctxPageClip, pad, clipTop, contentW, max(1.f, clipH));
-        ctxPageClip->setClipChildren(true);
+        ctxPageClip->setClipChildren(ctxSwapActive);
 
         auto buildMenuPage = [&](const string &pageName, const vector<MenuRow> &rows, float pageH) {
             const bool isIn = (ctxPage == pageName);
@@ -2081,6 +2094,12 @@ class Flyout final : public Surface {
                         originX = baseOx + pad;
                         originY = baseOy + clipTop + ry;
                         action(*rn, {0.f, 0.f, contentW, rowH}, row.act, cardR);
+                    } else if (isOut && !reduce && flash == row.act && elapsed(flashStart) < clickFlashDuration) {
+                        OutFlash of;
+                        of.pulse.mount(*rn, look, cardR);
+                        of.w = contentW;
+                        of.h = rowH;
+                        ctxOutFlashes.push_back(of);
                     }
                     const Color iconCol = row.danger ? look.error : secondary;
                     drawIconSpec(*rn, r, row.icon, 18.f, rowH * 0.5f, 16.f, iconCol);
@@ -3325,6 +3344,14 @@ class Flyout final : public Surface {
                     refresh();
                 }
             }
+            for (auto &of : ctxOutFlashes) {
+                if (!reduce && flashStart && elapsed(flashStart) < clickFlashDuration) {
+                    of.pulse.start = flashStart;
+                    moving |= of.pulse.draw(0.f, 0.f, of.w, of.h);
+                } else if (of.pulse.start) {
+                    of.pulse.cancel();
+                }
+            }
             for (auto &live : ctxSettingsLive) {
                 moving |= live.revertT.advance(fast, reduce, Ease::OutQuint);
                 if (live.revertNode) {
@@ -3431,7 +3458,9 @@ class Flyout final : public Surface {
             }
             // Device snapshots can rebuild the scene during the fade. Keep
             // identity and the click clock, not pointers into the old scene.
-            if (!reduce && !closing && flash == h.action && elapsed(flashStart) < clickFlashDuration) {
+            // Keep an already-triggered flash alive while closing so dismissing menu
+            // rows (layout-mode, settings, remove, tray leaves) visibly confirm clicks.
+            if (!reduce && flash == h.action && elapsed(flashStart) < clickFlashDuration) {
                 if (!h.pulse.wash)
                     h.pulse.mount(*h.overlay, look, h.radius);
                 h.pulse.start = flashStart;
@@ -4345,6 +4374,8 @@ class Flyout final : public Surface {
                 reveal.target(1);
             }
             owner = std::move(c);
+            flash.reset();
+            flashStart = 0;
         }
         anchor = x + host.config.margin;
         closing = finished = false;
