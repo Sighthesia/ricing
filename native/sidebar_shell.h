@@ -78,10 +78,14 @@ struct SectionState {
     bool expanded = true;
     lazer::Tween openT{};
     lazer::Tween chevronT{};
+    lazer::Tween railActiveT{};
+    lazer::Tween railExpandedT{};
     long long flashStart = 0;
     SectionState() {
         openT.jump(1.f);
         chevronT.jump(0.f);
+        railActiveT.jump(0.f);
+        railExpandedT.jump(1.f);
     }
 };
 
@@ -308,8 +312,8 @@ class SidebarShell final : public Surface {
     void mountRetainedSectionHeader(Node &secNode, Renderer &r, std::string_view iconRel, bool draggable,
                                     RetainedHeaderHandles &out);
     void syncRetainedSectionHeader(Renderer &r, RetainedHeaderHandles &h, std::string_view title,
-                                   std::string_view summary, std::optional<Color> summaryCol, bool expanded,
-                                   bool dragging, bool hovered, float chevronFrac, long long &flashStart,
+                                   std::string_view summary, std::optional<Color> summaryCol, float openFrac,
+                                   bool dragging, float hoverFrac, float chevronFrac, long long &flashStart,
                                    float totalSectionH, bool &moving);
 
     // Reload persisted order/collapse keys (e.g. if page sub-sections change).

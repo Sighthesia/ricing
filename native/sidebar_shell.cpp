@@ -128,6 +128,7 @@ struct SidebarShell::Impl {
     vector<SectionMetric> sectionMetrics;
     set<string> activeSubKeys;
     set<string> expandedSubKeys;
+    bool railSubSnap = true;
     string jumpedSectionKey;
     bool jumpedSeen = false;
     long long jumpedStartUs = 0;
@@ -383,6 +384,8 @@ struct SidebarShell::Impl {
                 st.expanded = exp;
                 st.openT.jump(exp ? 1.f : 0.f);
                 st.chevronT.jump(exp ? 0.f : 1.f);
+                st.railExpandedT.jump(exp ? 1.f : 0.f);
+                st.railActiveT.jump(0.f);
             }
         }
     }
@@ -704,6 +707,47 @@ struct SidebarShell::Impl {
         }
     }
 
+    bool syncAndAdvanceRailSubTweens(bool reduce, bool &movingOut) {
+        if (pageIdx < 0 || pageIdx >= int(sectionOrders.size()))
+            return false;
+        const bool crossMode = isCrossPageSearch(delegate.pageCount(), !foldedQ.empty(), scope);
+        const auto &subKeys = sectionOrders[size_t(pageIdx)];
+        bool railChanged = false;
+        const bool snap = railSubSnap;
+        if (!subKeys.empty() && (!sectionMetrics.empty() || delegate.isFilterSubMenu(pageIdx) || crossMode))
+            railSubSnap = false;
+        for (const auto &sk : subKeys) {
+            const bool isSubDrag = reorder.dragging && reorder.fromRail && reorder.page == pageIdx && reorder.key == sk;
+            const float tgtAct = (!crossMode && (activeSubKeys.contains(sk) || isSubDrag)) ? 1.f : 0.f;
+            const float tgtExp = (!crossMode && expandedSubKeys.contains(sk)) ? 1.f : 0.f;
+            auto &st = sectionStates[size_t(pageIdx)][sk];
+            if (snap) {
+                if (fabsf(st.railActiveT.current - tgtAct) > 0.0005f || fabsf(st.railExpandedT.current - tgtExp) > 0.0005f)
+                    railChanged = true;
+                st.railActiveT.jump(tgtAct);
+                st.railExpandedT.jump(tgtExp);
+            } else {
+                st.railActiveT.target(tgtAct);
+                st.railExpandedT.target(tgtExp);
+                if (st.railActiveT.to != st.railActiveT.current) {
+                    const float prev = st.railActiveT.current;
+                    const bool anim = st.railActiveT.advance(260.f, reduce, Ease::OutQuint);
+                    movingOut |= anim;
+                    if (anim || fabsf(st.railActiveT.current - prev) > 0.0005f)
+                        railChanged = true;
+                }
+                if (st.railExpandedT.to != st.railExpandedT.current) {
+                    const float prev = st.railExpandedT.current;
+                    const bool anim = st.railExpandedT.advance(280.f, reduce, Ease::OutQuint);
+                    movingOut |= anim;
+                    if (anim || fabsf(st.railExpandedT.current - prev) > 0.0005f)
+                        railChanged = true;
+                }
+            }
+        }
+        return railChanged;
+    }
+
     float buildCrossPageResults(Node &body, Renderer &r, float viewH, float topChromeH) {
         if (searchCacheDirty)
             refreshSearchCache();
@@ -964,6 +1008,14 @@ struct SidebarShell::Impl {
     }
 
     void rebuildRail(Renderer &r, float H) {
+        vector<ShellRegion> oldRail;
+        for (auto &reg : regions) {
+            if (reg.layer == ShellRegion::Rail)
+                oldRail.push_back(std::move(reg));
+        }
+        erase_if(regions, [](const ShellRegion &reg) { return reg.layer == ShellRegion::Rail; });
+        const size_t railStartIdx = regions.size();
+
         if (railDynamic)
             railNode->removeChild(railDynamic);
         railDynamic = child<Node>(*railNode);
@@ -1057,9 +1109,16 @@ struct SidebarShell::Impl {
                     const string &sk = subKeys[si];
                     const auto def = findDef(sk);
                     const float sy = 3.f + float(si) * kRailSubRowH;
-                    const bool isAct = !crossMode && sel && activeSubKeys.contains(sk);
-                    const bool isExp = !crossMode && sel && expandedSubKeys.contains(sk);
                     const bool isSubDrag = reorder.dragging && reorder.fromRail && reorder.page == i && reorder.key == sk;
+                    float act = 0.f;
+                    float exp = 1.f;
+                    if (auto sit = sectionStates[size_t(i)].find(sk); sit != sectionStates[size_t(i)].end()) {
+                        act = sel ? clamp(sit->second.railActiveT.current, 0.f, 1.f) : 0.f;
+                        exp = sel ? clamp(sit->second.railExpandedT.current, 0.f, 1.f)
+                                  : (sit->second.expanded ? 1.f : 0.f);
+                    }
+                    if (isSubDrag)
+                        act = 1.f;
 
                     const float bgW = max(0.f, (kRailSubRowH - 2.f) + expProg * ((colW - 16.f) - (kRailSubRowH - 2.f)));
                     const float bgX = round(6.f + (colW - bgW) * 0.5f);
@@ -1068,14 +1127,14 @@ struct SidebarShell::Impl {
                     addShellAction(*drawer, {bgX, sy + 1.f, bgW, kRailSubRowH - 2.f},
                                    {ShellAction::RailSubItem, i, int(si), sk}, 4.f, ShellRegion::Rail, 4.f, drawerTopY);
 
-                    const float markH = isExp ? 10.f : 4.f;
-                    auto *sm = box(*drawer, (isAct || isSubDrag) ? col.accent : col.secondary, 2.f);
-                    sm->setOpacity(((isAct || isSubDrag) ? 1.f : (isExp ? 0.70f : 0.45f)) * drawerAlpha);
-                    place(*sm, 0.f, round(sy + (kRailSubRowH - markH) * 0.5f), 4.f, markH);
+                    const float markH = lerp(4.f, 10.f, exp);
+                    auto *sm = box(*drawer, lerpColor(col.secondary, col.accent, act), 2.f);
+                    sm->setOpacity(lerp(lerp(0.45f, 0.70f, exp), 1.f, act) * drawerAlpha);
+                    place(*sm, 0.f, sy + (kRailSubRowH - markH) * 0.5f, 4.f, markH);
 
                     if (!def.iconPath.empty()) {
                         auto *ic = sidebarSvg(*drawer, r, def.iconPath, 20.f,
-                                              (isAct || isSubDrag) ? col.accent : col.look.inactive);
+                                              lerpColor(col.look.inactive, col.accent, act));
                         ic->setOpacity(drawerAlpha);
                         ic->setPosition(round(6.f + 15.f + 10.f * expProg), round(sy + (kRailSubRowH - 20.f) * 0.5f));
                     }
@@ -1084,8 +1143,8 @@ struct SidebarShell::Impl {
                         const float textAlpha = clamp((expProg - 0.35f) / 0.65f, 0.f, 1.f) * drawerAlpha;
                         auto *sl = self.drawLine(*drawer, r, def.label, 6.f + 60.f, sy + kRailSubRowH * 0.5f,
                                                  max(1.f, colW - 66.f), 11.f,
-                                                 isAct ? FontWeight::Bold : FontWeight::Normal, false,
-                                                 (isAct || isSubDrag) ? col.inkColor : col.look.inactive);
+                                                 act >= 0.5f ? FontWeight::Bold : FontWeight::Normal, false,
+                                                 lerpColor(col.look.inactive, col.inkColor, act));
                         sl->setOpacity(textAlpha);
                     }
                 }
@@ -1141,6 +1200,20 @@ struct SidebarShell::Impl {
                 auto *bl = self.drawLine(*slot, r, sl->meta.label, 10.f + 60.f, 20.f, max(1.f, rw - 82.f), 12.f,
                                          FontWeight::Normal, false, sl->meta.active ? col.inkColor : col.secondary);
                 bl->setOpacity(expProg);
+            }
+        }
+
+        if (!oldRail.empty()) {
+            for (auto &old : oldRail) {
+                if (!old.level.current && !old.level.to)
+                    continue;
+                for (size_t ri = railStartIdx; ri < regions.size(); ++ri) {
+                    if (regions[ri].action == old.action) {
+                        regions[ri].level = old.level;
+                        regions[ri].hover->setOpacity(old.level.current);
+                        break;
+                    }
+                }
             }
         }
     }
@@ -1232,6 +1305,7 @@ struct SidebarShell::Impl {
 
         // Derive live viewport-based activeSubKeys & expandedSubKeys BEFORE painting the rail.
         recomputeViewportSections(viewH);
+        syncAndAdvanceRailSubTweens(col.reduce, moving);
 
         // Rail.
         place(*railNode, cfg.edge == Edge::Right ? (W - rw) : 0.f, 0.f, rw, H);
@@ -1445,23 +1519,29 @@ struct SidebarShell::Impl {
         }
         erase_if(bottomSlots, [](const auto &kv) { return kv.second.slotT.to <= 0.f && kv.second.slotT.current <= 0.005f; });
 
+        const bool crossModeNow = isCrossPageSearch(delegate.pageCount(), !foldedQ.empty(), scope);
+        const bool isRetainedNow = !crossModeNow && delegate.pageMeta(pageIdx).retainedBody;
         if (pageIdx >= 0 && pageIdx < int(sectionStates.size())) {
             for (auto &[key, st] : sectionStates[size_t(pageIdx)]) {
                 if (st.openT.to != st.openT.current) {
-                    moving |= st.openT.advance(slowMs, reduce, Ease::OutQuint);
-                    dirty = true;
+                    moving |= st.openT.advance(280.f, reduce, Ease::OutQuint);
+                    if (!isRetainedNow)
+                        dirty = true;
                 }
                 if (st.chevronT.to != st.chevronT.current) {
-                    moving |= st.chevronT.advance(medium, reduce, Ease::OutQuint);
-                    dirty = true;
+                    moving |= st.chevronT.advance(220.f, reduce, Ease::OutQuint);
+                    if (!isRetainedNow)
+                        dirty = true;
                 }
                 if (st.flashStart) {
                     if (elapsed(st.flashStart) < clickFlashDuration) {
                         moving = true;
-                        dirty = true;
+                        if (!isRetainedNow)
+                            dirty = true;
                     } else {
                         st.flashStart = 0;
-                        dirty = true;
+                        if (!isRetainedNow)
+                            dirty = true;
                     }
                 }
             }
@@ -1470,18 +1550,17 @@ struct SidebarShell::Impl {
         delegate.onPrepareBegin(moving, dirty);
 
         auto &renderer = self.renderTarget().renderer();
-        if (dirty)
+        if (dirty) {
             rebuild(renderer);
-        else if (!isCrossPageSearch(delegate.pageCount(), !foldedQ.empty(), scope) &&
-                 delegate.pageMeta(pageIdx).retainedBody) {
+        } else if (isRetainedNow) {
             // Retained pages animate smoothly every frame without tearing down nodes.
             const float topChromeH = currentTopChromeH();
             const float viewH = max(1.f, float(self.height()) - topChromeH);
             const float totalLen =
                 delegate.layoutRetainedPage(pageIdx, *retainedHost, renderer, viewH, scrollT.current, foldedQ, moving);
             maxScroll = max(0.f, totalLen - viewH);
-            if (!reboundAt && scrollT.to > maxScroll)
-                scrollT.target(maxScroll);
+            if (!reboundAt && (scrollT.to > maxScroll || scrollT.current > maxScroll))
+                scrollT.jump(maxScroll);
             place(*retainedHost, 0.f, -round(scrollT.current), kContentW, max(viewH, totalLen));
             const bool showThumb = maxScroll > 0.5f;
             scrollThumb->setVisible(showThumb);
@@ -1489,10 +1568,14 @@ struct SidebarShell::Impl {
                 layoutScrollbarThumb(*scrollThumb, kContentW, viewH, viewH + maxScroll, scrollT.current, maxScroll,
                                      col.look, fabsf(scrollT.to - scrollT.current) > 0.5f);
             }
-            const auto prevAct = activeSubKeys;
-            const auto prevExp = expandedSubKeys;
             recomputeViewportSections(viewH);
-            if (prevAct != activeSubKeys || prevExp != expandedSubKeys)
+            if (syncAndAdvanceRailSubTweens(reduce, moving))
+                rebuildRail(renderer, float(self.height()));
+        } else {
+            const float topChromeH = currentTopChromeH();
+            const float viewH = max(1.f, float(self.height()) - topChromeH);
+            recomputeViewportSections(viewH);
+            if (syncAndAdvanceRailSubTweens(reduce, moving))
                 rebuildRail(renderer, float(self.height()));
         }
 
@@ -2068,6 +2151,7 @@ void SidebarShell::open(string_view pageKey) {
         d->syncSectionTweensFromCollapse(i);
     }
     d->releaseEditor();
+    d->railSubSnap = true;
     d->waveT.jump(1.f);
     for (int i = 0; i < int(d->railSubT.size()); ++i)
         d->railSubT[size_t(i)].jump(i == d->pageIdx ? 1.f : 0.f);
@@ -2112,6 +2196,7 @@ void SidebarShell::selectPageIndex(int next, bool clearSearchFlag) {
     d->scrollT.jump(0.f);
     d->jumpedSectionKey.clear();
     d->jumpedSeen = false;
+    d->railSubSnap = true;
     d->waveT.jump(d->col.reduce ? 1.f : 0.f);
     d->waveT.start = micros();
     d->waveT.target(1.f);
@@ -2326,6 +2411,7 @@ void SidebarShell::setSectionSearchMatched(int pageIdx, string_view key, bool ma
         st.expanded = eff;
         st.openT.target(eff ? 1.f : 0.f);
         st.chevronT.target(eff ? 0.f : 1.f);
+        d->moving = true;
     }
 }
 
@@ -2384,8 +2470,9 @@ SectionBuild SidebarShell::beginSection(Node &parent, Renderer &r, float y, stri
                       {ShellAction::SectionHeader, draggable ? 1 : 0, 0, string(key)}, 0.f, ShellRegion::Body,
                       kSectionSurfaceX, headerScreenY);
 
+    const float colorT = isDragging ? 1.f : clamp(st.openT.current, 0.f, 1.f);
     if (!iconRel.empty()) {
-        sidebarSvg(*sec, r, iconRel, sectionHeaderIconSize, (expanded || isDragging) ? d->col.accent : d->col.secondary)
+        sidebarSvg(*sec, r, iconRel, sectionHeaderIconSize, lerpColor(d->col.secondary, d->col.accent, colorT))
             ->setPosition(sectionHeaderInset, round((kSectionHeaderH - sectionHeaderIconSize) * 0.5f));
     }
 
@@ -2423,7 +2510,7 @@ SectionBuild SidebarShell::beginSection(Node &parent, Renderer &r, float y, stri
 
     const float titleX = iconRel.empty() ? sectionHeaderInset : sectionHeaderTitleX;
     drawLine(*sec, r, title, titleX, kSectionHeaderH * 0.5f, max(1.f, rightEdge - titleX), sectionHeaderTitleSize,
-             FontWeight::SemiBold, !(expanded || isDragging));
+             FontWeight::SemiBold, false, lerpColor(d->col.secondary, d->col.inkColor, colorT));
 
     auto *drawer = child<Node>(*sec);
     place(*drawer, 0.f, kSectionHeaderH, kSectionSurfaceW, 0.f);
@@ -2460,9 +2547,11 @@ float SidebarShell::finishSection(SectionBuild &sb, float bodyContentH, float /*
         st.flashStart = 0;
     }
 
+    const float clampedOpen = clamp(sb.openFrac, 0.f, 1.f);
     sb.drawer->setSize(kSectionSurfaceW, drawerH);
     sb.drawer->setVisible(drawerH > 0.5f);
-    sb.body->setSize(meta.bodyW, bodyContentH);
+    sb.drawer->setOpacity(d->col.reduce ? 1.f : min(1.f, clampedOpen / 0.40f));
+    place(*sb.body, meta.bodyInsetX, round(8.f - (1.f - clampedOpen) * 10.f), meta.bodyW, bodyContentH);
 
     if ((!st.expanded || drawerH < 4.f) && pruneBodyHits)
         pruneBodyHits(sb.savedOy + sb.topY + kSectionHeaderH);
@@ -2511,8 +2600,8 @@ void SidebarShell::mountRetainedSectionHeader(Node &secNode, Renderer &r, string
 }
 
 void SidebarShell::syncRetainedSectionHeader(Renderer &r, RetainedHeaderHandles &h, string_view title,
-                                             string_view summary, optional<Color> summaryCol, bool expanded,
-                                             bool dragging, bool hovered, float chevronFrac, long long &flashStart,
+                                             string_view summary, optional<Color> summaryCol, float openFrac,
+                                             bool dragging, float hoverFrac, float chevronFrac, long long &flashStart,
                                              float totalSectionH, bool &moving) {
     h.surface->setFill(d->col.sectionBg);
     h.surface->setBorder(d->col.accent, dragging ? 1.f : 0.f);
@@ -2524,10 +2613,11 @@ void SidebarShell::syncRetainedSectionHeader(Renderer &r, RetainedHeaderHandles 
 
     h.hoverOverlay->setFill(d->col.actionHover);
     place(*h.hoverOverlay, 0.f, 0.f, kSectionSurfaceW, kSectionHeaderH);
-    h.hoverOverlay->setOpacity(hovered ? 1.f : 0.f);
+    h.hoverOverlay->setOpacity(clamp(hoverFrac, 0.f, 1.f));
 
+    const float colorT = dragging ? 1.f : clamp(openFrac, 0.f, 1.f);
     if (h.icon)
-        h.icon->setForegroundTint(fixedColorSpec((expanded || dragging) ? d->col.accent : d->col.secondary));
+        h.icon->setForegroundTint(fixedColorSpec(lerpColor(d->col.secondary, d->col.accent, colorT)));
 
     float rightEdge = kSectionSurfaceW - 2.f;
     if (h.gripDots[0]) {
@@ -2562,7 +2652,7 @@ void SidebarShell::syncRetainedSectionHeader(Renderer &r, RetainedHeaderHandles 
 
     const float titleX = h.icon ? sectionHeaderTitleX : sectionHeaderInset;
     h.title->setText(title);
-    h.title->setColor((expanded || dragging) ? d->col.inkColor : d->col.secondary);
+    h.title->setColor(lerpColor(d->col.secondary, d->col.inkColor, colorT));
     h.title->setMaxWidth(max(1.f, rightEdge - titleX));
     alignText(r, *h.title, titleX, kSectionHeaderH * 0.5f);
 

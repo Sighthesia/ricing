@@ -166,6 +166,7 @@ struct SectionSlot {
     float bodyContentH = 0.f;
     float totalH = 0.f;
     int changedCount = 0;
+    Tween headerHover{};
     bool visible = true;
 };
 
@@ -1644,18 +1645,21 @@ struct SettingsPage::Impl {
             sec.root->setZIndex(isDragging ? 20 : 1);
             sec.root->setOpacity(isDragging ? 0.94f : 1.f);
 
-            const string summary = changedCnt > 0 ? (to_string(changedCnt) + " 项已改") : string{};
             const bool hdrHover = (hover.part == Part::Header || hover.part == Part::HeaderGrip) && hover.id == g;
+            sec.headerHover.target(hdrHover ? 1.f : 0.f);
+            moving |= sec.headerHover.advance(fast, look.reduce);
             long long flashStart = shell.sectionFlashStart(pageIdx, sec.key);
-            shell.syncRetainedSectionHeader(r, sec.header, model.sections[size_t(g)], summary,
-                                            changedCnt > 0 ? optional<Color>(look.accent) : nullopt, expanded,
-                                            isDragging, hdrHover, chevFrac, flashStart, sec.totalH, moving);
+            shell.syncRetainedSectionHeader(r, sec.header, model.sections[size_t(g)], {}, nullopt, openFrac,
+                                            isDragging, sec.headerHover.current, chevFrac, flashStart, sec.totalH,
+                                            moving);
             if (!flashStart)
                 shell.clearSectionFlash(pageIdx, sec.key);
 
+            const float clampedOpen = clamp(openFrac, 0.f, 1.f);
             place(*sec.drawer, 0.f, kSectionHeaderH, kSectionSurfaceW, drawerH);
             sec.drawer->setVisible(drawerH > 0.5f);
-            place(*sec.body, 8.f, 8.f, kContentW - 16.f, localY);
+            sec.drawer->setOpacity(look.reduce ? 1.f : min(1.f, clampedOpen / 0.40f));
+            place(*sec.body, 8.f, round(8.f - (1.f - clampedOpen) * 10.f), kContentW - 16.f, localY);
 
             const float bodyAbsTop = sec.y + kSectionHeaderH + 8.f;
             for (int i = 0; i < int(rows.size()); ++i) {
