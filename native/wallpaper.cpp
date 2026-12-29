@@ -31,11 +31,13 @@ constexpr float kFloorMs = 100.f;
 constexpr float kOverviewBlurCrossfade = 0.06f;
 constexpr float kOverviewBlurMaxFboRadius = 32.f;
 
-// Near-critically damped harmonic springs matched to Niri's horizontal column
-// glide (~270ms) and vertical workspace switch (~250ms), with negligible
-// overshoot so arriving at column 1 / column N glides smoothly onto the edge.
-constexpr SpringSpec kParallaxSpringX{0.90f, 220.f, 0.0004f};
-constexpr SpringSpec kParallaxSpringY{0.88f, 250.f, 0.0004f};
+// Heavy far-plane harmonic springs paired with Niri's afloat-lazer foreground
+// (horiz z=0.79 k=210 ~204ms@90%; ws z=0.78 k=250 ~184ms@90%): same-frame launch
+// with zero dead lag, ~110-140ms velvety trailing settle and <0.02% overshoot so
+// foreground windows lock first while the distant wallpaper glides smoothly home.
+constexpr SpringSpec kParallaxSpringX{0.94f, 135.f, 0.0004f};
+constexpr SpringSpec kParallaxSpringY{0.94f, 150.f, 0.0004f};
+constexpr SpringSpec kParallaxSpringZoom{0.96f, 115.f, 0.0004f};
 
 Color floorFor(const WallpaperConfig &config) { return config.light ? config.floorLight : config.floorDark; }
 Color floorFor(const OverviewBackdropConfig &config) { return config.light ? config.floorLight : config.floorDark; }
@@ -897,8 +899,8 @@ struct WallpaperSurface::Impl {
         } else {
             parallaxX.target(tx, kParallaxSpringX);
             parallaxY.target(ty, kParallaxSpringY);
-            parallaxZoomX.target(zx, kParallaxSpringX);
-            parallaxZoomY.target(zy, kParallaxSpringY);
+            parallaxZoomX.target(zx, kParallaxSpringZoom);
+            parallaxZoomY.target(zy, kParallaxSpringZoom);
         }
         if (changed && configured)
             surface.requestUpdate();
@@ -934,8 +936,8 @@ struct WallpaperSurface::Impl {
             } else {
                 parallaxX.target(tx, kParallaxSpringX);
                 parallaxY.target(ty, kParallaxSpringY);
-                parallaxZoomX.target(zx, kParallaxSpringX);
-                parallaxZoomY.target(zy, kParallaxSpringY);
+                parallaxZoomX.target(zx, kParallaxSpringZoom);
+                parallaxZoomY.target(zy, kParallaxSpringZoom);
             }
         }
         if (!configured)

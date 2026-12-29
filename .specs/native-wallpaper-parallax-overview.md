@@ -25,7 +25,7 @@ Implement workspace/column wallpaper parallax and full Quickshell-parity Niri ov
   - `tile`: seamless infinite UV pan without zoom (default stride `max(minZoom - 1, 0.15)`).
   - `fit` / `center`: subtle framed shift over theme floor without cropping.
 - **Motion & Power Saving**:
-  - Uses `lazer::Spring` (`horizontal: damping=0.90, stiffness=220`, `vertical: damping=0.88, stiffness=250`), C1 velocity-preserving on rapid switches.
+  - Uses heavy far-plane `lazer::Spring` curves (`horizontal: damping=0.94, stiffness=135`, `vertical: damping=0.94, stiffness=150`, `zoom: damping=0.96, stiffness=115`), same-frame launch with ~110–140ms velvety trailing settle after Niri foreground lock, <0.02% overshoot, C1 velocity-preserving on rapid switches.
   - Initial Niri snapshot jumps directly without spurious startup slide.
   - When `reducedMotion` (or battery energy saving motion off) is active, or `wallpaperParallax == false`, parallax disables cleanly (centered `0.5`, zero extra zoom).
   - Zero redraws when settled (`moving == false`).
