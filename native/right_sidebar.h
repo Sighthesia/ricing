@@ -1,22 +1,23 @@
 #pragma once
 #include "controls.h"
+#include <memory>
 #include <string_view>
 
-// Right-aligned mirrored two-layer system sidebar (Quick NotificationCenterOverlay
-// + NotificationCenterPanel + SystemSidebar{Audio,Network,Bluetooth,Battery,Calendar}).
-// Hosts 6 pages under pinned chrome with collapsible right rail (170px <-> 70px),
-// dual-speed TrailIndicator, 600ms stagger wave on page switches, and mirrored
-// OutQuint/InQuad two-layer slide reveal from the right screen edge.
-class RightSidebar final : public Surface {
+// Right-aligned multi-page system sidebar built on the shared SidebarShell.
+// Hosts 6 pages (notifications, audio, network, bluetooth, battery, calendar)
+// with unified top cross-page search + selectable scope strip, collapsible
+// rail (170px <-> 70px), collapsible/reorderable sections, fling layer, and
+// horizontal slide-in sub-drawers.
+class RightSidebar final {
     struct Impl;
     std::unique_ptr<Impl> d;
 
   public:
     RightSidebar(Controls &host, WaylandConnection &wayland, RenderContext &context, wl_output *target = nullptr);
-    ~RightSidebar() override;
+    ~RightSidebar();
 
-    bool initialize() override;
-    void onFrameCallbackDone() override;
+    bool initialize();
+    wl_surface *wlSurface() const;
     wl_output *targetOutput() const;
     bool isClosing() const;
     bool isFinished() const;
@@ -27,6 +28,8 @@ class RightSidebar final : public Surface {
     void selectPage(std::string_view page);
     void hide();
     void refresh();
+    void setInsets(int top, int bottom);
+    void setKeyboardFocused(bool focused);
     long long due() const;
     void tick();
     void pointer(const PointerEvent &e);

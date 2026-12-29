@@ -23,13 +23,31 @@ string profileKindLabel(string_view kind) {
     if (kind == "vpn") return "VPN";
     return string(kind);
 }
+
+bool matchText(string_view q, string_view text) {
+    return q.empty() || fold(string(text)).contains(q);
+}
+
+void drawEmptyFilter(Node &body, Renderer &r, float viewH, Color ink, Color muted) {
+    auto *e = label(body, "无匹配项", 15.f, ink, FontWeight::Normal);
+    e->setMaxWidth(kContentW - 48.f);
+    alignText(r, *e, kContentW * 0.5f, max(72.f, viewH * 0.5f - 10.f), true);
+    auto *h = label(body, "尝试其他关键词或切换范围", 12.f, muted, FontWeight::Normal);
+    h->setMaxWidth(kContentW - 48.f);
+    alignText(r, *h, kContentW * 0.5f, max(92.f, viewH * 0.5f + 12.f), true);
+}
 } // namespace
 
 // ============================================================================
 // 1. AUDIO PAGE (output + ports, input + ports, apps playback+capture, config)
 // ============================================================================
-float RightSidebar::Impl::buildAudio(Node &body, Renderer &r, float viewH) {
+float RightSidebar::Impl::buildAudio(Node &body, Renderer &r, float viewH, string_view filterQuery) {
+    const bool filtering = !filterQuery.empty();
     if (!host.audio) {
+        if (filtering) {
+            drawEmptyFilter(body, r, viewH, inkColor, secondary);
+            return viewH;
+        }
         auto sb = beginSection(body, r, 0.f, "output", "输出", "../bar/icons/volume.svg");
         alignText(r, *label(*sb.body, "音频服务未启用", 12.f, secondary), (kSectionW - 20.f) / 2.f, 20.f, true);
         return finishSection(sb, 40.f, viewH);
@@ -148,37 +166,90 @@ float RightSidebar::Impl::buildAudio(Node &body, Renderer &r, float viewH) {
         return rowH + 6.f;
     };
 
-    for (const string &secKey : sectionOrders[1]) {
+    for (const string &secKey : shell->sectionOrder(1)) {
         if (secKey == "output") {
+            const bool wholeSec = !filtering || matchText(filterQuery, "输出 输出音量 静音 音量 音频 output sink volume mute audio");
+            vector<const Audio::Device *> matchedSinks;
+            for (const auto *d : sinks) {
+                if (wholeSec || matchText(filterQuery, d->title + " " + d->name))
+                    matchedSinks.push_back(d);
+                else if (d == activeSink) {
+                    for (const auto &pt : d->ports)
+                        if (matchText(filterQuery, pt.description + " " + pt.name)) {
+                            matchedSinks.push_back(d);
+                            break;
+                        }
+                }
+            }
+            if (filtering && !wholeSec && matchedSinks.empty()) {
+                shell->setSectionSearchMatched(1, "output", false);
+                continue;
+            }
+            if (filtering)
+                shell->setSectionSearchMatched(1, "output", true);
             const string sum = activeSink ? pctText(activeSink->volume) : "";
             auto sb = beginSection(body, r, y, "output", "输出", "../bar/icons/volume.svg", sum, nullopt, true);
-            const float bh = renderDeviceControl(sb, activeSink, sinks, "输出音量",
+            const float bh = renderDeviceControl(sb, activeSink, wholeSec ? sinks : matchedSinks, "输出音量",
                                                  audio.connected ? "暂无输出设备" : "音频服务未连接");
             y = finishSection(sb, bh, viewH);
         } else if (secKey == "input") {
+            const bool wholeSec = !filtering || matchText(filterQuery, "输入 输入音量 麦克风 静音 音量 input source mic microphone mute");
+            vector<const Audio::Device *> matchedSources;
+            for (const auto *d : sources) {
+                if (wholeSec || matchText(filterQuery, d->title + " " + d->name))
+                    matchedSources.push_back(d);
+                else if (d == activeSource) {
+                    for (const auto &pt : d->ports)
+                        if (matchText(filterQuery, pt.description + " " + pt.name)) {
+                            matchedSources.push_back(d);
+                            break;
+                        }
+                }
+            }
+            if (filtering && !wholeSec && matchedSources.empty()) {
+                shell->setSectionSearchMatched(1, "input", false);
+                continue;
+            }
+            if (filtering)
+                shell->setSectionSearchMatched(1, "input", true);
             const string sum = activeSource ? pctText(activeSource->volume) : "";
             auto sb = beginSection(body, r, y, "input", "输入", "icons/chat.svg", sum, nullopt, true);
-            const float bh = renderDeviceControl(sb, activeSource, sources, "输入音量", "暂无输入设备");
+            const float bh = renderDeviceControl(sb, activeSource, wholeSec ? sources : matchedSources, "输入音量",
+                                                 "暂无输入设备");
             y = finishSection(sb, bh, viewH);
         } else if (secKey == "apps") {
-            const int cnt = int(streams.size() + captures.size());
+            const bool wholeSec = !filtering || matchText(filterQuery, "应用 应用音量 正在播放 正在录制 apps stream playback capture");
+            vector<const Audio::Device *> mStreams, mCaptures;
+            for (const auto *d : streams)
+                if (wholeSec || matchText(filterQuery, d->title + " " + d->name + " " + d->mediaName))
+                    mStreams.push_back(d);
+            for (const auto *d : captures)
+                if (wholeSec || matchText(filterQuery, d->title + " " + d->name + " " + d->mediaName))
+                    mCaptures.push_back(d);
+            if (filtering && !wholeSec && mStreams.empty() && mCaptures.empty()) {
+                shell->setSectionSearchMatched(1, "apps", false);
+                continue;
+            }
+            if (filtering)
+                shell->setSectionSearchMatched(1, "apps", true);
+            const int cnt = int(mStreams.size() + mCaptures.size());
             auto sb = beginSection(body, r, y, "apps", "应用音量", "icons/apps.svg",
                                    cnt > 0 ? to_string(cnt) : "", nullopt, true);
             float cy = 0.f;
-            if (streams.empty() && captures.empty()) {
+            if (mStreams.empty() && mCaptures.empty()) {
                 alignText(r, *label(*sb.body, "暂无活跃应用音频流", 11.f, secondary), innerW / 2.f, 14.f, true);
                 cy = 28.f;
             } else {
-                if (!streams.empty()) {
+                if (!mStreams.empty()) {
                     line(*sb.body, r, "正在播放", 4.f, cy + 8.f, innerW - 8.f, 11.f, FontWeight::SemiBold, true);
                     cy += 20.f;
-                    for (const auto *d : streams)
+                    for (const auto *d : mStreams)
                         cy += renderStreamRow(*sb.body, cy, d, sinks, false);
                 }
-                if (!captures.empty()) {
+                if (!mCaptures.empty()) {
                     line(*sb.body, r, "正在录制", 4.f, cy + 8.f, innerW - 8.f, 11.f, FontWeight::SemiBold, true);
                     cy += 20.f;
-                    for (const auto *d : captures)
+                    for (const auto *d : mCaptures)
                         cy += renderStreamRow(*sb.body, cy, d, sources, true);
                 }
                 if (cy > 6.f)
@@ -186,23 +257,43 @@ float RightSidebar::Impl::buildAudio(Node &body, Renderer &r, float viewH) {
             }
             y = finishSection(sb, cy, viewH);
         } else if (secKey == "config") {
+            const bool wholeSec = !filtering || matchText(filterQuery, "声卡 配置 声卡配置 card profile config");
+            vector<const Audio::Card *> mCards;
+            for (const auto &card : audio.cards) {
+                bool hit = wholeSec || matchText(filterQuery, card.title + " " + card.name);
+                if (!hit) {
+                    for (const auto &prof : card.profiles)
+                        if (matchText(filterQuery, prof.description + " " + prof.name)) {
+                            hit = true;
+                            break;
+                        }
+                }
+                if (hit)
+                    mCards.push_back(&card);
+            }
+            if (filtering && !wholeSec && mCards.empty()) {
+                shell->setSectionSearchMatched(1, "config", false);
+                continue;
+            }
+            if (filtering)
+                shell->setSectionSearchMatched(1, "config", true);
             auto sb = beginSection(body, r, y, "config", "声卡配置", "icons/settings.svg");
             float cy = 0.f;
-            if (audio.cards.empty()) {
+            if (mCards.empty()) {
                 alignText(r, *label(*sb.body, "暂无可配置的声卡", 11.f, secondary), innerW / 2.f, 14.f, true);
                 cy = 28.f;
             } else {
-                for (const auto &card : audio.cards) {
-                    line(*sb.body, r, card.title.empty() ? card.name : card.title, 4.f, cy + 10.f, innerW - 8.f, 12.f,
-                         FontWeight::SemiBold);
+                for (const auto *card : mCards) {
+                    line(*sb.body, r, card->title.empty() ? card->name : card->title, 4.f, cy + 10.f, innerW - 8.f,
+                         12.f, FontWeight::SemiBold);
                     cy += 22.f;
-                    for (const auto &prof : card.profiles) {
-                        if (!prof.available && prof.name != card.activeProfile && prof.name != "off")
+                    for (const auto &prof : card->profiles) {
+                        if (!prof.available && prof.name != card->activeProfile && prof.name != "off")
                             continue;
-                        const bool sel = (prof.name == card.activeProfile);
+                        const bool sel = (prof.name == card->activeProfile);
                         selectableRow(*sb.body, r, 0.f, cy, innerW,
                                       prof.description.empty() ? prof.name : prof.description, "", sel,
-                                      {SAction::CardProfileSelect, 0, Audio::Output, card.id, prof.name});
+                                      {SAction::CardProfileSelect, 0, Audio::Output, card->id, prof.name});
                         cy += 40.f;
                     }
                     cy += 4.f;
@@ -213,13 +304,18 @@ float RightSidebar::Impl::buildAudio(Node &body, Renderer &r, float viewH) {
             y = finishSection(sb, cy, viewH);
         }
     }
+    if (filtering && y <= 0.5f) {
+        drawEmptyFilter(body, r, viewH, inkColor, secondary);
+        return viewH;
+    }
     return y;
 }
 
 // ============================================================================
 // 2. NETWORK PAGE (Active Link Hero + wifi, wired, profiles + Profile Drawer)
 // ============================================================================
-float RightSidebar::Impl::buildNetwork(Node &body, Renderer &r, float viewH) {
+float RightSidebar::Impl::buildNetwork(Node &body, Renderer &r, float viewH, string_view filterQuery) {
+    const bool filtering = !filterQuery.empty();
     const auto &n = host.devices.network;
     const bool wired = n.known ? n.ethernetConnected : host.status.network == "ethernet";
     const bool wifiOn = n.known ? n.wifiEnabled : host.status.network == "wifi";
@@ -227,16 +323,15 @@ float RightSidebar::Impl::buildNetwork(Node &body, Renderer &r, float viewH) {
         resetWifiForms();
         if (activeField == TextField::HiddenSsid || activeField == TextField::HiddenPassword ||
             activeField == TextField::WifiPassword) {
-            activeField = TextField::None;
-            syncKeyboardMode();
+            setActiveField(TextField::None);
         }
     }
     const bool wifiUp = n.known ? n.wifiConnected : host.status.network == "wifi";
     const float innerW = kSectionW - 20.f;
     float y = 0.f;
 
-    // Active Link Hero Card (pinned at top of Network page)
-    if (wired || wifiUp || !n.ip.empty()) {
+    // Active Link Hero Card (hidden during single-page search so matches surface immediately)
+    if (!filtering && (wired || wifiUp || !n.ip.empty())) {
         string dnsJoined;
         for (size_t i = 0; i < min<size_t>(n.dns.size(), 2); ++i) {
             if (i)
@@ -273,15 +368,28 @@ float RightSidebar::Impl::buildNetwork(Node &body, Renderer &r, float viewH) {
         y += heroH + kSectionGap;
     }
 
-    for (const string &secKey : sectionOrders[2]) {
+    for (const string &secKey : shell->sectionOrder(2)) {
         if (secKey == "wifi") {
+            const bool wholeSec = !filtering || matchText(filterQuery, "wi-fi wifi 无线 扫描网络 加入隐藏网络 hidden ssid");
+            vector<const DeviceState::WifiEntry *> mNets;
+            for (const auto &net : n.networks)
+                if (wholeSec || matchText(filterQuery, net.ssid))
+                    mNets.push_back(&net);
+            if (filtering && !wholeSec && mNets.empty()) {
+                shell->setSectionSearchMatched(2, "wifi", false);
+                continue;
+            }
+            if (filtering)
+                shell->setSectionSearchMatched(2, "wifi", true);
             const string sum = wifiUp ? (to_string(n.signal) + "%") : (wifiOn ? "已开启" : "已关闭");
             auto sb = beginSection(body, r, y, "wifi", "Wi-Fi", "../bar/icons/wifi.svg", sum,
                                    wifiUp ? optional<Color>(accent) : nullopt, true);
             float cy = 0.f;
-            toggleRow(*sb.body, r, 0.f, cy, innerW, "Wi-Fi", wifiOn, {SAction::WifiToggle},
-                      n.wifiAvailable || !n.known);
-            cy += 50.f;
+            if (!filtering || wholeSec) {
+                toggleRow(*sb.body, r, 0.f, cy, innerW, "Wi-Fi", wifiOn, {SAction::WifiToggle},
+                          n.wifiAvailable || !n.known);
+                cy += 50.f;
+            }
 
             // Error banner + Forget saved profile & retry
             if (!n.wifiError.empty()) {
@@ -317,12 +425,13 @@ float RightSidebar::Impl::buildNetwork(Node &body, Renderer &r, float viewH) {
             }
 
             if (wifiOn) {
-                if (n.networks.empty()) {
+                if (mNets.empty()) {
                     alignText(r, *label(*sb.body, n.scanning ? "正在扫描…" : "暂无可用无线网络", 11.f, secondary),
                               innerW / 2.f, cy + 14.f, true);
                     cy += 30.f;
                 } else {
-                    for (const auto &net : n.networks) {
+                    for (const auto *netPtr : mNets) {
+                        const auto &net = *netPtr;
                         const bool showForget = net.saved;
                         const float mainW = showForget ? (innerW - 40.f) : innerW;
                         string meta = (n.connecting && n.connectingTo == net.ssid) ? "连接中…"
@@ -343,25 +452,44 @@ float RightSidebar::Impl::buildNetwork(Node &body, Renderer &r, float viewH) {
                         cy += 42.f;
                     }
                 }
-                actionRow(*sb.body, r, cy, innerW, n.scanning ? "正在扫描…" : "扫描网络", "search.svg",
-                          {SAction::WifiScan}, n.scanning);
-                cy += 48.f;
-                cy += disclosure(*sb.body, r, cy, innerW, HiddenNetwork, "加入隐藏网络", "../bar/icons/wifi.svg",
-                                 {SAction::HiddenToggle}, [&](Node &list) {
-                    place(*box(list, cardBg, lazer::cardRadius), 0.f, 0.f, innerW, 146.f);
-                    textFieldRow(list, r, 12.f, 12.f, innerW - 24.f, TextField::HiddenSsid, hiddenSsid,
-                                 "网络名称 (SSID)");
-                    textFieldRow(list, r, 12.f, 54.f, innerW - 24.f, TextField::HiddenPassword, hiddenPassword,
-                                 "密码（开放网络留空）", true);
-                    const float hw = (innerW - 32.f) / 2.f;
-                    actionButton(list, r, 12.f, 96.f, hw, "取消", "", {SAction::HiddenCancel});
-                    actionButton(list, r, 20.f + hw, 96.f, hw, "加入", "check.svg", {SAction::HiddenSubmit},
-                                 true, !hiddenSsid.empty());
-                    return 152.f;
-                });
+                if (!filtering || wholeSec) {
+                    actionRow(*sb.body, r, cy, innerW, n.scanning ? "正在扫描…" : "扫描网络", "search.svg",
+                              {SAction::WifiScan}, n.scanning);
+                    cy += 48.f;
+                    cy += disclosure(*sb.body, r, cy, innerW, HiddenNetwork, "加入隐藏网络", "../bar/icons/wifi.svg",
+                                     {SAction::HiddenToggle}, [&](Node &list) {
+                        place(*box(list, cardBg, lazer::cardRadius), 0.f, 0.f, innerW, 146.f);
+                        textFieldRow(list, r, 12.f, 12.f, innerW - 24.f, TextField::HiddenSsid, hiddenSsid,
+                                     "网络名称 (SSID)");
+                        textFieldRow(list, r, 12.f, 54.f, innerW - 24.f, TextField::HiddenPassword, hiddenPassword,
+                                     "密码（开放网络留空）", true);
+                        const float hw = (innerW - 32.f) / 2.f;
+                        actionButton(list, r, 12.f, 96.f, hw, "取消", "", {SAction::HiddenCancel});
+                        actionButton(list, r, 20.f + hw, 96.f, hw, "加入", "check.svg", {SAction::HiddenSubmit},
+                                     true, !hiddenSsid.empty());
+                        return 152.f;
+                    });
+                }
             }
             y = finishSection(sb, cy > 6.f ? cy - 6.f : cy, viewH);
         } else if (secKey == "wired") {
+            const bool wholeSec = !filtering || matchText(filterQuery, "有线 有线网络 网线 ethernet wired");
+            bool anyWired = wholeSec;
+            if (!anyWired) {
+                for (const auto &port : n.wiredPorts) {
+                    if (matchText(filterQuery, port.device + " " + port.ip))
+                        anyWired = true;
+                    for (const auto &wp : port.profiles)
+                        if (matchText(filterQuery, wp.name + " " + wp.addresses))
+                            anyWired = true;
+                }
+            }
+            if (filtering && !anyWired) {
+                shell->setSectionSearchMatched(2, "wired", false);
+                continue;
+            }
+            if (filtering)
+                shell->setSectionSearchMatched(2, "wired", true);
             const string sum = wired ? "已连接" : (n.ethernetAvailable ? "未插网线" : "");
             auto sb = beginSection(body, r, y, "wired", "有线网络", "../bar/icons/network-wired.svg", sum,
                                    wired ? optional<Color>(accent) : nullopt);
@@ -371,7 +499,13 @@ float RightSidebar::Impl::buildNetwork(Node &body, Renderer &r, float viewH) {
                 cy = 28.f;
             } else {
                 for (const auto &port : n.wiredPorts) {
-                    // Clean port header strip + distinct cardBg profile rows beneath
+                    bool portHit = wholeSec || matchText(filterQuery, port.device + " " + port.ip);
+                    vector<const DeviceState::WiredProfile *> mProfs;
+                    for (const auto &wp : port.profiles)
+                        if (portHit || matchText(filterQuery, wp.name + " " + wp.addresses))
+                            mProfs.push_back(&wp);
+                    if (filtering && !portHit && mProfs.empty())
+                        continue;
                     sidebarSvg(*sb.body, r, port.carrier ? "icons/ethernet.svg" : "icons/plug-off.svg", 14.f,
                                port.connected ? accent : secondary)
                         ->setPosition(4.f, cy + 5.f);
@@ -381,17 +515,17 @@ float RightSidebar::Impl::buildNetwork(Node &body, Renderer &r, float viewH) {
                     monoLine(*sb.body, r, pState, innerW - 4.f, cy + 12.f, 110.f, 10.f, FontWeight::Normal,
                              !port.connected, port.connected ? optional<Color>(accent) : nullopt, true);
                     cy += 26.f;
-                    if (port.profiles.empty()) {
+                    if (mProfs.empty()) {
                         place(*box(*sb.body, cardBg, 6.f), 0.f, cy, innerW, 34.f);
                         line(*sb.body, r, "无已保存的有线配置", 12.f, cy + 17.f, innerW - 24.f, 11.f, FontWeight::Normal,
                              true);
                         cy += 40.f;
                     } else {
-                        for (const auto &wp : port.profiles) {
-                            const string sub = wp.ip4Method == "manual" ? (wp.addresses.empty() ? "静态" : wp.addresses)
-                                                                        : "DHCP";
-                            selectableRow(*sb.body, r, 0.f, cy, innerW, wp.name, sub, wp.active,
-                                          {SAction::WiredProfileToggle, wp.active ? 0 : 1, Audio::Output, 0, wp.uuid});
+                        for (const auto *wp : mProfs) {
+                            const string sub = wp->ip4Method == "manual" ? (wp->addresses.empty() ? "静态" : wp->addresses)
+                                                                         : "DHCP";
+                            selectableRow(*sb.body, r, 0.f, cy, innerW, wp->name, sub, wp->active,
+                                          {SAction::WiredProfileToggle, wp->active ? 0 : 1, Audio::Output, 0, wp->uuid});
                             cy += 40.f;
                         }
                     }
@@ -402,34 +536,45 @@ float RightSidebar::Impl::buildNetwork(Node &body, Renderer &r, float viewH) {
             }
             y = finishSection(sb, cy, viewH);
         } else if (secKey == "profiles") {
-            const int cnt = int(n.savedProfiles.size());
+            const bool wholeSec = !filtering || matchText(filterQuery, "网络配置 配置 已保存配置 vpn wireguard profile");
+            vector<const DeviceState::SavedProfile *> mVpns, mProfs;
+            for (const auto &sp : n.savedProfiles) {
+                const bool hit = wholeSec || matchText(filterQuery, sp.name + " " + sp.kind + " " + profileKindLabel(sp.kind));
+                if (!hit)
+                    continue;
+                if (sp.isVpn)
+                    mVpns.push_back(&sp);
+                mProfs.push_back(&sp);
+            }
+            if (filtering && !wholeSec && mProfs.empty()) {
+                shell->setSectionSearchMatched(2, "profiles", false);
+                continue;
+            }
+            if (filtering)
+                shell->setSectionSearchMatched(2, "profiles", true);
+            const int cnt = int(mProfs.size());
             auto sb = beginSection(body, r, y, "profiles", "网络配置", "icons/library.svg",
                                    cnt > 0 ? to_string(cnt) : "", nullopt, true);
             float cy = 0.f;
-            // VPN / WireGuard quick toggles
-            vector<const DeviceState::SavedProfile *> vpns;
-            for (const auto &sp : n.savedProfiles)
-                if (sp.isVpn)
-                    vpns.push_back(&sp);
-            if (!vpns.empty()) {
+            if (!mVpns.empty()) {
                 line(*sb.body, r, "VPN / WireGuard", 4.f, cy + 8.f, innerW - 8.f, 11.f, FontWeight::SemiBold, true);
                 cy += 20.f;
-                for (const auto *v : vpns) {
+                for (const auto *v : mVpns) {
                     toggleRow(*sb.body, r, 0.f, cy, innerW, v->name, v->active,
                               {SAction::VpnToggle, v->active ? 0 : 1, Audio::Output, 0, v->uuid});
                     cy += 50.f;
                 }
             }
-            if (n.savedProfiles.empty()) {
+            if (mProfs.empty()) {
                 alignText(r, *label(*sb.body, "暂无已保存的网络配置", 11.f, secondary), innerW / 2.f, cy + 14.f, true);
                 cy += 28.f;
             } else {
                 line(*sb.body, r, "已保存配置", 4.f, cy + 8.f, innerW - 8.f, 11.f, FontWeight::SemiBold, true);
                 cy += 20.f;
-                for (const auto &sp : n.savedProfiles) {
-                    const string meta = profileKindLabel(sp.kind) + " · " + (sp.ip4Method == "manual" ? "静态" : "DHCP");
-                    selectableRow(*sb.body, r, 0.f, cy, innerW, sp.name, meta, sp.active,
-                                  {SAction::OpenProfileDrawer, 0, Audio::Output, 0, sp.uuid});
+                for (const auto *sp : mProfs) {
+                    const string meta = profileKindLabel(sp->kind) + " · " + (sp->ip4Method == "manual" ? "静态" : "DHCP");
+                    selectableRow(*sb.body, r, 0.f, cy, innerW, sp->name, meta, sp->active,
+                                  {SAction::OpenProfileDrawer, 0, Audio::Output, 0, sp->uuid});
                     cy += 42.f;
                 }
                 if (cy > 6.f)
@@ -438,45 +583,62 @@ float RightSidebar::Impl::buildNetwork(Node &body, Renderer &r, float viewH) {
             y = finishSection(sb, cy, viewH);
         }
     }
+    if (filtering && y <= 0.5f) {
+        drawEmptyFilter(body, r, viewH, inkColor, secondary);
+        return viewH;
+    }
     return y;
 }
 
 // ============================================================================
 // 3. BLUETOOTH PAGE (Power+Discoverable + paired, nearby + Detail Drawer)
 // ============================================================================
-float RightSidebar::Impl::buildBluetooth(Node &body, Renderer &r, float viewH) {
+float RightSidebar::Impl::buildBluetooth(Node &body, Renderer &r, float viewH, string_view filterQuery) {
+    const bool filtering = !filterQuery.empty();
     const auto &bt = host.devices.bluetooth;
     const bool avail = bt.known ? bt.available : host.bluetoothState > 0;
     const bool on = bt.known ? bt.enabled : host.bluetoothState == 2;
     const float innerW = kSectionW - 20.f;
     float y = 0.f;
 
-    // Top controls block (Power + Discoverable + Notice)
-    {
+    // Interactive top controls participate in single-page search filtering.
+    const bool showPower = !filtering || matchText(filterQuery, "蓝牙 bluetooth 开关 适配器");
+    const bool showDisc = avail && on && (!filtering || matchText(filterQuery, "蓝牙 允许被附近设备发现 可发现 discoverable"));
+    if (showPower || showDisc) {
         auto *ctrl = child<Node>(body);
-        const float ctrlH = avail && on ? 96.f : 86.f;
-        place(*ctrl, kSectionX, y, kSectionW, ctrlH);
+        float ctrlH = 0.f;
         const float sx = originX, sy = originY;
         originX = kSectionX;
         originY = sy + y;
-        toggleRow(*ctrl, r, 0.f, 0.f, kSectionW, avail ? "蓝牙" : (bt.reason.empty() ? "无蓝牙适配器" : bt.reason),
-                  avail && on, {SAction::BtToggle}, avail);
-        if (avail && on) {
-            toggleRow(*ctrl, r, 0.f, 50.f, kSectionW, "允许被附近设备发现", bt.discoverable,
-                      {SAction::BtDiscoverableToggle}, true);
-        } else {
-            const string msg = bt.blocked ? "蓝牙已被 rfkill 软/硬禁用" : (!avail ? "未检测到蓝牙适配器" : "蓝牙已关闭");
-            place(*box(*ctrl, cardBg, 6.f), 0.f, 50.f, kSectionW, 34.f);
-            line(*ctrl, r, msg, 12.f, 67.f, kSectionW - 24.f, 11.f, FontWeight::Normal, true);
+        if (showPower) {
+            toggleRow(*ctrl, r, 0.f, ctrlH, kSectionW, avail ? "蓝牙" : (bt.reason.empty() ? "无蓝牙适配器" : bt.reason),
+                      avail && on, {SAction::BtToggle}, avail);
+            ctrlH += 50.f;
         }
+        if (showDisc) {
+            toggleRow(*ctrl, r, 0.f, ctrlH, kSectionW, "允许被附近设备发现", bt.discoverable,
+                      {SAction::BtDiscoverableToggle}, true);
+            ctrlH += 46.f;
+        } else if (!filtering && (!avail || !on)) {
+            const string msg = bt.blocked ? "蓝牙已被 rfkill 软/硬禁用" : (!avail ? "未检测到蓝牙适配器" : "蓝牙已关闭");
+            place(*box(*ctrl, cardBg, 6.f), 0.f, ctrlH, kSectionW, 34.f);
+            line(*ctrl, r, msg, 12.f, ctrlH + 17.f, kSectionW - 24.f, 11.f, FontWeight::Normal, true);
+            ctrlH += 36.f;
+        }
+        place(*ctrl, kSectionX, y, kSectionW, ctrlH);
         originX = sx;
         originY = sy;
         registerWave(ctrl, kSectionX, y);
         y += ctrlH + kSectionGap;
     }
 
-    if (!avail || !on)
+    if (!avail || !on) {
+        if (filtering && y <= 0.5f) {
+            drawEmptyFilter(body, r, viewH, inkColor, secondary);
+            return viewH;
+        }
         return y;
+    }
 
     vector<const DeviceState::BtDevice *> pairedDevs, nearbyDevs;
     for (const auto &dev : bt.devices) {
@@ -519,22 +681,44 @@ float RightSidebar::Impl::buildBluetooth(Node &body, Renderer &r, float viewH) {
         return cy - 6.f;
     };
 
-    for (const string &secKey : sectionOrders[3]) {
+    for (const string &secKey : shell->sectionOrder(3)) {
         if (secKey == "paired") {
+            const bool wholeSec = !filtering || matchText(filterQuery, "已配对 已配对设备 蓝牙 paired bluetooth");
+            vector<const DeviceState::BtDevice *> matched;
+            for (const auto *dev : pairedDevs)
+                if (wholeSec || matchText(filterQuery, dev->name + " " + dev->alias + " " + dev->address))
+                    matched.push_back(dev);
+            if (filtering && !wholeSec && matched.empty()) {
+                shell->setSectionSearchMatched(3, "paired", false);
+                continue;
+            }
+            if (filtering)
+                shell->setSectionSearchMatched(3, "paired", true);
             auto sb = beginSection(body, r, y, "paired", "已配对设备", "../bar/icons/bluetooth.svg",
-                                   pairedDevs.empty() ? "" : to_string(pairedDevs.size()), nullopt, true);
-            const float bh = renderBtList(sb, pairedDevs, "暂无已配对设备", false);
+                                   matched.empty() ? "" : to_string(matched.size()), nullopt, true);
+            const float bh = renderBtList(sb, matched, "暂无已配对设备", false);
             y = finishSection(sb, bh, viewH);
         } else if (secKey == "nearby") {
+            const bool wholeSec = !filtering || matchText(filterQuery, "附近 附近设备 扫描附近设备 nearby scan bluetooth");
+            vector<const DeviceState::BtDevice *> matched;
+            for (const auto *dev : nearbyDevs)
+                if (wholeSec || matchText(filterQuery, dev->name + " " + dev->alias + " " + dev->address))
+                    matched.push_back(dev);
+            if (filtering && !wholeSec && matched.empty()) {
+                shell->setSectionSearchMatched(3, "nearby", false);
+                continue;
+            }
+            if (filtering)
+                shell->setSectionSearchMatched(3, "nearby", true);
             auto sb = beginSection(body, r, y, "nearby", "附近设备", "icons/search.svg",
-                                   nearbyDevs.empty() ? "" : to_string(nearbyDevs.size()), nullopt, true);
-            const float bh = renderBtList(sb, nearbyDevs, bt.scanning ? "正在扫描…" : "暂无附近设备", true);
+                                   matched.empty() ? "" : to_string(matched.size()), nullopt, true);
+            const float bh = renderBtList(sb, matched, bt.scanning ? "正在扫描…" : "暂无附近设备", true);
             y = finishSection(sb, bh, viewH);
         }
     }
 
     // Bottom Scan button below sections
-    {
+    if (!filtering || matchText(filterQuery, "扫描 扫描附近设备 scan bluetooth")) {
         auto *scanWrap = child<Node>(body);
         place(*scanWrap, kSectionX, y, kSectionW, 42.f);
         const float sx = originX, sy = originY;
@@ -546,6 +730,10 @@ float RightSidebar::Impl::buildBluetooth(Node &body, Renderer &r, float viewH) {
         originY = sy;
         registerWave(scanWrap, kSectionX, y);
         y += 42.f + kSectionGap;
+    }
+    if (filtering && y <= 0.5f) {
+        drawEmptyFilter(body, r, viewH, inkColor, secondary);
+        return viewH;
     }
     return y;
 }
@@ -559,9 +747,7 @@ void RightSidebar::Impl::actionRow(Node &parent, Renderer &r, float y, float w, 
         action.origin = SAction::Disclosure;
     auto built = ui_controls::buildActionRow(parent, r, 0.f, y, w, title, icon, look, busy, true, expansion, false);
     if (built.spinner) {
-        spinNodes.push_back(built.spinner);
-        if (!spinStart)
-            spinStart = micros();
+        shell->registerSpinner(built.spinner);
     } else {
         const float sy = originY;
         originY += y;
@@ -594,12 +780,13 @@ float RightSidebar::Impl::disclosure(Node &parent, Renderer &r, float y, float w
         rect.h = slide.to > 0.f ? clamp(edge - rect.y, 0.f, rect.h) : 0.f;
     }
     if (slide.to > 0.f && followingFold == id)
-        followBottom = edge - kTitleBandH + scrollT.current;
+        followBottom = edge - shell->topChromeHeight() + shell->scrollY();
     originY = saved;
     return 48.f + height;
 }
 
-float RightSidebar::Impl::buildBattery(Node &body, Renderer &r, float viewH) {
+float RightSidebar::Impl::buildBattery(Node &body, Renderer &r, float viewH, string_view filterQuery) {
+    const bool filtering = !filterQuery.empty();
     const auto &b = host.devices.battery;
     const auto sum = power_policy::summarizeBattery(b, host.status);
     const bool avail = sum.avail;
@@ -611,8 +798,8 @@ float RightSidebar::Impl::buildBattery(Node &body, Renderer &r, float viewH) {
     const float innerW = kSectionW - 20.f;
     float y = 0.f;
 
-    // Top Hero Card (SystemSidebarBattery.qml: 24px mono %, right state + ±W · dur, 6px bar)
-    {
+    // Top Hero Card (hidden during single-page search so matches surface immediately)
+    if (!filtering) {
         const float heroH = 66.f;
         auto *hero = child<Node>(body);
         place(*hero, kSectionX, y, kSectionW, heroH);
@@ -642,8 +829,15 @@ float RightSidebar::Impl::buildBattery(Node &body, Renderer &r, float viewH) {
         y += heroH + kSectionGap;
     }
 
-    for (const string &secKey : sectionOrders[4]) {
+    for (const string &secKey : shell->sectionOrder(4)) {
         if (secKey == "health" && avail) {
+            const bool hit = !filtering || matchText(filterQuery, "电池健康 健康度 满电 设计容量 循环次数 电压 厂商 电池类型 health battery " + b.vendor + " " + b.model);
+            if (filtering && !hit) {
+                shell->setSectionSearchMatched(4, "health", false);
+                continue;
+            }
+            if (filtering)
+                shell->setSectionSearchMatched(4, "health", true);
             auto sb = beginSection(body, r, y, "health", "电池健康", "../bar/icons/battery-100.svg");
             const float hPct = clamp(float(b.healthPct), 0.f, 100.f);
             const Color hCol = hPct >= 80.f ? greenCol : (hPct >= 60.f ? amberCol : errorCol);
@@ -677,6 +871,13 @@ float RightSidebar::Impl::buildBattery(Node &body, Renderer &r, float viewH) {
             kvRow(*sb.body, r, 10.f, ry, innerW - 20.f, "电池类型", b.technology.empty() ? "—" : b.technology, false);
             y = finishSection(sb, cardH, viewH);
         } else if (secKey == "history" && avail) {
+            const bool hit = !filtering || matchText(filterQuery, "电量历史 历史 曲线 充电 放电 采样 history chart");
+            if (filtering && !hit) {
+                shell->setSectionSearchMatched(4, "history", false);
+                continue;
+            }
+            if (filtering)
+                shell->setSectionSearchMatched(4, "history", true);
             auto sb = beginSection(body, r, y, "history", "电量历史", "icons/system-monitor.svg");
             float cy = 0.f;
             // 6h / 24h / 7d segmented span selector
@@ -752,6 +953,13 @@ float RightSidebar::Impl::buildBattery(Node &body, Renderer &r, float viewH) {
             cy += 38.f;
             y = finishSection(sb, cy, viewH);
         } else if (secKey == "power") {
+            const bool hit = !filtering || matchText(filterQuery, "电源 电源选项 电源模式 省电 均衡 性能 重启保留 界面节能 减弱动效 关闭光晕 关闭频谱 充电保护 固件限充 触发保护电量 定时允许充满 合盖保持运行 熄屏 lid power energy charge");
+            if (filtering && !hit) {
+                shell->setSectionSearchMatched(4, "power", false);
+                continue;
+            }
+            if (filtering)
+                shell->setSectionSearchMatched(4, "power", true);
             auto sb = beginSection(body, r, y, "power", "电源选项", "../bar/icons/power-bolt.svg");
             float cy = 0.f;
             const bool profileEditable = !host.config.managed && host.standalone != nullptr;
@@ -917,13 +1125,18 @@ float RightSidebar::Impl::buildBattery(Node &body, Renderer &r, float viewH) {
             y = finishSection(sb, cy > 6.f ? cy - 6.f : cy, viewH);
         }
     }
+    if (filtering && y <= 0.5f) {
+        drawEmptyFilter(body, r, viewH, inkColor, secondary);
+        return viewH;
+    }
     return y;
 }
 
 // ============================================================================
 // 5. CALENDAR PAGE (calendar lunar grid, agenda+stepper, clocks, ticktick)
 // ============================================================================
-float RightSidebar::Impl::buildCalendar(Node &body, Renderer &r, float viewH) {
+float RightSidebar::Impl::buildCalendar(Node &body, Renderer &r, float viewH, string_view filterQuery) {
+    const bool filtering = !filterQuery.empty();
     ensureCalendarNow();
     g_autoptr(GDateTime) now = g_date_time_new_now_local();
     lastClockSec = now ? g_date_time_to_unix(now) : 0;
@@ -936,16 +1149,22 @@ float RightSidebar::Impl::buildCalendar(Node &body, Renderer &r, float viewH) {
     const float innerW = kSectionW - 20.f;
     float y = 0.f;
 
-    for (const string &secKey : sectionOrders[5]) {
+    for (const string &secKey : shell->sectionOrder(5)) {
         if (secKey == "calendar") {
-            auto sb = beginSection(body, r, y, "calendar", "月历", "icons/layout.svg",
-                                   to_string(viewYear) + "-" + (viewMonth < 10 ? "0" : "") + to_string(viewMonth),
-                                   nullopt, true);
+            const bool hit = !filtering || matchText(filterQuery, "月历 日历 农历 节假日 今天 calendar lunar " + selectedDate);
+            if (filtering && !hit) {
+                shell->setSectionSearchMatched(5, "calendar", false);
+                continue;
+            }
+            if (filtering)
+                shell->setSectionSearchMatched(5, "calendar", true);
+            auto sb = beginSection(body, r, y, "calendar", "月历", "icons/layout.svg", "", nullopt, true);
             float cy = 0.f;
             auto cells = lunar::buildMonthGrid(viewYear, viewMonth, todayKey, true);
             const float cellW = floor((innerW - 12.f) / 7.f);
-            const float cellH = 40.f;
-            const float gridCardH = 66.f + 6.f * cellH + 8.f;
+            const float cellH = 38.f;
+            const float cellGap = 2.f;
+            const float gridCardH = 66.f + 6.f * cellH + 5.f * cellGap + 9.f;
             place(*box(*sb.body, cardBg, 6.f), 0.f, cy, innerW, gridCardH);
 
             // Month navigation header
@@ -955,25 +1174,25 @@ float RightSidebar::Impl::buildCalendar(Node &body, Renderer &r, float viewH) {
             svg(*sb.body, r, "chevron-right.svg", 14.f, secondary)->setPosition(innerW - 29.f, cy + 15.f);
             addAction(*sb.body, {innerW - 84.f, cy + 8.f, 44.f, 28.f}, {SAction::CalToday}, 6.f);
             alignText(r, *label(*sb.body, "今天", 12.f, accent, FontWeight::Bold), innerW - 62.f, cy + 22.f, true);
-            auto *monLbl = label(*sb.body, to_string(viewYear) + " 年 " + to_string(viewMonth) + " 月", 13.f, inkColor,
+            auto *monLbl = label(*sb.body, to_string(viewYear) + "年" + to_string(viewMonth) + "月", 13.f, inkColor,
                                  FontWeight::Bold);
             monLbl->setFontFamily(host.config.monoFontFamily.empty() ? "monospace" : host.config.monoFontFamily);
-            alignText(r, *monLbl, 128.f, cy + 22.f, true);
+            alignText(r, *monLbl, innerW / 2.f, cy + 22.f, true);
 
-            const float gx0 = floor((innerW - cellW * 7.f) / 2.f);
+            const float gx0 = floor((innerW - (cellW * 7.f + cellGap * 6.f)) / 2.f);
             static constexpr const char *wds[7] = {"一", "二", "三", "四", "五", "六", "日"};
             for (int w = 0; w < 7; ++w) {
                 alignText(r, *label(*sb.body, wds[w], 10.f, w >= 5 ? accent : secondary, FontWeight::SemiBold),
-                          gx0 + cellW * (float(w) + 0.5f), cy + 50.f, true);
+                          gx0 + float(w) * (cellW + cellGap) + cellW / 2.f, cy + 50.f, true);
             }
 
-            // 6x7 Lunar + Holiday Month Grid
+            // 6x7 Lunar + Holiday Month Grid (SystemSidebarCalendar.qml)
             const lunar::MonthCell *selCell = nullptr;
             for (int idx = 0; idx < 42 && idx < int(cells.size()); ++idx) {
                 const auto &cell = cells[idx];
                 const int col = idx % 7, row = idx / 7;
-                const float x0 = gx0 + float(col) * cellW;
-                const float y0 = cy + 62.f + float(row) * cellH;
+                const float x0 = gx0 + float(col) * (cellW + cellGap);
+                const float y0 = cy + 62.f + float(row) * (cellH + cellGap);
                 const float cx = x0 + cellW / 2.f;
                 const bool isSel = (cell.dateKey == selectedDate);
                 if (isSel)
@@ -981,36 +1200,32 @@ float RightSidebar::Impl::buildCalendar(Node &body, Renderer &r, float viewH) {
                 const bool hasEv = hasEventsOnDate(cell.dateKey);
 
                 if (cell.isToday) {
-                    place(*box(*sb.body, selectedFill, 4.f), x0 + 2.f, y0 + 1.f, cellW - 4.f, cellH - 2.f);
-                    place(*box(*sb.body, accent), x0 + 2.f, y0 + cellH - 3.f, cellW - 4.f, 2.f);
+                    auto *bg = box(*sb.body, isSel ? selectedFill : look.track, 4.f);
+                    bg->setBorder(accent, 1.f);
+                    place(*bg, x0, y0, cellW, cellH);
                 } else if (isSel) {
-                    place(*box(*sb.body, withAlpha(accent, 0.20f), 4.f), x0 + 2.f, y0 + 1.f, cellW - 4.f, cellH - 2.f);
+                    place(*box(*sb.body, selectedFill, 4.f), x0, y0, cellW, cellH);
                 }
-                addAction(*sb.body, {x0 + 2.f, y0 + 1.f, cellW - 4.f, cellH - 2.f},
+                addAction(*sb.body, {x0, y0, cellW, cellH},
                           {SAction::CalSelectDay, cell.inMonth ? 0 : (cell.year * 100 + cell.month), Audio::Output, 0,
                            cell.dateKey},
                           4.f);
 
-                const Color dayCol = !cell.inMonth  ? withAlpha(secondary, 0.45f)
-                                     : cell.isToday ? inkColor
-                                     : cell.isWeekend ? accent
-                                                      : inkColor;
-                alignText(r, *label(*sb.body, to_string(cell.day), 12.f, dayCol,
+                const float alpha = cell.inMonth ? 1.f : 0.38f;
+                const Color dayBase = isSel ? inkColor : (cell.isToday ? accent : inkColor);
+                alignText(r, *label(*sb.body, to_string(cell.day), 11.f, withAlpha(dayBase, alpha),
                                     (cell.isToday || isSel) ? FontWeight::Bold : FontWeight::Normal),
-                          cx, y0 + 12.f, true);
+                          cx, y0 + 13.f, true);
 
                 const string subTxt = !cell.holidayName.empty() ? cell.holidayName : cell.lunarShort;
-                const Color subCol = !cell.inMonth        ? withAlpha(secondary, 0.35f)
-                                     : cell.isStatutory   ? errorCol
-                                     : !cell.holidayName.empty() ? accent
-                                                                 : secondary;
-                auto *subL = label(*sb.body, subTxt, 9.f, subCol,
-                                   cell.isStatutory ? FontWeight::SemiBold : FontWeight::Normal);
+                const Color subBase = cell.isStatutory ? accent : (!cell.holidayName.empty() ? amberCol : secondary);
+                auto *subL = label(*sb.body, subTxt, 8.f, withAlpha(subBase, alpha),
+                                   cell.isStatutory ? FontWeight::Bold : FontWeight::Normal);
                 subL->setMaxWidth(max(1.f, cellW - 4.f));
                 alignText(r, *subL, cx, y0 + 27.f, true);
 
                 if (hasEv)
-                    place(*box(*sb.body, greenCol, 2.f), round(cx - 2.f), round(y0 + cellH - 6.f), 4.f, 4.f);
+                    place(*box(*sb.body, greenCol, 2.f), x0 + cellW - 7.f, y0 + 3.f, 4.f, 4.f);
             }
             cy += gridCardH + 6.f;
 
@@ -1040,44 +1255,68 @@ float RightSidebar::Impl::buildCalendar(Node &body, Renderer &r, float viewH) {
             line(*sb.body, r, lunarSummary, 10.f, cy + 17.f, innerW - (holBadge.empty() ? 20.f : 86.f), 11.f,
                  FontWeight::Normal);
             if (!holBadge.empty()) {
-                auto *hl = label(*sb.body, holBadge, 10.f, isStat ? errorCol : accent, FontWeight::SemiBold);
+                const Color badgeBg = isStat ? accent : amberCol;
+                auto *badge = box(*sb.body, badgeBg, 3.f);
+                auto *hl = label(*sb.body, holBadge, 10.f, readableTextColorForBackground(badgeBg),
+                                 FontWeight::Bold);
                 hl->measure(r);
-                hl->setPosition(round(innerW - 10.f - hl->width()), round(cy + 17.f - hl->height() / 2.f));
+                const float bw = hl->width() + 12.f;
+                const float bx = round(innerW - 10.f - bw);
+                const float by = round(cy + 17.f - 9.f);
+                place(*badge, bx, by, bw, 18.f);
+                hl->setPosition(round(bx + 6.f), round(cy + 17.f - hl->height() / 2.f));
             }
             cy += 34.f;
             y = finishSection(sb, cy, viewH);
         } else if (secKey == "agenda") {
-            auto dayEvs = eventsForDate(selectedDate);
+            const bool wholeSec = !filtering || matchText(filterQuery, "日程 添加日程 待办 agenda events");
+            vector<CalendarState::Event> dayEvs;
+            if (!filtering || wholeSec) {
+                dayEvs = eventsForDate(selectedDate);
+            } else {
+                const auto &allEvs = host.calendarStore ? host.calendarStore->allEvents : host.calendar.events;
+                for (const auto &ev : allEvs)
+                    if (matchText(filterQuery, ev.title + " " + ev.date + " " + ev.time))
+                        dayEvs.push_back(ev);
+            }
+            if (filtering && !wholeSec && dayEvs.empty()) {
+                shell->setSectionSearchMatched(5, "agenda", false);
+                continue;
+            }
+            if (filtering)
+                shell->setSectionSearchMatched(5, "agenda", true);
             auto sb = beginSection(body, r, y, "agenda", "日程", "icons/playlist.svg",
                                    dayEvs.empty() ? "" : to_string(dayEvs.size()), nullopt, true);
             float cy = 0.f;
-            const string agendaTitle = addEventOpen ? (editingEventId.empty() ? "添加日程" : "编辑日程")
-                                                    : "添加日程  ·  " + selectedDate;
-            cy += disclosure(*sb.body, r, cy, innerW, Agenda, agendaTitle,
-                             "widget-add.svg", {addEventOpen ? SAction::CalAddEventCancel : SAction::CalToggleAddEvent},
-                             [&](Node &list) {
-                float cy = 0.f;
-                alignText(r, *label(list, editDateKey, 13.f, inkColor, FontWeight::Bold), innerW / 2.f, cy + 17.f, true);
-                for (int dir : {-1, 1}) {
-                    const float x = dir < 0 ? 0.f : innerW - 42.f;
-                    addAction(list, {x, cy, 42.f, 34.f}, {SAction::CalStepEditDate, dir}, 5.f);
-                    svg(list, r, dir < 0 ? "chevron-left.svg" : "chevron-right.svg", 14.f, secondary)
-                        ->setPosition(x + 14.f, cy + 10.f);
-                }
-                cy += 40.f;
-                place(*box(list, cardBg, lazer::cardRadius), 0.f, cy, innerW, 146.f);
-                const float hw = (innerW - 32.f) / 2.f;
-                if (remoteEvent)
-                    line(list, r, newEventTitle, 16.f, cy + 29.f, innerW - 32.f, 12.f, FontWeight::Bold);
-                else
-                    textFieldRow(list, r, 12.f, cy + 12.f, innerW - 24.f, TextField::EventTitle, newEventTitle, "日程标题");
-                line(list, r, "时间", 16.f, cy + 71.f, 44.f, 12.f, FontWeight::SemiBold);
-                textFieldRow(list, r, 64.f, cy + 54.f, innerW - 76.f, TextField::EventTime, newEventTime, "全天 · 可输入 09:30");
-                actionButton(list, r, 12.f, cy + 96.f, hw, "取消", "", {SAction::CalAddEventCancel});
-                actionButton(list, r, 20.f + hw, cy + 96.f, hw, editingEventId.empty() ? "添加" : "保存", "check.svg",
-                             {SAction::CalAddEventSave}, true, canAddEvent());
-                return cy + 152.f;
-            });
+            if (!filtering || wholeSec) {
+                const string agendaTitle = addEventOpen ? (editingEventId.empty() ? "添加日程" : "编辑日程")
+                                                        : "添加日程  ·  " + selectedDate;
+                cy += disclosure(*sb.body, r, cy, innerW, Agenda, agendaTitle,
+                                 "widget-add.svg", {addEventOpen ? SAction::CalAddEventCancel : SAction::CalToggleAddEvent},
+                                 [&](Node &list) {
+                    float cy = 0.f;
+                    alignText(r, *label(list, editDateKey, 13.f, inkColor, FontWeight::Bold), innerW / 2.f, cy + 17.f, true);
+                    for (int dir : {-1, 1}) {
+                        const float x = dir < 0 ? 0.f : innerW - 42.f;
+                        addAction(list, {x, cy, 42.f, 34.f}, {SAction::CalStepEditDate, dir}, 5.f);
+                        svg(list, r, dir < 0 ? "chevron-left.svg" : "chevron-right.svg", 14.f, secondary)
+                            ->setPosition(x + 14.f, cy + 10.f);
+                    }
+                    cy += 40.f;
+                    place(*box(list, cardBg, lazer::cardRadius), 0.f, cy, innerW, 146.f);
+                    const float hw = (innerW - 32.f) / 2.f;
+                    if (remoteEvent)
+                        line(list, r, newEventTitle, 16.f, cy + 29.f, innerW - 32.f, 12.f, FontWeight::Bold);
+                    else
+                        textFieldRow(list, r, 12.f, cy + 12.f, innerW - 24.f, TextField::EventTitle, newEventTitle, "日程标题");
+                    line(list, r, "时间", 16.f, cy + 71.f, 44.f, 12.f, FontWeight::SemiBold);
+                    textFieldRow(list, r, 64.f, cy + 54.f, innerW - 76.f, TextField::EventTime, newEventTime, "全天 · 可输入 09:30");
+                    actionButton(list, r, 12.f, cy + 96.f, hw, "取消", "", {SAction::CalAddEventCancel});
+                    actionButton(list, r, 20.f + hw, cy + 96.f, hw, editingEventId.empty() ? "添加" : "保存", "check.svg",
+                                 {SAction::CalAddEventSave}, true, canAddEvent());
+                    return cy + 152.f;
+                });
+            }
 
             for (const auto &ev : dayEvs) {
                 if (editingEventId == ev.id)
@@ -1121,10 +1360,24 @@ float RightSidebar::Impl::buildCalendar(Node &body, Renderer &r, float viewH) {
             y = finishSection(sb, cy, viewH);
         } else if (secKey == "clocks") {
             auto zones = worldClockZones();
+            const bool wholeSec = !filtering || matchText(filterQuery, "时钟 世界时钟 时区 添加世界时钟 clock world timezone utc");
+            vector<string> mZones;
+            for (const string &tz : zones) {
+                auto wc = lunar::formatWorldClockNow(tz, true);
+                if (wholeSec || matchText(filterQuery, tz + " " + wc.city + " " + wc.metaText))
+                    mZones.push_back(tz);
+            }
+            if (filtering && !wholeSec && mZones.empty()) {
+                shell->setSectionSearchMatched(5, "clocks", false);
+                continue;
+            }
+            if (filtering)
+                shell->setSectionSearchMatched(5, "clocks", true);
             auto sb = beginSection(body, r, y, "clocks", "时钟", "icons/globe.svg");
             float cy = 0.f;
 
             // Local rolling clock card
+            if (!filtering || wholeSec) {
             place(*box(*sb.body, cardBg, 6.f), 0.f, cy, innerW, 66.f);
             const float dSize = 24.f, dH = 30.f;
             auto *probe = label(*sb.body, "8", dSize, inkColor, FontWeight::Bold);
@@ -1171,9 +1424,10 @@ float RightSidebar::Impl::buildCalendar(Node &body, Renderer &r, float viewH) {
                      FontWeight::Normal, true);
             }
             cy += 72.f;
+            }
 
             // World clock rows
-            for (const string &tz : zones) {
+            for (const string &tz : mZones) {
                 auto wc = lunar::formatWorldClockNow(tz, true);
                 place(*box(*sb.body, cardBg, 6.f), 0.f, cy, innerW, 48.f);
                 line(*sb.body, r, wc.city, 12.f, cy + 16.f, innerW - 110.f, 12.f, FontWeight::Bold);
@@ -1210,6 +1464,19 @@ float RightSidebar::Impl::buildCalendar(Node &body, Renderer &r, float viewH) {
             y = finishSection(sb, cy > 6.f ? cy - 6.f : cy, viewH);
         } else if (secKey == "ticktick") {
             auto *store = host.calendarStore.get();
+            const bool wholeSec = !filtering || matchText(filterQuery, "滴答清单 订阅 同步 ics ticktick");
+            vector<string> mUrls;
+            if (store) {
+                for (const auto &u : store->ticktickUrls)
+                    if (wholeSec || matchText(filterQuery, u))
+                        mUrls.push_back(u);
+            }
+            if (filtering && !wholeSec && mUrls.empty()) {
+                shell->setSectionSearchMatched(5, "ticktick", false);
+                continue;
+            }
+            if (filtering)
+                shell->setSectionSearchMatched(5, "ticktick", true);
             const int cnt = store ? store->ticktickEventCount : 0;
             auto sb = beginSection(body, r, y, "ticktick", "滴答清单", "icons/clipboard.svg",
                                    cnt > 0 ? to_string(cnt) : "", nullopt, true);
@@ -1236,7 +1503,7 @@ float RightSidebar::Impl::buildCalendar(Node &body, Renderer &r, float viewH) {
 
             // Existing URLs
             if (store) {
-                for (const auto &u : store->ticktickUrls) {
+                for (const auto &u : mUrls) {
                     place(*box(*sb.body, cardBg, 6.f), 0.f, cy, innerW, 34.f);
                     monoLine(*sb.body, r, shortenUrl(u), 10.f, cy + 17.f, innerW - 44.f, 10.f, FontWeight::Normal, true);
                     addAction(*sb.body, {innerW - 30.f, cy + 3.f, 26.f, 28.f},
@@ -1261,19 +1528,306 @@ float RightSidebar::Impl::buildCalendar(Node &body, Renderer &r, float viewH) {
             y = finishSection(sb, cy - 6.f, viewH);
         }
     }
+    if (filtering && y <= 0.5f) {
+        drawEmptyFilter(body, r, viewH, inkColor, secondary);
+        return viewH;
+    }
     return y;
+}
+
+// ============================================================================
+// CROSS-PAGE SEARCH PROVIDERS (Audio, Network, Bluetooth, Battery, Calendar)
+// ============================================================================
+vector<SearchHit> RightSidebar::Impl::searchAudio(string_view q) const {
+    vector<SearchHit> out;
+    if (!host.audio)
+        return out;
+    for (const auto &d : host.audio->devices) {
+        const string title = d.title.empty() ? d.name : d.title;
+        if (d.kind == Audio::Output || d.kind == Audio::Input) {
+            const bool isOut = d.kind == Audio::Output;
+            const string secKey = isOut ? "output" : "input";
+            const string secLbl = isOut ? "输出" : "输入";
+            if (matchText(q, title + " " + d.name + " " + secLbl + (isOut ? " output volume 音量 静音" : " input mic 麦克风 静音"))) {
+                out.push_back({.pageIdx = 1,
+                               .sectionKey = secKey,
+                               .itemKey = to_string(d.id),
+                               .title = title,
+                               .subtitle = secLbl + (d.active ? " · 默认设备" : ""),
+                               .stateText = d.muted ? "已静音" : pctText(d.volume),
+                               .iconRel = isOut ? "../bar/icons/volume.svg" : "icons/chat.svg",
+                               .accentState = d.active && !d.muted});
+            }
+            for (const auto &pt : d.ports) {
+                const string pName = pt.description.empty() ? pt.name : pt.description;
+                if (matchText(q, pName + " " + pt.name + " 端口 port")) {
+                    out.push_back({.pageIdx = 1,
+                                   .sectionKey = secKey,
+                                   .itemKey = pt.name,
+                                   .title = pName,
+                                   .subtitle = secLbl + " · 端口 · " + title,
+                                   .stateText = pt.name == d.activePort ? "当前端口" : (pt.available ? "" : "未插入"),
+                                   .iconRel = isOut ? "../bar/icons/volume.svg" : "icons/chat.svg",
+                                   .accentState = pt.name == d.activePort});
+                }
+            }
+        } else if (d.kind == Audio::Stream || d.kind == Audio::CaptureStream) {
+            const bool isCap = d.kind == Audio::CaptureStream;
+            if (matchText(q, title + " " + d.name + " " + d.mediaName + " 应用音量 stream")) {
+                out.push_back({.pageIdx = 1,
+                               .sectionKey = "apps",
+                               .itemKey = to_string(d.id),
+                               .title = title,
+                               .subtitle = string(isCap ? "正在录制" : "正在播放") + (d.mediaName.empty() ? "" : (" · " + d.mediaName)),
+                               .stateText = d.muted ? "已静音" : pctText(d.volume),
+                               .iconRel = "icons/apps.svg",
+                               .accentState = !d.muted});
+            }
+        }
+    }
+    for (const auto &card : host.audio->cards) {
+        const string cName = card.title.empty() ? card.name : card.title;
+        for (const auto &prof : card.profiles) {
+            const string pName = prof.description.empty() ? prof.name : prof.description;
+            if (matchText(q, cName + " " + pName + " 声卡配置 profile")) {
+                out.push_back({.pageIdx = 1,
+                               .sectionKey = "config",
+                               .itemKey = prof.name,
+                               .title = pName,
+                               .subtitle = "声卡配置 · " + cName,
+                               .stateText = prof.name == card.activeProfile ? "使用中" : "",
+                               .iconRel = "icons/settings.svg",
+                               .accentState = prof.name == card.activeProfile});
+            }
+        }
+    }
+    return out;
+}
+
+vector<SearchHit> RightSidebar::Impl::searchNetwork(string_view q) const {
+    vector<SearchHit> out;
+    const auto &n = host.devices.network;
+    if (matchText(q, "wi-fi wifi 无线 开关 加入隐藏网络")) {
+        out.push_back({.pageIdx = 2,
+                       .sectionKey = "wifi",
+                       .itemKey = "wifi-toggle",
+                       .title = "Wi-Fi",
+                       .subtitle = "网络 · 无线开关",
+                       .stateText = n.wifiConnected ? (n.activeSsid.empty() ? "已连接" : n.activeSsid)
+                                                    : (n.wifiEnabled ? "已开启" : "已关闭"),
+                       .iconRel = "../bar/icons/wifi.svg",
+                       .accentState = n.wifiConnected});
+    }
+    for (const auto &net : n.networks) {
+        if (!matchText(q, net.ssid + " wi-fi wifi"))
+            continue;
+        out.push_back({.pageIdx = 2,
+                       .sectionKey = "wifi",
+                       .itemKey = net.ssid,
+                       .title = net.ssid,
+                       .subtitle = net.saved ? "Wi-Fi · 已保存" : (net.secured ? "Wi-Fi · 加密" : "Wi-Fi · 开放"),
+                       .stateText = net.connected ? "已连接" : (to_string(net.signal) + "%"),
+                       .iconRel = "../bar/icons/wifi.svg",
+                       .accentState = net.connected});
+    }
+    for (const auto &port : n.wiredPorts) {
+        if (matchText(q, port.device + " " + port.ip + " 有线网络 ethernet wired")) {
+            out.push_back({.pageIdx = 2,
+                           .sectionKey = "wired",
+                           .itemKey = port.device,
+                           .title = port.device,
+                           .subtitle = "有线网络",
+                           .stateText = port.connected ? (port.ip.empty() ? "已连接" : port.ip)
+                                                       : (port.carrier ? "已插网线" : "未插网线"),
+                           .iconRel = "../bar/icons/network-wired.svg",
+                           .accentState = port.connected});
+        }
+        for (const auto &wp : port.profiles) {
+            if (!matchText(q, wp.name + " " + wp.addresses + " 有线 ethernet"))
+                continue;
+            out.push_back({.pageIdx = 2,
+                           .sectionKey = "wired",
+                           .itemKey = wp.uuid,
+                           .title = wp.name,
+                           .subtitle = "有线配置 · " + port.device,
+                           .stateText = wp.active ? "已启用" : (wp.ip4Method == "manual" ? "静态" : "DHCP"),
+                           .iconRel = "../bar/icons/network-wired.svg",
+                           .accentState = wp.active});
+        }
+    }
+    for (const auto &sp : n.savedProfiles) {
+        if (!matchText(q, sp.name + " " + sp.kind + " " + profileKindLabel(sp.kind) + " 网络配置 vpn wireguard"))
+            continue;
+        out.push_back({.pageIdx = 2,
+                       .sectionKey = "profiles",
+                       .itemKey = sp.uuid,
+                       .title = sp.name,
+                       .subtitle = "网络配置 · " + profileKindLabel(sp.kind),
+                       .stateText = sp.active ? "已连接" : (sp.ip4Method == "manual" ? "静态" : "DHCP"),
+                       .iconRel = "icons/library.svg",
+                       .accentState = sp.active});
+    }
+    return out;
+}
+
+vector<SearchHit> RightSidebar::Impl::searchBluetooth(string_view q) const {
+    vector<SearchHit> out;
+    const auto &bt = host.devices.bluetooth;
+    const bool on = bt.known ? bt.enabled : host.bluetoothState == 2;
+    if (matchText(q, "蓝牙 bluetooth 开关 允许被附近设备发现 discoverable")) {
+        out.push_back({.pageIdx = 3,
+                       .sectionKey = "paired",
+                       .itemKey = "bt-toggle",
+                       .title = "蓝牙",
+                       .subtitle = bt.discoverable ? "蓝牙 · 可被发现" : "蓝牙开关",
+                       .stateText = on ? "已开启" : "已关闭",
+                       .iconRel = "../bar/icons/bluetooth.svg",
+                       .accentState = on});
+    }
+    for (const auto &dev : bt.devices) {
+        const string name = !dev.name.empty() ? dev.name : dev.address;
+        const bool isPaired = dev.connected || dev.paired || dev.trusted || dev.blocked;
+        if (!matchText(q, name + " " + dev.alias + " " + dev.address + (isPaired ? " 蓝牙 已配对" : " 蓝牙 附近")))
+            continue;
+        string st = dev.blocked     ? "已屏蔽"
+                    : dev.connected ? (dev.battery >= 0 ? ("已连接 · " + pctText(dev.battery)) : "已连接")
+                    : dev.paired    ? "已配对"
+                                    : "未配对";
+        out.push_back({.pageIdx = 3,
+                       .sectionKey = isPaired ? "paired" : "nearby",
+                       .itemKey = dev.address,
+                       .title = name,
+                       .subtitle = string(isPaired ? "已配对设备" : "附近设备") + " · " + dev.address,
+                       .stateText = std::move(st),
+                       .iconRel = isPaired ? "../bar/icons/bluetooth.svg" : "icons/search.svg",
+                       .accentState = dev.connected});
+    }
+    return out;
+}
+
+vector<SearchHit> RightSidebar::Impl::searchBattery(string_view q) const {
+    vector<SearchHit> out;
+    const auto &b = host.devices.battery;
+    const auto sum = power_policy::summarizeBattery(b, host.status);
+    if (sum.avail && matchText(q, "电池健康 健康度 满电 设计容量 循环次数 电压 health battery " + b.vendor + " " + b.model)) {
+        out.push_back({.pageIdx = 4,
+                       .sectionKey = "health",
+                       .itemKey = "health",
+                       .title = "电池健康",
+                       .subtitle = "电池 · 容量与循环",
+                       .stateText = b.healthPct > 0.f ? (fmtFixed1(b.healthPct) + "%") : "—",
+                       .iconRel = "../bar/icons/battery-100.svg",
+                       .accentState = b.healthPct >= 80.f});
+    }
+    if (sum.avail && matchText(q, "电量历史 历史 曲线 充电 放电 history battery")) {
+        out.push_back({.pageIdx = 4,
+                       .sectionKey = "history",
+                       .itemKey = "history",
+                       .title = "电量历史",
+                       .subtitle = "电池 · 充放电曲线",
+                       .stateText = sum.ready && sum.percent >= 0 ? (to_string(sum.percent) + "%") : "",
+                       .iconRel = "icons/system-monitor.svg"});
+    }
+    struct PowerEntry {
+        const char *key;
+        const char *title;
+        const char *terms;
+        string state;
+        bool accent;
+    };
+    const string policy = power_policy::resolveEnergyMode(host.config.energyMode, host.config.reduceEffectsOnBattery);
+    const auto lid = power_policy::lidRowInfo(b);
+    const array<PowerEntry, 4> items = {{
+        {"power-mode", "电源模式", "电源 电源选项 电源模式 省电 均衡 性能 power governor",
+         b.powerGovernorMode == "power-saver" ? "省电" : (b.powerGovernorMode == "performance" ? "性能" : "均衡"),
+         b.powerGovernorMode != "auto"},
+        {"energy", "界面节能", "电源 界面节能 减弱动效 关闭光晕 关闭频谱 省电 energy",
+         policy == "on" ? "始终" : (policy == "auto" ? "电池时" : "关闭"), policy != "off"},
+        {"charge", "充电保护", "电源 充电保护 固件限充 触发保护电量 定时允许充满 charge limit schedule",
+         b.chargeScheduleEnabled ? "定时计划" : (b.chargeThresholdEnabled ? "固件限充" : "已关闭"),
+         b.chargeScheduleEnabled || b.chargeThresholdEnabled},
+        {"lid", "合盖保持运行", "电源 合盖 熄屏 不休眠 lid", lid.active ? "已开启" : "已关闭", lid.active},
+    }};
+    for (const auto &it : items) {
+        if (it.key == string_view("charge") && !b.chargeThresholdSupported)
+            continue;
+        if (!matchText(q, string(it.title) + " " + it.terms))
+            continue;
+        out.push_back({.pageIdx = 4,
+                       .sectionKey = "power",
+                       .itemKey = it.key,
+                       .title = it.title,
+                       .subtitle = "电源选项",
+                       .stateText = it.state,
+                       .iconRel = "../bar/icons/power-bolt.svg",
+                       .accentState = it.accent});
+    }
+    return out;
+}
+
+vector<SearchHit> RightSidebar::Impl::searchCalendar(string_view q) const {
+    vector<SearchHit> out;
+    if (matchText(q, "月历 日历 农历 节假日 calendar lunar")) {
+        out.push_back({.pageIdx = 5,
+                       .sectionKey = "calendar",
+                       .itemKey = "calendar",
+                       .title = "月历",
+                       .subtitle = "日历 · 农历与节假日",
+                       .stateText = selectedDate,
+                       .iconRel = "icons/layout.svg"});
+    }
+    const auto &allEvs = host.calendarStore ? host.calendarStore->allEvents : host.calendar.events;
+    for (const auto &ev : allEvs) {
+        if (!matchText(q, ev.title + " " + ev.date + " " + ev.time + " 日程 agenda"))
+            continue;
+        out.push_back({.pageIdx = 5,
+                       .sectionKey = "agenda",
+                       .itemKey = ev.id,
+                       .title = ev.title,
+                       .subtitle = "日程 · " + ev.date + (ev.time.empty() ? " 全天" : (" " + ev.time)),
+                       .stateText = ev.done ? "已完成" : (ev.time.empty() ? "全天" : ev.time),
+                       .iconRel = "icons/playlist.svg",
+                       .targetDate = ev.date,
+                       .accentState = !ev.done});
+    }
+    for (const string &tz : worldClockZones()) {
+        auto wc = lunar::formatWorldClockNow(tz, true);
+        if (!matchText(q, tz + " " + wc.city + " " + wc.metaText + " 时钟 世界时钟 clock"))
+            continue;
+        out.push_back({.pageIdx = 5,
+                       .sectionKey = "clocks",
+                       .itemKey = tz,
+                       .title = wc.city,
+                       .subtitle = "世界时钟 · " + wc.metaText,
+                       .stateText = wc.timeText,
+                       .iconRel = "icons/globe.svg"});
+    }
+    if (auto *store = host.calendarStore.get()) {
+        for (const auto &u : store->ticktickUrls) {
+            if (!matchText(q, u + " 滴答清单 订阅 ticktick"))
+                continue;
+            out.push_back({.pageIdx = 5,
+                           .sectionKey = "ticktick",
+                           .itemKey = u,
+                           .title = shortenUrl(u),
+                           .subtitle = "滴答清单订阅",
+                           .stateText = store->ticktickEventCount > 0 ? (to_string(store->ticktickEventCount) + " 条") : "",
+                           .iconRel = "icons/clipboard.svg"});
+        }
+    }
+    return out;
 }
 
 // ============================================================================
 // HORIZONTAL SLIDE-IN SUB-DRAWERS (Audio Route, Network Profile, BT Detail)
 // ============================================================================
-void RightSidebar::Impl::buildSubDrawer(Renderer &r, float viewH) {
+void RightSidebar::Impl::buildSubDrawer(Node &contentNode, Renderer &r, float topChromeH, float viewH) {
     const SubDrawerKind activeKind = drawerKind != SubDrawerKind::None ? drawerKind : closingDrawerKind;
     if (activeKind == SubDrawerKind::None)
         return;
-    drawerClip = child<Node>(*contentNode);
+    drawerClip = child<Node>(contentNode);
     drawerClip->setZIndex(3);
-    place(*drawerClip, 0.f, kTitleBandH, kContentW, viewH);
+    place(*drawerClip, 0.f, topChromeH, kContentW, viewH);
     drawerClip->setClipChildren(true);
 
     drawerNode = child<Node>(*drawerClip);
@@ -1286,7 +1840,7 @@ void RightSidebar::Impl::buildSubDrawer(Renderer &r, float viewH) {
     place(*box(*drawerNode, dividerCol), 0.f, backBarH - 1.f, kContentW, 1.f);
     const float savedOx = originX, savedOy = originY;
     originX = 0.f;
-    originY = kTitleBandH;
+    originY = topChromeH;
     addAction(*drawerNode, {8.f, 6.f, 32.f, 32.f}, {SAction::DrawerBack}, 6.f, SRegion::Drawer);
     svg(*drawerNode, r, "chevron-left.svg", 16.f, inkColor)->setPosition(16.f, 14.f);
     const string drawerTitle = activeKind == SubDrawerKind::AudioRoute      ? ("选择路由 · " + routeStreamTitle)
@@ -1300,7 +1854,7 @@ void RightSidebar::Impl::buildSubDrawer(Renderer &r, float viewH) {
     drawerScrollClip->setClipChildren(true);
     drawerScrollBody = child<Node>(*drawerScrollClip);
     originX = 12.f;
-    originY = kTitleBandH + backBarH + 12.f - drawerScrollT.current;
+    originY = topChromeH + backBarH + 12.f - drawerScrollT.current;
 
     const float w = kContentW - 24.f;
     float totalH = 0.f;

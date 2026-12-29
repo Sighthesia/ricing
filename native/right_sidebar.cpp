@@ -9,7 +9,6 @@ void renderHistoryNoticeCard(Node &parent, Renderer &r, AppIndex &index, const N
                              const Look &look, const function<void(SAction, SRect, float)> &addHit) {
     vector<CardHit> hits;
     renderCard(parent, r, index, n, w, look, [&](CardHit h) { hits.push_back(std::move(h)); });
-    // Register Body first so Button and Close sit on top in hit order.
     for (auto kind : {CardHit::Body, CardHit::Button, CardHit::Close}) {
         for (const auto &h : hits) {
             if (h.kind != kind)
@@ -22,83 +21,63 @@ void renderHistoryNoticeCard(Node &parent, Renderer &r, AppIndex &index, const N
     }
 }
 
+bool validEventTime(string_view time) {
+    if (time.empty())
+        return true;
+    if (time.size() != 5 && time.size() != 8)
+        return false;
+    auto pair = [&](size_t i, int limit) {
+        return g_ascii_isdigit(time[i]) && g_ascii_isdigit(time[i + 1]) &&
+               (time[i] - '0') * 10 + time[i + 1] - '0' < limit;
+    };
+    return pair(0, 24) && time[2] == ':' && pair(3, 60) &&
+           (time.size() == 5 || (time[5] == ':' && pair(6, 60)));
+}
+
+string readFieldClipboard() {
+    FILE *pipe = popen("timeout 2s wl-paste -n -t text 2>/dev/null", "r");
+    if (!pipe)
+        return {};
+    char data[4097];
+    const size_t n = fread(data, 1, sizeof(data), pipe);
+    if (pclose(pipe) != 0 || n == sizeof(data) || !g_utf8_validate(data, n, nullptr))
+        return {};
+    data[n] = 0;
+    string value = data;
+    return value.find_first_of("\r\n") == string::npos ? value : string{};
+}
+
+string formatNoticeTime(int64_t tsMs) {
+    if (tsMs <= 0)
+        return {};
+    g_autoptr(GDateTime) dt = g_date_time_new_from_unix_local(tsMs / 1000);
+    if (!dt)
+        return {};
+    g_autofree char *s = g_date_time_format(dt, "%H:%M");
+    return s ? string(s) : string{};
+}
 } // namespace
 
-RightSidebar::Impl::Impl(RightSidebar &s, Controls &h, wl_output *out) : self(s), host(h), output(out) {
-    loadSettings();
-    railW.jump(railExpanded ? kRailExpandedW : kRailCollapsedW);
-    waveT.jump(1.f);
-    titleSwapT.jump(1.f);
+RightSidebar::Impl::Impl(Controls &h, WaylandConnection &w, RenderContext &ctx, wl_output *out)
+    : host(h), wayland(w) {
     drawerT.jump(0.f);
-    for (int i = 0; i < 6; ++i)
-        railSubT[i].jump(i == pageIdx ? 1.f : 0.f);
-    dndSlotT.jump(pageIdx == 0 ? 1.f : 0.f);
-    clearSlotT.jump(pageIdx == 0 ? 1.f : 0.f);
-    netScanSlotT.jump(pageIdx == 2 ? 1.f : 0.f);
-    btScanSlotT.jump(pageIdx == 3 ? 1.f : 0.f);
     ensureCalendarNow();
+    ShellConfig cfg{
+        .edge = Edge::Right,
+        .layerNamespace = "afloat-notification-center",
+        .innerReserveW = kFlingReserveW,
+        .railExpandedKey = "notificationCenterSidebarExpanded",
+        .sectionLayoutKey = "sidebarSectionLayoutJson",
+        .collapsedSectionsKey = "rightSidebarCollapsedSections",
+        .allowFlingOverflow = true,
+    };
+    shell = make_unique<SidebarShell>(host, wayland, ctx, std::move(cfg), *this, out);
 }
 
-void RightSidebar::Impl::loadSettings() {
-    for (int i = 0; i < 6; ++i) {
-        sectionOrders[i].clear();
-        for (const auto &d : defaultSubSections(i))
-            sectionOrders[i].push_back(d.key);
-    }
-    const auto snap = ConfigSnapshot::read();
-    if (!snap.settings.data.contains("ui") || !snap.settings.data["ui"].is_object())
-        return;
-    const auto &ui = snap.settings.data["ui"];
-    if (ui.contains("notificationCenterSidebarExpanded") && ui["notificationCenterSidebarExpanded"].is_boolean())
-        railExpanded = ui["notificationCenterSidebarExpanded"].get<bool>();
-    if (ui.contains("sidebarSectionLayoutJson") && ui["sidebarSectionLayoutJson"].is_string()) {
-        auto parsed = nlohmann::json::parse(ui["sidebarSectionLayoutJson"].get<string>(), nullptr, false);
-        if (parsed.is_object()) {
-            for (int i = 0; i < 6; ++i) {
-                const string pk = kPages[i].key;
-                if (!parsed.contains(pk) || !parsed[pk].is_array())
-                    continue;
-                vector<string> defaults = sectionOrders[i];
-                vector<string> merged;
-                for (const auto &item : parsed[pk]) {
-                    if (!item.is_string())
-                        continue;
-                    string k = item.get<string>();
-                    if (ranges::find(defaults, k) != defaults.end() && ranges::find(merged, k) == merged.end())
-                        merged.push_back(std::move(k));
-                }
-                for (const auto &k : defaults)
-                    if (ranges::find(merged, k) == merged.end())
-                        merged.push_back(k);
-                sectionOrders[i] = std::move(merged);
-            }
-        }
-    }
-}
-
-void RightSidebar::Impl::saveRailExpanded() {
-    if (host.config.managed)
-        return;
-    bool exp = railExpanded;
-    ConfigStore::update("settings", [exp](nlohmann::ordered_json &doc) {
-        if (!doc.contains("ui") || !doc["ui"].is_object())
-            doc["ui"] = nlohmann::ordered_json::object();
-        doc["ui"]["notificationCenterSidebarExpanded"] = exp;
-    });
-}
-
-void RightSidebar::Impl::saveSectionLayout() {
-    if (host.config.managed)
-        return;
-    nlohmann::json obj = nlohmann::json::object();
-    for (int i = 1; i < 6; ++i)
-        obj[kPages[i].key] = sectionOrders[i];
-    string serialized = obj.dump();
-    ConfigStore::update("settings", [serialized](nlohmann::ordered_json &doc) {
-        if (!doc.contains("ui") || !doc["ui"].is_object())
-            doc["ui"] = nlohmann::ordered_json::object();
-        doc["ui"]["sidebarSectionLayoutJson"] = serialized;
-    });
+RightSidebar::Impl::~Impl() {
+    if (auto *ime = wayland.textInputService())
+        ime->clearFocusedClient(this);
+    shell.reset();
 }
 
 void RightSidebar::Impl::ensureCalendarNow() {
@@ -112,37 +91,6 @@ void RightSidebar::Impl::ensureCalendarNow() {
     if (selectedDate.empty())
         selectedDate = lunar::dateKeyFor(g_date_time_get_year(now), g_date_time_get_month(now),
                                          g_date_time_get_day_of_month(now));
-}
-
-void RightSidebar::Impl::syncKeyboardMode() {
-    syncEditor();
-    if (!role || !self.wlSurface())
-        return;
-    const bool wantExclusive = !closing && activeField != TextField::None;
-    const uint32_t mode = closing           ? ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE
-                          : wantExclusive   ? ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE
-                                            : ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND;
-    if (keyboardExclusive != wantExclusive || closing) {
-        keyboardExclusive = wantExclusive;
-        zwlr_layer_surface_v1_set_keyboard_interactivity(role, mode);
-        wl_surface_commit(self.wlSurface());
-    }
-}
-
-void RightSidebar::Impl::syncInputRegion() {
-    if (!self.wlSurface())
-        return;
-    const int W = int(self.width()), H = int(self.height());
-    vector<InputRect> next;
-    if (!closing && W > 0 && H > 0) {
-        const float panelW = kContentW + railW.current;
-        const int leftX = max(0, int(floor(float(W) - panelW)));
-        next.push_back({leftX, 0, max(1, W - leftX), H});
-    }
-    if (next != lastInputRegion) {
-        lastInputRegion = next;
-        self.setInputRegion(next);
-    }
 }
 
 const Audio::Device *RightSidebar::Impl::findAudio(Audio::Kind kind, uint32_t id) const {
@@ -161,10 +109,9 @@ const Audio::Card *RightSidebar::Impl::findBtCard(string_view btAddr) const {
     upper.reserve(btAddr.size());
     for (char c : btAddr)
         upper.push_back(char(toupper(static_cast<unsigned char>(c))));
-    for (const auto &c : host.audio->cards) {
+    for (const auto &c : host.audio->cards)
         if (c.isBluetooth && !c.btAddress.empty() && c.btAddress == upper)
             return &c;
-    }
     return nullptr;
 }
 
@@ -207,22 +154,13 @@ vector<string> RightSidebar::Impl::worldClockZones() const {
 
 Label *RightSidebar::Impl::line(Node &parent, Renderer &r, string_view text, float x, float cy, float maxWidth,
                                 float size, FontWeight weight, bool dim, optional<Color> customColor) {
-    auto *l = label(parent, text, size, customColor.value_or(dim ? secondary : inkColor), weight);
-    l->setMaxWidth(max(1.f, maxWidth));
-    alignText(r, *l, x, cy);
-    return l;
+    return shell->drawLine(parent, r, text, x, cy, maxWidth, size, weight, dim, customColor);
 }
 
 Label *RightSidebar::Impl::monoLine(Node &parent, Renderer &r, string_view text, float x, float cy, float maxWidth,
                                     float size, FontWeight weight, bool dim, optional<Color> customColor,
                                     bool rightAlign) {
-    auto *l = label(parent, text, size, customColor.value_or(dim ? secondary : inkColor), weight);
-    l->setFontFamily(host.config.monoFontFamily.empty() ? "monospace" : host.config.monoFontFamily);
-    l->setMaxWidth(max(1.f, maxWidth));
-    l->measure(r);
-    const float lx = rightAlign ? round(x - l->width()) : round(x);
-    l->setPosition(lx, round(cy - l->height() / 2.f));
-    return l;
+    return shell->drawMonoLine(parent, r, text, x, cy, maxWidth, size, weight, dim, customColor, rightAlign);
 }
 
 void RightSidebar::Impl::glyph(Node &parent, Renderer &r, string_view name, float cx, float cy, float size,
@@ -247,153 +185,25 @@ void RightSidebar::Impl::addAction(Node &n, SRect rect, SAction a, float radius,
 }
 
 void RightSidebar::Impl::addSpinner(Node &parent, float x, float y, float size) {
-    spinNodes.push_back(ui_controls::addSpinner(parent, x, y, size, look));
-    if (!spinStart)
-        spinStart = micros();
+    shell->addSpinner(parent, x, y, size);
 }
 
-void RightSidebar::Impl::registerWave(Node *node, float x, float y) {
-    waveSlots.push_back({node, x, y, waveSlotCounter++});
+void RightSidebar::Impl::registerWave(Node *node, float x, float y) { shell->registerWave(node, x, y); }
+
+SectionBuild RightSidebar::Impl::beginSection(Node &parent, Renderer &r, float y, string_view key, string_view title,
+                                              string_view iconRel, string_view summary, optional<Color> summaryCol,
+                                              bool summaryMono, bool draggable) {
+    return shell->beginSection(parent, r, y, key, title, iconRel, summary, summaryCol, summaryMono, draggable, originX,
+                               originY);
 }
 
-RightSidebar::Impl::SectionBuild RightSidebar::Impl::beginSection(Node &parent, Renderer &r, float y, string_view key,
-                                                                  string_view title, string_view iconRel,
-                                                                  string_view summary, optional<Color> summaryCol,
-                                                                  bool summaryMono, bool draggable) {
-    auto &st = sectionStates[pageIdx][string(key)];
-    const bool expanded = st.expanded;
-    const bool isDragging = reorder.dragging && !reorder.fromRail && reorder.page == pageIdx && reorder.key == key;
-
-    auto *sec = child<Node>(parent);
-    place(*sec, kSectionSurfaceX, y, kSectionSurfaceW, kSectionHeaderH);
-    if (isDragging) {
-        sec->setZIndex(20);
-        sec->setOpacity(0.94f);
-    }
-
-    // Unified square-edged full-bleed category surface matching LazerSettingsSection.
-    auto *surf = box(*sec, sectionBg, 0.f);
-    if (isDragging)
-        surf->setBorder(accent, 1.f);
-    place(*surf, 0.f, 0.f, kSectionSurfaceW, kSectionHeaderH);
-
-    // Full-width category header directly on the section surface, matching
-    // the left settings panel's section header (typo/geometry shared tokens).
-    const float savedOx = originX, savedOy = originY;
-    originX = kSectionSurfaceX;
-    originY = savedOy + y;
-
-    if (isDragging)
-        place(*box(*sec, selectedFill, 0.f), 0.f, 0.f, kSectionSurfaceW, kSectionHeaderH);
-    addAction(*sec, {0.f, 0.f, kSectionSurfaceW, kSectionHeaderH},
-              {SAction::SectionHeader, draggable ? 1 : 0, Audio::Output, 0, string(key)}, 0.f, SRegion::Content);
-
-    // Category icon centered vertically, followed by the 16px DemiBold title.
-    if (!iconRel.empty()) {
-        sidebarSvg(*sec, r, iconRel, sectionHeaderIconSize, (expanded || isDragging) ? accent : secondary)
-            ->setPosition(sectionHeaderInset, round((kSectionHeaderH - sectionHeaderIconSize) / 2.f));
-    }
-
-    // Right-side 2x3 grip dots
-    float rightEdge = kSectionSurfaceW - 2.f;
-    if (draggable) {
-        const float gx0 = kSectionSurfaceW - 2.f - 15.f;
-        const float gy0 = round((kSectionHeaderH - 10.f) / 2.f);
-        const Color dotCol = withAlpha(isDragging ? accent : secondary, isDragging ? 1.f : 0.42f);
-        for (int row = 0; row < 3; ++row)
-            for (int col = 0; col < 2; ++col)
-                place(*box(*sec, dotCol, 1.f), gx0 + float(col) * 4.f, gy0 + float(row) * 4.f, 2.f, 2.f);
-        rightEdge -= 24.f;
-    } else {
-        rightEdge -= 6.f;
-    }
-
-    // Rotating 14x14 chevron-down
-    constexpr float chevSize = 14.f;
-    const float chevX = rightEdge - chevSize - 2.f;
-    auto *chevWrap = child<Node>(*sec);
-    place(*chevWrap, chevX, round((kSectionHeaderH - chevSize) / 2.f), chevSize, chevSize);
-    chevWrap->setTransformOrigin(7.f, 7.f);
-    chevWrap->setRotation(st.chevronT.current * -1.5707963f);
-    svg(*chevWrap, r, "chevron-down.svg", chevSize, secondary)->setPosition(0.f, 0.f);
-    rightEdge = chevX - 8.f;
-
-    // Optional right-aligned summary readout
-    if (!summary.empty()) {
-        auto *sl = label(*sec, summary, 11.f, summaryCol.value_or(secondary), FontWeight::Normal);
-        if (summaryMono)
-            sl->setFontFamily(host.config.monoFontFamily.empty() ? "monospace" : host.config.monoFontFamily);
-        sl->setMaxWidth(136.f);
-        sl->measure(r);
-        sl->setPosition(round(rightEdge - sl->width()), round(kSectionHeaderH / 2.f - sl->height() / 2.f));
-        rightEdge -= sl->width() + 8.f;
-    }
-
-    // Title (16px DemiBold)
-    const float titleX = iconRel.empty() ? sectionHeaderInset : sectionHeaderTitleX;
-    line(*sec, r, title, titleX, kSectionHeaderH / 2.f, max(1.f, rightEdge - titleX), sectionHeaderTitleSize,
-         FontWeight::SemiBold, !(expanded || isDragging));
-
-    // Whole-block rail-jump flash deferred to finishSection so shared Pulse sizes to totalH.
-
-    // Body drawer
-    auto *drawer = child<Node>(*sec);
-    place(*drawer, 0.f, kSectionHeaderH, kSectionSurfaceW, 0.f);
-    drawer->setClipChildren(true);
-    auto *body = child<Node>(*drawer);
-    place(*body, kSectionX + 10.f, 8.f, kSectionW - 20.f, 0.f);
-
-    originX = kSectionX + 10.f;
-    originY = savedOy + y + kSectionHeaderH + 8.f;
-
-    SectionBuild sb{sec, drawer, body, string(key), y, st.openT.current, savedOx, savedOy};
-    return sb;
-}
-
-float RightSidebar::Impl::finishSection(SectionBuild &sb, float bodyContentH, float /*viewH*/) {
-    auto &st = sectionStates[pageIdx][sb.key];
-    const float fullDrawerH = bodyContentH > 0.f ? (bodyContentH + 18.f) : 0.f;
-    const float drawerH = round(fullDrawerH * clamp(sb.openFrac, 0.f, 1.f));
-    const float totalH = kSectionHeaderH + drawerH;
-
-    // Resize outer section node, background rect, and optional jump-flash overlay
-    sb.sec->setSize(kSectionSurfaceW, totalH);
-    if (!sb.sec->children().empty())
-        sb.sec->children().front()->setSize(kSectionSurfaceW, totalH);
-    for (const auto &ch : sb.sec->children()) {
-        if (ch->zIndex() == 10)
-            ch->setSize(kSectionSurfaceW, totalH);
-    }
-    if (!reduce && st.flashStart && elapsed(st.flashStart) < clickFlashDuration) {
-        Pulse p;
-        p.mount(*sb.sec, look, 0.f);
-        p.bleed->setZIndex(10);
-        p.wash->setZIndex(10);
-        p.start = st.flashStart;
-        if (!p.draw(0.f, 0.f, kSectionSurfaceW, totalH))
-            st.flashStart = 0;
-    } else {
-        st.flashStart = 0;
-    }
-    sb.drawer->setSize(kSectionSurfaceW, drawerH);
-    sb.drawer->setVisible(drawerH > 0.5f);
-    sb.body->setSize(kSectionW - 20.f, bodyContentH);
-
-    // If collapsed, drop hit regions that were registered inside the hidden drawer body
-    if (!st.expanded || drawerH < 4.f) {
-        const float cutY = sb.savedOy + sb.topY + kSectionHeaderH;
-        erase_if(regions, [&](const SRegion &reg) {
-            return reg.layer == SRegion::Content && reg.rect.y >= cutY && reg.action.type != SAction::SectionHeader &&
-                   reg.action.type != SAction::SectionGrip;
-        });
-    }
-
-    sectionMetrics.push_back({sb.key, st.expanded, sb.topY, sb.topY + totalH, sb.topY + kSectionHeaderH / 2.f});
-    registerWave(sb.sec, kSectionSurfaceX, sb.topY);
-
-    originX = sb.savedOx;
-    originY = sb.savedOy;
-    return sb.topY + totalH + kSectionGap;
+float RightSidebar::Impl::finishSection(SectionBuild &sb, float bodyContentH, float viewH) {
+    return shell->finishSection(
+        sb, bodyContentH, viewH,
+        [&](float cutY) {
+            erase_if(regions, [&](const SRegion &reg) { return reg.layer == SRegion::Content && reg.rect.y >= cutY; });
+        },
+        originX, originY);
 }
 
 void RightSidebar::Impl::splitSliderRow(Node &parent, Renderer &r, float x, float y, float w, string_view labelTxt,
@@ -451,11 +261,8 @@ void RightSidebar::Impl::actionButton(Node &parent, Renderer &r, float x, float 
     const bool selected = active && act.type == SAction::ProfileMethodSet;
     auto built = ui_controls::buildActionButton(parent, r, x, y, w, labelTxt, iconSvg, look, active, enabled, busy,
                                                 danger, selected, false);
-    if (built.spinner) {
-        spinNodes.push_back(built.spinner);
-        if (!spinStart)
-            spinStart = micros();
-    }
+    if (built.spinner)
+        shell->registerSpinner(built.spinner);
     if (enabled) {
         const float sx = originX, sy = originY;
         originX += x;
@@ -482,23 +289,11 @@ void RightSidebar::Impl::selectableRow(Node &parent, Renderer &r, float x, float
     regions.back().pressNode = built.row;
 }
 
-static bool validEventTime(string_view time) {
-    if (time.empty())
-        return true;
-    if (time.size() != 5 && time.size() != 8)
-        return false;
-    auto pair = [&](size_t i, int limit) {
-        return g_ascii_isdigit(time[i]) && g_ascii_isdigit(time[i + 1]) &&
-               (time[i] - '0') * 10 + time[i + 1] - '0' < limit;
-    };
-    return pair(0, 24) && time[2] == ':' && pair(3, 60) &&
-           (time.size() == 5 || (time[5] == ':' && pair(6, 60)));
-}
-
 bool RightSidebar::Impl::profileChanged() const {
     for (const auto &sp : host.devices.network.savedProfiles)
         if (sp.uuid == editProfileUuid)
-            return editProfileAuto != sp.autoconnect || editProfileMethod != (sp.ip4Method.empty() ? "auto" : sp.ip4Method) ||
+            return editProfileAuto != sp.autoconnect ||
+                   editProfileMethod != (sp.ip4Method.empty() ? "auto" : sp.ip4Method) ||
                    editProfileAddrs != sp.addresses || editProfileGateway != sp.gateway || editProfileDns != sp.dns;
     return false;
 }
@@ -571,11 +366,13 @@ void RightSidebar::Impl::textFieldRow(Node &parent, Renderer &r, float x, float 
         const float caretX = x + 10.f + left + offset;
         if (cursor != anchor) {
             const float other = advance(anchor);
-            place(*box(*clip, withAlpha(accent, .32f), 2.f), left + min(other, offset), 6.f, fabsf(other - offset), 22.f);
+            place(*box(*clip, withAlpha(accent, .32f), 2.f), left + min(other, offset), 6.f, fabsf(other - offset),
+                  22.f);
         }
-        imeX = int(contentNode->x() + originX + caretX);
+        if (auto *cn = shell->contentNode())
+            imeX = int(cn->x() + originX + caretX);
         imeY = int(originY + y + 7.f);
-        if (auto *ime = self.m_connection.textInputService())
+        if (auto *ime = wayland.textInputService())
             ime->notifyClientStateChanged(this, TextInputChangeCause::Other);
         const bool blinkOn = ((micros() - caretStartUs) / 500000LL) % 2 == 0;
         if (blinkOn)
@@ -623,24 +420,30 @@ void RightSidebar::Impl::syncClockDigits(bool snap) {
     clockInit = true;
 }
 
-// Pure 360px history card list (NotificationCenterContent.qml):
-// NO inline filter/DND/Clear cards — filter lives in rail sub-menu, DND & Clear All in rail bottom.
-float RightSidebar::Impl::buildNotifications(Node &body, Renderer &r, float viewH) {
+float RightSidebar::Impl::buildNotifications(Node &body, Renderer &r, float viewH, string_view filterQuery) {
     notifCardY.clear();
+    const bool filtering = !filterQuery.empty();
     vector<const Notices::Entry *> rows;
     for (const auto &n : host.notices->history) {
         if (flingingIds.contains(n.id) || pendingRemoveIds.contains(n.id))
             continue;
-        if (stickyOnly && !n.sticky)
+        if (!filtering && stickyOnly && !n.sticky)
             continue;
+        if (filtering) {
+            const string hay = fold(n.app + " " + n.summary + " " + n.body + (n.sticky ? " 置顶 sticky" : ""));
+            if (!hay.contains(filterQuery))
+                continue;
+        }
         rows.push_back(&n);
     }
     ranges::stable_sort(rows, [](const auto *a, const auto *b) { return a->timestamp > b->timestamp; });
 
     if (rows.empty()) {
         if (clearQueue.empty() && flingingCards.empty()) {
-            auto *emptyLbl = label(body, stickyOnly ? "暂无置顶通知" : (host.notices->connected ? "暂无通知" : "通知服务不可用"),
-                                   15.f, secondary, FontWeight::Normal);
+            const string msg = filtering ? "无匹配通知"
+                                         : (stickyOnly ? "暂无置顶通知"
+                                                       : (host.notices->connected ? "暂无通知" : "通知服务不可用"));
+            auto *emptyLbl = label(body, msg, 15.f, secondary, FontWeight::Normal);
             emptyLbl->setMaxWidth(kContentW - 48.f);
             alignText(r, *emptyLbl, kContentW / 2.f, max(80.f, viewH / 2.f), true);
             registerWave(emptyLbl, emptyLbl->x(), emptyLbl->y());
@@ -659,169 +462,192 @@ float RightSidebar::Impl::buildNotifications(Node &body, Renderer &r, float view
         const float sx = originX, sy = originY;
         originX = cardX;
         originY = sy + cy;
-        renderHistoryNoticeCard(*cardNode, r, host.index, *n, cardW, look,
-                                [&](SAction act, SRect hitR, float rad) {
-                                    addAction(*cardNode, hitR, std::move(act), rad, SRegion::Content);
-                                });
+        renderHistoryNoticeCard(*cardNode, r, host.index, *n, cardW, look, [&](SAction act, SRect hitR, float rad) {
+            addAction(*cardNode, hitR, std::move(act), rad, SRegion::Content);
+        });
         originX = sx;
         originY = sy;
         registerWave(cardNode, cardX, cy);
         cy += ch + 6.f;
     }
+    if (pendingNoticeJumpId) {
+        if (auto it = notifCardY.find(pendingNoticeJumpId); it != notifCardY.end()) {
+            shell->setScrollTarget(max(0.f, it->second - 12.f), false);
+            flash = SAction{SAction::NoticeRead, 0, Audio::Output, pendingNoticeJumpId};
+            flashStart = micros();
+        }
+        pendingNoticeJumpId = 0;
+    }
     return cy + 8.f;
 }
 
-void RightSidebar::Impl::recomputeViewportSections(float viewH) {
-    activeSubKeys.clear();
-    expandedSubKeys.clear();
-    if (pageIdx == 0) {
-        const string f = stickyOnly ? "sticky" : "all";
-        activeSubKeys.insert(f);
-        expandedSubKeys.insert(f);
-        return;
+vector<SearchHit> RightSidebar::Impl::searchNotifications(string_view q) const {
+    vector<SearchHit> out;
+    vector<const Notices::Entry *> rows;
+    for (const auto &n : host.notices->history)
+        if (!flingingIds.contains(n.id) && !pendingRemoveIds.contains(n.id))
+            rows.push_back(&n);
+    ranges::stable_sort(rows, [](const auto *a, const auto *b) { return a->timestamp > b->timestamp; });
+    for (const auto *n : rows) {
+        const string hay = fold(n->app + " " + n->summary + " " + n->body + (n->sticky ? " 置顶 sticky" : ""));
+        if (!hay.contains(q))
+            continue;
+        string sub = n->app;
+        if (!n->body.empty())
+            sub += (sub.empty() ? "" : " · ") + n->body;
+        string st = n->sticky ? "置顶" : formatNoticeTime(n->timestamp);
+        out.push_back({.pageIdx = 0,
+                       .sectionKey = n->sticky ? "sticky" : "all",
+                       .itemKey = to_string(n->id),
+                       .rowIndex = int(n->id),
+                       .title = n->summary.empty() ? (n->app.empty() ? "通知" : n->app) : n->summary,
+                       .subtitle = std::move(sub),
+                       .stateText = std::move(st),
+                       .iconRel = n->sticky ? "icons/pin.svg" : "icons/bell.svg",
+                       .accentState = n->sticky || n->unread});
     }
-    const float top = scrollT.current;
-    const float bottom = top + viewH;
-    for (const auto &m : sectionMetrics) {
-        if (m.expanded) {
-            expandedSubKeys.insert(m.key);
-            if (m.bottomY > top && m.topY < bottom)
-                activeSubKeys.insert(m.key);
-        }
-    }
-    if (!jumpedSectionKey.empty()) {
-        const bool inView = activeSubKeys.contains(jumpedSectionKey);
-        const bool isExp = expandedSubKeys.contains(jumpedSectionKey);
-        if (!isExp) {
-            jumpedSectionKey.clear();
-            jumpedSeen = false;
-        } else if (inView) {
-            jumpedSeen = true;
-        } else if (jumpedSeen || elapsed(jumpedStartUs) > 1200.f) {
-            jumpedSectionKey.clear();
-            jumpedSeen = false;
-        }
-    }
+    return out;
 }
 
-void RightSidebar::Impl::rebuild(Renderer &r) {
-    dirty = false;
-    auto previous = std::move(regions);
-    regions.clear();
-    waveSlots.clear();
-    sectionMetrics.clear();
-    spinNodes.clear();
-    waveSlotCounter = 0;
+// --- SidebarDelegate implementation ---
 
-    if (contentNode)
-        root.removeChild(contentNode);
-    if (railNode)
-        root.removeChild(railNode);
-    contentNode = railNode = titleBand = scrollClip = scrollBody = flingLayer = nullptr;
-    drawerClip = drawerNode = drawerScrollClip = drawerScrollBody = nullptr;
-    outTitleLbl = inTitleLbl = nullptr;
-    scrollThumb = railMark = nullptr;
+PageMeta RightSidebar::Impl::pageMeta(int idx) const {
+    const auto &p = kRightPages[size_t(clamp(idx, 0, int(kRightPages.size()) - 1))];
+    return {
+        .key = p.key,
+        .title = p.title,
+        .iconPath = p.iconPath,
+        .allowUnclippedContent = (idx == 0),
+        .retainedBody = false,
+        .bodyInsetX = kDefaultBodyInsetX,
+        .bodyW = kDefaultBodyW,
+    };
+}
+
+string RightSidebar::Impl::pageBadge(int idx) const {
+    if (idx == 0) {
+        const int unread = int(ranges::count_if(host.notices->history, &Notices::Entry::unread));
+        return unread > 0 ? to_string(unread) : string{};
+    }
+    if (idx == 1 && host.audio) {
+        int streams = 0;
+        for (const auto &d : host.audio->devices)
+            if (d.kind == Audio::Stream || d.kind == Audio::CaptureStream)
+                ++streams;
+        return streams > 0 ? to_string(streams) : string{};
+    }
+    if (idx == 3) {
+        int conn = 0;
+        for (const auto &dev : host.devices.bluetooth.devices)
+            if (dev.connected)
+                ++conn;
+        return conn > 0 ? to_string(conn) : string{};
+    }
+    if (idx == 4) {
+        const int batPct = (host.devices.battery.known && host.devices.battery.available && host.devices.battery.ready)
+                               ? host.devices.battery.percent
+                               : host.status.battery;
+        return batPct >= 0 ? (to_string(batPct) + "%") : string{};
+    }
+    if (idx == 5) {
+        const int evs = todayPendingEventCount();
+        return evs > 0 ? to_string(evs) : string{};
+    }
+    return {};
+}
+
+set<string> RightSidebar::Impl::filterActiveSubKeys(int idx) const {
+    if (idx == 0)
+        return {stickyOnly ? "sticky" : "all"};
+    return {};
+}
+
+bool RightSidebar::Impl::onFilterSubClick(int idx, string_view subKey) {
+    if (idx != 0)
+        return false;
+    const bool wantSticky = (subKey == "sticky");
+    if (stickyOnly == wantSticky) {
+        shell->toggleRail();
+        return false;
+    }
+    stickyOnly = wantSticky;
+    return true;
+}
+
+vector<BottomAction> RightSidebar::Impl::bottomActions(int idx) const {
+    auto *self = const_cast<Impl *>(this);
+    if (idx == 0) {
+        const bool dnd = host.notices->dnd;
+        return {
+            {"dnd", dnd ? "icons/bell-off.svg" : "icons/bell.svg", "勿扰模式", dnd, false,
+             [self] { self->invoke({SAction::Dnd, 0, Audio::Output, 0, "", "", SAction::Shortcut}); }},
+            {"clear", "icons/check.svg", "清空通知", false, false,
+             [self] { self->invoke({SAction::ClearAll, 0, Audio::Output, 0, "", "", SAction::Shortcut}); }},
+        };
+    }
+    if (idx == 2) {
+        const bool scanning = host.devices.network.scanning;
+        return {
+            {"netScan", "icons/search.svg", scanning ? "正在扫描…" : "扫描网络", scanning, scanning,
+             [self] { self->invoke({SAction::WifiScan, 0, Audio::Output, 0, "", "", SAction::Shortcut}); }},
+        };
+    }
+    if (idx == 3) {
+        const bool scanning = host.devices.bluetooth.scanning;
+        return {
+            {"btScan", "icons/search.svg", scanning ? "正在扫描…" : "扫描设备", scanning, scanning,
+             [self] { self->invoke({SAction::BtScan, 0, Audio::Output, 0, "", "", SAction::Shortcut}); }},
+        };
+    }
+    return {};
+}
+
+float RightSidebar::Impl::buildImmediatePage(int idx, Node &body, Renderer &r, float viewH, string_view foldedQuery) {
+    previousRegions = std::move(regions);
+    regions.clear();
     for (auto &cd : clockDigits)
         cd.strip = nullptr;
-    for (auto &fc : flingingCards)
-        fc.node = nullptr;
 
-    const float W = float(self.width()), H = float(self.height());
-    if (W <= 0.f || H <= 0.f)
-        return;
-    root.setSize(W, H);
-
-    look = host.hostLook.value_or(fallbackLook(host.light, host.config.flashGlow && !host.suppressEffects));
-    if (!host.config.flashGlow || host.suppressEffects)
-        look.halo = look.tickHalo = transparent;
-    accent = look.accent;
-    selectedFill = look.selectedFill;
-    inkColor = look.ink;
-    secondary = look.muted;
-    reduce = look.reduce;
-    sectionBg = look.section;
-    cardBg = look.face;
-    actionBg = actionSurface(look);
-    actionHover = actionHoverVeil(look);
-    primaryHover = primaryHoverVeil(look);
-    panelBg = panelSurface(look);
-    dividerCol = withAlpha(look.ink, look.light ? 0.14f : 0.12f);
-    notifRailBg = lazer::notifRailColor(look);
-    greenCol = look.success;
-    amberCol = look.warning;
-    errorCol = look.error;
-
-    // 1. Content column (z = 1, behind opaque right rail z = 2; clipChildren = false so flung cards escape left!)
-    const float rw = round(railW.current);
-    contentNode = child<Node>(root);
-    contentNode->setZIndex(1);
-    place(*contentNode, W - rw - kContentW, 0.f, kContentW, H);
-    contentNode->setClipChildren(false);
-
-    // Pinned outer surfaces (panel backdrop shows through the section gaps)
-    place(*box(*contentNode, panelBg), 0.f, 0.f, kContentW, H);
-
-    // Scrollable body (z = 1)
-    const float viewH = max(1.f, H - kTitleBandH);
-    scrollClip = child<Node>(*contentNode);
-    scrollClip->setZIndex(1);
-    place(*scrollClip, 0.f, kTitleBandH, kContentW, viewH);
-    // Notifications leave clip off so cards can fling freely left; system pages clip cleanly
-    scrollClip->setClipChildren(pageIdx != 0);
-    scrollBody = child<Node>(*scrollClip);
     originX = 0.f;
-    originY = kTitleBandH - scrollT.current;
-
+    buildOriginY = shell->topChromeHeight() - shell->scrollY();
+    originY = buildOriginY;
     followBottom = 0.f;
+
     float totalLen = 0.f;
-    switch (pageIdx) {
-    case 0:
-        totalLen = buildNotifications(*scrollBody, r, viewH);
-        break;
-    case 1:
-        totalLen = buildAudio(*scrollBody, r, viewH);
-        break;
-    case 2:
-        totalLen = buildNetwork(*scrollBody, r, viewH);
-        break;
-    case 3:
-        totalLen = buildBluetooth(*scrollBody, r, viewH);
-        break;
-    case 4:
-        totalLen = buildBattery(*scrollBody, r, viewH);
-        break;
-    case 5:
-        totalLen = buildCalendar(*scrollBody, r, viewH);
-        break;
-    default:
-        break;
+    switch (idx) {
+    case 0: totalLen = buildNotifications(body, r, viewH, foldedQuery); break;
+    case 1: totalLen = buildAudio(body, r, viewH, foldedQuery); break;
+    case 2: totalLen = buildNetwork(body, r, viewH, foldedQuery); break;
+    case 3: totalLen = buildBluetooth(body, r, viewH, foldedQuery); break;
+    case 4: totalLen = buildBattery(body, r, viewH, foldedQuery); break;
+    case 5: totalLen = buildCalendar(body, r, viewH, foldedQuery); break;
+    default: break;
     }
-    maxScroll = max(0.f, totalLen - viewH);
-    if (scrollT.to > maxScroll || scrollT.current > maxScroll)
-        scrollT.jump(maxScroll);
-    // Follow the growing edge, not a second tween chasing a moving target.
+
     if (followingFold != FoldCount) {
-        const float next = clamp(followBottom + 12.f - viewH, 0.f, maxScroll);
-        if (next > scrollT.current)
-            scrollT.jump(next);
+        shell->setScrollFollowBottom(followBottom, viewH);
         if (folds[followingFold].current == 1.f)
             followingFold = FoldCount;
     }
-    // Sections were built against the previous scroll offset.
-    for (auto &reg : regions)
-        if (reg.layer == SRegion::Content)
-            reg.rect.y += kTitleBandH - scrollT.current - originY;
-    place(*scrollBody, 0.f, -scrollT.current, kContentW, max(viewH, totalLen));
-    scrollThumb = mountScrollbar(*scrollClip, kContentW, viewH, totalLen, scrollT.current, maxScroll, look,
-                                 fabsf(scrollT.to - scrollT.current) > 0.5f);
+    return totalLen;
+}
 
-    // Waiting staggered-clear cards stay behind titleBand (z = 3); active toss-up
-    // flinging cards render above titleBand (z = 5) unclipped across left 360px reserve!
-    // Positions are viewport-local inside flingLayer so scroll resets and card removals never shift waiting cards.
+void RightSidebar::Impl::clearOverlayNodes() {
+    if (auto *cn = shell->contentNode()) {
+        if (waitLayer) cn->removeChild(waitLayer);
+        if (flingLayer) cn->removeChild(flingLayer);
+        if (drawerClip) cn->removeChild(drawerClip);
+    }
+    waitLayer = flingLayer = drawerClip = drawerNode = drawerScrollClip = drawerScrollBody = nullptr;
+    for (auto &fc : flingingCards)
+        fc.node = nullptr;
+}
+
+void RightSidebar::Impl::buildOverlays(Node &contentNode, Renderer &r, float topChromeH, float viewH) {
     if (!clearQueue.empty()) {
-        auto *waitLayer = child<Node>(*contentNode);
+        waitLayer = child<Node>(contentNode);
         waitLayer->setZIndex(3);
-        place(*waitLayer, 0.f, kTitleBandH, kContentW, viewH);
+        place(*waitLayer, 0.f, topChromeH, kContentW, viewH);
         waitLayer->setClipChildren(false);
         for (const auto &[entry, screenY] : clearQueue) {
             const float ch = cardHeight(entry);
@@ -831,9 +657,9 @@ void RightSidebar::Impl::rebuild(Renderer &r) {
         }
     }
     if (!flingingCards.empty()) {
-        flingLayer = child<Node>(*contentNode);
+        flingLayer = child<Node>(contentNode);
         flingLayer->setZIndex(5);
-        place(*flingLayer, 0.f, kTitleBandH, kContentW, viewH);
+        place(*flingLayer, 0.f, topChromeH, kContentW, viewH);
         flingLayer->setClipChildren(false);
         for (auto &fc : flingingCards) {
             const float ch = cardHeight(fc.entry);
@@ -843,263 +669,19 @@ void RightSidebar::Impl::rebuild(Renderer &r) {
             renderHistoryNoticeCard(*fc.node, r, host.index, fc.entry, 360.f, look, [](SAction, SRect, float) {});
         }
     }
-
-    // Horizontal slide-in sub-drawer (z = 3, inside content area below titleBand)
     if (drawerKind != SubDrawerKind::None || drawerT.current > 0.005f)
-        buildSubDrawer(r, viewH);
+        buildSubDrawer(contentNode, r, topChromeH, viewH);
+}
 
-    // Pinned 52px Title Band (z = 4, above scrolled list so top scrolled cards tuck neatly behind it)
-    titleBand = child<Node>(*contentNode);
-    titleBand->setZIndex(4);
-    place(*titleBand, 0.f, 0.f, kContentW, kTitleBandH);
-    titleBand->setClipChildren(true);
-    place(*box(*titleBand, look.railInk), 0.f, 0.f, kContentW, kTitleBandH);
-    if (!outgoingTitle.empty() && titleSwapT.current < 1.f) {
-        outTitleLbl = label(*titleBand, outgoingTitle, 16.f, inkColor, FontWeight::SemiBold);
-        outTitleLbl->setMaxWidth(kContentW - 32.f);
-        alignText(r, *outTitleLbl, 16.f, kTitleBandH / 2.f);
+void RightSidebar::Impl::onAfterRebuild() {
+    const float nextOy = shell->topChromeHeight() - shell->scrollY();
+    const float deltaY = nextOy - buildOriginY;
+    if (fabsf(deltaY) > 0.01f) {
+        for (auto &reg : regions)
+            if (reg.layer == SRegion::Content)
+                reg.rect.y += deltaY;
     }
-    inTitleLbl = label(*titleBand, kPages[pageIdx].title, 16.f, inkColor, FontWeight::SemiBold);
-    inTitleLbl->setMaxWidth(kContentW - 32.f);
-    alignText(r, *inTitleLbl, 16.f, kTitleBandH / 2.f);
-
-    // Derive live viewport-based activeSubKeys & expandedSubKeys BEFORE painting the right rail!
-    recomputeViewportSections(viewH);
-
-    // 2. Right Navigation Rail (z = 2, anchored to right screen edge, LazerRailSidebar + NotificationCenterSidebar)
-    const float expProg = unit((railW.current - kRailCollapsedW) / (kRailExpandedW - kRailCollapsedW));
-    const float colW = max(0.f, rw - 20.f);
-    const float badgeProg = clamp(min(expProg, (colW - 96.f) / 40.f), 0.f, 1.f);
-
-    railNode = child<Node>(root);
-    railNode->setZIndex(2);
-    place(*railNode, W - rw, 0.f, rw, H);
-    railNode->setClipChildren(true);
-    place(*box(*railNode, look.railInk), 0.f, 0.f, rw, H);
-
-    originX = 0.f;
-    originY = 0.f;
-
-    // Top Close button (y: 10, h: 40, inset 12px, radius 12)
-    addAction(*railNode, {12.f, 10.f, max(1.f, rw - 24.f), 40.f}, {SAction::Close}, 12.f, SRegion::Rail);
-    svg(*railNode, r, "close.svg", 20.f, secondary)->setPosition(round((rw - 20.f) / 2.f), 20.f);
-
-    // Live rail badges
-    const int unreadCount = int(ranges::count_if(host.notices->history, &Notices::Entry::unread));
-    int audioStreams = 0;
-    if (host.audio) {
-        for (const auto &d : host.audio->devices)
-            if (d.kind == Audio::Stream || d.kind == Audio::CaptureStream)
-                ++audioStreams;
-    }
-    int btConnected = 0;
-    for (const auto &dev : host.devices.bluetooth.devices)
-        if (dev.connected)
-            ++btConnected;
-    const int batPct = (host.devices.battery.known && host.devices.battery.available && host.devices.battery.ready)
-                           ? host.devices.battery.percent
-                           : host.status.battery;
-    const int todayEvents = todayPendingEventCount();
-
-    auto badgeFor = [&](int idx) -> string {
-        if (idx == 0 && unreadCount > 0)
-            return to_string(unreadCount);
-        if (idx == 1 && audioStreams > 0)
-            return to_string(audioStreams);
-        if (idx == 3 && btConnected > 0)
-            return to_string(btConnected);
-        if (idx == 4 && batPct >= 0)
-            return to_string(batPct) + "%";
-        if (idx == 5 && todayEvents > 0)
-            return to_string(todayEvents);
-        return {};
-    };
-
-    // Page items + expandable sub-items drawer directly beneath the active page
-    float curY = kRailContentTop;
-    for (int i = 0; i < int(kPages.size()); ++i) {
-        const bool sel = (i == pageIdx);
-        const auto &subKeys = sectionOrders[i];
-        const float fullDrawerH = subKeys.empty() ? 0.f : (float(subKeys.size()) * kRailSubRowH + 6.f);
-        const float subH = round(fullDrawerH * clamp(railSubT[i].current, 0.f, 1.f));
-        const float openP = fullDrawerH > 0.f ? min(1.f, subH / fullDrawerH) : 0.f;
-
-        // Unified lighter half-alpha backing silhouette covering active nav row + whole sub-menu
-        if (subH > 0.5f) {
-            const float gsH = (kRailNavH - 4.f) + max(0.f, subH - 2.f) + 8.f * openP;
-            auto *gs = box(*railNode, withAlpha(selectedFill, selectedFill.a * 0.5f), 10.f);
-            gs->setOpacity(min(1.f, subH / 40.f));
-            place(*gs, 12.f, curY + 2.f, max(0.f, colW - 4.f), gsH);
-        }
-
-        // Main nav item surface (x=12, y=curY+2, w=colW-4, h=42, radius 10)
-        if (sel)
-            place(*box(*railNode, selectedFill, 10.f), 12.f, curY + 2.f, max(0.f, colW - 4.f), kRailNavH - 4.f);
-        addAction(*railNode, {12.f, curY + 2.f, max(0.f, colW - 4.f), kRailNavH - 4.f}, {SAction::NavPage, i}, 10.f,
-                  SRegion::Rail);
-
-        const float iconX = round(10.f + 15.f + 10.f * expProg);
-        sidebarSvg(*railNode, r, kPages[i].iconPath, 20.f, sel ? accent : look.inactive)
-            ->setPosition(iconX, round(curY + (kRailNavH - 20.f) / 2.f));
-
-        const string badge = badgeFor(i);
-        float badgeW = 0.f;
-        if (!badge.empty() && badgeProg > 0.02f) {
-            auto *bl = label(*railNode, badge, 11.f, sel ? inkColor : secondary, FontWeight::SemiBold);
-            bl->setOpacity(badgeProg);
-            bl->measure(r);
-            badgeW = bl->width() + 6.f;
-            bl->setPosition(round(10.f + colW - 12.f - bl->width()), round(curY + kRailNavH / 2.f - bl->height() / 2.f));
-        }
-
-        if (expProg > 0.02f) {
-            const float lblX = 10.f + 60.f;
-            const float lblMaxW = max(1.f, 10.f + colW - lblX - 12.f - badgeW * badgeProg);
-            auto *nl = line(*railNode, r, kPages[i].title, lblX, curY + kRailNavH / 2.f, lblMaxW, 14.f,
-                            FontWeight::Normal, false, sel ? inkColor : look.inactive);
-            nl->setOpacity(expProg);
-        }
-
-        // Expandable sub-items drawer directly under active nav item
-        if (subH > 0.5f && !subKeys.empty()) {
-            auto *drawer = child<Node>(*railNode);
-            const float drawerTopY = curY + kRailNavH;
-            place(*drawer, 4.f, drawerTopY, colW + 6.f, subH);
-            drawer->setClipChildren(true);
-            const float drawerAlpha = min(1.f, subH / min(fullDrawerH, 44.f));
-
-            // Thin vertical guide line at rail x=5.5 (x=1.5 inside x=4 drawer)
-            if (subKeys.size() > 1) {
-                auto *guide = box(*drawer, dividerCol, 0.f);
-                guide->setOpacity((0.45f + 0.30f * expProg) * drawerAlpha);
-                place(*guide, 1.5f, 3.f + kRailSubRowH / 2.f, 1.f, float(subKeys.size() - 1) * kRailSubRowH);
-            }
-
-            if (sel)
-                reorder.subColTopY = drawerTopY + 3.f;
-
-            const float savedOy = originY;
-            originX = 4.f;
-            originY = drawerTopY;
-
-            for (size_t si = 0; si < subKeys.size(); ++si) {
-                const string &sk = subKeys[si];
-                const auto def = findSubDef(i, sk);
-                const float sy = 3.f + float(si) * kRailSubRowH;
-                const bool isAct = sel && activeSubKeys.contains(sk);
-                const bool isExp = sel && expandedSubKeys.contains(sk);
-                const bool isSubDrag = reorder.dragging && reorder.fromRail && reorder.page == i && reorder.key == sk;
-
-                // Sub-row hover/drag surface centered in group surface
-                const float bgW = max(0.f, (kRailSubRowH - 2.f) + expProg * ((colW - 16.f) - (kRailSubRowH - 2.f)));
-                const float bgX = round(6.f + (colW - bgW) / 2.f);
-                if (isSubDrag)
-                    place(*box(*drawer, selectedFill, 4.f), bgX, sy + 1.f, bgW, kRailSubRowH - 2.f);
-                addAction(*drawer, {bgX, sy + 1.f, bgW, kRailSubRowH - 2.f},
-                          {SAction::RailSubItem, i, Audio::Output, uint32_t(si), sk}, 4.f, SRegion::Rail);
-
-                // Left 4px sub-mark on main TrailIndicator cross-axis (rail x=4 -> drawer x=0)
-                const float markH = isExp ? 10.f : 4.f;
-                auto *sm = box(*drawer, (isAct || isSubDrag) ? accent : secondary, 2.f);
-                sm->setOpacity(((isAct || isSubDrag) ? 1.f : (isExp ? 0.70f : 0.45f)) * drawerAlpha);
-                place(*sm, 0.f, round(sy + (kRailSubRowH - markH) / 2.f), 4.f, markH);
-
-                // 20x20 sub icon mirroring main nav icon x
-                if (def.iconPath && *def.iconPath) {
-                    auto *ic = sidebarSvg(*drawer, r, def.iconPath, 20.f, (isAct || isSubDrag) ? accent : look.inactive);
-                    ic->setOpacity(drawerAlpha);
-                    ic->setPosition(round(6.f + 15.f + 10.f * expProg), round(sy + (kRailSubRowH - 20.f) / 2.f));
-                }
-
-                // 11px sub label (fading in when expProg > 0.35)
-                if (expProg > 0.35f) {
-                    const float textAlpha = clamp((expProg - 0.35f) / 0.65f, 0.f, 1.f) * drawerAlpha;
-                    auto *sl = line(*drawer, r, def.label, 6.f + 60.f, sy + kRailSubRowH / 2.f,
-                                    max(1.f, colW - 66.f), 11.f, isAct ? FontWeight::Bold : FontWeight::Normal, false,
-                                    (isAct || isSubDrag) ? inkColor : look.inactive);
-                    sl->setOpacity(textAlpha);
-                }
-            }
-            originX = 0.f;
-            originY = savedOy;
-        }
-
-        curY += kRailNavH + subH + 4.f;
-    }
-
-    // Left-edge 4px TrailIndicator at x = 4 on the stable 46+4 pitch (LazerRailSidebar.qml)
-    railTrail.pulse.mount(*railNode, look, 2.f, true);
-    const float markTargetY = kRailContentTop + float(pageIdx) * kRailNavPitch + 11.f;
-    railTrail.target(pageIdx, markTargetY, reduce);
-    railMark = box(*railNode, accent, 2.f);
-    railTrail.paint(*railMark, 4.f, 24.f, 4.f, true, look.light);
-
-    // Bottom action stack (bottomMargin: 12): contextual page actions above Collapse toggle
-    auto bottomActionBtn = [&](float y, float slotFrac, string_view iconSvg, string_view labelTxt, SAction act,
-                               bool active = false, bool busy = false) {
-        const float slotH = round(44.f * clamp(slotFrac, 0.f, 1.f));
-        if (slotH < 2.f)
-            return;
-        auto *slot = child<Node>(*railNode);
-        place(*slot, 0.f, y, rw, slotH);
-        slot->setClipChildren(slotH < 43.f);
-        slot->setOpacity(clamp(slotFrac, 0.f, 1.f));
-        const float savedOy = originY;
-        originY = y;
-        if (active)
-            place(*box(*slot, selectedFill, 12.f), 12.f, 0.f, max(1.f, rw - 24.f), 40.f);
-        act.origin = SAction::Shortcut;
-        if (!busy)
-            addAction(*slot, {12.f, 0.f, max(1.f, rw - 24.f), 40.f}, std::move(act), 12.f, SRegion::Rail);
-        const float ix = round(10.f + 15.f + 10.f * expProg);
-        if (busy)
-            addSpinner(*slot, ix + 1.f, 11.f, 18.f);
-        else
-            sidebarSvg(*slot, r, iconSvg, 20.f, active ? accent : secondary)->setPosition(ix, 10.f);
-        if (expProg > 0.02f && !labelTxt.empty()) {
-            auto *bl = line(*slot, r, labelTxt, 10.f + 60.f, 20.f, max(1.f, rw - 82.f), 12.f, FontWeight::Normal,
-                            false, active ? inkColor : secondary);
-            bl->setOpacity(expProg);
-        }
-        originY = savedOy;
-    };
-
-    float botY = H - 12.f - 40.f;
-    // Always-present Collapse button at very bottom
-    addAction(*railNode, {12.f, botY, max(1.f, rw - 24.f), 40.f}, {SAction::ToggleRail}, 12.f, SRegion::Rail);
-    svg(*railNode, r, railExpanded ? "chevron-right.svg" : "chevron-left.svg", 20.f, secondary)
-        ->setPosition(round((rw - 20.f) / 2.f), round(botY + 10.f));
-
-    // Contextual animated bottom slots stacked upward above Collapse
-    if (btScanSlotT.current > 0.01f) {
-        const float hSlot = round(44.f * btScanSlotT.current);
-        botY -= hSlot;
-        const bool scanning = host.devices.bluetooth.scanning;
-        bottomActionBtn(botY, btScanSlotT.current, "icons/search.svg", scanning ? "正在扫描…" : "扫描设备",
-                        {SAction::BtScan}, scanning, scanning);
-    }
-    if (netScanSlotT.current > 0.01f) {
-        const float hSlot = round(44.f * netScanSlotT.current);
-        botY -= hSlot;
-        const bool scanning = host.devices.network.scanning;
-        bottomActionBtn(botY, netScanSlotT.current, "icons/search.svg", scanning ? "正在扫描…" : "扫描网络",
-                        {SAction::WifiScan}, scanning, scanning);
-    }
-    if (clearSlotT.current > 0.01f) {
-        const float hSlot = round(44.f * clearSlotT.current);
-        botY -= hSlot;
-        bottomActionBtn(botY, clearSlotT.current, "icons/check.svg", "清空通知", {SAction::ClearAll});
-    }
-    if (dndSlotT.current > 0.01f) {
-        const float hSlot = round(44.f * dndSlotT.current);
-        botY -= hSlot;
-        const bool dnd = host.notices->dnd;
-        bottomActionBtn(botY, dndSlotT.current, dnd ? "icons/bell-off.svg" : "icons/bell.svg", "勿扰模式",
-                        {SAction::Dnd}, dnd);
-    }
-
-    // Carry over hover / slider animations across live refreshes
-    for (auto &old : previous) {
+    for (auto &old : previousRegions) {
         if (!old.level.current && !old.level.to && !old.slider.track)
             continue;
         auto it = ranges::find(regions, old.action, &SRegion::action);
@@ -1109,143 +691,145 @@ void RightSidebar::Impl::rebuild(Renderer &r) {
                 it->slider.follow(old.slider, reduce);
         }
     }
+    previousRegions.clear();
 }
 
-const RightSidebar::Impl::SRegion *RightSidebar::Impl::hit() const {
-    if (!contentNode || !railNode)
-        return nullptr;
-    const float cx = contentNode->x(), rx = railNode->x();
-    const float rw = railNode->width();
-    const bool onRail = px >= rx && px < rx + rw && py >= 0.f && py < float(self.height());
-    const bool onContent = !onRail && px >= cx && px < cx + kContentW && py >= 0.f && py < float(self.height());
-    const bool drawerOpen = drawerKind != SubDrawerKind::None && drawerT.current > 0.5f;
+void RightSidebar::Impl::onLookChanged(const SidebarColors &c) {
+    look = c.look;
+    panelBg = c.panelBg;
+    sectionBg = c.sectionBg;
+    cardBg = c.cardBg;
+    actionBg = c.actionBg;
+    actionHover = c.actionHover;
+    primaryHover = c.primaryHover;
+    dividerCol = c.dividerCol;
+    inkColor = c.inkColor;
+    secondary = c.secondary;
+    accent = c.accent;
+    selectedFill = c.selectedFill;
+    notifRailBg = c.notifRailBg;
+    greenCol = c.greenCol;
+    amberCol = c.amberCol;
+    errorCol = c.errorCol;
+    reduce = c.reduce;
+}
 
-    // Reverse scan so later-registered overlays (close buttons, action chips, sub-drawer controls) win over card bodies
-    for (auto it = regions.rbegin(); it != regions.rend(); ++it) {
-        const auto &reg = *it;
-        if (reg.layer == SRegion::Rail) {
-            if (!onRail)
-                continue;
-            if (reg.rect.contains(px - rx, py))
-                return &reg;
-            continue;
-        }
-        if (!onContent)
-            continue;
-        const float localX = px - cx;
-        if (reg.layer == SRegion::Header) {
-            if (py < kTitleBandH && reg.rect.contains(localX, py))
-                return &reg;
-            continue;
-        }
-        if (py < kTitleBandH)
-            continue;
-        if (drawerOpen) {
-            if (reg.layer != SRegion::Drawer)
-                continue;
-            if (reg.rect.contains(localX, py))
-                return &reg;
-        } else {
-            if (reg.layer != SRegion::Content)
-                continue;
-            if (reg.rect.contains(localX, py))
-                return &reg;
+void RightSidebar::Impl::onBeforeCrossPageSearch() {
+    if (!host.audio)
+        host.audio = make_unique<Audio>();
+}
+
+vector<SearchHit> RightSidebar::Impl::searchPage(int idx, string_view foldedQuery) {
+    switch (idx) {
+    case 0: return searchNotifications(foldedQuery);
+    case 1: return searchAudio(foldedQuery);
+    case 2: return searchNetwork(foldedQuery);
+    case 3: return searchBluetooth(foldedQuery);
+    case 4: return searchBattery(foldedQuery);
+    case 5: return searchCalendar(foldedQuery);
+    default: return {};
+    }
+}
+
+void RightSidebar::Impl::onSearchQueryChanged(string_view foldedQuery) {
+    if (!foldedQuery.empty() && drawerKind != SubDrawerKind::None)
+        closeDrawer();
+}
+
+void RightSidebar::Impl::onJumpToHit(const SearchHit &hit) {
+    if (hit.pageIdx == 0) {
+        if (hit.sectionKey == "sticky")
+            stickyOnly = false; // show full list so jumped card is guaranteed visible
+        if (hit.rowIndex > 0)
+            pendingNoticeJumpId = uint32_t(hit.rowIndex);
+    } else if (hit.pageIdx == 5 && !hit.targetDate.empty()) {
+        int y = 0, m = 0, day = 0;
+        if (sscanf(hit.targetDate.c_str(), "%d-%d-%d", &y, &m, &day) == 3 && y > 0 && m >= 1 && m <= 12) {
+            viewYear = y;
+            viewMonth = m;
+            selectedDate = hit.targetDate;
         }
     }
-    return nullptr;
 }
 
-void RightSidebar::Impl::prepare() {
-    UiPhaseScope scope(UiPhase::Layout);
-    reduce = host.hostLook ? host.hostLook->reduce : reducedMotion();
-    const float revDur = max(1.f, settingsSlide * fabsf(reveal.to - reveal.from));
-    moving = closing ? reveal.advance(revDur, reduce, Ease::InQuad)
-                     : reveal.advance(revDur, reduce, Ease::OutQuint);
+void RightSidebar::Impl::onPageSwitched(int /*oldPage*/, int newPage) {
+    followingFold = FoldCount;
+    closeDrawer();
+    setActiveField(TextField::None);
+    resetWifiForms();
+    clockInit = false;
+    if ((newPage == 1 || newPage == 3) && !host.audio)
+        host.audio = make_unique<Audio>();
+    if (newPage == 4 && host.standalone)
+        host.standalone->refreshBatteryDetails();
+}
 
+void RightSidebar::Impl::onOpen(int idx) {
+    if ((idx == 1 || idx == 3) && !host.audio)
+        host.audio = make_unique<Audio>();
+    if (idx == 4 && host.standalone)
+        host.standalone->refreshBatteryDetails();
+    drawerKind = SubDrawerKind::None;
+    closingDrawerKind = SubDrawerKind::None;
+    drawerT.jump(0.f);
+    activeField = TextField::None;
+    resetWifiForms();
+    clockInit = false;
+    ensureCalendarNow();
+}
+
+void RightSidebar::Impl::onClose() {
+    if (clearingAll) {
+        clearingAll = false;
+        clearQueue.clear();
+    }
+    dragAction.reset();
+    pressed.reset();
+    activeField = TextField::None;
+    resetWifiForms();
+    releaseLegacyEditor();
+}
+
+void RightSidebar::Impl::onPrepareBegin(bool &movingOut, bool &needRebuild) {
+    moving = false;
     for (auto &slide : folds) {
         if (slide.current != slide.to) {
-            moving |= slide.advance(slowMs, reduce, Ease::OutCubic);
-            dirty = true;
+            movingOut |= slide.advance(slowMs, reduce, Ease::OutCubic);
+            needRebuild = true;
         }
     }
     for (auto *slide : {&profileSlide, &energySlide}) {
         if (slide->current != slide->to) {
-            moving |= slide->advance(barFillSettle, reduce);
-            dirty = true;
+            movingOut |= slide->advance(barFillSettle, reduce);
+            needRebuild = true;
         }
     }
-    if (railW.to != railW.current) {
-        moving |= railW.advance(scrollMs, reduce, Ease::OutQuint);
-        dirty = true;
-    }
-    if (scrollT.to != scrollT.current) {
-        moving |= scrollT.advance(scrollMs, reduce, Ease::OutQuint);
-        dirty = true;
-    }
     if (drawerScrollT.to != drawerScrollT.current) {
-        moving |= drawerScrollT.advance(scrollMs, reduce, Ease::OutQuint);
-        dirty = true;
+        movingOut |= drawerScrollT.advance(scrollMs, reduce, Ease::OutQuint);
+        needRebuild = true;
     }
     if (drawerT.to != drawerT.current) {
-        moving |= drawerT.advance(slowMs, reduce, Ease::OutQuint);
+        movingOut |= drawerT.advance(slowMs, reduce, Ease::OutQuint);
         if (drawerT.current <= 0.005f && drawerT.to <= 0.f) {
             drawerKind = SubDrawerKind::None;
             closingDrawerKind = SubDrawerKind::None;
-            dirty = true;
+            needRebuild = true;
         }
     }
 
-    // Rail sub-drawer & contextual bottom slot animations (240ms OutQuint)
-    for (int i = 0; i < 6; ++i) {
-        if (railSubT[i].to != railSubT[i].current) {
-            moving |= railSubT[i].advance(slowMs, reduce, Ease::OutQuint);
-            dirty = true;
-        }
-    }
-    for (Tween *slot : {&dndSlotT, &clearSlotT, &netScanSlotT, &btScanSlotT}) {
-        if (slot->to != slot->current) {
-            moving |= slot->advance(slowMs, reduce, Ease::OutQuint);
-            dirty = true;
-        }
-    }
-
-    // Collapsible sections drawer & chevron & rail-jump flash animations
-    for (auto &[key, st] : sectionStates[pageIdx]) {
-        if (st.openT.to != st.openT.current) {
-            moving |= st.openT.advance(slowMs, reduce, Ease::OutQuint);
-            dirty = true;
-        }
-        if (st.chevronT.to != st.chevronT.current) {
-            moving |= st.chevronT.advance(medium, reduce, Ease::OutQuint);
-            dirty = true;
-        }
-        if (st.flashStart) {
-            if (elapsed(st.flashStart) < clickFlashDuration) {
-                moving = true;
-                dirty = true;
-            } else {
-                st.flashStart = 0;
-                dirty = true;
-            }
-        }
-    }
-
-    // Staggered Clear-All fling dispatch (40ms step). Notices were already cleared on click;
-    // waiting cards stay frozen at their original viewport-local Y until their turn to drop.
     const long long nowUs = micros();
     if (clearingAll) {
         if (!clearQueue.empty() && nowUs >= clearNextUs) {
             auto [entry, screenY] = std::move(clearQueue.front());
             clearQueue.erase(clearQueue.begin());
             startNotificationFling(entry, screenY, true);
-            clearNextUs = nowUs + 40000LL; // 40ms settingsSidebarStagger
+            clearNextUs = nowUs + 40000LL;
         }
         if (clearQueue.empty() && flingingCards.empty()) {
             clearingAll = false;
-            clearTailUs = 0;
-            dirty = true;
+            needRebuild = true;
         } else {
-            moving = true;
+            movingOut = true;
         }
     }
 
@@ -1257,14 +841,13 @@ void RightSidebar::Impl::prepare() {
             insertText(value.c_str());
         }
     }
-    // Active blinking text caret keeps ticking smoothly when a text field is focused
     if (activeField != TextField::None) {
-        moving = true;
+        movingOut = true;
         static long long lastBlinkHalfSec = 0;
         const long long halfSec = (nowUs - caretStartUs) / 500000LL;
         if (halfSec != lastBlinkHalfSec) {
             lastBlinkHalfSec = halfSec;
-            dirty = true;
+            needRebuild = true;
         }
     }
 
@@ -1274,70 +857,18 @@ void RightSidebar::Impl::prepare() {
             return ranges::none_of(host.notices->history, [&](const Notices::Entry &n) { return n.id == id; });
         });
         if (pendingRemoveIds.size() != before)
-            dirty = true;
+            needRebuild = true;
     }
+}
 
-    if (dirty)
-        rebuild(self.renderTarget().renderer());
-    if (!contentNode || !railNode)
-        return;
-
-    syncInputRegion();
-
-    const float W = float(self.width());
-    const float p = reduce ? (closing ? 0.f : 1.f) : reveal.current;
-    const float rw = round(railW.current);
-    const float panelW = kContentW + rw;
-
-    // Exact QuickShell TwoLayerPopup horizontal formula (zero content delay, full opacity):
-    // rail leads from right edge; content starts railW further right and overtakes underneath rail.
-    const float railX = W - rw * p;
-    const float contentX = (W - panelW) + (2.f * panelW - kContentW) * (1.f - p);
-    railNode->setPosition(round(railX), 0.f);
-    contentNode->setPosition(round(contentX), 0.f);
-
-    // Pinned 52px title vertical swap (320ms OutCubic, ±18px)
-    if (titleSwapT.current < 1.f) {
-        moving |= titleSwapT.advance(page, reduce, Ease::OutCubic);
-        const float tp = titleSwapT.current;
-        if (outTitleLbl) {
-            const float outAlpha = max(0.f, 1.f - tp * 1.6f);
-            outTitleLbl->setOpacity(outAlpha);
-            outTitleLbl->setPosition(16.f, round(kTitleBandH / 2.f - outTitleLbl->height() / 2.f -
-                                                 float(pageSlideSign) * 18.f * tp));
-        }
-        if (inTitleLbl) {
-            inTitleLbl->setOpacity(tp);
-            inTitleLbl->setPosition(16.f, round(kTitleBandH / 2.f - inTitleLbl->height() / 2.f +
-                                                float(pageSlideSign) * 18.f * (1.f - tp)));
-        }
-        if (titleSwapT.current >= 1.f)
-            outgoingTitle.clear();
-    }
-
-    // 600ms Linear master 2D stagger wave (x: +20px, y: slideSign * 28px, opacity: 0->1)
-    if (waveT.current < 1.f) {
-        const float age = elapsed(waveT.start);
-        const float nextP = reduce ? 1.f : unit(age / settingsSlide);
-        waveT.current = nextP;
-        if (nextP < 1.f)
-            moving = true;
-        for (const auto &ws : waveSlots) {
-            const float e = staggerEase(nextP, ws.slot);
-            const float dx = reduce ? 0.f : 20.f * (1.f - e);
-            const float dy = reduce ? 0.f : float(pageSlideSign) * 28.f * (1.f - e);
-            ws.node->setOpacity(e);
-            ws.node->setPosition(round(ws.baseX + dx), round(ws.baseY + dy));
-        }
-    }
-
-    // Horizontal slide-in sub-drawer position
+void RightSidebar::Impl::updateOverlays(float topChromeH, float /*viewH*/, bool &movingOut) {
+    movingOut |= moving;
     if (drawerNode) {
         const float dp = reduce ? drawerT.to : drawerT.current;
         drawerNode->setPosition(round(kContentW * (1.f - dp)), 0.f);
     }
 
-    // Toss-up then parabolic gravity drop for dismissed notification cards (600ms InQuad, ~125ms apex)
+    const long long nowUs = micros();
     if (!flingingCards.empty()) {
         bool anyFinished = false;
         for (auto &fc : flingingCards) {
@@ -1361,31 +892,17 @@ void RightSidebar::Impl::prepare() {
             erase_if(flingingCards, [&](const FlingCard &fc) {
                 const float age = float(nowUs - fc.startUs) * 0.001f;
                 if (reduce || age >= notificationFlingFade) {
-                    // Keep the id in pendingRemoveIds until the async Notices worker drops it.
                     flingingIds.erase(fc.entry.id);
                     return true;
                 }
                 return false;
             });
-            dirty = true;
+            shell->markDirty();
         }
-        moving = true;
+        movingOut = true;
     }
 
-    // Left-edge 4px TrailIndicator at x = 4
-    if (railMark)
-        moving |= railTrail.paint(*railMark, 4.f, 24.f, 4.f, true, look.light);
-
-    // Spinning scan indicators
-    if (!spinNodes.empty() && !reduce) {
-        const float angle = fmodf(elapsed(spinStart) * 0.001f, 1.f) * 6.2831853f;
-        for (auto *sp : spinNodes)
-            sp->setRotation(angle);
-        moving = true;
-    }
-
-    // Rolling clock digits on Calendar page
-    if (pageIdx == 5) {
+    if (shell->activePageIndex() == 5) {
         for (auto &cd : clockDigits) {
             if (!cd.active)
                 continue;
@@ -1397,58 +914,150 @@ void RightSidebar::Impl::prepare() {
                 cd.current = float(cd.target);
                 cd.active = false;
             } else {
-                moving = true;
+                movingOut = true;
             }
         }
     }
 
-    // Hover, press scale, off-toggle hover border, slider ticks & click flashes
-    const auto *hovered = hit();
+    const float cx = shell->contentNode() ? shell->contentNode()->x() : 0.f;
+    const auto *hovered = shell->inCrossPageSearch() ? nullptr : hit(cx, topChromeH);
+    const bool closing = shell->isClosing();
     for (auto &reg : regions) {
         reg.level.target(hovered == &reg ? 1.f : 0.f);
-        moving |= reg.level.advance(fast, reduce);
+        movingOut |= reg.level.advance(fast, reduce);
         reg.hover->setOpacity(reg.level.current);
         if (reg.pressNode) {
             reg.pressT.target(!reduce && pressed == reg.action ? .985f : 1.f);
-            moving |= reg.pressT.advance(fast, reduce);
+            movingOut |= reg.pressT.advance(fast, reduce);
             reg.pressNode->setScale(reg.pressT.current);
         }
-        if (reg.toggleSw.track && !reg.toggleChecked) {
+        if (reg.toggleSw.track && !reg.toggleChecked)
             ui_controls::syncSwitch(reg.toggleSw, reg.toggleX, reg.toggleY, false, look, reg.level.current);
-        }
         if (reg.slider.track) {
-            moving |= reg.slider.draw(reg.pulse, look, reduce || closing);
+            movingOut |= reg.slider.draw(reg.pulse, look, reduce || closing);
             continue;
         }
         if (!reduce && !closing && flash == reg.action && elapsed(flashStart) < clickFlashDuration) {
             if (!reg.pulse.wash)
                 reg.pulse.mount(*reg.overlay, look, reg.radius);
             reg.pulse.start = flashStart;
-            moving |= reg.pulse.draw(reg.hover->x(), reg.hover->y(), reg.rect.w, reg.rect.h);
+            movingOut |= reg.pulse.draw(reg.hover->x(), reg.hover->y(), reg.rect.w, reg.rect.h);
         } else if (reg.pulse.start) {
             reg.pulse.cancel();
         }
     }
+}
 
-    if (closing && !moving && reveal.current <= 0.001f)
-        finished = true;
-    self.requestRedraw();
+bool RightSidebar::Impl::hitTestOverlay(float contentLocalX, float sy, float topChromeH) const {
+    return drawerKind != SubDrawerKind::None && drawerT.current > 0.5f && contentLocalX >= 0.f &&
+           contentLocalX < kContentW && sy >= topChromeH;
+}
+
+const RightSidebar::Impl::SRegion *RightSidebar::Impl::hit(float contentX, float topChromeH) const {
+    if (px < contentX || px >= contentX + kContentW || py < topChromeH || py >= float(shell->height()))
+        return nullptr;
+    const float localX = px - contentX;
+    const bool drawerOpen = drawerKind != SubDrawerKind::None && drawerT.current > 0.5f;
+    for (auto it = regions.rbegin(); it != regions.rend(); ++it) {
+        const auto &reg = *it;
+        if (drawerOpen ? (reg.layer != SRegion::Drawer) : (reg.layer != SRegion::Content))
+            continue;
+        if (reg.rect.contains(localX, py))
+            return &reg;
+    }
+    return nullptr;
 }
 
 void RightSidebar::Impl::adjustSlider(const SAction &a, const SRect &r) {
-    if (!contentNode)
+    auto *cn = shell->contentNode();
+    if (!cn)
         return;
-    const float localX = px - contentNode->x();
+    const float localX = px - cn->x();
     constexpr float rangePad = 8.f;
     const float frac = unit((localX - (r.x + rangePad)) / max(1.f, r.w - 2.f * rangePad));
     if (a.type == SAction::Volume) {
         if (auto *d = findAudio(a.kind, a.device); d && d->volumeWritable)
             host.audio->setVolume(a.kind, a.device, lround(frac * 150.f));
     } else if (a.type == SAction::ChargeLimitSlider) {
-        const int raw = 60 + int(lround(frac * 8.f)) * 5; // 60..100 step 5
+        const int raw = 60 + int(lround(frac * 8.f)) * 5;
         if (host.standalone)
             host.standalone->setChargeLimitPercent(clamp(raw, 60, 100));
     }
+}
+
+bool RightSidebar::Impl::handlePointer(const PointerEvent &e, float contentX, float topChromeH, float /*viewH*/) {
+    using P = PointerEvent::Type;
+    px = e.sx;
+    py = e.sy;
+    const auto *h = hit(contentX, topChromeH);
+    if (e.type == P::Button && e.button == BTN_LEFT) {
+        if (e.pressed) {
+            if (h) {
+                pressed = h->action;
+                if (h->action.type == SAction::Volume || h->action.type == SAction::ChargeLimitSlider) {
+                    dragAction = h->action;
+                    dragRect = h->rect;
+                    adjustSlider(h->action, h->rect);
+                }
+                return true;
+            }
+            if (activeField != TextField::None) {
+                setActiveField(TextField::None);
+                return true;
+            }
+        } else {
+            if (dragAction) {
+                adjustSlider(*dragAction, dragRect);
+                dragAction.reset();
+                pressed.reset();
+                return true;
+            }
+            if (h && pressed == h->action) {
+                const auto act = h->action;
+                pressed.reset();
+                invoke(act);
+                return true;
+            }
+            pressed.reset();
+        }
+    } else if (e.type == P::Motion && dragAction) {
+        adjustSlider(*dragAction, dragRect);
+        return true;
+    }
+    return false;
+}
+
+bool RightSidebar::Impl::handleWheel(float delta, float sx, float sy, float contentX, float topChromeH) {
+    px = sx;
+    py = sy;
+    followingFold = FoldCount;
+    const auto *h = hit(contentX, topChromeH);
+    if (h && h->action.type == SAction::FocusField &&
+        (TextField(h->action.id) == TextField::ChargeStart || TextField(h->action.id) == TextField::ChargeEnd)) {
+        invoke({SAction::ChargeScheduleStep, delta > 0.f ? -1 : 1, Audio::Output, 0,
+                TextField(h->action.id) == TextField::ChargeStart ? "start" : "end"});
+        return true;
+    }
+    if (h && h->action.type == SAction::Volume) {
+        if (auto *dev = findAudio(h->action.kind, h->action.device); dev && dev->volumeWritable) {
+            host.audio->setVolume(h->action.kind, h->action.device,
+                                  clamp(dev->volume + (delta > 0.f ? -1 : 1) * host.config.volumeStep, 0, 150));
+            return true;
+        }
+    }
+    if (drawerKind != SubDrawerKind::None && drawerT.current > 0.5f) {
+        drawerScrollT.target(clamp(drawerScrollT.to + (delta > 0.f ? 1.f : -1.f) * 80.f, 0.f, drawerMaxScroll));
+        return true;
+    }
+    return false;
+}
+
+bool RightSidebar::Impl::handleKey(const KeyboardEvent &e) { return handleLegacyKey(e); }
+
+void RightSidebar::Impl::onPointerLeave() {
+    px = py = -1.f;
+    pressed.reset();
+    dragAction.reset();
 }
 
 void RightSidebar::Impl::openDrawer(SubDrawerKind kind) {
@@ -1457,15 +1066,13 @@ void RightSidebar::Impl::openDrawer(SubDrawerKind kind) {
     drawerScrollT.jump(0.f);
     drawerT.jump(reduce ? 1.f : 0.f);
     drawerT.target(1.f);
-    dirty = true;
-    self.requestUpdate();
+    shell->markDirty();
 }
 
 void RightSidebar::Impl::closeDrawer() {
     if (drawerKind == SubDrawerKind::None)
         return;
-    activeField = TextField::None;
-    syncKeyboardMode();
+    setActiveField(TextField::None);
     if (reduce) {
         drawerKind = SubDrawerKind::None;
         closingDrawerKind = SubDrawerKind::None;
@@ -1473,8 +1080,7 @@ void RightSidebar::Impl::closeDrawer() {
     } else {
         drawerT.target(0.f);
     }
-    dirty = true;
-    self.requestUpdate();
+    shell->markDirty();
 }
 
 void RightSidebar::Impl::startNotificationFling(const Notices::Entry &entry, float startY, bool fromClearAll) {
@@ -1487,20 +1093,20 @@ void RightSidebar::Impl::startNotificationFling(const Notices::Entry &entry, flo
     fc.startX = 20.f;
     fc.startY = startY;
     const float hFrac = float((entry.id * 2654435761u) & 0xFFu) / 255.f;
-    fc.vx = -0.35f - hFrac * 0.45f; // -0.35..-0.80 px/ms matching osu fling
+    fc.vx = -0.35f - hFrac * 0.45f;
     fc.vy = flingInitialVy;
     fc.startUs = fc.lastUs = micros();
     fc.fromClearAll = fromClearAll;
     flingingCards.push_back(std::move(fc));
-    dirty = true;
-    self.requestUpdate();
+    shell->markDirty();
 }
 
 void RightSidebar::Impl::startClearAllAnimated() {
     if (clearingAll)
         return;
     vector<pair<Notices::Entry, float>> vis;
-    const float viewH = max(1.f, float(self.height()) - kTitleBandH);
+    const float viewH = max(1.f, float(shell->height()) - shell->topChromeHeight());
+    const float curScroll = shell->scrollY();
     for (const auto &n : host.notices->history) {
         if (flingingIds.contains(n.id) || pendingRemoveIds.contains(n.id))
             continue;
@@ -1510,24 +1116,20 @@ void RightSidebar::Impl::startClearAllAnimated() {
         if (auto it = notifCardY.find(n.id); it != notifCardY.end()) {
             const float y = it->second;
             const float ch = cardHeight(n);
-            if (y + ch > scrollT.current && y < scrollT.current + viewH)
-                vis.push_back({n, y - scrollT.current});
+            if (y + ch > curScroll && y < curScroll + viewH)
+                vis.push_back({n, y - curScroll});
         }
     }
     ranges::sort(vis, [](const auto &a, const auto &b) { return a.second < b.second; });
-    // Clear immediately so offscreen cards vanish at once, while visible cards drop in place.
     host.notices->clear();
     if (vis.empty() || reduce) {
-        dirty = true;
-        self.requestUpdate();
+        shell->markDirty();
         return;
     }
     clearingAll = true;
     clearQueue = std::move(vis);
     clearNextUs = micros();
-    clearTailUs = 0;
-    dirty = true;
-    self.requestUpdate();
+    shell->markDirty();
 }
 
 string *RightSidebar::Impl::fieldBuffer(TextField f) {
@@ -1550,41 +1152,24 @@ string *RightSidebar::Impl::fieldBuffer(TextField f) {
 
 void RightSidebar::Impl::submitActiveField() {
     switch (activeField) {
-    case TextField::WifiPassword:
-        invoke({SAction::WifiPwSubmit});
-        break;
+    case TextField::WifiPassword: invoke({SAction::WifiPwSubmit}); break;
     case TextField::HiddenSsid:
-        activeField = TextField::HiddenPassword;
-        caretStartUs = micros();
-        dirty = true;
+        setActiveField(TextField::HiddenPassword);
         break;
-    case TextField::HiddenPassword:
-        invoke({SAction::HiddenSubmit});
-        break;
+    case TextField::HiddenPassword: invoke({SAction::HiddenSubmit}); break;
     case TextField::ProfileAddresses:
     case TextField::ProfileGateway:
-    case TextField::ProfileDns:
-        invoke({SAction::ProfileSave});
-        break;
-    case TextField::BtAlias:
-        invoke({SAction::BtAliasSave});
-        break;
+    case TextField::ProfileDns: invoke({SAction::ProfileSave}); break;
+    case TextField::BtAlias: invoke({SAction::BtAliasSave}); break;
     case TextField::EventTitle:
         if (!newEventTitle.empty())
             invoke({SAction::CalAddEventSave});
         break;
-    case TextField::EventTime:
-        invoke({SAction::CalAddEventSave});
-        break;
-    case TextField::TickTickUrl:
-        invoke({SAction::TickTickAddUrl});
-        break;
+    case TextField::EventTime: invoke({SAction::CalAddEventSave}); break;
+    case TextField::TickTickUrl: invoke({SAction::TickTickAddUrl}); break;
     case TextField::ChargeStart:
-    case TextField::ChargeEnd:
-        invoke({SAction::ChargeScheduleSave});
-        break;
-    default:
-        break;
+    case TextField::ChargeEnd: invoke({SAction::ChargeScheduleSave}); break;
+    default: break;
     }
 }
 
@@ -1601,8 +1186,48 @@ void RightSidebar::Impl::resetWifiForms() {
 void RightSidebar::Impl::setFold(Fold id, bool open) {
     folds[id].target(open ? 1.f : 0.f);
     followingFold = open ? id : FoldCount;
-    dirty = true;
-    self.requestUpdate();
+    shell->markDirty();
+}
+
+void RightSidebar::Impl::setActiveField(TextField f) {
+    activeField = f;
+    caretStartUs = micros();
+    if (f != TextField::None) {
+        shell->claimLegacyEditor();
+        syncEditor();
+    } else {
+        releaseLegacyEditor();
+        if (shell->editorOwner() == SidebarShell::EditorOwner::LegacyPageClient)
+            shell->releaseEditor();
+    }
+    shell->markDirty();
+}
+
+void RightSidebar::Impl::exitInlineEditor() {
+    powerError.clear();
+    if (activeField == TextField::ChargeStart || activeField == TextField::ChargeEnd) {
+        chargeStartInput = host.devices.battery.chargeScheduleStart;
+        chargeEndInput = host.devices.battery.chargeScheduleEnd;
+    }
+    setActiveField(TextField::None);
+}
+
+void RightSidebar::Impl::closeSubDrawerOrConfirm() {
+    if (confirmDelete) {
+        confirmDelete = false;
+        shell->markDirty();
+        return;
+    }
+    if (drawerKind != SubDrawerKind::None)
+        closeDrawer();
+}
+
+void RightSidebar::Impl::releaseLegacyEditor() {
+    activeField = TextField::None;
+    editingField = TextField::None;
+    composition.clear();
+    if (auto *ime = wayland.textInputService())
+        ime->clearFocusedClient(this);
 }
 
 void RightSidebar::Impl::invoke(const SAction &a) {
@@ -1610,129 +1235,23 @@ void RightSidebar::Impl::invoke(const SAction &a) {
         confirmDelete = false;
     flash = a;
     flashStart = micros();
-    self.requestUpdate();
+    shell->requestUpdate();
 
     switch (a.type) {
-    case SAction::Close:
-        self.hide();
-        break;
-    case SAction::ToggleRail:
-        railExpanded = !railExpanded;
-        railW.target(railExpanded ? kRailExpandedW : kRailCollapsedW);
-        saveRailExpanded();
-        self.requestUpdate();
-        break;
-    case SAction::NavPage:
-        if (a.id >= 0 && a.id < int(kPages.size())) {
-            if (a.id == pageIdx) {
-                // QuickShell: re-clicking active page toggles rail expansion!
-                invoke({SAction::ToggleRail});
-                return;
-            }
-            pageSlideSign = a.id >= pageIdx ? 1 : -1;
-            outgoingTitle = kPages[pageIdx].title;
-            pageIdx = a.id;
-            followingFold = FoldCount;
-            closeDrawer();
-            activeField = TextField::None;
-            syncKeyboardMode();
-            scrollT.jump(0.f);
-            jumpedSectionKey.clear();
-            jumpedSeen = false;
-            resetWifiForms();
-            clockInit = false;
-            titleSwapT.jump(reduce ? 1.f : 0.f);
-            titleSwapT.target(1.f);
-            waveT.jump(reduce ? 1.f : 0.f);
-            waveT.start = micros();
-            waveT.target(1.f);
-            for (int i = 0; i < 6; ++i)
-                railSubT[i].target(i == pageIdx ? 1.f : 0.f);
-            dndSlotT.target(pageIdx == 0 ? 1.f : 0.f);
-            clearSlotT.target(pageIdx == 0 ? 1.f : 0.f);
-            netScanSlotT.target(pageIdx == 2 ? 1.f : 0.f);
-            btScanSlotT.target(pageIdx == 3 ? 1.f : 0.f);
-            if ((pageIdx == 1 || pageIdx == 3) && !host.audio)
-                host.audio = make_unique<Audio>();
-            if (pageIdx == 4 && host.standalone)
-                host.standalone->refreshBatteryDetails();
-            dirty = true;
-            self.requestUpdate();
-        }
-        break;
-    case SAction::RailSubItem: {
-        const string &sk = a.key;
-        if (pageIdx == 0) {
-            const bool wantSticky = (sk == "sticky");
-            if (stickyOnly == wantSticky) {
-                invoke({SAction::ToggleRail});
-            } else {
-                stickyOnly = wantSticky;
-                scrollT.jump(0.f);
-                dirty = true;
-            }
-            break;
-        }
-        auto &st = sectionStates[pageIdx][sk];
-        if (st.expanded && jumpedSectionKey == sk) {
-            st.expanded = false;
-            st.openT.target(0.f);
-            st.chevronT.target(1.f);
-            jumpedSectionKey.clear();
-            jumpedSeen = false;
-            dirty = true;
-        } else {
-            if (!st.expanded) {
-                st.expanded = true;
-                st.openT.target(1.f);
-                st.chevronT.target(0.f);
-            }
-            st.flashStart = micros();
-            jumpedSectionKey = sk;
-            jumpedSeen = false;
-            jumpedStartUs = micros();
-            for (const auto &m : sectionMetrics) {
-                if (m.key == sk) {
-                    scrollT.target(clamp(m.topY - 8.f, 0.f, maxScroll));
-                    break;
-                }
-            }
-            dirty = true;
-        }
-        break;
-    }
-    case SAction::SectionHeader: {
-        auto &st = sectionStates[pageIdx][a.key];
-        st.expanded = !st.expanded;
-        st.openT.target(st.expanded ? 1.f : 0.f);
-        st.chevronT.target(st.expanded ? 0.f : 1.f);
-        dirty = true;
-        break;
-    }
-    case SAction::SectionGrip:
-        break;
-    case SAction::Dnd:
-        host.notices->setDnd(!host.notices->dnd);
-        break;
-    case SAction::ClearAll:
-        startClearAllAnimated();
-        break;
-    case SAction::NoticeRead:
-        host.notices->markRead(a.device);
-        break;
+    case SAction::Dnd: host.notices->setDnd(!host.notices->dnd); break;
+    case SAction::ClearAll: startClearAllAnimated(); break;
+    case SAction::NoticeRead: host.notices->markRead(a.device); break;
     case SAction::NoticeDismiss: {
         auto it = ranges::find(host.notices->history, a.device, &Notices::Entry::id);
         if (it != host.notices->history.end()) {
             const float sy = notifCardY.contains(a.device) ? notifCardY[a.device] : 6.f;
             if (!reduce)
-                startNotificationFling(*it, sy - scrollT.current, false);
+                startNotificationFling(*it, sy - shell->scrollY(), false);
             host.notices->remove(a.device);
         }
         break;
     }
-    case SAction::NoticeAction:
-        host.notices->invoke(a.device, a.key);
-        break;
+    case SAction::NoticeAction: host.notices->invoke(a.device, a.key); break;
     case SAction::Device:
         if (host.audio)
             host.audio->setDefault(a.kind, a.device);
@@ -1746,8 +1265,7 @@ void RightSidebar::Impl::invoke(const SAction &a) {
             host.audio->setMuted(a.kind, a.device, !d->muted);
         break;
     case SAction::Volume:
-    case SAction::ChargeLimitSlider:
-        break;
+    case SAction::ChargeLimitSlider: break;
     case SAction::OpenRouteDrawer:
         routeStreamKind = a.kind;
         routeStreamId = a.device;
@@ -1769,9 +1287,7 @@ void RightSidebar::Impl::invoke(const SAction &a) {
         break;
     case SAction::WifiToggle:
         resetWifiForms();
-        activeField = TextField::None;
-        syncKeyboardMode();
-        dirty = true;
+        setActiveField(TextField::None);
         if (host.standalone)
             host.standalone->toggleWifi();
         break;
@@ -1783,10 +1299,7 @@ void RightSidebar::Impl::invoke(const SAction &a) {
         if (a.id == 1 && !a.key.empty()) {
             resetWifiForms();
             wifiPromptSsid = a.key;
-            activeField = TextField::WifiPassword;
-            caretStartUs = micros();
-            syncKeyboardMode();
-            dirty = true;
+            setActiveField(TextField::WifiPassword);
             break;
         }
         if (host.standalone && !a.key.empty())
@@ -1810,10 +1323,7 @@ void RightSidebar::Impl::invoke(const SAction &a) {
             host.standalone->forgetWifi(ssid);
             resetWifiForms();
             wifiPromptSsid = ssid;
-            activeField = TextField::WifiPassword;
-            caretStartUs = micros();
-            syncKeyboardMode();
-            dirty = true;
+            setActiveField(TextField::WifiPassword);
         }
         break;
     case SAction::WifiPwSubmit:
@@ -1822,25 +1332,19 @@ void RightSidebar::Impl::invoke(const SAction &a) {
                 host.standalone->connectWifi(wifiPromptSsid, wifiPassword, false);
             wifiPromptSsid.clear();
             wifiPassword.clear();
-            activeField = TextField::None;
-            syncKeyboardMode();
-            dirty = true;
+            setActiveField(TextField::None);
         }
         break;
     case SAction::WifiPwCancel:
         wifiPromptSsid.clear();
         wifiPassword.clear();
-        activeField = TextField::None;
-        syncKeyboardMode();
-        dirty = true;
+        setActiveField(TextField::None);
         break;
     case SAction::HiddenToggle:
         if (folds[HiddenNetwork].to == 0.f) {
             wifiPromptSsid.clear();
             wifiPassword.clear();
-            activeField = TextField::HiddenSsid;
-            caretStartUs = micros();
-            syncKeyboardMode();
+            setActiveField(TextField::HiddenSsid);
             setFold(HiddenNetwork, true);
             break;
         }
@@ -1855,8 +1359,7 @@ void RightSidebar::Impl::invoke(const SAction &a) {
         }
         hiddenSsid.clear();
         hiddenPassword.clear();
-        activeField = TextField::None;
-        syncKeyboardMode();
+        setActiveField(TextField::None);
         setFold(HiddenNetwork, false);
         break;
     case SAction::WiredProfileToggle:
@@ -1882,11 +1385,11 @@ void RightSidebar::Impl::invoke(const SAction &a) {
         break;
     case SAction::ProfileAutoToggle:
         editProfileAuto = !editProfileAuto;
-        dirty = true;
+        shell->markDirty();
         break;
     case SAction::ProfileMethodSet:
         editProfileMethod = a.key;
-        dirty = true;
+        shell->markDirty();
         break;
     case SAction::ProfileSave:
         if (!profileChanged())
@@ -1900,10 +1403,9 @@ void RightSidebar::Impl::invoke(const SAction &a) {
         if (drawerKind != SubDrawerKind::NetworkProfile || editProfileUuid != a.key)
             break;
         if (!confirmDelete) {
-            activeField = TextField::None;
-            syncKeyboardMode();
+            setActiveField(TextField::None);
             confirmDelete = true;
-            dirty = true;
+            shell->markDirty();
             break;
         }
         confirmDelete = false;
@@ -1955,9 +1457,7 @@ void RightSidebar::Impl::invoke(const SAction &a) {
     case SAction::BtAliasSave:
         if (host.standalone && !btDetailAddr.empty() && !btAliasInput.empty()) {
             host.standalone->setBluetoothAlias(btDetailAddr, btAliasInput);
-            activeField = TextField::None;
-            syncKeyboardMode();
-            dirty = true;
+            setActiveField(TextField::None);
         }
         break;
     case SAction::BtForget:
@@ -1984,16 +1484,14 @@ void RightSidebar::Impl::invoke(const SAction &a) {
         powerError.clear();
         bool changed = false;
         auto result = ConfigStore::update("settings", [&](nlohmann::ordered_json &doc) {
-            changed = a.type == SAction::EnergyModeSet
-                          ? power_policy::applyEnergyModeUpdate(doc, a.key)
-                          : power_policy::applyEnergyOptionToggle(doc, a.key);
+            changed = a.type == SAction::EnergyModeSet ? power_policy::applyEnergyModeUpdate(doc, a.key)
+                                                       : power_policy::applyEnergyOptionToggle(doc, a.key);
         });
-        if (!result.ok || !changed) {
+        if (!result.ok || !changed)
             powerError = "未能保存节能设置";
-        } else if (host.onStandaloneConfigChanged) {
+        else if (host.onStandaloneConfigChanged)
             host.onStandaloneConfigChanged();
-        }
-        dirty = true;
+        shell->markDirty();
         break;
     }
     case SAction::ChargeScheduleToggle:
@@ -2036,7 +1534,8 @@ void RightSidebar::Impl::invoke(const SAction &a) {
                 start = chargeStartInput;
                 end = chargeEndInput;
             }
-            if (start.size() != 5 || end.size() != 5 || !validEventTime(start) || !validEventTime(end) || start == end) {
+            if (start.size() != 5 || end.size() != 5 || !validEventTime(start) || !validEventTime(end) ||
+                start == end) {
                 powerError = "请输入不同的起止时间，如 22:00";
                 return;
             }
@@ -2050,14 +1549,12 @@ void RightSidebar::Impl::invoke(const SAction &a) {
         if (!result.ok)
             powerError = "未能保存设置";
         if (powerError.empty()) {
-            if (activeField == TextField::ChargeStart || activeField == TextField::ChargeEnd) {
-                activeField = TextField::None;
-                syncKeyboardMode();
-            }
+            if (activeField == TextField::ChargeStart || activeField == TextField::ChargeEnd)
+                setActiveField(TextField::None);
             if (host.onStandaloneConfigChanged)
                 host.onStandaloneConfigChanged();
         }
-        dirty = true;
+        shell->markDirty();
         break;
     }
     case SAction::ChargeOnce:
@@ -2094,7 +1591,7 @@ void RightSidebar::Impl::invoke(const SAction &a) {
         }
         viewYear = clamp(y, 1900, 2100);
         viewMonth = m;
-        dirty = true;
+        shell->markDirty();
         break;
     }
     case SAction::CalToday: {
@@ -2104,7 +1601,7 @@ void RightSidebar::Impl::invoke(const SAction &a) {
             viewMonth = g_date_time_get_month(now);
             selectedDate = lunar::dateKeyFor(viewYear, viewMonth, g_date_time_get_day_of_month(now));
         }
-        dirty = true;
+        shell->markDirty();
         break;
     }
     case SAction::CalSelectDay:
@@ -2116,7 +1613,7 @@ void RightSidebar::Impl::invoke(const SAction &a) {
             }
             if (addEventOpen)
                 editDateKey = selectedDate;
-            dirty = true;
+            shell->markDirty();
         }
         break;
     case SAction::CalToggleAddEvent:
@@ -2128,13 +1625,10 @@ void RightSidebar::Impl::invoke(const SAction &a) {
             remoteEvent = false;
             editingEventId.clear();
             editDateKey = selectedDate;
-            activeField = TextField::EventTitle;
-            caretStartUs = micros();
+            setActiveField(TextField::EventTitle);
         } else {
-            activeField = TextField::None;
+            setActiveField(TextField::None);
         }
-        syncKeyboardMode();
-        dirty = true;
         break;
     case SAction::CalAddEventSave:
         if (host.calendarStore && canAddEvent()) {
@@ -2150,9 +1644,7 @@ void RightSidebar::Impl::invoke(const SAction &a) {
             addEventOpen = false;
             newEventTitle.clear();
             newEventTime.clear();
-            activeField = TextField::None;
-            syncKeyboardMode();
-            dirty = true;
+            setActiveField(TextField::None);
         }
         break;
     case SAction::CalAddEventCancel:
@@ -2161,14 +1653,12 @@ void RightSidebar::Impl::invoke(const SAction &a) {
         addEventOpen = false;
         newEventTitle.clear();
         newEventTime.clear();
-        activeField = TextField::None;
-        syncKeyboardMode();
-        dirty = true;
+        setActiveField(TextField::None);
         break;
     case SAction::CalToggleEventDone:
         if (host.calendarStore && !a.key.empty()) {
             host.calendarStore->toggleEventDone(a.key);
-            dirty = true;
+            shell->markDirty();
         }
         break;
     case SAction::CalDeleteEvent:
@@ -2176,7 +1666,7 @@ void RightSidebar::Impl::invoke(const SAction &a) {
             host.calendarStore->deleteEvent(a.key);
             if (editingEventId == a.key)
                 editingEventId.clear();
-            dirty = true;
+            shell->markDirty();
         }
         break;
     case SAction::CalOpenTimeEdit:
@@ -2192,10 +1682,7 @@ void RightSidebar::Impl::invoke(const SAction &a) {
             editDateKey = ev.date;
             newEventTitle = ev.title;
             newEventTime = ev.time;
-            activeField = remoteEvent ? TextField::EventTime : TextField::EventTitle;
-            caretStartUs = micros();
-            syncKeyboardMode();
-            dirty = true;
+            setActiveField(remoteEvent ? TextField::EventTime : TextField::EventTitle);
             break;
         }
         break;
@@ -2210,18 +1697,15 @@ void RightSidebar::Impl::invoke(const SAction &a) {
                                                     g_date_time_get_day_of_month(nxt));
             }
         }
-        dirty = true;
+        shell->markDirty();
         break;
     }
     case SAction::TickTickToggle:
         addUrlOpen = !addUrlOpen;
         setFold(Subscription, addUrlOpen);
-        activeField = addUrlOpen ? TextField::TickTickUrl : TextField::None;
         if (!addUrlOpen)
             ticktickNewUrl.clear();
-        caretStartUs = micros();
-        syncKeyboardMode();
-        dirty = true;
+        setActiveField(addUrlOpen ? TextField::TickTickUrl : TextField::None);
         break;
     case SAction::ToggleFold: {
         const auto id = Fold(a.id);
@@ -2230,8 +1714,7 @@ void RightSidebar::Impl::invoke(const SAction &a) {
             if (!powerError.empty())
                 break;
         }
-        activeField = TextField::None;
-        syncKeyboardMode();
+        setActiveField(TextField::None);
         setFold(id, folds[id].to == 0.f);
         break;
     }
@@ -2239,13 +1722,13 @@ void RightSidebar::Impl::invoke(const SAction &a) {
         if (host.calendarStore && !a.key.empty()) {
             host.calendarStore->addWorldClock(a.key);
             setFold(Cities, false);
-            dirty = true;
+            shell->markDirty();
         }
         break;
     case SAction::CalRemoveZone:
         if (host.calendarStore && !a.key.empty()) {
             host.calendarStore->removeWorldClock(a.key);
-            dirty = true;
+            shell->markDirty();
         }
         break;
     case SAction::TickTickAddUrl:
@@ -2254,51 +1737,29 @@ void RightSidebar::Impl::invoke(const SAction &a) {
                 setFold(Subscription, false);
                 addUrlOpen = false;
                 ticktickNewUrl.clear();
-                activeField = TextField::None;
-                syncKeyboardMode();
-                dirty = true;
+                setActiveField(TextField::None);
             }
         }
         break;
     case SAction::TickTickRemoveUrl:
         if (host.calendarStore && !a.key.empty()) {
             host.calendarStore->removeTickTickUrl(a.key);
-            dirty = true;
+            shell->markDirty();
         }
         break;
     case SAction::TickTickRefresh:
         if (host.calendarStore)
             host.calendarStore->refreshTickTick();
-        dirty = true;
+        shell->markDirty();
         break;
     case SAction::FocusField:
         if ((activeField == TextField::ChargeStart || activeField == TextField::ChargeEnd) &&
             TextField(a.id) != activeField)
             invoke({SAction::ChargeScheduleSave});
-        activeField = TextField(a.id);
-        caretStartUs = micros();
-        syncKeyboardMode();
-        dirty = true;
+        setActiveField(TextField(a.id));
         break;
-    case SAction::DrawerBack:
-        closeDrawer();
-        break;
+    case SAction::DrawerBack: closeDrawer(); break;
     }
-}
-
-// Bound both the clipboard owner's response time and the amount we retain.
-// The worker owns no UI state; a focus change or keystroke discards its result.
-static string readFieldClipboard() {
-    FILE *pipe = popen("timeout 2s wl-paste -n -t text 2>/dev/null", "r");
-    if (!pipe)
-        return {};
-    char data[4097];
-    const size_t n = fread(data, 1, sizeof(data), pipe);
-    if (pclose(pipe) != 0 || n == sizeof(data) || !g_utf8_validate(data, n, nullptr))
-        return {};
-    data[n] = 0;
-    string value = data;
-    return value.find_first_of("\r\n") == string::npos ? value : string{};
 }
 
 void RightSidebar::Impl::syncEditor() {
@@ -2308,7 +1769,7 @@ void RightSidebar::Impl::syncEditor() {
             cursor = anchor = buf->size();
         return;
     }
-    auto *ime = self.m_connection.textInputService();
+    auto *ime = wayland.textInputService();
     if (ime)
         ime->clearFocusedClient(this);
     composition.clear();
@@ -2318,7 +1779,7 @@ void RightSidebar::Impl::syncEditor() {
         anchor = 0;
     if (ime && (activeField == TextField::EventTitle || activeField == TextField::HiddenSsid ||
                 activeField == TextField::BtAlias))
-        ime->setFocusedClient(self.wlSurface(), this, true);
+        ime->setFocusedClient(shell->wlSurface(), this, true);
 }
 
 TextInputState RightSidebar::Impl::textInputState() const {
@@ -2341,412 +1802,140 @@ void RightSidebar::Impl::insertText(string_view value) {
     buf->replace(first, last - first, value);
     cursor = anchor = first + value.size();
     caretStartUs = micros();
-    dirty = true;
-    self.requestUpdate();
+    shell->markDirty();
 }
 
 void RightSidebar::Impl::textInputApplyEdit(const TextInputEdit &edit) {
-    if (editingField != activeField || closing)
+    if (editingField != activeField || shell->isClosing())
         return;
     if (edit.hasCommitText)
         insertText(edit.commitText);
     composition = edit.hasPreedit ? edit.preeditText : "";
     if (edit.submit)
         submitActiveField();
-    dirty = true;
-    self.requestUpdate();
+    shell->markDirty();
 }
 
 void RightSidebar::Impl::textInputResetPreedit() {
     composition.clear();
-    dirty = true;
+    shell->markDirty();
 }
 
-void RightSidebar::Impl::handleKey(const KeyboardEvent &e) {
-    if (!e.pressed || closing || finished)
-        return;
-    if (activeField != TextField::None) {
-        syncEditor();
-        if (e.sym == XKB_KEY_Escape) {
-            powerError.clear();
-            if (activeField == TextField::ChargeStart || activeField == TextField::ChargeEnd) {
-                chargeStartInput = host.devices.battery.chargeScheduleStart;
-                chargeEndInput = host.devices.battery.chargeScheduleEnd;
-            }
-            activeField = TextField::None;
-            syncKeyboardMode();
-            dirty = true;
-            self.requestUpdate();
-            return;
-        }
-        if (e.sym == XKB_KEY_Return || e.sym == XKB_KEY_KP_Enter) {
-            if (!composition.empty())
-                return;
-            submitActiveField();
-            self.requestUpdate();
-            return;
-        }
-        if (e.sym == XKB_KEY_Tab) {
-            if (activeField == TextField::HiddenSsid)
-                activeField = TextField::HiddenPassword;
-            else if (activeField == TextField::ProfileAddresses)
-                activeField = TextField::ProfileGateway;
-            else if (activeField == TextField::ProfileGateway)
-                activeField = TextField::ProfileDns;
-            else if (activeField == TextField::EventTitle)
-                activeField = TextField::EventTime;
-            else if (activeField == TextField::ChargeStart)
-                activeField = TextField::ChargeEnd;
-            else if (activeField == TextField::ChargeEnd)
-                activeField = TextField::ChargeStart;
-            syncEditor();
-            caretStartUs = micros();
-            dirty = true;
-            self.requestUpdate();
-            return;
-        }
-        if (auto *buf = fieldBuffer(activeField)) {
-            bool shift = e.modifiers & KeyMod::Shift;
-            size_t prev = cursor ? g_utf8_prev_char(buf->data() + cursor) - buf->data() : 0;
-            size_t next = cursor < buf->size() ? g_utf8_next_char(buf->data() + cursor) - buf->data() : cursor;
-            if (e.modifiers & KeyMod::Ctrl) {
-                if (e.sym == XKB_KEY_a || e.sym == XKB_KEY_A) {
-                    anchor = 0;
-                    cursor = buf->size();
-                } else if (!e.repeat && (e.sym == XKB_KEY_v || e.sym == XKB_KEY_V) && !paste.valid()) {
-                    pasteField = activeField;
-                    pasteStart = caretStartUs;
-                    packaged_task<string()> read(readFieldClipboard);
-                    paste = read.get_future();
-                    thread(std::move(read)).detach();
-                    return;
-                } else if (!e.repeat && (e.sym == XKB_KEY_c || e.sym == XKB_KEY_C) && cursor != anchor &&
-                           activeField != TextField::WifiPassword && activeField != TextField::HiddenPassword) {
-                    thread([text = buf->substr(min(cursor, anchor), max(cursor, anchor) - min(cursor, anchor))] {
-                        if (FILE *out = popen("wl-copy --type text/plain;charset=utf-8", "w")) {
-                            fwrite(text.data(), 1, text.size(), out);
-                            pclose(out);
-                        }
-                    }).detach();
-                }
-            } else if (e.sym == XKB_KEY_BackSpace || e.sym == XKB_KEY_Delete) {
-                if (anchor == cursor)
-                    anchor = e.sym == XKB_KEY_BackSpace ? prev : next;
-                insertText("");
-            } else if (e.sym == XKB_KEY_Left || e.sym == XKB_KEY_Right ||
-                       e.sym == XKB_KEY_Home || e.sym == XKB_KEY_End) {
-                cursor = e.sym == XKB_KEY_Home ? 0 : e.sym == XKB_KEY_End ? buf->size() :
-                         e.sym == XKB_KEY_Left ? prev : next;
-                if (!shift)
-                    anchor = cursor;
-            } else {
-                char utf8[16]{};
-                int n = xkb_keysym_to_utf8(e.sym, utf8, sizeof(utf8));
-                if (n > 1 && static_cast<unsigned char>(utf8[0]) >= 0x20 && utf8[0] != 0x7f)
-                    insertText(utf8);
-            }
-            caretStartUs = micros();
-            dirty = true;
-            self.requestUpdate();
-        }
-        return;
-    }
-
-    if (e.sym == XKB_KEY_Escape) {
-        if (confirmDelete) {
-            confirmDelete = false;
-            dirty = true;
-            self.requestUpdate();
-            return;
-        }
-        if (drawerKind != SubDrawerKind::None) {
-            closeDrawer();
-            return;
-        }
-        self.hide();
-        return;
-    }
-    if (e.sym == XKB_KEY_Up || e.sym == XKB_KEY_Down) {
-        const int dir = e.sym == XKB_KEY_Up ? -1 : 1;
-        const int next = (pageIdx + int(kPages.size()) + dir) % int(kPages.size());
-        invoke({SAction::NavPage, next});
-    }
-}
-
-// --- RightSidebar Public Surface API ---
-
-RightSidebar::RightSidebar(Controls &host, WaylandConnection &wayland, RenderContext &context, wl_output *target)
-    : Surface(wayland), d(make_unique<Impl>(*this, host, target)) {
-    setRenderContext(&context);
-    setSceneRoot(&d->root);
-    setHoldFirstFrameForPendingContent(false);
-    setPrepareFrameCallback([this](bool, bool) { d->prepare(); });
-    setConfigureCallback([this](uint32_t w, uint32_t h) {
-        trace("sidebar_configure", "width=%u height=%u scale=%.3f", w, h, effectiveBufferScale());
-        refresh();
-    });
-    setScaleChangedCallback([this](float) { refresh(); });
-}
-
-RightSidebar::~RightSidebar() {
-    if (auto *ime = m_connection.textInputService())
-        ime->clearFocusedClient(d.get());
-    setSceneRoot(nullptr);
-    if (m_surface)
-        m_connection.unregisterSurface(m_surface);
-    if (d->role)
-        zwlr_layer_surface_v1_destroy(d->role);
-}
-
-bool RightSidebar::initialize() {
-    if (!createWlSurface())
+bool RightSidebar::Impl::handleLegacyKey(const KeyboardEvent &e) {
+    if (!e.pressed || activeField == TextField::None)
         return false;
-    d->role = zwlr_layer_shell_v1_get_layer_surface(m_connection.extension<LayerShell>().shell, m_surface, d->output,
-                                                    ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "afloat-notification-center");
-    if (!d->role)
-        return false;
-    static const zwlr_layer_surface_v1_listener listener{
-        [](void *p, zwlr_layer_surface_v1 *s, uint32_t serial, uint32_t w, uint32_t h) {
-            zwlr_layer_surface_v1_ack_configure(s, serial);
-            static_cast<RightSidebar *>(p)->onConfigure(w, h);
-        },
-        [](void *p, zwlr_layer_surface_v1 *) { static_cast<RightSidebar *>(p)->d->finished = true; }};
-    zwlr_layer_surface_v1_add_listener(d->role, &listener, this);
-    // Exact QuickShell TopBar.qml: right-anchored 930px surface (360 fling reserve + 400 content + 170 rail),
-    // transparent background, dynamic input region restricted to visible panel only.
-    zwlr_layer_surface_v1_set_size(d->role, uint32_t(kSurfaceW), 0);
-    zwlr_layer_surface_v1_set_anchor(d->role, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
-                                                  ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
-    zwlr_layer_surface_v1_set_exclusive_zone(d->role, -1);
-    const int edge = d->host.config.height + d->host.config.margin;
-    const bool bot = d->host.config.bottom;
-    zwlr_layer_surface_v1_set_margin(d->role, bot ? 0 : edge, 0, bot ? edge : 0, 0);
-    zwlr_layer_surface_v1_set_keyboard_interactivity(d->role, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND);
-    setRunning(true);
-    wl_surface_commit(m_surface);
+    syncEditor();
+    if (e.sym == XKB_KEY_Return || e.sym == XKB_KEY_KP_Enter) {
+        if (!composition.empty())
+            return true;
+        submitActiveField();
+        return true;
+    }
+    if (e.sym == XKB_KEY_Tab) {
+        if (activeField == TextField::HiddenSsid) setActiveField(TextField::HiddenPassword);
+        else if (activeField == TextField::ProfileAddresses) setActiveField(TextField::ProfileGateway);
+        else if (activeField == TextField::ProfileGateway) setActiveField(TextField::ProfileDns);
+        else if (activeField == TextField::EventTitle) setActiveField(TextField::EventTime);
+        else if (activeField == TextField::ChargeStart) setActiveField(TextField::ChargeEnd);
+        else if (activeField == TextField::ChargeEnd) setActiveField(TextField::ChargeStart);
+        return true;
+    }
+    if (auto *buf = fieldBuffer(activeField)) {
+        const bool shift = (e.modifiers & KeyMod::Shift) != 0;
+        const size_t prev = cursor ? size_t(g_utf8_prev_char(buf->data() + cursor) - buf->data()) : 0;
+        const size_t next = cursor < buf->size() ? size_t(g_utf8_next_char(buf->data() + cursor) - buf->data()) : cursor;
+        if (e.modifiers & KeyMod::Ctrl) {
+            if (e.sym == XKB_KEY_a || e.sym == XKB_KEY_A) {
+                anchor = 0;
+                cursor = buf->size();
+            } else if (!e.repeat && (e.sym == XKB_KEY_v || e.sym == XKB_KEY_V) && !paste.valid()) {
+                pasteField = activeField;
+                pasteStart = caretStartUs;
+                packaged_task<string()> read(readFieldClipboard);
+                paste = read.get_future();
+                thread(std::move(read)).detach();
+                return true;
+            } else if (!e.repeat && (e.sym == XKB_KEY_c || e.sym == XKB_KEY_C) && cursor != anchor &&
+                       activeField != TextField::WifiPassword && activeField != TextField::HiddenPassword) {
+                thread([text = buf->substr(min(cursor, anchor), max(cursor, anchor) - min(cursor, anchor))] {
+                    if (FILE *out = popen("wl-copy --type text/plain;charset=utf-8", "w")) {
+                        fwrite(text.data(), 1, text.size(), out);
+                        pclose(out);
+                    }
+                }).detach();
+            }
+        } else if (e.sym == XKB_KEY_BackSpace || e.sym == XKB_KEY_Delete) {
+            if (anchor == cursor)
+                anchor = e.sym == XKB_KEY_BackSpace ? prev : next;
+            insertText("");
+        } else if (e.sym == XKB_KEY_Left || e.sym == XKB_KEY_Right || e.sym == XKB_KEY_Home || e.sym == XKB_KEY_End) {
+            cursor = e.sym == XKB_KEY_Home ? 0 : e.sym == XKB_KEY_End ? buf->size() : e.sym == XKB_KEY_Left ? prev : next;
+            if (!shift)
+                anchor = cursor;
+        } else {
+            char utf8[16]{};
+            const int n = xkb_keysym_to_utf8(e.sym, utf8, sizeof(utf8));
+            if (n > 1 && static_cast<unsigned char>(utf8[0]) >= 0x20 && utf8[0] != 0x7f)
+                insertText(utf8);
+        }
+        caretStartUs = micros();
+        shell->markDirty();
+    }
     return true;
 }
 
-wl_output *RightSidebar::targetOutput() const { return d->output; }
-void RightSidebar::onFrameCallbackDone() {
-    if (d->moving)
-        requestUpdate();
-}
-bool RightSidebar::isClosing() const { return d->closing; }
-bool RightSidebar::isFinished() const { return d->finished; }
-string_view RightSidebar::activePage() const { return kPages[d->pageIdx].key; }
-bool RightSidebar::isOpenPage(string_view page) const { return !d->closing && !d->finished && activePage() == page; }
-
-void RightSidebar::open(string_view page) {
-    d->pageIdx = pageIndexOf(page);
-    if ((d->pageIdx == 1 || d->pageIdx == 3) && !d->host.audio)
-        d->host.audio = make_unique<Audio>();
-    if (d->pageIdx == 4 && d->host.standalone)
-        d->host.standalone->refreshBatteryDetails();
-    d->closing = d->finished = false;
-    d->scrollT.jump(0.f);
-    d->drawerKind = SubDrawerKind::None;
-    d->closingDrawerKind = SubDrawerKind::None;
-    d->drawerT.jump(0.f);
-    d->activeField = TextField::None;
-    d->resetWifiForms();
-    d->outgoingTitle.clear();
-    d->titleSwapT.jump(1.f);
-    d->waveT.jump(1.f);
-    d->clockInit = false;
-    d->ensureCalendarNow();
-    for (int i = 0; i < 6; ++i)
-        d->railSubT[i].jump(i == d->pageIdx ? 1.f : 0.f);
-    d->dndSlotT.jump(d->pageIdx == 0 ? 1.f : 0.f);
-    d->clearSlotT.jump(d->pageIdx == 0 ? 1.f : 0.f);
-    d->netScanSlotT.jump(d->pageIdx == 2 ? 1.f : 0.f);
-    d->btScanSlotT.jump(d->pageIdx == 3 ? 1.f : 0.f);
-    d->reveal.jump(0.f);
-    d->reveal.target(1.f);
-    d->lastInputRegion.clear();
-    d->syncKeyboardMode();
-    d->syncInputRegion();
-    if (d->role && m_surface)
-        wl_surface_commit(m_surface);
-    trace("sidebar_open", "page=%s", kPages[d->pageIdx].key);
-    refresh();
-}
-
-void RightSidebar::selectPage(string_view page) {
-    const int next = pageIndexOf(page);
-    if (d->closing) {
-        open(page);
-        return;
-    }
-    if (next != d->pageIdx)
-        d->invoke({SAction::NavPage, next});
-}
-
-void RightSidebar::hide() {
-    if (d->closing)
-        return;
-    if (d->clearingAll) {
-        d->clearingAll = false;
-        d->clearQueue.clear();
-        d->clearTailUs = 0;
-    }
-    d->closing = true;
-    d->dragAction.reset();
-    d->pressed.reset();
-    d->reorder = {};
-    d->activeField = TextField::None;
-    d->resetWifiForms();
-    d->syncKeyboardMode();
-    d->syncInputRegion();
-    d->reveal.target(0.f);
-    trace("sidebar_closing");
-    requestUpdate();
-}
-
-void RightSidebar::refresh() {
-    d->dirty = true;
-    requestUpdate();
-}
-
-long long RightSidebar::due() const {
+long long RightSidebar::Impl::extraDue() const {
     long long next = 0;
-    if (!d->closing && d->pageIdx == 5 && d->clockDue)
-        next = d->clockDue;
-    if (!d->closing && d->clearingAll && d->clearNextUs)
-        next = next ? min(next, d->clearNextUs) : d->clearNextUs;
+    if (shell->activePageIndex() == 5 && clockDue)
+        next = clockDue;
+    if (clearingAll && clearNextUs)
+        next = next ? min(next, clearNextUs) : clearNextUs;
     return next;
 }
 
-void RightSidebar::tick() {
-    if (!d->closing && d->pageIdx == 5 && d->clockDue && micros() >= d->clockDue) {
+void RightSidebar::Impl::extraTick() {
+    if (shell->activePageIndex() == 5 && clockDue && micros() >= clockDue) {
         gint64 sec = g_get_real_time() / G_USEC_PER_SEC;
-        d->clockDue = micros() + 1000000 - (g_get_real_time() % 1000000);
-        if (sec != d->lastClockSec) {
-            d->lastClockSec = sec;
+        clockDue = micros() + 1000000 - (g_get_real_time() % 1000000);
+        if (sec != lastClockSec) {
+            lastClockSec = sec;
             g_autoptr(GDateTime) now = g_date_time_new_now_local();
             if (now) {
                 const string today = lunar::dateKeyFor(g_date_time_get_year(now), g_date_time_get_month(now),
                                                        g_date_time_get_day_of_month(now));
-                if (d->clockDateKey != today) {
-                    refresh();
+                if (clockDateKey != today) {
+                    shell->refresh();
                 } else {
-                    d->syncClockDigits(false);
-                    requestUpdate();
+                    syncClockDigits(false);
+                    shell->requestUpdate();
                 }
             }
         }
     }
-    if (!d->closing && d->clearingAll)
-        requestUpdate();
+    if (clearingAll)
+        shell->requestUpdate();
 }
 
-void RightSidebar::pointer(const PointerEvent &e) {
-    using P = PointerEvent::Type;
-    if (d->closing || d->finished)
-        return;
-    d->px = e.sx;
-    d->py = e.sy;
-    if (e.type == P::Leave) {
-        d->px = d->py = -1.f;
-        d->pressed.reset();
-        d->dragAction.reset();
-        d->reorder = {};
-        requestUpdate();
-        return;
-    }
-    const auto *h = d->hit();
-    if (e.type == P::Button && e.button == BTN_LEFT) {
-        if (e.pressed) {
-            if (h) {
-                d->pressed = h->action;
-                if (h->action.type == SAction::Volume || h->action.type == SAction::ChargeLimitSlider) {
-                    d->dragAction = h->action;
-                    d->dragRect = h->rect;
-                    d->adjustSlider(h->action, h->rect);
-                } else if (h->action.type == SAction::SectionHeader && h->action.id != 0 && d->pageIdx > 0 &&
-                           d->contentNode && (d->px - d->contentNode->x()) >= (kSectionSurfaceW - 26.f)) {
-                    d->reorder = {true, false, false, d->pageIdx, h->action.key, d->py, 0.f};
-                } else if (h->action.type == SAction::RailSubItem && d->pageIdx > 0) {
-                    d->reorder = {true, true, false, d->pageIdx, h->action.key, d->py, d->reorder.subColTopY};
-                }
-            } else if (d->activeField != TextField::None) {
-                d->activeField = TextField::None;
-                d->syncKeyboardMode();
-                d->dirty = true;
-            }
-        } else {
-            if (d->dragAction) {
-                d->adjustSlider(*d->dragAction, d->dragRect);
-            } else if (d->reorder.active && d->reorder.dragging) {
-                d->saveSectionLayout();
-                d->dirty = true;
-            } else if (h && d->pressed == h->action) {
-                d->invoke(h->action);
-            }
-            d->dragAction.reset();
-            d->pressed.reset();
-            d->reorder = {};
-        }
-    } else if (e.type == P::Motion) {
-        if (d->dragAction) {
-            d->adjustSlider(*d->dragAction, d->dragRect);
-        } else if (d->reorder.active) {
-            if (!d->reorder.dragging && fabsf(d->py - d->reorder.startY) >= 6.f) {
-                d->reorder.dragging = true;
-                d->dirty = true;
-            }
-            if (d->reorder.dragging) {
-                auto &order = d->sectionOrders[d->reorder.page];
-                auto it = ranges::find(order, d->reorder.key);
-                if (it != order.end() && order.size() > 1) {
-                    const int curIdx = int(it - order.begin());
-                    int targetIdx = curIdx;
-                    if (d->reorder.fromRail) {
-                        targetIdx = clamp(int(floor((d->py - d->reorder.subColTopY) / kRailSubRowH)), 0,
-                                          int(order.size()) - 1);
-                    } else {
-                        const float contentY = (d->py - kTitleBandH) + d->scrollT.current;
-                        for (int mi = 0; mi < int(d->sectionMetrics.size()); ++mi) {
-                            const auto &m = d->sectionMetrics[mi];
-                            if (contentY >= m.topY && contentY <= m.bottomY) {
-                                auto mit = ranges::find(order, m.key);
-                                if (mit != order.end())
-                                    targetIdx = int(mit - order.begin());
-                                break;
-                            }
-                        }
-                    }
-                    if (targetIdx != curIdx) {
-                        string moved = order[curIdx];
-                        order.erase(order.begin() + curIdx);
-                        order.insert(order.begin() + targetIdx, std::move(moved));
-                        d->saveSectionLayout();
-                        d->dirty = true;
-                    }
-                }
-            }
-        }
-    } else if (e.type == P::Axis && e.axis == WL_POINTER_AXIS_VERTICAL_SCROLL) {
-        auto delta = e.axisValue120 ? e.axisValue120 : e.axisValue;
-        if (!delta || (e.time && e.time == d->lastWheel))
-            return;
-        d->lastWheel = e.time;
-        d->followingFold = Impl::FoldCount;
-        if (h && h->action.type == SAction::FocusField &&
-            (TextField(h->action.id) == TextField::ChargeStart || TextField(h->action.id) == TextField::ChargeEnd)) {
-            d->invoke({SAction::ChargeScheduleStep, delta > 0 ? -1 : 1, Audio::Output, 0,
-                       TextField(h->action.id) == TextField::ChargeStart ? "start" : "end"});
-        } else if (h && h->action.type == SAction::Volume) {
-            if (auto *dev = d->findAudio(h->action.kind, h->action.device); dev && dev->volumeWritable)
-                d->host.audio->setVolume(h->action.kind, h->action.device,
-                                         clamp(dev->volume + (delta > 0 ? -1 : 1) * d->host.config.volumeStep, 0, 150));
-        } else if (d->drawerKind != SubDrawerKind::None && d->drawerT.current > 0.5f) {
-            d->drawerScrollT.target(clamp(d->drawerScrollT.to + (delta > 0 ? 1.f : -1.f) * 80.f, 0.f, d->drawerMaxScroll));
-        } else {
-            d->scrollT.target(clamp(d->scrollT.to + (delta > 0 ? 1.f : -1.f) * 80.f, 0.f, d->maxScroll));
-        }
-    }
-    requestUpdate();
-}
+// --- RightSidebar Public API ---
 
-void RightSidebar::keyboard(const KeyboardEvent &e) { d->handleKey(e); }
+RightSidebar::RightSidebar(Controls &host, WaylandConnection &wayland, RenderContext &context, wl_output *target)
+    : d(make_unique<Impl>(host, wayland, context, target)) {}
+RightSidebar::~RightSidebar() = default;
+
+bool RightSidebar::initialize() { return d->shell->initialize(); }
+wl_surface *RightSidebar::wlSurface() const { return d->shell->wlSurface(); }
+wl_output *RightSidebar::targetOutput() const { return d->shell->targetOutput(); }
+bool RightSidebar::isClosing() const { return d->shell->isClosing(); }
+bool RightSidebar::isFinished() const { return d->shell->isFinished(); }
+bool RightSidebar::isOpenPage(string_view page) const { return d->shell->isOpenPage(page); }
+string_view RightSidebar::activePage() const { return d->shell->activePageKey(); }
+void RightSidebar::open(string_view page) { d->shell->open(page); }
+void RightSidebar::selectPage(string_view page) { d->shell->selectPage(page); }
+void RightSidebar::hide() { d->shell->hide(); }
+void RightSidebar::refresh() { d->shell->refresh(); }
+void RightSidebar::setInsets(int top, int bottom) { d->shell->setInsets(top, bottom); }
+void RightSidebar::setKeyboardFocused(bool focused) { d->shell->setKeyboardFocused(focused); }
+long long RightSidebar::due() const { return d->shell->due(); }
+void RightSidebar::tick() { d->shell->tick(); }
+void RightSidebar::pointer(const PointerEvent &e) { d->shell->pointer(e); }
+void RightSidebar::keyboard(const KeyboardEvent &e) { d->shell->keyboard(e); }
