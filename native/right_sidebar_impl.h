@@ -415,7 +415,7 @@ struct RightSidebar::Impl : TextInputClient {
     long long spinStart = 0;
 
     Look look{};
-    Color panelBg{}, sectionBg{}, cardBg{}, cardHoverBg{}, dividerCol{}, inkColor{}, secondary{}, accent{},
+    Color panelBg{}, sectionBg{}, cardBg{}, actionBg{}, actionHover{}, primaryHover{}, dividerCol{}, inkColor{}, secondary{}, accent{},
         selectedFill{}, notifRailBg{}, greenCol{}, amberCol{}, errorCol{};
 
     vector<SRegion> regions;
@@ -510,6 +510,8 @@ struct RightSidebar::Impl : TextInputClient {
     Fold followingFold = FoldCount;
     float followBottom = 0.f;
     void setFold(Fold id, bool open);
+    void actionRow(Node &parent, Renderer &r, float y, float w, string_view title, string_view icon,
+                   SAction action, bool busy, optional<float> expansion = std::nullopt);
     float disclosure(Node &parent, Renderer &r, float y, float w, Fold id, string_view title, string_view icon,
                      SAction action, const std::function<float(Node &)> &draw);
     string ticktickNewUrl;

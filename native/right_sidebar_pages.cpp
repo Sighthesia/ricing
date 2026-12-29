@@ -343,9 +343,9 @@ float RightSidebar::Impl::buildNetwork(Node &body, Renderer &r, float viewH) {
                         cy += 42.f;
                     }
                 }
-                actionButton(*sb.body, r, 0.f, cy, innerW, n.scanning ? "正在扫描…" : "扫描网络", "search.svg",
-                             {SAction::WifiScan}, false, !n.scanning, n.scanning);
-                cy += 44.f;
+                actionRow(*sb.body, r, cy, innerW, n.scanning ? "正在扫描…" : "扫描网络", "search.svg",
+                          {SAction::WifiScan}, n.scanning);
+                cy += 48.f;
                 cy += disclosure(*sb.body, r, cy, innerW, HiddenNetwork, "加入隐藏网络", "../bar/icons/wifi.svg",
                                  {SAction::HiddenToggle}, [&](Node &list) {
                     place(*box(list, cardBg, lazer::cardRadius), 0.f, 0.f, innerW, 146.f);
@@ -536,16 +536,16 @@ float RightSidebar::Impl::buildBluetooth(Node &body, Renderer &r, float viewH) {
     // Bottom Scan button below sections
     {
         auto *scanWrap = child<Node>(body);
-        place(*scanWrap, kSectionX, y, kSectionW, 38.f);
+        place(*scanWrap, kSectionX, y, kSectionW, 42.f);
         const float sx = originX, sy = originY;
         originX = kSectionX;
         originY = sy + y;
-        actionButton(*scanWrap, r, 0.f, 0.f, kSectionW, bt.scanning ? "正在扫描…" : "扫描附近设备", "search.svg",
-                     {SAction::BtScan}, false, !bt.scanning, bt.scanning);
+        actionRow(*scanWrap, r, 0.f, kSectionW, bt.scanning ? "正在扫描…" : "扫描附近设备", "search.svg",
+                  {SAction::BtScan}, bt.scanning);
         originX = sx;
         originY = sy;
         registerWave(scanWrap, kSectionX, y);
-        y += 38.f + kSectionGap;
+        y += 42.f + kSectionGap;
     }
     return y;
 }
@@ -553,23 +553,34 @@ float RightSidebar::Impl::buildBluetooth(Node &body, Renderer &r, float viewH) {
 // ============================================================================
 // 4. BATTERY PAGE (Hero + health, history RGBA chart, power w/ ChargeLimit)
 // ============================================================================
+void RightSidebar::Impl::actionRow(Node &parent, Renderer &r, float y, float w, string_view title,
+                                   string_view icon, SAction action, bool busy, optional<float> expansion) {
+    const Color tint = blendColor(accent, inkColor, look.light ? .36f : .32f);
+    place(*box(parent, actionBg, lazer::cardRadius), 0.f, y, w, 42.f);
+    if (busy) {
+        addSpinner(parent, 14.f, y + 13.f, 16.f);
+    } else {
+        if (expansion)
+            action.origin = SAction::Disclosure;
+        addAction(parent, {0.f, y, w, 42.f}, std::move(action), lazer::cardRadius);
+        sidebarSvg(parent, r, icon, 16.f, tint)->setPosition(14.f, y + 13.f);
+    }
+    line(parent, r, title, 40.f, y + 21.f, w - 80.f, 13.f, FontWeight::SemiBold);
+    if (!expansion)
+        return;
+    auto *arrow = child<Node>(parent);
+    place(*arrow, w - 30.f, y + 14.f, 14.f, 14.f);
+    arrow->setTransformOrigin(7.f, 7.f);
+    arrow->setRotation(-1.5707963f * (1.f - *expansion));
+    svg(*arrow, r, "chevron-down.svg", 14.f, tint)->setPosition(0.f, 0.f);
+}
+
 float RightSidebar::Impl::disclosure(Node &parent, Renderer &r, float y, float w, Fold id,
                                      string_view title, string_view icon, SAction action,
                                      const std::function<float(Node &)> &draw) {
     const auto &slide = folds[id];
     const float t = slide.current;
-    const Color face = look.light ? blendColor(hex("#FFFFFF"), accent, .055f) : cardBg;
-    const Color tint = look.light ? blendColor(accent, inkColor, .36f) : accent;
-    place(*box(parent, blendColor(face, accent, .10f * t), 6.f), 0.f, y, w, 42.f);
-    action.origin = SAction::Disclosure;
-    addAction(parent, {0.f, y, w, 42.f}, std::move(action), 6.f);
-    sidebarSvg(parent, r, icon, 16.f, tint)->setPosition(14.f, y + 13.f);
-    line(parent, r, title, 40.f, y + 21.f, w - 80.f, 13.f, FontWeight::SemiBold);
-    auto *arrow = child<Node>(parent);
-    place(*arrow, w - 30.f, y + 14.f, 14.f, 14.f);
-    arrow->setTransformOrigin(7.f, 7.f);
-    arrow->setRotation(-1.5707963f * (1.f - t));
-    svg(*arrow, r, "chevron-down.svg", 14.f, tint)->setPosition(0.f, 0.f);
+    actionRow(parent, r, y, w, title, icon, std::move(action), false, t);
     if (t <= 0.f)
         return 48.f;
 
@@ -774,7 +785,10 @@ float RightSidebar::Impl::buildBattery(Node &body, Renderer &r, float viewH) {
                     const float x = 4.f + i * cell;
                     addAction(target, {x, cy + 4.f, cell, 34.f},
                               {energy ? SAction::ReducedMotionSet : SAction::PowerProfileSet, i, Audio::Output, 0, keys[i]}, 5.f);
-                    const Color fg = fabsf(slide.current - i) < .5f ? look.onPrimary : inkColor;
+                    const bool selected = fabsf(slide.current - i) < .5f;
+                    if (selected)
+                        regions.back().hover->setFill(primaryHover);
+                    const Color fg = selected ? look.onPrimary : inkColor;
                     alignText(r, *label(target, names[i], 12.f, fg, FontWeight::SemiBold), x + cell / 2.f, cy + 21.f, true);
                 }
                 cy += 48.f;
@@ -877,6 +891,8 @@ float RightSidebar::Impl::buildBattery(Node &body, Renderer &r, float viewH) {
                             const float x = i * (cell + 4.f);
                             place(*box(list, on ? accent : cardBg, 5.f), x, cy, cell, 34.f);
                             addAction(list, {x, cy, cell, 34.f}, {SAction::ChargeDay, i}, 5.f);
+                            if (on)
+                                regions.back().hover->setFill(primaryHover);
                             alignText(r, *label(list, days[i], 12.f, on ? look.onPrimary : secondary,
                                                 FontWeight::Bold), x + cell / 2.f, cy + 17.f, true);
                         }
@@ -1203,7 +1219,7 @@ float RightSidebar::Impl::buildCalendar(Node &body, Renderer &r, float viewH) {
                             continue;
                         const auto clock = lunar::formatWorldClockNow(city.tz, true);
                         const float x = (n % 2) * (cell + 6.f), y = (n / 2) * 42.f;
-                        place(*box(list, cardBg, 5.f), x, y, cell, 38.f);
+                        place(*box(list, actionBg, 5.f), x, y, cell, 38.f);
                         addAction(list, {x, y, cell, 38.f}, {SAction::CalAddZone, 0, Audio::Output, 0, city.tz}, 5.f);
                         line(list, r, city.zh, x + 12.f, y + 19.f, cell - 80.f, 12.f, FontWeight::SemiBold);
                         monoLine(list, r, clock.timeText, x + cell - 12.f, y + 19.f, 60.f, 12.f,

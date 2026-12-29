@@ -236,7 +236,7 @@ void RightSidebar::Impl::glyph(Node &parent, Renderer &r, string_view name, floa
 }
 
 void RightSidebar::Impl::addAction(Node &n, SRect rect, SAction a, float radius, SRegion::Layer layer) {
-    auto *hover = box(n, look.light ? withAlpha(accent, .105f) : look.hoverWash, radius);
+    auto *hover = box(n, actionHover, radius);
     place(*hover, rect.x, rect.y, rect.w, rect.h);
     hover->setOpacity(0.f);
     rect.x += originX;
@@ -506,10 +506,8 @@ void RightSidebar::Impl::actionButton(Node &parent, Renderer &r, float x, float 
         row->setOpacity(0.5f);
     const bool selected = active && act.type == SAction::ProfileMethodSet;
     const bool primary = active && enabled && !danger && !selected;
-    const Color neutral = look.light ? blendColor(hex("#FFFFFF"), accent, .115f)
-                                     : blendColor(cardBg, inkColor, .09f);
     const Color fill = danger ? blendColor(look.controlSurface, errorCol, .10f)
-                              : selected ? selectedFill : primary ? accent : neutral;
+                              : selected ? selectedFill : primary ? accent : actionBg;
     auto *bg = box(*row, fill, 5.f);
     place(*bg, 0.f, 0.f, w, 38.f);
     if (enabled) {
@@ -521,7 +519,7 @@ void RightSidebar::Impl::actionButton(Node &parent, Renderer &r, float x, float 
         originY = sy;
         regions.back().pressNode = row;
         if (primary)
-            regions.back().hover->setFill(withAlpha(look.onPrimary, .10f));
+            regions.back().hover->setFill(primaryHover);
     }
     const Color fg = danger ? errorCol : primary ? look.onPrimary : enabled ? inkColor : secondary;
     auto *lbl = label(*row, labelTxt, 12.f, fg, FontWeight::Bold);
@@ -829,7 +827,12 @@ void RightSidebar::Impl::rebuild(Renderer &r) {
     reduce = look.reduce;
     sectionBg = look.section;
     cardBg = look.face;
-    cardHoverBg = look.hoverFill;
+    actionBg = look.light ? blendColor(hex("#FFFFFF"), accent, .105f)
+                          : blendColor(cardBg, inkColor, .09f);
+    actionHover = look.light ? withAlpha(blendColor(accent, inkColor, .32f), .24f)
+                             : withAlpha(blendColor(inkColor, accent, .25f), .18f);
+    // Shift solid accent fills away from the label, not towards it.
+    primaryHover = withAlpha(readableTextColorForBackground(look.onPrimary), .22f);
     // Keep panelBg halfway between railInk and tinted section (railInk < panelBg < section < face)
     // so section gaps and the Notifications bed stay clearly stepped without double-darkening.
     panelBg = look.light ? blendColor(look.railInk, sectionBg, .50f) : look.surface;
