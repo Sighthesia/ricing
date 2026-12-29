@@ -328,6 +328,18 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
     if (wallpaperMode == "fit" || wallpaperMode == "stretch" || wallpaperMode == "tile" || wallpaperMode == "center" ||
         wallpaperMode == "crop")
         out.wallpaperMode = std::move(wallpaperMode);
+    out.wallpaperParallax = value(appearance, "wallpaperParallax", true);
+    auto parallaxVert = textField("wallpaperParallaxVertical");
+    for (auto &c : parallaxVert)
+        c = char(g_ascii_tolower(c));
+    out.wallpaperParallaxVertical =
+        (parallaxVert == "off" || parallaxVert == "on") ? parallaxVert : "auto";
+    out.wallpaperParallaxSpan = clamp(value(appearance, "wallpaperParallaxSpan", 4), 2, 8);
+    out.wallpaperParallaxZoom = clamp(value(appearance, "wallpaperParallaxZoom", 0.15f), 0.f, 0.30f);
+    out.overviewBackground = value(appearance, "overviewBackground", false);
+    out.overviewBackgroundSolid = value(appearance, "overviewBackgroundSolid", false);
+    out.overviewBackgroundBlur = clamp(value(appearance, "overviewBackgroundBlur", 0.4f), 0.f, 1.f);
+    out.overviewBackgroundTint = clamp(value(appearance, "overviewBackgroundTint", 0.5f), 0.f, 1.f);
     auto themeScheme = value(appearance, "themeScheme", "tonal-spot"s);
     for (const char *known : {"tonal-spot", "content", "fruit-salad", "rainbow", "monochrome", "vibrant", "faithful",
                               "muted"})

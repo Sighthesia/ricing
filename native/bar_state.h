@@ -39,6 +39,14 @@ struct BarSettings {
     float uiFontScale = 1;
     bool clockRolling = true, clockHasSeconds = false;
     std::string wallpaperPath, wallpaperMode = "crop";
+    bool wallpaperParallax = true;
+    std::string wallpaperParallaxVertical = "auto"; // "auto", "off", "on"
+    int wallpaperParallaxSpan = 4;
+    float wallpaperParallaxZoom = 0.15f;
+    bool overviewBackground = false;
+    bool overviewBackgroundSolid = false;
+    float overviewBackgroundBlur = 0.4f;
+    float overviewBackgroundTint = 0.5f;
     bool lockClockAutoPlacement = true;
     std::string themeScheme = "tonal-spot", presetScheme;
     bool themeAdaptation = true;

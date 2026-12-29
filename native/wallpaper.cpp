@@ -10,11 +10,14 @@
 #include <GLES2/gl2.h>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <optional>
 #include <stdexcept>
 #include <string_view>
+#include <unordered_map>
+#include <vector>
 
 using namespace std;
 using namespace lazer;
@@ -25,8 +28,17 @@ constexpr long long kMaxDecodePixels = 8LL * 1024 * 1024;
 constexpr float kBootRevealMs = 3000.f;
 constexpr float kSwapMs = 480.f;
 constexpr float kFloorMs = 100.f;
+constexpr float kOverviewBlurCrossfade = 0.06f;
+constexpr float kOverviewBlurMaxFboRadius = 32.f;
+
+// Near-critically damped harmonic springs matched to Niri's horizontal column
+// glide (~270ms) and vertical workspace switch (~250ms), with negligible
+// overshoot so arriving at column 1 / column N glides smoothly onto the edge.
+constexpr SpringSpec kParallaxSpringX{0.90f, 220.f, 0.0004f};
+constexpr SpringSpec kParallaxSpringY{0.88f, 250.f, 0.0004f};
 
 Color floorFor(const WallpaperConfig &config) { return config.light ? config.floorLight : config.floorDark; }
+Color floorFor(const OverviewBackdropConfig &config) { return config.light ? config.floorLight : config.floorDark; }
 
 int modeIndex(string_view mode) {
     if (mode == "fit")
@@ -39,6 +51,44 @@ int modeIndex(string_view mode) {
         return 4;
     return 0;
 }
+
+int verticalParallaxMode(string_view mode) {
+    if (mode == "off")
+        return 0;
+    if (mode == "on")
+        return 2;
+    return 1; // "auto"
+}
+
+int computeWallpaperDecodeTarget(uint32_t sw, uint32_t sh, float effectiveScale) {
+    if (sw == 0 || sh == 0)
+        return 0;
+    const float ratio = max(1.f, effectiveScale);
+    long long w = max(1LL, static_cast<long long>(floor(static_cast<double>(sw) * ratio)));
+    long long h = max(1LL, static_cast<long long>(floor(static_cast<double>(sh) * ratio)));
+    if (w * h > kMaxDecodePixels) {
+        const double factor = sqrt(static_cast<double>(kMaxDecodePixels) / static_cast<double>(w * h));
+        w = max(1LL, static_cast<long long>(floor(static_cast<double>(w) * factor)));
+        h = max(1LL, static_cast<long long>(floor(static_cast<double>(h) * factor)));
+        while (w * h > kMaxDecodePixels) {
+            if (w >= h && w > 1)
+                --w;
+            else if (h > 1)
+                --h;
+            else
+                break;
+        }
+    }
+    return static_cast<int>(max(w, h));
+}
+
+struct ParallaxDrawParams {
+    bool enabled = false;
+    int verticalMode = 1; // 0=off, 1=auto, 2=on
+    float minZoom = 1.f;
+    float progressX = 0.5f;
+    float progressY = 0.5f;
+};
 
 // Distance from the reveal origin to the farthest corner of the surface.
 float coverRadius(float originX, float originY, float width, float height) {
@@ -76,44 +126,89 @@ uniform float u_opacity;
 uniform int u_reveal;
 uniform float u_radius;
 uniform vec2 u_origin;
+uniform vec3 u_parallax_params;
+uniform vec2 u_parallax_progress;
 varying vec2 v_pixel;
 
 void main() {
     vec2 local = v_pixel;
+    vec2 rectSize = max(u_surface_size, vec2(1.0));
+    bool pEnabled = u_parallax_params.x > 0.5;
+    int pVertMode = int(u_parallax_params.y + 0.5);
+    float minZoom = max(1.0, u_parallax_params.z);
+    vec2 prog = clamp(u_parallax_progress, vec2(0.0), vec2(1.0));
     vec2 uv = vec2(0.0);
-    if (u_mode == 2) {
-        uv = local / max(u_surface_size, vec2(1.0));
+    if (u_mode == 5) {
+        // Offscreen FBO blit (bottom-origin GL texture -> top-origin surface)
+        uv = vec2(local.x / rectSize.x, 1.0 - local.y / rectSize.y);
+    } else if (u_mode == 2) {
+        // stretch
+        bool activeX = pEnabled && minZoom > 1.001;
+        bool activeY = pEnabled && pVertMode == 2 && minZoom > 1.001;
+        vec2 scale = vec2(activeX ? 1.0 / minZoom : 1.0, activeY ? 1.0 / minZoom : 1.0);
+        vec2 slack = max(vec2(0.0), vec2(1.0) - scale);
+        vec2 p = vec2(activeX ? prog.x : 0.5, activeY ? prog.y : 0.5);
+        uv = p * slack + (local / rectSize) * scale;
     } else if (u_mode == 3) {
+        // tile: seamless wrap without zoom
         vec2 tile = max(u_texture_size, vec2(1.0));
-        vec2 start = (u_surface_size - tile) * 0.5;
-        uv = fract((local - start) / tile);
+        vec2 start = (rectSize - tile) * 0.5;
+        float pan = max(minZoom - 1.0, 0.15);
+        vec2 shift = vec2(pEnabled ? prog.x * pan * rectSize.x : 0.0,
+                          (pEnabled && pVertMode == 2) ? prog.y * pan * rectSize.y : 0.0);
+        uv = fract((local + shift - start) / tile);
     } else if (u_mode == 4) {
+        // center: subtle framed shift without cropping
         vec2 tile = max(u_texture_size, vec2(1.0));
-        vec2 start = (u_surface_size - tile) * 0.5;
-        vec2 q = local - start;
+        vec2 start = (rectSize - tile) * 0.5;
+        float pan = max(0.0, minZoom - 1.0) * 0.5;
+        vec2 shift = vec2(pEnabled ? (prog.x - 0.5) * pan * rectSize.x : 0.0,
+                          (pEnabled && pVertMode == 2) ? (prog.y - 0.5) * pan * rectSize.y : 0.0);
+        vec2 q = local + shift - start;
         if (q.x < 0.0 || q.y < 0.0 || q.x > tile.x || q.y > tile.y) {
             discard;
         }
         uv = q / tile;
-    } else {
-        vec2 rectSize = max(u_surface_size, vec2(1.0));
+    } else if (u_mode == 1) {
+        // fit: aspect-preserved image over floor, gentle shift when parallax enabled
         float rectAspect = rectSize.x / rectSize.y;
         float texAspect = u_texture_size.x / max(u_texture_size.y, 1.0);
         vec2 scale = vec2(1.0);
-        if (u_mode == 0) {
-            if (texAspect > rectAspect) {
-                scale.x = rectAspect / texAspect;
-            } else {
-                scale.y = texAspect / rectAspect;
-            }
+        if (texAspect > rectAspect) {
+            scale.y = texAspect / rectAspect;
         } else {
-            if (texAspect > rectAspect) {
-                scale.y = texAspect / rectAspect;
-            } else {
-                scale.x = rectAspect / texAspect;
-            }
+            scale.x = rectAspect / texAspect;
         }
+        float pan = max(0.0, minZoom - 1.0) * 0.5;
+        vec2 shift = vec2(pEnabled ? (prog.x - 0.5) * pan : 0.0,
+                          (pEnabled && pVertMode == 2) ? (prog.y - 0.5) * pan : 0.0);
         vec2 offset = (vec2(1.0) - scale) * 0.5;
+        uv = offset + (local / rectSize + shift) * scale;
+        if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) {
+            discard;
+        }
+    } else {
+        // crop: auto-enable parallax on naturally overflowing axis; zoom uniformly
+        // only when needed to meet minZoom on explicitly active axes.
+        float rectAspect = rectSize.x / rectSize.y;
+        float texAspect = u_texture_size.x / max(u_texture_size.y, 1.0);
+        vec2 baseScale = vec2(1.0);
+        if (texAspect > rectAspect) {
+            baseScale.x = rectAspect / texAspect;
+        } else {
+            baseScale.y = texAspect / rectAspect;
+        }
+        bool natOverflowX = baseScale.x < 0.992;
+        bool natOverflowY = baseScale.y < 0.992;
+        bool activeX = pEnabled && (natOverflowX || minZoom > 1.001);
+        bool activeY = pEnabled && (pVertMode == 2 || (pVertMode == 1 && natOverflowY));
+        float zoomX = (pEnabled && minZoom > 1.001) ? max(1.0, baseScale.x * minZoom) : 1.0;
+        float zoomY = (pEnabled && pVertMode == 2 && minZoom > 1.001) ? max(1.0, baseScale.y * minZoom) : 1.0;
+        float zoom = max(zoomX, zoomY);
+        vec2 scale = baseScale / zoom;
+        vec2 slack = max(vec2(0.0), vec2(1.0) - scale);
+        vec2 p = vec2(activeX ? prog.x : 0.5, activeY ? prog.y : 0.5);
+        vec2 offset = p * slack;
         uv = offset + (local / rectSize) * scale;
         if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) {
             discard;
@@ -136,18 +231,19 @@ void main() {
 }
 )";
 
-// One pre-multiplied-alpha GL program shared by both wallpaper slots and the
-// reveal disc. Fit math follows Noctalia's ImageProgram so crop/fit/stretch
-// match an Image control pixel for pixel; tile/center use the source image's
-// logical size (sourceWidth/sourceHeight) like Qt's Tile/Pad, independent of
-// the decoded buffer size or fractional scale.
+// One pre-multiplied-alpha GL program shared by both wallpaper slots, the
+// reveal disc, and the overview backdrop. Fit math follows Noctalia's
+// ImageProgram so crop/fit/stretch match an Image control pixel for pixel;
+// tile/center use the source image's logical size (sourceWidth/sourceHeight)
+// like Qt's Tile/Pad, independent of the decoded buffer size or fractional scale.
 class WallpaperProgram final : public RenderExtension {
   public:
     void ensureInitialized();
     void destroy() override;
     void abandon() noexcept override;
     void draw(const CustomDrawContext &context, TextureId texture, float textureWidth, float textureHeight, int mode,
-              float opacity, bool reveal, float radius, float originX, float originY) const;
+              float opacity, bool reveal, float radius, float originX, float originY,
+              const ParallaxDrawParams &parallax = {}) const;
 
   private:
     ShaderProgram m_program;
@@ -163,6 +259,8 @@ class WallpaperProgram final : public RenderExtension {
     GLint m_reveal = -1;
     GLint m_radius = -1;
     GLint m_origin = -1;
+    GLint m_parallaxParams = -1;
+    GLint m_parallaxProgress = -1;
 };
 
 void WallpaperProgram::ensureInitialized() {
@@ -181,30 +279,32 @@ void WallpaperProgram::ensureInitialized() {
         m_reveal = glGetUniformLocation(m_program.id(), "u_reveal");
         m_radius = glGetUniformLocation(m_program.id(), "u_radius");
         m_origin = glGetUniformLocation(m_program.id(), "u_origin");
+        m_parallaxParams = glGetUniformLocation(m_program.id(), "u_parallax_params");
+        m_parallaxProgress = glGetUniformLocation(m_program.id(), "u_parallax_progress");
         if (m_position < 0 || m_surfaceSize < 0 || m_quadSize < 0 || m_transform < 0 || m_texture < 0 ||
             m_textureSize < 0 || m_mode < 0 || m_opacity < 0 || m_reveal < 0 || m_radius < 0 ||
-            m_origin < 0)
+            m_origin < 0 || m_parallaxParams < 0 || m_parallaxProgress < 0)
             throw runtime_error("missing wallpaper shader location");
     } catch (const exception &error) {
         fprintf(stderr, "mono_us=%lld event=wallpaper_shader_failed reason=%s\n", micros(), error.what());
         m_program.destroy();
         m_failed = true;
         m_position = m_surfaceSize = m_quadSize = m_transform = m_texture = m_textureSize = -1;
-        m_mode = m_opacity = m_reveal = m_radius = m_origin = -1;
+        m_mode = m_opacity = m_reveal = m_radius = m_origin = m_parallaxParams = m_parallaxProgress = -1;
     }
 }
 
 void WallpaperProgram::destroy() {
     m_program.destroy();
     m_position = m_surfaceSize = m_quadSize = m_transform = m_texture = m_textureSize = -1;
-    m_mode = m_opacity = m_reveal = m_radius = m_origin = -1;
+    m_mode = m_opacity = m_reveal = m_radius = m_origin = m_parallaxParams = m_parallaxProgress = -1;
 }
 
 void WallpaperProgram::abandon() noexcept { m_program.abandon(); }
 
 void WallpaperProgram::draw(const CustomDrawContext &context, TextureId texture, float textureWidth,
                             float textureHeight, int mode, float opacity, bool reveal, float radius, float originX,
-                            float originY) const {
+                            float originY, const ParallaxDrawParams &parallax) const {
     if (!m_program.isValid() || !texture || context.width <= 0.f || context.height <= 0.f || context.surfaceWidth <= 0.f ||
         context.surfaceHeight <= 0.f || opacity <= 0.f)
         return;
@@ -220,6 +320,9 @@ void WallpaperProgram::draw(const CustomDrawContext &context, TextureId texture,
     glUniform1i(m_reveal, reveal ? 1 : 0);
     glUniform1f(m_radius, radius);
     glUniform2f(m_origin, originX, originY);
+    glUniform3f(m_parallaxParams, parallax.enabled ? 1.f : 0.f,
+                parallax.enabled ? float(parallax.verticalMode) : 0.f, max(1.f, parallax.minZoom));
+    glUniform2f(m_parallaxProgress, clamp(parallax.progressX, 0.f, 1.f), clamp(parallax.progressY, 0.f, 1.f));
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(texture.value()));
     glUniform1i(m_texture, 0);
@@ -233,7 +336,7 @@ void WallpaperProgram::draw(const CustomDrawContext &context, TextureId texture,
 class WallpaperLayerNode final : public CustomDrawNode {
   public:
     void setLayer(const TextureHandle &handle, int layerMode, float layerOpacity, bool layerReveal, float layerRadius,
-                  float ox, float oy) {
+                  float ox, float oy, const ParallaxDrawParams &layerParallax = {}) {
         texture = handle;
         mode = layerMode;
         nodeOpacity = layerOpacity;
@@ -241,6 +344,7 @@ class WallpaperLayerNode final : public CustomDrawNode {
         radius = layerRadius;
         originX = ox;
         originY = oy;
+        parallax = layerParallax;
     }
     void draw(RenderBackend &backend, const CustomDrawContext &context) const override {
         if (!texture.valid() || nodeOpacity <= 0.f)
@@ -250,7 +354,7 @@ class WallpaperLayerNode final : public CustomDrawNode {
         const float logicalWidth = float(texture.sourceWidth > 0 ? texture.sourceWidth : texture.width);
         const float logicalHeight = float(texture.sourceHeight > 0 ? texture.sourceHeight : texture.height);
         program.draw(context, texture.id, logicalWidth, logicalHeight, mode, nodeOpacity, reveal, radius, originX,
-                     originY);
+                     originY, parallax);
     }
 
   private:
@@ -259,7 +363,203 @@ class WallpaperLayerNode final : public CustomDrawNode {
     float nodeOpacity = 1.f;
     bool reveal = false;
     float radius = 0.f, originX = 0.f, originY = 0.f;
+    ParallaxDrawParams parallax;
 };
+
+// Offscreen ping-pong FBO cache for OverviewBackdropSurface Gaussian blur.
+// Lives in RenderBackend::extension<> so GPU teardown and graphics-reset
+// abandonment run with the right EGL lifecycle.
+class OverviewBlurCache final : public RenderExtension {
+  public:
+    struct Signature {
+        uint64_t textureId = 0;
+        int mode = 0;
+        uint32_t fboW = 0, fboH = 0;
+        int blurKey = 0;
+        int surfW = 0, surfH = 0;
+        uint32_t floorRgba = 0;
+        bool operator==(const Signature &) const = default;
+    };
+
+    struct Entry {
+        unique_ptr<RenderFramebuffer> fboA;
+        unique_ptr<RenderFramebuffer> fboB;
+        Signature sig;
+        bool baked = false;
+    };
+
+    void destroy() override {
+        entries.clear();
+        pendingEvict.clear();
+    }
+
+    void abandon() noexcept override {
+        for (auto &[_, entry] : entries) {
+            if (entry.fboA)
+                entry.fboA->abandon();
+            if (entry.fboB)
+                entry.fboB->abandon();
+        }
+        entries.clear();
+        pendingEvict.clear();
+    }
+
+    void sweepPending() {
+        for (uint64_t key : pendingEvict)
+            entries.erase(key);
+        pendingEvict.clear();
+    }
+
+    void evictNow(uint64_t key) { entries.erase(key); }
+
+    void deferEvict(uint64_t key) { pendingEvict.push_back(key); }
+
+    TextureId bake(RenderBackend &backend, uint64_t key, const TextureHandle &texture, int mode, float blur,
+                   const Color &floor, const CustomDrawContext &context) {
+        sweepPending();
+        if (!texture.valid() || context.surfaceWidth <= 0.f || context.surfaceHeight <= 0.f)
+            return {};
+        const int maxTex = max(64, backend.maxTextureSize());
+        const uint32_t maxW = min<uint32_t>(1280u, static_cast<uint32_t>(maxTex));
+        const uint32_t fboW =
+            clamp(static_cast<uint32_t>(lround(context.surfaceWidth * 0.5f)), 1u, maxW);
+        const uint32_t fboH =
+            clamp(static_cast<uint32_t>(lround(double(fboW) * double(context.surfaceHeight) /
+                                               max(1.0, double(context.surfaceWidth)))),
+                  1u, static_cast<uint32_t>(maxTex));
+        const auto packByte = [](float c) -> uint32_t {
+            return static_cast<uint32_t>(clamp(int(lround(c * 255.f)), 0, 255));
+        };
+        const Signature sig{
+            texture.id.value(),
+            mode,
+            fboW,
+            fboH,
+            int(lround(clamp(blur, 0.f, 1.f) * 200.f)),
+            int(lround(context.surfaceWidth)),
+            int(lround(context.surfaceHeight)),
+            (packByte(floor.r) << 16) | (packByte(floor.g) << 8) | packByte(floor.b),
+        };
+
+        auto &entry = entries[key];
+        const bool sizeOk = entry.fboA && entry.fboB && entry.fboA->valid() && entry.fboB->valid() &&
+                            entry.fboA->width() == fboW && entry.fboA->height() == fboH &&
+                            entry.fboB->width() == fboW && entry.fboB->height() == fboH;
+        if (sizeOk && entry.baked && entry.sig == sig)
+            return entry.fboA->colorTexture();
+
+        if (!sizeOk) {
+            entry.fboA = backend.createFramebuffer(fboW, fboH);
+            entry.fboB = backend.createFramebuffer(fboW, fboH);
+            entry.baked = false;
+            if (!entry.fboA || !entry.fboB || !entry.fboA->valid() || !entry.fboB->valid()) {
+                entry.fboA.reset();
+                entry.fboB.reset();
+                return {};
+            }
+        }
+
+        auto &program = backend.extension<WallpaperProgram>();
+        program.ensureInitialized();
+        const float logicalWidth = float(texture.sourceWidth > 0 ? texture.sourceWidth : texture.width);
+        const float logicalHeight = float(texture.sourceHeight > 0 ? texture.sourceHeight : texture.height);
+
+        const uint32_t restoreW = max(1u, static_cast<uint32_t>(lround(context.surfaceWidth * context.pixelScaleX)));
+        const uint32_t restoreH = max(1u, static_cast<uint32_t>(lround(context.surfaceHeight * context.pixelScaleY)));
+
+        // Pass 0: render framed wallpaper over opaque theme floor into fboA.
+        // Using logical surface dimensions keeps crop/fit/stretch/tile/center
+        // proportions identical to full-screen rendering while viewport scales to fboW x fboH.
+        CustomDrawContext fboCtx;
+        fboCtx.surfaceWidth = context.surfaceWidth;
+        fboCtx.surfaceHeight = context.surfaceHeight;
+        fboCtx.width = context.surfaceWidth;
+        fboCtx.height = context.surfaceHeight;
+        fboCtx.pixelScaleX = 1.f;
+        fboCtx.pixelScaleY = 1.f;
+        fboCtx.transform = Mat3::identity();
+        fboCtx.opacity = 1.f;
+
+        backend.bindFramebuffer(*entry.fboA);
+        backend.setViewport(fboW, fboH);
+        backend.disableScissor();
+        backend.clear(rgba(floor.r, floor.g, floor.b, 1.f));
+        backend.setBlendMode(RenderBlendMode::PremultipliedAlpha);
+        program.draw(fboCtx, texture.id, logicalWidth, logicalHeight, mode, 1.f, false, 0.f, 0.f, 0.f, {});
+
+        // Pass 1 + 2: separable Gaussian blur (H: fboA -> fboB, V: fboB -> fboA).
+        // Two vertical flips in BlurProgram return fboA to standard bottom-origin GL layout.
+        const float radius = clamp(blur * kOverviewBlurMaxFboRadius, 0.5f, 38.f);
+        backend.bindFramebuffer(*entry.fboB);
+        backend.setViewport(fboW, fboH);
+        backend.setBlendMode(RenderBlendMode::Disabled);
+        backend.drawFramebufferBlur(entry.fboA->colorTexture(), fboW, fboH, 1.f, 0.f, radius);
+
+        backend.bindFramebuffer(*entry.fboA);
+        backend.setViewport(fboW, fboH);
+        backend.setBlendMode(RenderBlendMode::Disabled);
+        backend.drawFramebufferBlur(entry.fboB->colorTexture(), fboW, fboH, 0.f, 1.f, radius);
+
+        // Restore surface framebuffer and state for subsequent Noctalia nodes.
+        backend.bindDefaultFramebuffer();
+        backend.setViewport(restoreW, restoreH);
+        backend.setBlendMode(RenderBlendMode::PremultipliedAlpha);
+
+        entry.sig = sig;
+        entry.baked = true;
+        return entry.fboA->colorTexture();
+    }
+
+  private:
+    unordered_map<uint64_t, Entry> entries;
+    vector<uint64_t> pendingEvict;
+};
+
+class OverviewBlurNode final : public CustomDrawNode {
+  public:
+    explicit OverviewBlurNode(uint64_t key) : cacheKey(key) {}
+    void setContent(const TextureHandle &handle, int layerMode, float blurValue, Color floorColor) {
+        texture = handle;
+        mode = layerMode;
+        blur = clamp(blurValue, 0.f, 1.f);
+        floor = floorColor;
+    }
+    void draw(RenderBackend &backend, const CustomDrawContext &context) const override {
+        if (!texture.valid())
+            return;
+        auto &program = backend.extension<WallpaperProgram>();
+        program.ensureInitialized();
+        const float logicalWidth = float(texture.sourceWidth > 0 ? texture.sourceWidth : texture.width);
+        const float logicalHeight = float(texture.sourceHeight > 0 ? texture.sourceHeight : texture.height);
+        if (blur <= 0.001f) {
+            program.draw(context, texture.id, logicalWidth, logicalHeight, mode, 1.f, false, 0.f, 0.f, 0.f, {});
+            return;
+        }
+        auto &blurCache = backend.extension<OverviewBlurCache>();
+        const TextureId blurred = blurCache.bake(backend, cacheKey, texture, mode, blur, floor, context);
+        if (!blurred) {
+            program.draw(context, texture.id, logicalWidth, logicalHeight, mode, 1.f, false, 0.f, 0.f, 0.f, {});
+            return;
+        }
+        if (blur < kOverviewBlurCrossfade) {
+            program.draw(context, texture.id, logicalWidth, logicalHeight, mode, 1.f, false, 0.f, 0.f, 0.f, {});
+            program.draw(context, blurred, context.surfaceWidth, context.surfaceHeight, 5,
+                         blur / kOverviewBlurCrossfade, false, 0.f, 0.f, 0.f, {});
+        } else {
+            program.draw(context, blurred, context.surfaceWidth, context.surfaceHeight, 5, 1.f, false, 0.f, 0.f, 0.f,
+                         {});
+        }
+    }
+
+  private:
+    uint64_t cacheKey = 0;
+    TextureHandle texture;
+    int mode = 0;
+    float blur = 0.f;
+    Color floor{};
+};
+
+atomic<uint64_t> g_overviewBlurKey{1};
 
 } // namespace
 
@@ -304,6 +604,10 @@ struct WallpaperSurface::Impl {
     bool floorAnimating = false;
     bool moving = false;
 
+    Spring parallaxX, parallaxY;
+    int parallaxCol = 1, parallaxWs = 1;
+    bool parallaxInitialized = false;
+
     Impl(WallpaperSurface &s, RenderContext &renderer, const WallpaperConfig &initial, bool takeover)
         : surface(s), cache(renderer.asyncTextureCache()), config(initial), takeoverOnStart(takeover) {
         floorCurrent = floorFrom = floorTo = floorFor(config);
@@ -314,6 +618,8 @@ struct WallpaperSurface::Impl {
         revealLayer->setVisible(false);
         settledLayer->setHitTestVisible(false);
         revealLayer->setHitTestVisible(false);
+        parallaxX.jump(0.f);
+        parallaxY.jump(0.f);
     }
     ~Impl() {
         clearSlot(0);
@@ -459,27 +765,8 @@ struct WallpaperSurface::Impl {
     void updateDecodeSize() {
         if (!configured)
             return;
-        const uint32_t sw = surface.width(), sh = surface.height();
-        if (sw == 0 || sh == 0)
-            return;
-        const float ratio = max(1.f, surface.effectiveBufferScale());
-        long long w = max(1LL, static_cast<long long>(floor(static_cast<double>(sw) * ratio)));
-        long long h = max(1LL, static_cast<long long>(floor(static_cast<double>(sh) * ratio)));
-        if (w * h > kMaxDecodePixels) {
-            const double factor = sqrt(static_cast<double>(kMaxDecodePixels) / static_cast<double>(w * h));
-            w = max(1LL, static_cast<long long>(floor(static_cast<double>(w) * factor)));
-            h = max(1LL, static_cast<long long>(floor(static_cast<double>(h) * factor)));
-            while (w * h > kMaxDecodePixels) {
-                if (w >= h && w > 1)
-                    --w;
-                else if (h > 1)
-                    --h;
-                else
-                    break;
-            }
-        }
-        const int target = static_cast<int>(max(w, h));
-        if (target == decodeTarget)
+        const int target = computeWallpaperDecodeTarget(surface.width(), surface.height(), surface.effectiveBufferScale());
+        if (target <= 0 || target == decodeTarget)
             return;
         decodeTarget = target;
         for (int i = 0; i < 2; ++i) {
@@ -525,15 +812,55 @@ struct WallpaperSurface::Impl {
         surface.requestUpdate();
     }
 
+    float parallaxTargetFor(int index) const {
+        const int span = clamp(config.parallaxSpan, 2, 8);
+        return clamp(float(max(1, index) - 1) / float(span - 1), 0.f, 1.f);
+    }
+
+    void setParallaxTarget(int colIndex, int workspaceIndex, bool immediate) {
+        const int nextCol = max(1, colIndex);
+        const int nextWs = max(1, workspaceIndex);
+        const float tx = parallaxTargetFor(nextCol);
+        const float ty = parallaxTargetFor(nextWs);
+        const bool snap = immediate || !parallaxInitialized || config.reducedMotion || !config.parallax;
+        const bool changed = !parallaxInitialized || nextCol != parallaxCol || nextWs != parallaxWs ||
+                             parallaxX.to != tx || parallaxY.to != ty;
+        parallaxInitialized = true;
+        parallaxCol = nextCol;
+        parallaxWs = nextWs;
+        if (snap) {
+            parallaxX.jump(tx);
+            parallaxY.jump(ty);
+        } else {
+            parallaxX.target(tx, kParallaxSpringX);
+            parallaxY.target(ty, kParallaxSpringY);
+        }
+        if (changed && configured)
+            surface.requestUpdate();
+    }
+
     void setConfig(const WallpaperConfig &next) {
         if (next == config)
             return;
         const bool pathChanged = next.path != config.path;
         const bool lightChanged = next.light != config.light;
+        const bool parallaxChanged = next.parallax != config.parallax || next.parallaxSpan != config.parallaxSpan ||
+                                     next.reducedMotion != config.reducedMotion;
         const Color previousFloor = floorFor(config);
         config = next;
         if (lightChanged || !(floorFor(config) == previousFloor))
             animateFloor();
+        if (parallaxChanged) {
+            const float tx = parallaxTargetFor(parallaxCol);
+            const float ty = parallaxTargetFor(parallaxWs);
+            if (!parallaxInitialized || config.reducedMotion || !config.parallax) {
+                parallaxX.jump(tx);
+                parallaxY.jump(ty);
+            } else {
+                parallaxX.target(tx, kParallaxSpringX);
+                parallaxY.target(ty, kParallaxSpringY);
+            }
+        }
         if (!configured)
             return;
         if (pathChanged) {
@@ -818,11 +1145,20 @@ struct WallpaperSurface::Impl {
             advanceReveal();
             moving |= revealing;
         }
+        moving |= parallaxX.advance(config.reducedMotion);
+        moving |= parallaxY.advance(config.reducedMotion);
+        ParallaxDrawParams parallaxParams;
+        parallaxParams.enabled = config.parallax && !config.reducedMotion;
+        parallaxParams.verticalMode = parallaxParams.enabled ? verticalParallaxMode(config.parallaxVertical) : 0;
+        parallaxParams.minZoom = parallaxParams.enabled ? (1.f + clamp(config.parallaxZoom, 0.f, 0.30f)) : 1.f;
+        parallaxParams.progressX = clamp(parallaxX.current, 0.f, 1.f);
+        parallaxParams.progressY = clamp(parallaxY.current, 0.f, 1.f);
         const float w = float(surface.width()), h = float(surface.height());
         Slot &settled = slots[settledSlot];
         if (settled.texture.valid() && settledOpacity > 0.f) {
             place(*settledLayer, 0, 0, w, h);
-            settledLayer->setLayer(settled.texture, modeIndex(config.mode), settledOpacity, false, 0.f, 0.f, 0.f);
+            settledLayer->setLayer(settled.texture, modeIndex(config.mode), settledOpacity, false, 0.f, 0.f, 0.f,
+                                   parallaxParams);
             settledLayer->setVisible(true);
         } else {
             settledLayer->setVisible(false);
@@ -836,7 +1172,7 @@ struct WallpaperSurface::Impl {
             if (x1 > x0 && y1 > y0) {
                 place(*revealLayer, x0, y0, x1 - x0, y1 - y0);
                 revealLayer->setLayer(incoming.texture, modeIndex(config.mode), 1.f, true, revealRadius, originX,
-                                      originY);
+                                      originY, parallaxParams);
                 revealLayer->setVisible(true);
             } else {
                 revealLayer->setVisible(false);
@@ -898,9 +1234,315 @@ bool WallpaperSurface::initialize() {
 
 void WallpaperSurface::setConfig(const WallpaperConfig &next) { impl->setConfig(next); }
 
+void WallpaperSurface::setParallaxTarget(int colIndex, int workspaceIndex, bool immediate) {
+    impl->setParallaxTarget(colIndex, workspaceIndex, immediate);
+}
+
 void WallpaperSurface::onFrameCallbackDone() {
     if (impl->takeoverOnStart)
         impl->takeoverOnStart = false;
+    if (impl->moving)
+        requestUpdate();
+}
+
+struct OverviewBackdropSurface::Impl {
+    OverviewBackdropSurface &surface;
+    RenderContext &renderer;
+    AsyncTextureCache *cache = nullptr;
+    OverviewBackdropConfig config;
+    uint64_t blurCacheKey = 0;
+
+    Node root;
+    Box *floorBox = nullptr;
+    OverviewBlurNode *wallpaperLayer = nullptr;
+    Box *tintBox = nullptr;
+
+    string sourcePath;
+    ImageDecodeRequest request{};
+    bool hasRequest = false;
+    AsyncTextureCache::ReadySubscription sub;
+    optional<ImageDecodeRequest> retiring;
+    TextureHandle texture;
+    int decodeTarget = 0;
+    bool configured = false;
+
+    Color floorCurrent, floorFrom, floorTo;
+    long long floorStart = 0;
+    bool floorAnimating = false;
+    Tween blurTween, tintTween;
+    bool moving = false;
+
+    Impl(OverviewBackdropSurface &s, RenderContext &r, const OverviewBackdropConfig &initial)
+        : surface(s), renderer(r), cache(r.asyncTextureCache()), config(initial),
+          blurCacheKey(g_overviewBlurKey.fetch_add(1, memory_order_relaxed)) {
+        floorCurrent = floorFrom = floorTo = floorFor(config);
+        blurTween.jump(clamp(config.blur, 0.f, 1.f));
+        tintTween.jump(clamp(config.tint, 0.f, 1.f));
+        floorBox = box(root, floorCurrent, 0);
+        wallpaperLayer = static_cast<OverviewBlurNode *>(root.addChild(make_unique<OverviewBlurNode>(blurCacheKey)));
+        tintBox = box(root, rgba(floorCurrent.r, floorCurrent.g, floorCurrent.b, tintTween.current), 0);
+        wallpaperLayer->setVisible(false);
+        wallpaperLayer->setHitTestVisible(false);
+        floorBox->setHitTestVisible(false);
+        tintBox->setHitTestVisible(false);
+    }
+
+    ~Impl() {
+        clearTexture();
+        evictBlurCache();
+    }
+
+    void evictBlurCache() {
+        auto &backend = renderer.backend();
+        auto &blurCache = backend.extension<OverviewBlurCache>();
+        if (backend.makeCurrentNoSurface())
+            blurCache.evictNow(blurCacheKey);
+        else
+            blurCache.deferEvict(blurCacheKey);
+    }
+
+    ImageDecodeRequest makeRequest(const string &path) const {
+        ImageDecodeRequest req;
+        req.path = path;
+        req.targetSize = decodeTarget;
+        req.generation = cache ? cache->generation(path) : 0;
+        return req;
+    }
+
+    void clearTexture() {
+        sub.disconnect();
+        if (hasRequest) {
+            if (cache)
+                cache->release(request);
+            hasRequest = false;
+        }
+        if (retiring) {
+            if (cache)
+                cache->release(*retiring);
+            retiring.reset();
+        }
+        sourcePath.clear();
+        texture = {};
+    }
+
+    void syncSource() {
+        if (!configured)
+            return;
+        if (config.solid || config.path.empty()) {
+            clearTexture();
+            if (config.solid)
+                evictBlurCache();
+            return;
+        }
+        if (!cache) {
+            clearTexture();
+            return;
+        }
+        const auto nextReq = makeRequest(config.path);
+        if (hasRequest && request == nextReq && sourcePath == config.path)
+            return;
+        sub.disconnect();
+        if (hasRequest) {
+            if (texture.valid() && !retiring.has_value()) {
+                retiring = request;
+            } else {
+                cache->release(request);
+            }
+            hasRequest = false;
+        }
+        if (retiring && !texture.valid()) {
+            cache->release(*retiring);
+            retiring.reset();
+        }
+        sourcePath = config.path;
+        request = nextReq;
+        hasRequest = true;
+        const TextureHandle handle = cache->acquire(nextReq);
+        if (handle.id != 0) {
+            texture = handle;
+            if (retiring) {
+                cache->release(*retiring);
+                retiring.reset();
+            }
+        } else if (cache->failed(nextReq)) {
+            texture = {};
+            if (retiring) {
+                cache->release(*retiring);
+                retiring.reset();
+            }
+        } else {
+            sub = cache->subscribeReady(nextReq, [this, nextReq](TextureHandle ready) {
+                if (!hasRequest || !(request == nextReq))
+                    return;
+                sub.disconnect();
+                if (ready.id != 0) {
+                    texture = ready;
+                } else {
+                    texture = {};
+                    if (cache && !sourcePath.empty())
+                        cache->invalidatePath(sourcePath);
+                }
+                if (retiring) {
+                    if (cache)
+                        cache->release(*retiring);
+                    retiring.reset();
+                }
+                surface.requestUpdate();
+            });
+        }
+    }
+
+    void updateDecodeSize() {
+        if (!configured)
+            return;
+        const int target = computeWallpaperDecodeTarget(surface.width(), surface.height(), surface.effectiveBufferScale());
+        if (target <= 0 || target == decodeTarget)
+            return;
+        decodeTarget = target;
+        syncSource();
+    }
+
+    void configure(uint32_t w, uint32_t h) {
+        if (w == 0 || h == 0)
+            return;
+        root.setSize(float(w), float(h));
+        place(*floorBox, 0, 0, float(w), float(h));
+        place(*wallpaperLayer, 0, 0, float(w), float(h));
+        place(*tintBox, 0, 0, float(w), float(h));
+        configured = true;
+        updateDecodeSize();
+        syncSource();
+        surface.requestUpdate();
+    }
+
+    void scaleChanged() {
+        updateDecodeSize();
+        surface.requestUpdate();
+    }
+
+    void animateFloor() {
+        const Color target = floorFor(config);
+        if (target == floorTo && !floorAnimating)
+            return;
+        floorFrom = floorCurrent;
+        floorTo = target;
+        floorStart = micros();
+        floorAnimating = true;
+    }
+
+    void setConfig(const OverviewBackdropConfig &next) {
+        if (next == config)
+            return;
+        const bool lightChanged = next.light != config.light;
+        const bool sourceChanged = next.path != config.path || next.solid != config.solid;
+        const Color previousFloor = floorFor(config);
+        config = next;
+        if (lightChanged || !(floorFor(config) == previousFloor))
+            animateFloor();
+        if (config.reducedMotion) {
+            blurTween.jump(clamp(config.blur, 0.f, 1.f));
+            tintTween.jump(clamp(config.tint, 0.f, 1.f));
+        } else {
+            blurTween.target(clamp(config.blur, 0.f, 1.f));
+            tintTween.target(clamp(config.tint, 0.f, 1.f));
+        }
+        if (sourceChanged)
+            syncSource();
+        if (configured)
+            surface.requestUpdate();
+    }
+
+    void prepare() {
+        moving = false;
+        if (surface.width() == 0 || surface.height() == 0)
+            return;
+        UiPhaseScope scope(UiPhase::Layout);
+        if (floorAnimating) {
+            const float t = config.reducedMotion ? 1.f : unit(elapsed(floorStart) / kFloorMs);
+            floorCurrent = lerpColor(floorFrom, floorTo, t);
+            if (t >= 1.f) {
+                floorCurrent = floorTo;
+                floorAnimating = false;
+            }
+            moving |= floorAnimating;
+        }
+        moving |= blurTween.advance(lazer::fast, config.reducedMotion, Ease::OutCubic);
+        moving |= tintTween.advance(lazer::fast, config.reducedMotion, Ease::OutCubic);
+
+        const float w = float(surface.width()), h = float(surface.height());
+        place(*floorBox, 0, 0, w, h);
+        floorBox->setFill(floorCurrent);
+
+        if (!config.solid && texture.valid()) {
+            place(*wallpaperLayer, 0, 0, w, h);
+            wallpaperLayer->setContent(texture, modeIndex(config.mode), blurTween.current, floorCurrent);
+            wallpaperLayer->setVisible(true);
+        } else {
+            wallpaperLayer->setVisible(false);
+        }
+
+        const float tint = clamp(tintTween.current, 0.f, 1.f);
+        if (tint > 0.001f) {
+            place(*tintBox, 0, 0, w, h);
+            tintBox->setFill(rgba(floorCurrent.r, floorCurrent.g, floorCurrent.b, tint));
+            tintBox->setVisible(true);
+        } else {
+            tintBox->setVisible(false);
+        }
+        surface.requestRedraw();
+    }
+};
+
+OverviewBackdropSurface::OverviewBackdropSurface(WaylandConnection &connection, RenderContext &renderer,
+                                                 wl_output *targetOutput, string outputName,
+                                                 const OverviewBackdropConfig &initial)
+    : Surface(connection), output(targetOutput), name(std::move(outputName)) {
+    impl = make_unique<Impl>(*this, renderer, initial);
+    setRenderContext(&renderer);
+    setSceneRoot(&impl->root);
+    setHoldFirstFrameForPendingContent(false);
+    setPrepareFrameCallback([this](bool, bool) { impl->prepare(); });
+    setConfigureCallback([this](uint32_t w, uint32_t h) { impl->configure(w, h); });
+    setScaleChangedCallback([this](float) { impl->scaleChanged(); });
+}
+
+OverviewBackdropSurface::~OverviewBackdropSurface() {
+    setSceneRoot(nullptr);
+    impl.reset();
+    if (m_surface)
+        m_connection.unregisterSurface(m_surface);
+    if (role)
+        zwlr_layer_surface_v1_destroy(role);
+}
+
+bool OverviewBackdropSurface::initialize() {
+    if (!createWlSurface())
+        return false;
+    role = zwlr_layer_shell_v1_get_layer_surface(m_connection.extension<LayerShell>().shell, m_surface, output,
+                                                 ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND, "afloat-overview-backdrop");
+    if (!role)
+        return false;
+    static const zwlr_layer_surface_v1_listener listener{
+        [](void *p, zwlr_layer_surface_v1 *surface, uint32_t serial, uint32_t w, uint32_t h) {
+            zwlr_layer_surface_v1_ack_configure(surface, serial);
+            static_cast<OverviewBackdropSurface *>(p)->onConfigure(w, h);
+        },
+        [](void *p, zwlr_layer_surface_v1 *) { static_cast<OverviewBackdropSurface *>(p)->finished = true; }};
+    zwlr_layer_surface_v1_add_listener(role, &listener, this);
+    zwlr_layer_surface_v1_set_anchor(role, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
+                                               ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
+                                               ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
+    zwlr_layer_surface_v1_set_size(role, 0, 0);
+    zwlr_layer_surface_v1_set_exclusive_zone(role, -1);
+    setInputRegion({});
+    setRunning(true);
+    wl_surface_commit(m_surface);
+    return true;
+}
+
+void OverviewBackdropSurface::setConfig(const OverviewBackdropConfig &next) { impl->setConfig(next); }
+
+void OverviewBackdropSurface::onFrameCallbackDone() {
     if (impl->moving)
         requestUpdate();
 }

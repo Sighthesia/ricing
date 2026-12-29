@@ -266,6 +266,29 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look,
     choice(0, "wallpaperMode", "壁纸显示", "appearance.wallpaperMode",
            {"crop", "fit", "stretch", "tile", "center"}, {"裁剪填充", "完整显示", "拉伸", "平铺", "居中"}, "crop",
            true, "", "壁纸 wallpaper mode");
+    const bool parallaxOn = boolean("appearance.wallpaperParallax", true);
+    toggle(0, "wallpaperParallax", "壁纸视差", "appearance.wallpaperParallax", true, true, "",
+           "壁纸 视差 横向 滚动 parallax wallpaper");
+    choice(0, "wallpaperParallaxVertical", "纵向工作区视差", "appearance.wallpaperParallaxVertical",
+           {"auto", "off", "on"}, {"仅超界自动", "关闭", "始终开启"}, "auto", parallaxOn,
+           parallaxOn ? "" : "开启「壁纸视差」后可用", "壁纸 视差 纵向 工作区 parallax vertical workspace");
+    slider(0, "wallpaperParallaxSpan", "视差跨度", "appearance.wallpaperParallaxSpan", 2, 8, 1, 1.0, " 列", 4,
+           parallaxOn, parallaxOn ? "" : "开启「壁纸视差」后可用", "壁纸 视差 列数 范围 parallax span columns");
+    slider(0, "wallpaperParallaxZoom", "最小放大留边", "appearance.wallpaperParallaxZoom", 0, 30, 5, 100.0, "%", 0.15,
+           parallaxOn, parallaxOn ? "" : "开启「壁纸视差」后可用", "壁纸 视差 放大 留边 parallax zoom overscan");
+
+    const bool overviewBg = boolean("appearance.overviewBackground", false);
+    const bool overviewSolid = boolean("appearance.overviewBackgroundSolid", false);
+    toggle(0, "overviewBackground", "概览背景", "appearance.overviewBackground", false, true, "",
+           "概览 背景 模糊 overview backdrop wallpaper");
+    toggle(0, "overviewBackgroundSolid", "概览纯色背景", "appearance.overviewBackgroundSolid", false, overviewBg,
+           overviewBg ? "" : "开启「概览背景」后可用", "概览 纯色 overview solid");
+    slider(0, "overviewBackgroundBlur", "概览模糊", "appearance.overviewBackgroundBlur", 0, 100, 5, 100.0, "%", 0.4,
+           overviewBg && !overviewSolid,
+           overviewBg ? (overviewSolid ? "关闭「概览纯色背景」后可用" : "") : "开启「概览背景」后可用",
+           "概览 模糊 overview blur");
+    slider(0, "overviewBackgroundTint", "概览着色", "appearance.overviewBackgroundTint", 0, 100, 5, 100.0, "%", 0.5,
+           overviewBg, overviewBg ? "" : "开启「概览背景」后可用", "概览 着色 透明度 overview tint");
     const bool lockClockAvail = !context.clockPlacement || context.clockPlacement->ready();
     const string lockClockHint = context.clockPlacement ? context.clockPlacement->hint() : string();
     toggle(0, "lockClockAutoPlacement", "锁屏时钟自动定位", "appearance.lockClockAutoPlacement", true,

@@ -10,10 +10,28 @@ struct WallpaperConfig {
     std::string mode = "crop";
     bool light = false;
     bool reducedMotion = false;
+    bool parallax = true;
+    std::string parallaxVertical = "auto"; // "auto", "off", "on"
+    int parallaxSpan = 4;                  // 2..8
+    float parallaxZoom = 0.15f;            // 0..0.30
     // Theme floor fallbacks; a wallpaper palette replaces these with mSurface.
     Color floorDark = hex("#1c1b1f");
     Color floorLight = hex("#F2F0F5");
     bool operator==(const WallpaperConfig &) const = default;
+};
+
+struct OverviewBackdropConfig {
+    bool enabled = false;
+    bool solid = false;
+    float blur = 0.4f;
+    float tint = 0.5f;
+    std::string path;
+    std::string mode = "crop";
+    bool light = false;
+    bool reducedMotion = false;
+    Color floorDark = hex("#1c1b1f");
+    Color floorLight = hex("#F2F0F5");
+    bool operator==(const OverviewBackdropConfig &) const = default;
 };
 
 // One background layer surface per output. The theme floor is painted from the
@@ -33,6 +51,32 @@ class WallpaperSurface final : public Surface {
     const std::string &outputName() const { return name; }
     void setOutputName(std::string value) { name = std::move(value); }
     void setConfig(const WallpaperConfig &);
+    void setParallaxTarget(int colIndex, int workspaceIndex, bool immediate = false);
+    bool finished = false;
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl;
+    zwlr_layer_surface_v1 *role = nullptr;
+    wl_output *output = nullptr;
+    std::string name;
+    void onFrameCallbackDone() override;
+};
+
+// Per-output overview backdrop placed inside Niri's overview backdrop via
+// `layer-rule { match namespace="^afloat-overview-backdrop$"; place-within-backdrop true; }`.
+// Mirrors Quickshell's OverviewBackgroundWindow.qml: solid theme floor or
+// GPU-blurred wallpaper (reusing AsyncTextureCache) with animated blur and tint.
+class OverviewBackdropSurface final : public Surface {
+  public:
+    OverviewBackdropSurface(WaylandConnection &, RenderContext &, wl_output *targetOutput, std::string outputName,
+                            const OverviewBackdropConfig &);
+    ~OverviewBackdropSurface() override;
+    bool initialize() override;
+    wl_output *targetOutput() const { return output; }
+    const std::string &outputName() const { return name; }
+    void setOutputName(std::string value) { name = std::move(value); }
+    void setConfig(const OverviewBackdropConfig &);
     bool finished = false;
 
   private:

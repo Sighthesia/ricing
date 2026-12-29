@@ -229,6 +229,11 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     vector<unique_ptr<WallpaperSurface>> wallpapers;
     WallpaperConfig wallpaperConfig;
     wallpaperConfig.reducedMotion = lazer::reducedMotion();
+    vector<unique_ptr<OverviewBackdropSurface>> overviewBackdrops;
+    OverviewBackdropConfig overviewBackdropConfig;
+    overviewBackdropConfig.reducedMotion = lazer::reducedMotion();
+    unordered_map<uint64_t, int> lastTiledColByWorkspace;
+    bool niriReadyForParallax = false;
     unique_ptr<Panel> panel;
     unique_ptr<LockClient> lockClient;
     unique_ptr<ClockPlacementService> clockPlacement;
@@ -323,6 +328,137 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     bool outputsDirty = true;
     bool fullscreenDirty = true;
     uint64_t lastNiriRevision = ~0ULL;
+    auto resolveParallaxForOutput = [&](const string &outName, int &colOut, int &wsIdxOut) {
+        colOut = 1;
+        wsIdxOut = 1;
+        const Niri::Workspace *activeWs = nullptr;
+        for (const auto &ws : niri.workspaces) {
+            if (!outName.empty() && ws.output == outName && ws.active) {
+                activeWs = &ws;
+                break;
+            }
+        }
+        if (!activeWs) {
+            for (const auto &ws : niri.workspaces) {
+                if (ws.focused) {
+                    activeWs = &ws;
+                    break;
+                }
+            }
+        }
+        if (!activeWs) {
+            for (const auto &ws : niri.workspaces) {
+                if (outName.empty() || ws.output == outName) {
+                    activeWs = &ws;
+                    break;
+                }
+            }
+        }
+        if (activeWs) {
+            wsIdxOut = max(1, activeWs->index);
+            if (auto it = lastTiledColByWorkspace.find(activeWs->id); it != lastTiledColByWorkspace.end())
+                colOut = max(1, it->second);
+        }
+    };
+    auto syncWallpaperParallax = [&](bool immediate = false) {
+        if (niri.workspaces.empty())
+            return;
+        if (!niriReadyForParallax) {
+            bool waitingForWindows = false;
+            if (niri.windows.empty()) {
+                for (const auto &ws : niri.workspaces)
+                    if (ws.active && ws.activeWindow != 0) {
+                        waitingForWindows = true;
+                        break;
+                    }
+            }
+            if (waitingForWindows)
+                return;
+            immediate = true;
+            niriReadyForParallax = true;
+        }
+        for (auto it = lastTiledColByWorkspace.begin(); it != lastTiledColByWorkspace.end();) {
+            if (ranges::find(niri.workspaces, it->first, &Niri::Workspace::id) == niri.workspaces.end())
+                it = lastTiledColByWorkspace.erase(it);
+            else
+                ++it;
+        }
+        for (const auto &ws : niri.workspaces) {
+            const Niri::Window *activeWin = nullptr;
+            if (ws.activeWindow != 0) {
+                auto wit = ranges::find(niri.windows, ws.activeWindow, &Niri::Window::id);
+                if (wit != niri.windows.end() && wit->workspace == ws.id)
+                    activeWin = &*wit;
+            }
+            if (!activeWin) {
+                for (const auto &w : niri.windows)
+                    if (w.workspace == ws.id && w.focused) {
+                        activeWin = &w;
+                        break;
+                    }
+            }
+            int maxTiledCol = 0;
+            for (const auto &w : niri.windows)
+                if (w.workspace == ws.id && w.position.first != ~0u && w.position.first >= 1)
+                    maxTiledCol = max(maxTiledCol, int(w.position.first));
+            if (activeWin && activeWin->position.first != ~0u && activeWin->position.first >= 1) {
+                lastTiledColByWorkspace[ws.id] = int(activeWin->position.first);
+            } else if (maxTiledCol == 0) {
+                lastTiledColByWorkspace[ws.id] = 1;
+            } else if (auto it = lastTiledColByWorkspace.find(ws.id); it != lastTiledColByWorkspace.end()) {
+                it->second = clamp(it->second, 1, maxTiledCol);
+            } else {
+                lastTiledColByWorkspace[ws.id] = 1;
+            }
+        }
+        for (auto &wp : wallpapers) {
+            int col = 1, wsIdx = 1;
+            resolveParallaxForOutput(wp->outputName(), col, wsIdx);
+            wp->setParallaxTarget(col, wsIdx, immediate);
+        }
+    };
+    auto syncOverviewBackdrops = [&] {
+        if (!shell || managed || !barsStarted || !overviewBackdropConfig.enabled) {
+            if (!overviewBackdrops.empty()) {
+                trace("overview_backdrop_cleared", "count=%zu", overviewBackdrops.size());
+                overviewBackdrops.clear();
+            }
+            return;
+        }
+        for (auto it = overviewBackdrops.begin(); it != overviewBackdrops.end();) {
+            if ((*it)->finished) {
+                trace("overview_backdrop_removed", "output=%s reason=closed remaining=%zu",
+                      (*it)->outputName().c_str(), overviewBackdrops.size() - 1);
+                it = overviewBackdrops.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        for (const auto &wo : wayland.outputs()) {
+            if (!wo.output)
+                continue;
+            auto it = ranges::find(overviewBackdrops, wo.output,
+                                   [](const unique_ptr<OverviewBackdropSurface> &o) { return o->targetOutput(); });
+            if (it != overviewBackdrops.end()) {
+                (*it)->setOutputName(wo.connectorName);
+                continue;
+            }
+            auto created = make_unique<OverviewBackdropSurface>(wayland, renderer, wo.output, wo.connectorName,
+                                                                overviewBackdropConfig);
+            if (!created->initialize()) {
+                trace("overview_backdrop_failed", "output=%s", wo.connectorName.c_str());
+                continue;
+            }
+            trace("overview_backdrop_added", "output=%s total=%zu", created->outputName().c_str(),
+                  overviewBackdrops.size() + 1);
+            overviewBackdrops.push_back(std::move(created));
+        }
+    };
+    auto pushOverviewBackdropConfig = [&] {
+        syncOverviewBackdrops();
+        for (auto &o : overviewBackdrops)
+            o->setConfig(overviewBackdropConfig);
+    };
     auto syncWallpapers = [&] {
         if (!shell || !wallpapersAllowed || !barsStarted)
             return;
@@ -349,6 +485,11 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             if (!created->initialize()) {
                 trace("wallpaper_output_failed", "output=%s", wo.connectorName.c_str());
                 continue;
+            }
+            if (niriReadyForParallax) {
+                int col = 1, wsIdx = 1;
+                resolveParallaxForOutput(wo.connectorName, col, wsIdx);
+                created->setParallaxTarget(col, wsIdx, true);
             }
             trace("wallpaper_output_added", "output=%s total=%zu", created->outputName().c_str(), wallpapers.size() + 1);
             wallpapers.push_back(std::move(created));
@@ -388,6 +529,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             bars.push_back(std::move(created));
         }
         syncWallpapers();
+        syncOverviewBackdrops();
         syncPanelPin();
         syncClockPlacement();
     };
@@ -515,9 +657,21 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             const auto &settings = barHost->settings;
             wallpaperConfig.path = settings.wallpaperPath;
             wallpaperConfig.mode = settings.wallpaperMode;
+            wallpaperConfig.parallax = settings.wallpaperParallax;
+            wallpaperConfig.parallaxVertical = settings.wallpaperParallaxVertical;
+            wallpaperConfig.parallaxSpan = settings.wallpaperParallaxSpan;
+            wallpaperConfig.parallaxZoom = settings.wallpaperParallaxZoom;
             GDateTime *dt = g_date_time_new_now_local();
             wallpaperConfig.light = effectiveLight(settings, dt, barHost->systemScheme);
             g_date_time_unref(dt);
+            overviewBackdropConfig.enabled = settings.overviewBackground;
+            overviewBackdropConfig.solid = settings.overviewBackgroundSolid;
+            overviewBackdropConfig.blur = settings.overviewBackgroundBlur;
+            overviewBackdropConfig.tint = settings.overviewBackgroundTint;
+            overviewBackdropConfig.path = settings.wallpaperPath;
+            overviewBackdropConfig.mode = settings.wallpaperMode;
+            overviewBackdropConfig.light = wallpaperConfig.light;
+            overviewBackdropConfig.reducedMotion = wallpaperConfig.reducedMotion;
             const bool presetActive = !settings.themeAdaptation && !settings.presetScheme.empty();
             palettes->startStandalone(wallpaperConfig.path, settings.themeScheme, wallpaperConfig.light,
                                       settings.themeAdaptation || !settings.presetScheme.empty(),
@@ -588,6 +742,15 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                     trace("wallpaper_output_removed", "output=%s reason=hotplug remaining=%zu",
                           (*it)->outputName().c_str(), wallpapers.size() - 1);
                     it = wallpapers.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+            for (auto it = overviewBackdrops.begin(); it != overviewBackdrops.end();) {
+                if ((*it)->targetOutput() == out) {
+                    trace("overview_backdrop_removed", "output=%s reason=hotplug remaining=%zu",
+                          (*it)->outputName().c_str(), overviewBackdrops.size() - 1);
+                    it = overviewBackdrops.erase(it);
                 } else {
                     ++it;
                 }
@@ -815,9 +978,14 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 floorsChanged = true;
             }
         }
-        if (floorsChanged)
+        if (floorsChanged) {
+            overviewBackdropConfig.floorDark = wallpaperConfig.floorDark;
+            overviewBackdropConfig.floorLight = wallpaperConfig.floorLight;
             for (auto &w : wallpapers)
                 w->setConfig(wallpaperConfig);
+            for (auto &o : overviewBackdrops)
+                o->setConfig(overviewBackdropConfig);
+        }
         if (!live)
             return;
         if (!managed) {
@@ -895,6 +1063,11 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             wallpaperConfig.reducedMotion = nextReduce;
             for (auto &w : wallpapers)
                 w->setConfig(wallpaperConfig);
+        }
+        if (overviewBackdropConfig.reducedMotion != nextReduce) {
+            overviewBackdropConfig.reducedMotion = nextReduce;
+            for (auto &o : overviewBackdrops)
+                o->setConfig(overviewBackdropConfig);
         }
         if (palettes && palettes->valid()) {
             applyPalette();
@@ -986,18 +1159,43 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         barHost->applyStandalone(next, moved, sectionsChanged, visualChanged);
         const bool wallpaperChanged =
             old.wallpaperPath != next.wallpaperPath || old.wallpaperMode != next.wallpaperMode || oldLight != newLight;
+        const bool parallaxChanged =
+            old.wallpaperParallax != next.wallpaperParallax ||
+            old.wallpaperParallaxVertical != next.wallpaperParallaxVertical ||
+            old.wallpaperParallaxSpan != next.wallpaperParallaxSpan ||
+            old.wallpaperParallaxZoom != next.wallpaperParallaxZoom;
+        const bool overviewChanged =
+            old.overviewBackground != next.overviewBackground ||
+            old.overviewBackgroundSolid != next.overviewBackgroundSolid ||
+            old.overviewBackgroundBlur != next.overviewBackgroundBlur ||
+            old.overviewBackgroundTint != next.overviewBackgroundTint || wallpaperChanged;
         const bool themeChanged = old.themeScheme != next.themeScheme || old.presetScheme != next.presetScheme ||
                                   old.themeAdaptation != next.themeAdaptation ||
                                   oldLight != newLight || wallpaperChanged;
         const bool glowChanged = old.flashGlow != next.flashGlow;
         wallpaperConfig.light = newLight;
-        if (wallpaperChanged) {
+        if (wallpaperChanged || parallaxChanged) {
             wallpaperConfig.path = next.wallpaperPath;
             wallpaperConfig.mode = next.wallpaperMode;
+            wallpaperConfig.parallax = next.wallpaperParallax;
+            wallpaperConfig.parallaxVertical = next.wallpaperParallaxVertical;
+            wallpaperConfig.parallaxSpan = next.wallpaperParallaxSpan;
+            wallpaperConfig.parallaxZoom = next.wallpaperParallaxZoom;
             for (auto &w : wallpapers)
                 w->setConfig(wallpaperConfig);
-            if (palettes && panel && panel->open)
+            if (wallpaperChanged && palettes && panel && panel->open)
                 palettes->requestPreviews(wallpaperConfig.path);
+        }
+        if (overviewChanged) {
+            overviewBackdropConfig.enabled = next.overviewBackground;
+            overviewBackdropConfig.solid = next.overviewBackgroundSolid;
+            overviewBackdropConfig.blur = next.overviewBackgroundBlur;
+            overviewBackdropConfig.tint = next.overviewBackgroundTint;
+            overviewBackdropConfig.path = next.wallpaperPath;
+            overviewBackdropConfig.mode = next.wallpaperMode;
+            overviewBackdropConfig.light = newLight;
+            overviewBackdropConfig.reducedMotion = wallpaperConfig.reducedMotion;
+            pushOverviewBackdropConfig();
         }
         fullscreenAutoHide = next.autoHideFullscreen;
         if (palettes && themeChanged) {
@@ -1285,7 +1483,9 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 }
             }
             if (outputsDirty || ranges::any_of(bars, [](const unique_ptr<Bar> &b) { return b->finished; }) ||
-                ranges::any_of(wallpapers, [](const unique_ptr<WallpaperSurface> &w) { return w->finished; }))
+                ranges::any_of(wallpapers, [](const unique_ptr<WallpaperSurface> &w) { return w->finished; }) ||
+                ranges::any_of(overviewBackdrops,
+                               [](const unique_ptr<OverviewBackdropSurface> &o) { return o->finished; }))
                 syncOutputs();
             if (barsStarted) {
                 if (!managed && micros() >= nextSchemeCheck) {
@@ -1297,8 +1497,11 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                     g_date_time_unref(dt);
                     if (light != wallpaperConfig.light) {
                         wallpaperConfig.light = light;
+                        overviewBackdropConfig.light = light;
                         for (auto &w : wallpapers)
                             w->setConfig(wallpaperConfig);
+                        for (auto &o : overviewBackdrops)
+                            o->setConfig(overviewBackdropConfig);
                         trace("color_scheme_flip", "light=%d", light ? 1 : 0);
                         if (palettes && palettes->selectLight(light)) {
                             applyPalette();
@@ -1719,6 +1922,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 fullscreenDirty = false;
                 lastNiriRevision = niri.revision;
                 recomputeStandaloneFullscreen();
+                if (niriChanged)
+                    syncWallpaperParallax();
                 if (niriChanged && windowHint && windowHint->onNiriChanged(niri, index, hintSuppressed()))
                     publishWindowHint();
             }
@@ -1811,6 +2016,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         barHost->controls.ripple.onChanged = {};
     panel.reset();
     bars.clear();
+    overviewBackdrops.clear();
     wallpapers.clear();
     barHost.reset();
     renderer.setAsyncTextureCache(nullptr);
