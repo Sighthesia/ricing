@@ -642,6 +642,23 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             if (togglePreferences)
                 togglePreferences();
         };
+        barHost->controls.onPreferencesOpened = [&] {
+            if (managed || !barHost)
+                return;
+            fontCatalog.ensureLoaded();
+            presetCatalog.ensureLoaded();
+            if (palettes)
+                palettes->requestPreviews(wallpaperConfig.path);
+            if (refreshPrefs)
+                refreshPrefs();
+        };
+        barHost->controls.onGeocodeCity = [&](const std::string &city) {
+            if (managed || !barHost)
+                return;
+            geocoder.request(city);
+            if (refreshPrefs)
+                refreshPrefs();
+        };
         barHost->controls.onStandaloneConfigChanged = [&] {
             if (reloadStandalone)
                 reloadStandalone();
@@ -956,6 +973,18 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 if (panel)
                     panel->preferencesChanged();
             };
+            panel->onOpenSettingsRow = [&](int targetRow) {
+                if (managed || !barHost)
+                    return;
+                wl_output *out = resolveTargetOutput(panel ? panel->targetOutput() : nullptr);
+                if (panel)
+                    panel->setOpen(false);
+                syncPanelPin();
+                barHost->controls.suppressed = false;
+                if (!index.preferences.revision)
+                    refreshPrefs();
+                barHost->controls.openLeftSidebar("settings", targetRow, out);
+            };
             if (barHost)
                 panel->setInsets(barHost->topInset(), barHost->bottomInset());
             else if (managed)
@@ -984,7 +1013,10 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         ctx.locationError = &geocoder.error();
         ctx.reducedMotion = wallpaperConfig.reducedMotion;
         ctx.floorColor = wallpaperConfig.light ? wallpaperConfig.floorLight : wallpaperConfig.floorDark;
-        wl_output *previewOut = resolveTargetOutput(panel ? panel->targetOutput() : nullptr);
+        wl_output *previewOut =
+            resolveTargetOutput(barHost->controls.leftSidebarTargetOutput()
+                                    ? barHost->controls.leftSidebarTargetOutput()
+                                    : (panel ? panel->targetOutput() : nullptr));
         string previewOutName;
         for (const auto &wo : wayland.outputs()) {
             if (!wo.output)
@@ -1013,6 +1045,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         resolveParallaxForOutput(previewOutName, ctx.parallaxCol, ctx.parallaxColCount, ctx.parallaxWs,
                                  ctx.parallaxWsCount);
         refreshStandalonePreferences(index, barHost->controls.hostLook.value_or(look), ctx);
+        barHost->controls.preferencesChanged();
     };
     auto applyPalette = [&] {
         if (!palettes || !palettes->valid())
@@ -1198,16 +1231,9 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     togglePreferences = [&] {
         if (!barHost || !shell || managed)
             return;
-        if (panel && panel->open && panel->editingPreferences()) {
-            launch("close");
-            return;
-        }
         if (!index.preferences.revision)
             refreshPrefs();
-        if (!panel)
-            launch("open");
-        if (panel)
-            panel->openPreferences();
+        barHost->controls.openLeftSidebar("settings", -1, resolveTargetOutput());
     };
     reloadStandalone = [&] {
         if (!barHost || managed)
@@ -1256,7 +1282,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             wallpaperConfig.parallaxZoom = next.wallpaperParallaxZoom;
             for (auto &w : wallpapers)
                 w->setConfig(wallpaperConfig);
-            if (wallpaperChanged && palettes && panel && panel->open)
+            if (wallpaperChanged && palettes &&
+                ((panel && panel->open) || barHost->controls.isLeftSidebarOpen()))
                 palettes->requestPreviews(wallpaperConfig.path);
         }
         if (overviewChanged) {
@@ -1300,6 +1327,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         }
         if (panel)
             panel->setInsets(barHost->topInset(), barHost->bottomInset());
+        barHost->controls.setSidebarInsets(barHost->topInset(), barHost->bottomInset());
         barHost->controls.refresh();
         refreshPrefs();
         if (panel) {
@@ -1496,6 +1524,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     wayland.setKeyboardFocusCallback([&](wl_surface *s, bool entered) {
         if (panel && panel->wlSurface() == s)
             panel->focus(entered);
+        if (barHost)
+            barHost->controls.setKeyboardFocus(s, entered);
     });
     wayland.setPointerEventCallback([&](auto &e) {
         if (e.surface) {
@@ -1997,9 +2027,11 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 recomputeStandaloneFullscreen();
                 if (niriChanged) {
                     syncWallpaperParallax();
-                    if (panel && panel->open && panel->editingPreferences()) {
+                    if ((panel && panel->open && panel->editingPreferences()) ||
+                        (barHost && barHost->controls.isLeftSidebarOpen())) {
                         refreshPrefs();
-                        panel->preferencesChanged();
+                        if (panel)
+                            panel->preferencesChanged();
                     }
                 }
                 if (niriChanged && windowHint && windowHint->onNiriChanged(niri, index, hintSuppressed()))

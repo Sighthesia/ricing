@@ -44,6 +44,7 @@ struct Control {
 class Flyout;
 class MusicOverlay;
 class RightSidebar;
+class LeftSidebar;
 class ToastStack;
 
 // Shared lifecycle for non-grabbing previews and click-pinned system panels.
@@ -53,6 +54,8 @@ class Controls {
     std::unique_ptr<Flyout> flyout;
     std::unique_ptr<MusicOverlay> overlay;
     std::unique_ptr<RightSidebar> sidebar;
+    std::unique_ptr<LeftSidebar> leftSidebar;
+    wl_surface *focusedSurface = nullptr;
     float musicAnchor = 0;
     Control hovered;
     wl_output *hoverOutput = nullptr;
@@ -101,6 +104,8 @@ class Controls {
     CalendarState calendar;
     std::function<void(uint64_t)> onFocusWindow;
     std::function<void()> onOpenPreferences;
+    std::function<void()> onPreferencesOpened;
+    std::function<void(const std::string &)> onGeocodeCity;
     std::function<void()> onStandaloneConfigChanged;
     std::function<bool()> isLayoutMode;
     std::function<void(bool)> onSetLayoutMode;
@@ -160,6 +165,13 @@ class Controls {
     void openMusicPanel(wl_output *output = nullptr, float anchorX = 0);
     void openSidebar(std::string_view page, wl_output *output = nullptr);
     void closeSidebar(bool immediate = false);
+    void openLeftSidebar(std::string_view page = "settings", int targetRow = -1, wl_output *output = nullptr);
+    void closeLeftSidebar(bool immediate = false);
+    bool isLeftSidebarOpen() const;
+    wl_output *leftSidebarTargetOutput() const;
+    void setSidebarInsets(int top, int bottom);
+    void setKeyboardFocus(wl_surface *surface, bool entered);
+    void preferencesChanged();
     void wheel(Control, const PointerEvent &);
     void dismiss(bool immediate = false);
     void dismissForOverlay();

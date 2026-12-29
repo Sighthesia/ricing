@@ -73,6 +73,7 @@ class Panel final : public Surface {
     std::function<void()> onConfigChanged;
     std::function<void(const std::string &)> onGeocodeCity;
     std::function<void()> onPreferencesOpened;
+    std::function<void(int)> onOpenSettingsRow;
 
   private:
     int insetTop = 48, insetBottom = 0;

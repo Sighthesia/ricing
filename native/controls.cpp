@@ -1,5 +1,7 @@
 #include "controls.h"
+#include "left_sidebar.h"
 #include "right_sidebar.h"
+#include "sidebar_search.h"
 #include "cards.h"
 #include "config_lease.h"
 #include "config_snapshot.h"
@@ -2759,18 +2761,19 @@ class Flyout final : public Surface {
 
         g_autoptr(GDateTime) month = g_date_time_add_months(now, monthOffset);
         int year = g_date_time_get_year(month), m = g_date_time_get_month(month);
-        g_autoptr(GDateTime) start = g_date_time_new_local(year, m, 1, 12, 0, 0);
-        int week = g_date_time_get_day_of_week(start) - 1;
-        int daysInMonth = g_date_get_days_in_month(GDateMonth(m), year);
-        int gridRows = (week + daysInMonth + 6) / 7;
+        auto cells = lunar::buildMonthGrid(year, m, todayKey, true);
 
         const auto &cal = host.calendar;
-        // Quick ClockPopupContent.qml: compact 260px two-card hover menu (rolling HH:MM:SS + month grid).
+        // Quick ClockPopupContent.qml: two-card hover menu (rolling HH:MM:SS + 6x7 lunar/holiday month grid).
         const float w = 260.f;
         const float innerW = w - 16.f;
         const float clockCardH = 66.f;
-        const float cellH = 26.f;
-        const float gridCardH = 60.f + float(gridRows) * cellH + 8.f;
+        const float cardPad = 9.f;
+        const float gridW = innerW - cardPad * 2.f;
+        const float cellGap = 2.f;
+        const float cellW = floor((gridW - cellGap * 6.f) / 7.f);
+        const float cellH = 38.f;
+        const float gridCardH = 62.f + 6.f * cellH + 5.f * cellGap + cardPad;
         const float bodyLen = 8.f + clockCardH + 10.f + gridCardH + 8.f;
         rootPanel(w, 48.f + bodyLen);
         header(r, "时钟", "calendar", w, false, "calendar");
@@ -2824,9 +2827,9 @@ class Flyout final : public Surface {
         line(body, r, todayKey + " " + wkNames[dow], 18.f, y + 48.f, innerW - 20.f, 11.f, FontWeight::Normal, true);
         y += clockCardH + 10.f;
 
-        // Card 2: Compact 244px month grid (ClockPopupContent.qml)
+        // Card 2: Month grid (ClockPopupContent.qml) with lunar/holiday sublabels and bordered today cell
         place(*box(body, cardBg, 6.f), 8.f, y, innerW, gridCardH);
-        const float gx0 = 16.f, step = (w - 32.f) / 7.f;
+        const float gx0 = 8.f + cardPad + floor((gridW - (cellW * 7.f + cellGap * 6.f)) / 2.f);
         action(body, {14.f, y + 8.f, 26.f, 26.f}, {Action::Prev}, 6.f);
         action(body, {w - 40.f, y + 8.f, 26.f, 26.f}, {Action::Next}, 6.f);
         action(body, {w - 84.f, y + 9.f, 40.f, 24.f}, {Action::Today}, 6.f);
@@ -2835,35 +2838,47 @@ class Flyout final : public Surface {
         alignText(r, *label(body, "今天", 11.f, accent, FontWeight::Bold), w - 64.f, y + 21.f, true);
         auto *monLbl = label(body, to_string(year) + "年" + to_string(m) + "月", 12.f, inkColor, FontWeight::Bold);
         monLbl->setFontFamily("monospace");
-        alignText(r, *monLbl, 108.f, y + 21.f, true);
-        float cx = gx0 + step / 2.f;
+        alignText(r, *monLbl, w / 2.f - 10.f, y + 21.f, true);
         int wki = 0;
         for (auto day : {"一", "二", "三", "四", "五", "六", "日"}) {
-            alignText(r, *label(body, day, 10.f, wki >= 5 ? accent : secondary, FontWeight::SemiBold), cx, y + 46.f,
+            const float wx = gx0 + float(wki) * (cellW + cellGap) + cellW / 2.f;
+            alignText(r, *label(body, day, 10.f, wki >= 5 ? accent : secondary, FontWeight::SemiBold), wx, y + 48.f,
                       true);
-            cx += step;
             ++wki;
         }
-        for (int d = 1; d <= daysInMonth; ++d) {
-            int a = week + d - 1;
-            float x = gx0 + step * (a % 7 + .5f), cy = y + 66.f + cellH * (a / 7);
-            const string dk = dateKeyOf(year, m, d);
-            const bool isToday = dk == todayKey;
-            const bool isSel = dk == selectedDate;
-            const bool hasEv = ranges::any_of(cal.events, [&](const auto &e) { return e.date == dk; });
-            if (isToday) {
-                place(*box(body, selectedFill, 4.f), x - 14.f, cy - 12.f, 28.f, 24.f);
-                place(*box(body, accent), x - 14.f, cy + 10.f, 28.f, 2.f);
+        const float gridY0 = y + 62.f;
+        for (int idx = 0; idx < 42 && idx < int(cells.size()); ++idx) {
+            const auto &cell = cells[idx];
+            const int col = idx % 7, row = idx / 7;
+            const float x0 = gx0 + float(col) * (cellW + cellGap);
+            const float y0 = gridY0 + float(row) * (cellH + cellGap);
+            const float cx = x0 + cellW / 2.f;
+            const bool isSel = cell.dateKey == selectedDate;
+            const bool hasEv = ranges::any_of(cal.events, [&](const auto &e) { return e.date == cell.dateKey; });
+            if (cell.isToday) {
+                auto *bg = box(body, selectedFill, 4.f);
+                bg->setBorder(accent, 1.f);
+                place(*bg, x0, y0, cellW, cellH);
             } else if (isSel) {
-                place(*box(body, withAlpha(accent, .18f), 4.f), x - 14.f, cy - 12.f, 28.f, 24.f);
+                place(*box(body, withAlpha(accent, .18f), 4.f), x0, y0, cellW, cellH);
             }
-            action(body, {x - 14.f, cy - 12.f, 28.f, 24.f}, {Action::SelectDay, 0, Audio::Output, 0, dk}, 4.f);
+            action(body, {x0, y0, cellW, cellH}, {Action::SelectDay, 0, Audio::Output, 0, cell.dateKey}, 4.f);
+
+            const float alpha = cell.inMonth ? 1.f : 0.38f;
             alignText(r,
-                      *label(body, to_string(d), 11.f, isToday ? inkColor : (a % 7 >= 5 ? accent : inkColor),
-                             isToday || isSel ? FontWeight::Bold : FontWeight::Normal),
-                      x, cy - (hasEv ? 2.f : 0.f), true);
+                      *label(body, to_string(cell.day), 11.f, withAlpha(inkColor, alpha),
+                             cell.isToday ? FontWeight::Bold : FontWeight::Normal),
+                      cx, y0 + 13.f, true);
+
+            const string subTxt = !cell.holidayName.empty() ? cell.holidayName : cell.lunarShort;
+            const Color subBase = cell.isStatutory ? accent : (!cell.holidayName.empty() ? look.warning : secondary);
+            auto *subL = label(body, subTxt, 8.f, withAlpha(subBase, alpha),
+                               cell.isStatutory ? FontWeight::Bold : FontWeight::Normal);
+            subL->setMaxWidth(max(1.f, cellW - 4.f));
+            alignText(r, *subL, cx, y0 + 27.f, true);
+
             if (hasEv)
-                place(*box(body, accent, 2.f), x - 2.f, cy + 7.f, 4.f, 4.f);
+                place(*box(body, look.success, 2.f), x0 + cellW - 7.f, y0 + 3.f, 4.f, 4.f);
         }
     }
 
@@ -4073,9 +4088,8 @@ class Flyout final : public Surface {
                     break;
                 }
                 if (a.key == "shell-settings" || a.key == "open-settings") {
-                    host.dismiss();
-                    if (host.onOpenPreferences)
-                        host.onOpenPreferences();
+                    hide();
+                    host.openLeftSidebar("settings", -1, output);
                     break;
                 }
                 if (a.key == "remove") {
@@ -5114,6 +5128,7 @@ void Controls::syncLyrics() {
 }
 Controls::~Controls() {
     lyrics.reset();
+    leftSidebar.reset();
     sidebar.reset();
     overlay.reset();
     flyout.reset();
@@ -5290,6 +5305,18 @@ void Controls::openMusicPanel(wl_output *output, float anchorX) {
         closeSidebar(false);
     show({Control::Music}, anchorX, true, output);
 }
+static float logicalWidthForOutput(const WaylandConnection &wayland, wl_output *target) {
+    for (const auto &wo : wayland.outputs()) {
+        if (!wo.output)
+            continue;
+        if (target && wo.output != target)
+            continue;
+        const double ow = wo.logicalWidth > 0 ? wo.logicalWidth : wo.effectiveLogicalWidth();
+        if (ow > 0)
+            return float(ow);
+    }
+    return 0.f;
+}
 void Controls::openSidebar(string_view page, wl_output *output) {
     deadline = 0;
     hintReturn = {};
@@ -5302,9 +5329,15 @@ void Controls::openSidebar(string_view page, wl_output *output) {
             sidebar->hide();
             return;
         }
+        if (leftSidebar && !leftSidebar->isClosing() && !leftSidebar->isFinished() &&
+            !sidebar::canSidebarsCoexist(logicalWidthForOutput(wayland, output)))
+            closeLeftSidebar(false);
         sidebar->selectPage(page);
         return;
     }
+    if (leftSidebar && !leftSidebar->isClosing() && !leftSidebar->isFinished() &&
+        !sidebar::canSidebarsCoexist(logicalWidthForOutput(wayland, output)))
+        closeLeftSidebar(false);
     sidebar = make_unique<RightSidebar>(*this, wayland, context, output);
     if (!sidebar->initialize()) {
         trace("sidebar_unavailable");
@@ -5317,11 +5350,84 @@ void Controls::closeSidebar(bool immediate) {
     if (!sidebar)
         return;
     if (immediate) {
+        if (focusedSurface && focusedSurface == sidebar->wlSurface())
+            focusedSurface = nullptr;
         sidebar.reset();
         trace("sidebar_unmapped");
         return;
     }
     sidebar->hide();
+}
+void Controls::openLeftSidebar(string_view page, int targetRow, wl_output *output) {
+    deadline = 0;
+    hintReturn = {};
+    if (flyout)
+        flyout->hide();
+    if (overlay)
+        closeMusicOverlay(false);
+    if (leftSidebar && !leftSidebar->isFinished() && (!output || leftSidebar->targetOutput() == output)) {
+        if (targetRow < 0 && leftSidebar->isOpenPage(page)) {
+            leftSidebar->hide();
+            return;
+        }
+        if (sidebar && !sidebar->isClosing() && !sidebar->isFinished() &&
+            !sidebar::canSidebarsCoexist(logicalWidthForOutput(wayland, output)))
+            closeSidebar(false);
+        if (page == "settings" && targetRow >= 0)
+            leftSidebar->focusSettingsRow(targetRow);
+        else
+            leftSidebar->selectPage(page);
+        return;
+    }
+    if (sidebar && !sidebar->isClosing() && !sidebar->isFinished() &&
+        !sidebar::canSidebarsCoexist(logicalWidthForOutput(wayland, output)))
+        closeSidebar(false);
+    leftSidebar = make_unique<LeftSidebar>(*this, wayland, context, output);
+    if (!leftSidebar->initialize()) {
+        trace("left_sidebar_unavailable");
+        leftSidebar.reset();
+        return;
+    }
+    leftSidebar->open(page, targetRow);
+}
+void Controls::closeLeftSidebar(bool immediate) {
+    if (!leftSidebar)
+        return;
+    if (immediate) {
+        if (focusedSurface && focusedSurface == leftSidebar->wlSurface())
+            focusedSurface = nullptr;
+        leftSidebar.reset();
+        trace("left_sidebar_unmapped");
+        return;
+    }
+    leftSidebar->hide();
+}
+bool Controls::isLeftSidebarOpen() const {
+    return leftSidebar && !leftSidebar->isClosing() && !leftSidebar->isFinished();
+}
+wl_output *Controls::leftSidebarTargetOutput() const {
+    return leftSidebar ? leftSidebar->targetOutput() : nullptr;
+}
+void Controls::setSidebarInsets(int top, int bottom) {
+    if (sidebar && !sidebar->isFinished())
+        sidebar->setInsets(top, bottom);
+    if (leftSidebar && !leftSidebar->isFinished())
+        leftSidebar->setInsets(top, bottom);
+}
+void Controls::setKeyboardFocus(wl_surface *surface, bool entered) {
+    if (entered) {
+        focusedSurface = surface;
+    } else if (focusedSurface == surface) {
+        focusedSurface = nullptr;
+    }
+    if (sidebar && sidebar->wlSurface() == surface)
+        sidebar->setKeyboardFocused(entered);
+    if (leftSidebar && leftSidebar->wlSurface() == surface)
+        leftSidebar->setKeyboardFocused(entered);
+}
+void Controls::preferencesChanged() {
+    if (leftSidebar && !leftSidebar->isClosing() && !leftSidebar->isFinished())
+        leftSidebar->preferencesChanged();
 }
 bool Controls::updateDevices(string_view body) {
     if (standalone)
@@ -5578,9 +5684,13 @@ void Controls::click(Control c, float x, uint32_t button, wl_output *output) {
         return;
     }
     if (c.type == Control::Settings) {
-        dismiss();
-        if (onOpenPreferences)
-            onOpenPreferences();
+        if (config.managed) {
+            dismiss();
+            if (onOpenPreferences)
+                onOpenPreferences();
+        } else {
+            openLeftSidebar("settings", -1, output);
+        }
         return;
     }
     if (c.type == Control::Center && (button == BTN_MIDDLE || button == BTN_RIGHT)) {
@@ -5672,6 +5782,8 @@ void Controls::dismiss(bool immediate) {
         closeMusicOverlay(immediate);
     if (sidebar)
         closeSidebar(immediate);
+    if (leftSidebar)
+        closeLeftSidebar(immediate);
 }
 void Controls::dismissForOverlay() {
     deadline = 0;
@@ -5690,6 +5802,8 @@ void Controls::dismissForOverlay() {
         closeMusicOverlay(true);
     if (sidebar)
         closeSidebar(true);
+    if (leftSidebar)
+        closeLeftSidebar(true);
 }
 void Controls::setElidedTrayKeys(wl_output *output, vector<string> keys) {
     ranges::sort(keys);
@@ -5746,8 +5860,16 @@ void Controls::outputRemoved(wl_output *output) {
         trace("music_overlay_unmapped", "reason=output_removed");
     }
     if (sidebar && sidebar->targetOutput() == output) {
+        if (focusedSurface && focusedSurface == sidebar->wlSurface())
+            focusedSurface = nullptr;
         sidebar.reset();
         trace("sidebar_unmapped", "reason=output_removed");
+    }
+    if (leftSidebar && leftSidebar->targetOutput() == output) {
+        if (focusedSurface && focusedSurface == leftSidebar->wlSurface())
+            focusedSurface = nullptr;
+        leftSidebar.reset();
+        trace("left_sidebar_unmapped", "reason=output_removed");
     }
     if (toasts && toasts->targetOutput() == output)
         toasts.reset();
@@ -5758,9 +5880,15 @@ bool Controls::isOpenOn(wl_output *output) const {
         overlay && (!output || !overlay->targetOutput() || overlay->targetOutput() == output);
     const bool sidebarOpen =
         sidebar && (!output || !sidebar->targetOutput() || sidebar->targetOutput() == output);
-    return barOpen || overlayOpen || sidebarOpen;
+    const bool leftOpen =
+        leftSidebar && (!output || !leftSidebar->targetOutput() || leftSidebar->targetOutput() == output);
+    return barOpen || overlayOpen || sidebarOpen || leftOpen;
 }
 void Controls::pointer(const PointerEvent &e) {
+    if (leftSidebar && e.surface == leftSidebar->wlSurface()) {
+        leftSidebar->pointer(e);
+        return;
+    }
     if (sidebar && e.surface == sidebar->wlSurface()) {
         sidebar->pointer(e);
         return;
@@ -5778,11 +5906,42 @@ void Controls::pointer(const PointerEvent &e) {
     }
 }
 void Controls::keyboard(const KeyboardEvent &e) {
-    if (sidebar && !sidebar->isClosing()) {
+    const bool leftLive = leftSidebar && !leftSidebar->isClosing();
+    const bool rightLive = sidebar && !sidebar->isClosing();
+    const bool overlayLive = overlay && !overlay->isClosing();
+    if (focusedSurface) {
+        if (leftLive && focusedSurface == leftSidebar->wlSurface()) {
+            leftSidebar->keyboard(e);
+            return;
+        }
+        if (rightLive && focusedSurface == sidebar->wlSurface()) {
+            sidebar->keyboard(e);
+            return;
+        }
+        if (overlayLive && focusedSurface == overlay->wlSurface()) {
+            overlay->keyboard(e);
+            return;
+        }
+        if (flyout && focusedSurface == flyout->wlSurface()) {
+            flyoutDispatching = true;
+            flyout->keyboard(e);
+            flyoutDispatching = false;
+            return;
+        }
+    }
+    if (leftLive && !rightLive) {
+        leftSidebar->keyboard(e);
+        return;
+    }
+    if (rightLive && !leftLive) {
         sidebar->keyboard(e);
         return;
     }
-    if (overlay && !overlay->isClosing()) {
+    if (leftLive) {
+        leftSidebar->keyboard(e);
+        return;
+    }
+    if (overlayLive) {
         overlay->keyboard(e);
         return;
     }
@@ -5823,6 +5982,8 @@ void Controls::refresh(Control::Type type) {
         overlay->refresh();
     if (sidebar && !sidebar->isClosing())
         sidebar->refresh();
+    if (leftSidebar && !leftSidebar->isClosing())
+        leftSidebar->refresh();
 }
 void Controls::addPoll(vector<pollfd> &fds) {
     fds.push_back({notices->fd, POLLIN, 0});
@@ -5938,11 +6099,13 @@ bool Controls::tick() {
         }
     }
     const bool centerOpen = flyout && !flyout->finished && flyout->owner.type == Control::Center;
-    const bool sidebarCovers = sidebar && !sidebar->isFinished() &&
-                               (!config.noticePosition.ends_with("left") || sidebar->activePage() == "notifications");
+    const bool leftEdgeNotice = config.noticePosition.ends_with("left");
+    const bool sidebarCovers =
+        (sidebar && !sidebar->isFinished() && (!leftEdgeNotice || sidebar->activePage() == "notifications")) ||
+        (leftSidebar && !leftSidebar->isFinished() && leftEdgeNotice);
     const bool center = (flyout && !flyout->closing && flyout->owner.type == Control::Center) ||
                         (sidebar && !sidebar->isClosing() &&
-                         (!config.noticePosition.ends_with("left") || sidebar->activePage() == "notifications"));
+                         (!leftEdgeNotice || sidebar->activePage() == "notifications"));
     if (holding != center) {
         holding = center;
         notices->suppress(center);
@@ -6000,11 +6163,21 @@ bool Controls::tick() {
     if (overlay)
         overlay->tick();
     if (sidebar && sidebar->isFinished()) {
+        if (focusedSurface && focusedSurface == sidebar->wlSurface())
+            focusedSurface = nullptr;
         sidebar.reset();
         trace("sidebar_unmapped");
     }
     if (sidebar)
         sidebar->tick();
+    if (leftSidebar && leftSidebar->isFinished()) {
+        if (focusedSurface && focusedSurface == leftSidebar->wlSurface())
+            focusedSurface = nullptr;
+        leftSidebar.reset();
+        trace("left_sidebar_unmapped");
+    }
+    if (leftSidebar)
+        leftSidebar->tick();
     if (deadline && micros() >= deadline) {
         deadline = 0;
         if (hovered.type == Control::None || suppressed)
@@ -6022,5 +6195,7 @@ int Controls::timeoutMs() const {
         next = flyout->due();
     if (sidebar && sidebar->due() && (!next || sidebar->due() < next))
         next = sidebar->due();
+    if (leftSidebar && leftSidebar->due() && (!next || leftSidebar->due() < next))
+        next = leftSidebar->due();
     return next ? max(0LL, (next - micros() + 999) / 1000) : -1;
 }

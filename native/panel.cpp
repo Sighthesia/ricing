@@ -850,7 +850,12 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         }
         if (!app.info) {
             if (app.id.starts_with("pref:")) {
-                showPreferences(stoi(app.id.substr(5)), true);
+                const int target = stoi(app.id.substr(5));
+                if (!index.managed && panel.onOpenSettingsRow) {
+                    panel.onOpenSettingsRow(target);
+                    return;
+                }
+                showPreferences(target, true);
                 return;
             }
             // A command only carries a catalog id. The host owns activation,
@@ -1002,8 +1007,12 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         }
         if (e.pressed && !editor->composing()) {
             if (e.modifiers == KeyMod::Ctrl && e.sym == XKB_KEY_comma && index.preferences.revision) {
-                if (!e.repeat)
-                    showPreferences(-1, true);
+                if (!e.repeat) {
+                    if (!index.managed && panel.onOpenSettingsRow)
+                        panel.onOpenSettingsRow(-1);
+                    else
+                        showPreferences(-1, true);
+                }
                 return;
             }
             if (index.managed && (e.modifiers & KeyMod::Ctrl) && e.sym == XKB_KEY_4) {
