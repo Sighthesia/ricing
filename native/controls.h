@@ -4,6 +4,7 @@
 #include "device_state.h"
 #include "devices.h"
 #include "feedback.h"
+#include "osd.h"
 #include <optional>
 #include <unordered_map>
 #include "media.h"
@@ -44,6 +45,7 @@ struct Control {
 
 class Flyout;
 class MusicOverlay;
+class OsdOverlay;
 class RightSidebar;
 class LeftSidebar;
 class ToastStack;
@@ -55,6 +57,7 @@ class Controls {
     RenderContext &context;
     std::unique_ptr<Flyout> flyout;
     std::unique_ptr<MusicOverlay> overlay;
+    std::unique_ptr<OsdOverlay> osd;
     std::unique_ptr<RightSidebar> sidebar;
     std::unique_ptr<LeftSidebar> leftSidebar;
     wl_surface *focusedSurface = nullptr;
@@ -78,7 +81,41 @@ class Controls {
     } hintReturn;
     std::string displayedTrack;
     std::unordered_map<wl_output *, std::vector<std::string>> elidedTrayKeys_;
+    struct OsdTracker {
+        bool sinkSeen = false;
+        uint32_t sinkId = 0;
+        int sinkVolume = -1;
+        bool sinkMuted = false;
+
+        bool sourceSeen = false;
+        uint32_t sourceId = 0;
+        bool sourceMuted = false;
+
+        bool brightnessSeen = false;
+        int brightnessPercent = -1;
+
+        bool powerProfileSeen = false;
+        std::string powerProfile;
+
+        bool bluetoothSeen = false;
+        bool bluetoothEnabled = false;
+
+        bool wifiSeen = false;
+        bool wifiEnabled = false;
+
+        bool dndSeen = false;
+        bool dnd = false;
+
+        bool mediaSeen = false;
+        std::string mediaIdentity;
+        std::string mediaTitle;
+    } osdTracker;
     void show(Control, float x, bool pin, wl_output *output = nullptr);
+    bool shouldSuppressOsd(OsdKind kind) const;
+    void observeDevicesForOsd();
+    void observeAudioForOsd();
+    void observeNoticesForOsd();
+    void observeMediaForOsd();
 
   public:
     const BarSettings &config;
@@ -105,6 +142,7 @@ class Controls {
     WindowHintState hint;
     CalendarState calendar;
     std::function<void(uint64_t)> onFocusWindow;
+    std::function<wl_output *()> resolveOutput;
     std::function<void()> onOpenPreferences;
     std::function<void()> onPreferencesOpened;
     std::function<void(const std::string &)> onGeocodeCity;
@@ -179,6 +217,8 @@ class Controls {
     void click(Control, float x, uint32_t button, wl_output *output = nullptr);
     void showMusicOverlay(wl_output *output, float anchorX);
     void closeMusicOverlay(bool immediate = false);
+    void showOsd(const OsdContent &content, wl_output *output = nullptr);
+    void hideOsd(bool immediate = false);
     void openMusicPanel(wl_output *output = nullptr, float anchorX = 0);
     void openSidebar(std::string_view page, wl_output *output = nullptr);
     void closeSidebar(bool immediate = false);

@@ -32,11 +32,12 @@ struct Route {
     std::string_view method;
     bool takesArgument = false;
     bool launch = false;
+    bool optionalArgument = false;
 };
 
 // The original eight launcher/island routes come first so the capabilities
 // tokens stay stable. Newer standalone control routes are appended.
-inline constexpr std::array<Route, 43> routes = {{
+inline constexpr std::array<Route, 48> routes = {{
     {"launcher", "toggle", false, true},
     {"launcher", "openClipboard", false, true},
     {"launcher", "openShortcuts", false, true},
@@ -80,6 +81,11 @@ inline constexpr std::array<Route, 43> routes = {{
     {"screenshot", "color", false, false},
     {"screenshot", "cancel", false, false},
     {"screenshot", "status", false, false},
+    {"osd", "show", true, false},
+    {"osd", "hide", false, false},
+    {"switcher", "next", false, false, true},
+    {"switcher", "prev", false, false, true},
+    {"switcher", "toggle", false, false, true},
 }};
 
 struct Request {
@@ -100,7 +106,7 @@ inline const Route *findRoute(std::string_view target, std::string_view method) 
 inline bool validToken(std::string_view token, size_t limit) {
     if (token.empty() || token.size() > limit)
         return false;
-    return std::all_of(token.begin(), token.end(), [](unsigned char c) { return c > 0x20 && c < 0x7f; });
+    return std::all_of(token.begin(), token.end(), [](unsigned char c) { return c > 0x20 && c != 0x7f; });
 }
 
 // v1 <request-id> <target> <method>
@@ -170,11 +176,17 @@ inline std::string reply(std::string_view packet, bool managed, bool bar, Invoke
         return prefix + "error managed-by-quick";
     if (version == "v1" && hasArgument)
         return prefix + "error unsupported";
-    if (version == "v2" && hasArgument != request.route->takesArgument)
-        return prefix + "error invalid-argument";
-    if (version == "v1" && request.route->takesArgument)
-        return prefix + "error invalid-argument";
-    if (request.route->takesArgument && !validToken(request.argument, maxArgument))
+    if (request.route->takesArgument) {
+        if (version == "v1" || !hasArgument)
+            return prefix + "error invalid-argument";
+    } else if (request.route->optionalArgument) {
+        if (version == "v2" && !hasArgument)
+            return prefix + "error invalid-argument";
+    } else {
+        if (hasArgument)
+            return prefix + "error invalid-argument";
+    }
+    if (hasArgument && !validToken(request.argument, maxArgument))
         return prefix + "error invalid-argument";
 
     const auto payload = invoke(request);

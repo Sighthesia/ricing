@@ -21,6 +21,7 @@
 #include "wallpaper.h"
 #include "wallpaper_catalog.h"
 #include "window_hint_service.h"
+#include "window_switcher.h"
 #include "feedback.h"
 #include "launcher_prime.h"
 #include "core/application_identity.h"
@@ -245,6 +246,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     unique_ptr<LockClient> lockClient;
     unique_ptr<ClockPlacementService> clockPlacement;
     unique_ptr<WindowHintService> windowHint;
+    unique_ptr<WindowSwitcher> windowSwitcher;
     unique_ptr<capture::ScreenshotService> screenshot;
     auto toScreenshotSettings = [](const ScreenshotConfig &c) {
         capture::ScreenshotSettings s;
@@ -285,6 +287,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             w.setPointerEventCallback({});
             w.setKeyboardEventCallback({});
             w.setKeyboardFocusCallback({});
+            w.setKeyboardModifiersCallback({});
         }
     } waylandCallbackGuard{wayland};
     bool remoteLockStandby = false;
@@ -676,6 +679,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 barHost->controls.toasts->wakeRipple();
         };
         barHost->controls.onFocusWindow = [&](uint64_t id) { niri.focusWindow(id); };
+        barHost->controls.resolveOutput = [&]() -> wl_output * { return resolveTargetOutput(); };
         barHost->controls.onOpenPreferences = [&] {
             if (togglePreferences)
                 togglePreferences();
@@ -899,6 +903,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 barHost->controls.outputRemoved(out);
             if (screenshot)
                 screenshot->onOutputRemoved(out);
+            if (windowSwitcher)
+                windowSwitcher->onOutputRemoved(out);
             if (panel && panel->targetOutput() == out) {
                 panel.reset();
                 if (sources.mode != Sources::Apps)
@@ -965,6 +971,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         clockPlacement = make_unique<ClockPlacementService>();
         lockClient = make_unique<LockClient>();
         windowHint = make_unique<WindowHintService>();
+        windowSwitcher = make_unique<WindowSwitcher>(wayland, renderer, niri, index);
         screenshot = make_unique<capture::ScreenshotService>(wayland, renderer, niri);
         if (barHost) {
             screenshot->setSettings(toScreenshotSettings(barHost->settings.screenshot));
@@ -999,6 +1006,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 }
                 if (panel && panel->open)
                     panel->setOpen(false);
+                if (windowSwitcher)
+                    windowSwitcher->close();
             });
             screenshot->setOnOcrCapabilitiesChanged([&] {
                 if (!managed && barHost && refreshPrefs &&
@@ -1014,7 +1023,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     }
     auto hintSuppressed = [&]() -> bool {
         return (panel && !panel->finished) || (lockClient && lockClient->active()) || remoteLockStandby ||
-               (screenshot && screenshot->busy());
+               (screenshot && screenshot->busy()) || (windowSwitcher && windowSwitcher->isOpen());
     };
     auto publishWindowHint = [&] {
         if (!windowHint || !barHost)
@@ -1115,6 +1124,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 fflush(stdout);
             }
             prewarm = false;
+            if (windowSwitcher)
+                windowSwitcher->close();
             if (barHost) {
                 barHost->controls.dismissForOverlay();
                 barHost->controls.suppressed = true;
@@ -1292,6 +1303,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 barHost->controls.hostLook = look;
                 barHost->controls.refresh();
             }
+            if (windowSwitcher)
+                windowSwitcher->setLook(look);
         }
         if (barHost) {
             barHost->controls.themeSurface = p.surface;
@@ -1667,6 +1680,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                     return res;
                 if (panel)
                     launch("close");
+                if (windowSwitcher)
+                    windowSwitcher->close();
                 if (barHost)
                     barHost->controls.dismiss(true);
                 return "ok";
@@ -1869,10 +1884,96 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 return "error unsupported";
             return started ? "ok" : "error busy";
         }
+        if (request.target == "osd") {
+            if (managed || !barHost)
+                return "error unavailable";
+            if (request.method == "hide") {
+                barHost->controls.hideOsd(false);
+                return "ok";
+            }
+            if (request.method == "show") {
+                // Format: [icon:]value[:progress[:inactive]] (underscores in value become spaces)
+                vector<string_view> parts;
+                string_view rest = request.argument;
+                while (true) {
+                    const auto sep = rest.find(':');
+                    if (sep == string_view::npos) {
+                        parts.push_back(rest);
+                        break;
+                    }
+                    parts.push_back(rest.substr(0, sep));
+                    rest.remove_prefix(sep + 1);
+                }
+                string icon = "info-circle";
+                string value;
+                optional<float> progress;
+                bool inactive = false;
+                if (parts.size() == 1) {
+                    value = string(parts[0]);
+                } else {
+                    if (!parts[0].empty())
+                        icon = string(parts[0]);
+                    value = string(parts[1]);
+                    if (parts.size() >= 3 && !parts[2].empty() && parts[2] != "-") {
+                        double p = 0.0;
+                        if (!parseIpcReal(parts[2], p))
+                            return "error invalid-argument";
+                        progress = float(max(0.0, p));
+                    }
+                    if (parts.size() >= 4)
+                        inactive = parts[3] == "1" || parts[3] == "true";
+                }
+                ranges::replace(value, '_', ' ');
+                barHost->controls.showOsd(OsdContent::custom(std::move(icon), std::move(value), progress, inactive),
+                                          resolveTargetOutput());
+                return "ok";
+            }
+            return "error unsupported";
+        }
+        if (request.target == "switcher") {
+            if (managed || !windowSwitcher)
+                return "error unavailable";
+            if (screenshot && screenshot->busy())
+                return "error busy";
+            WindowSwitcher::Scope scope = WindowSwitcher::Scope::All;
+            if (!WindowSwitcher::parseScope(request.argument, scope))
+                return "error invalid-argument";
+            if (!windowSwitcher->isOpen()) {
+                if (panel && panel->open) {
+                    panel->setOpen(false);
+                    panel.reset();
+                    if (sources.mode != Sources::Apps)
+                        sources.load(Sources::Apps);
+                }
+                if (barHost) {
+                    barHost->controls.dismiss(true);
+                    barHost->controls.closeLeftSidebar(true);
+                    barHost->controls.closeSidebar(true);
+                    barHost->controls.suppressed = false;
+                }
+                syncPanelPin();
+            }
+            wl_output *out = resolveTargetOutput();
+            if (request.method == "next") {
+                windowSwitcher->next(scope, out);
+                return "ok";
+            }
+            if (request.method == "prev") {
+                windowSwitcher->prev(scope, out);
+                return "ok";
+            }
+            if (request.method == "toggle") {
+                windowSwitcher->toggle(scope, out);
+                return "ok";
+            }
+            return "error unsupported";
+        }
         return "error unsupported";
     };
     wayland.setKeyboardEventCallback([&](auto &event) {
         if (screenshot && screenshot->onKeyboardEvent(event))
+            return;
+        if (windowSwitcher && windowSwitcher->onKeyboardEvent(event))
             return;
         if (panel && panel->open)
             panel->keyboard(event);
@@ -1882,13 +1983,21 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     wayland.setKeyboardFocusCallback([&](wl_surface *s, bool entered) {
         if (screenshot)
             screenshot->onKeyboardFocus(s, entered);
+        if (windowSwitcher)
+            windowSwitcher->onKeyboardFocus(s, entered);
         if (panel && panel->wlSurface() == s)
             panel->focus(entered);
         if (barHost)
             barHost->controls.setKeyboardFocus(s, entered);
     });
+    wayland.setKeyboardModifiersCallback([&](uint32_t mods) {
+        if (windowSwitcher)
+            windowSwitcher->onKeyboardModifiers(mods);
+    });
     wayland.setPointerEventCallback([&](auto &e) {
         if (screenshot && screenshot->onPointerEvent(e))
+            return;
+        if (windowSwitcher && windowSwitcher->onPointerEvent(e))
             return;
         if (e.surface) {
             for (auto &b : bars) {
@@ -2413,6 +2522,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             index.collect();
             if (windowHint)
                 windowHint->onAppsChanged();
+            if (windowSwitcher)
+                windowSwitcher->onAppsChanged();
             trace("index", "count=%zu failed=%d", index.apps.size(), index.failed);
             if (panel)
                 panel->indexChanged();
@@ -2440,6 +2551,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 }
                 if (niriChanged && windowHint && windowHint->onNiriChanged(niri, index, hintSuppressed()))
                     publishWindowHint();
+                if (niriChanged && windowSwitcher)
+                    windowSwitcher->onNiriChanged();
             }
         }
         auto polled = [&](int fd) {

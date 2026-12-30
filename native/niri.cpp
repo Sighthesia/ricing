@@ -219,6 +219,11 @@ void Niri::focusWindow(uint64_t id) {
         actionQueue.push_back(Json{{"Action", {{"FocusWindow", {{"id", id}}}}}}.dump());
 }
 
+void Niri::closeWindow(uint64_t id) {
+    if (connected)
+        actionQueue.push_back(Json{{"Action", {{"CloseWindow", {{"id", id}}}}}}.dump());
+}
+
 void Niri::closeOverview() {
     if (connected)
         actionQueue.push_back(Json{{"Action", {{"CloseOverview", Json::object()}}}}.dump());

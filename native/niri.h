@@ -45,6 +45,7 @@ class Niri {
     void dispatch(const std::vector<pollfd> &fds);
     void focusWorkspace(uint64_t id);
     void focusWindow(uint64_t id);
+    void closeWindow(uint64_t id);
     void closeOverview();
     uint64_t windowRecency(uint64_t id) const;
     uint64_t workspaceRecency(uint64_t id) const;

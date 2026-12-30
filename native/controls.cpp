@@ -5142,6 +5142,9 @@ Controls::Controls(WaylandConnection &w, RenderContext &r, const BarSettings &se
     notices = make_unique<Notices>(config.notifications);
     if (config.managed) {
         notices->onHostIntent = [](string line) { sendHost(line); };
+    } else {
+        osdTracker.dndSeen = true;
+        osdTracker.dnd = notices->dnd;
     }
     media = make_unique<Media>();
     ripple.durationMs = lazer::glowSweep;
@@ -5189,6 +5192,7 @@ Controls::~Controls() {
     lyrics.reset();
     leftSidebar.reset();
     sidebar.reset();
+    osd.reset();
     overlay.reset();
     flyout.reset();
     toasts.reset();
@@ -5506,6 +5510,7 @@ bool Controls::updateDevices(string_view body) {
         return false;
     if (!devices.parse(body))
         return false;
+    observeDevicesForOsd();
     if (flyout && !flyout->closing) {
         auto t = flyout->owner.type;
         if (t == Control::Brightness || t == Control::Battery || t == Control::Network || t == Control::Bluetooth)
@@ -5665,6 +5670,7 @@ void Controls::setBrightnessPercent(int pct) {
         standalone->setBrightness(pct);
         trace("brightness_request", "percent=%d backend=standalone", pct);
     }
+    observeDevicesForOsd();
     refresh(Control::Brightness);
 }
 void Controls::hover(Control c, float x, wl_output *output) {
@@ -5948,6 +5954,10 @@ void Controls::outputRemoved(wl_output *output) {
         overlay.reset();
         trace("music_overlay_unmapped", "reason=output_removed");
     }
+    if (osd && osd->targetOutput() == output) {
+        osd.reset();
+        trace("osd_unmapped", "reason=output_removed");
+    }
     if (sidebar && sidebar->targetOutput() == output) {
         if (focusedSurface && focusedSurface == sidebar->wlSurface())
             focusedSurface = nullptr;
@@ -6069,10 +6079,250 @@ void Controls::refresh(Control::Type type) {
         flyout->refreshOrSyncContext();
     if (overlay && (type == Control::None || type == Control::Music))
         overlay->refresh();
+    if (osd && !osd->isFinished() && type == Control::None)
+        osd->refresh();
     if (sidebar && !sidebar->isClosing())
         sidebar->refresh();
     if (leftSidebar && !leftSidebar->isClosing())
         leftSidebar->refresh();
+}
+bool Controls::shouldSuppressOsd(OsdKind kind) const {
+    if (kind == OsdKind::Custom)
+        return false;
+    if (flyout && !flyout->closing) {
+        const auto t = flyout->owner.type;
+        if ((kind == OsdKind::Volume || kind == OsdKind::Microphone) && t == Control::Volume)
+            return true;
+        if (kind == OsdKind::Brightness && t == Control::Brightness)
+            return true;
+        if (kind == OsdKind::PowerProfile && t == Control::Battery)
+            return true;
+        if (kind == OsdKind::Bluetooth && t == Control::Bluetooth)
+            return true;
+        if (kind == OsdKind::Wifi && t == Control::Network)
+            return true;
+        if (kind == OsdKind::Dnd && t == Control::Center)
+            return true;
+        if (kind == OsdKind::Media && t == Control::Music)
+            return true;
+    }
+    if (sidebar && !sidebar->isClosing()) {
+        const auto page = sidebar->activePage();
+        if ((kind == OsdKind::Volume || kind == OsdKind::Microphone) && page == "audio")
+            return true;
+        if (kind == OsdKind::PowerProfile && page == "battery")
+            return true;
+        if (kind == OsdKind::Bluetooth && page == "bluetooth")
+            return true;
+        if (kind == OsdKind::Wifi && page == "network")
+            return true;
+        if (kind == OsdKind::Dnd && page == "notifications")
+            return true;
+    }
+    if (kind == OsdKind::Media && overlay && !overlay->isClosing())
+        return true;
+    return false;
+}
+void Controls::showOsd(const OsdContent &content, wl_output *output) {
+    if (shouldSuppressOsd(content.kind))
+        return;
+    wl_output *target = output;
+    if (!target && resolveOutput)
+        target = resolveOutput();
+    if (!target && !wayland.outputs().empty())
+        target = wayland.outputs().front().output;
+    if (osd && (osd->isFinished() || (target && osd->targetOutput() != target)))
+        osd.reset();
+    if (!osd) {
+        osd = make_unique<OsdOverlay>(*this, wayland, context, target);
+        if (!osd->initialize()) {
+            osd.reset();
+            return;
+        }
+    }
+    osd->show(content);
+}
+void Controls::hideOsd(bool immediate) {
+    if (!osd)
+        return;
+    osd->hide(immediate);
+    if (immediate || osd->isFinished()) {
+        osd.reset();
+        trace("osd_unmapped", "reason=hide");
+    }
+}
+void Controls::observeDevicesForOsd() {
+    if (devices.brightness.known && devices.brightness.available && devices.brightness.percent >= 0) {
+        const int pct = devices.brightness.percent;
+        if (!osdTracker.brightnessSeen) {
+            osdTracker.brightnessSeen = true;
+            osdTracker.brightnessPercent = pct;
+        } else if (pct != osdTracker.brightnessPercent) {
+            osdTracker.brightnessPercent = pct;
+            OsdContent c;
+            c.kind = OsdKind::Brightness;
+            c.icon = pct >= 66 ? "sun-high" : (pct <= 33 ? "sun-low" : "sun");
+            c.value = to_string(pct) + "%";
+            c.progress = pct / 100.f;
+            c.showProgress = true;
+            showOsd(c);
+        }
+    }
+    if (devices.battery.known) {
+        const string &profile =
+            devices.battery.powerProfileAvailable && !devices.battery.powerProfile.empty()
+                ? devices.battery.powerProfile
+                : devices.battery.powerGovernorMode;
+        if (!profile.empty()) {
+            if (!osdTracker.powerProfileSeen) {
+                osdTracker.powerProfileSeen = true;
+                osdTracker.powerProfile = profile;
+            } else if (profile != osdTracker.powerProfile) {
+                osdTracker.powerProfile = profile;
+                OsdContent c;
+                c.kind = OsdKind::PowerProfile;
+                c.showProgress = false;
+                if (profile == "performance") {
+                    c.icon = "bolt";
+                    c.value = "性能模式";
+                } else if (profile == "power-saver") {
+                    c.icon = "leaf";
+                    c.value = "节能模式";
+                } else {
+                    c.icon = "gauge";
+                    c.value = "平衡模式";
+                }
+                showOsd(c);
+            }
+        }
+    }
+    if (devices.bluetooth.known && devices.bluetooth.available) {
+        const bool enabled = devices.bluetooth.enabled;
+        if (!osdTracker.bluetoothSeen) {
+            osdTracker.bluetoothSeen = true;
+            osdTracker.bluetoothEnabled = enabled;
+        } else if (enabled != osdTracker.bluetoothEnabled) {
+            osdTracker.bluetoothEnabled = enabled;
+            OsdContent c;
+            c.kind = OsdKind::Bluetooth;
+            c.icon = enabled ? "bluetooth" : "bluetooth-off";
+            c.value = enabled ? "蓝牙已开启" : "蓝牙已关闭";
+            c.showProgress = false;
+            c.inactive = !enabled;
+            showOsd(c);
+        }
+    }
+    if (devices.network.known && devices.network.wifiAvailable) {
+        const bool enabled = devices.network.wifiEnabled;
+        if (!osdTracker.wifiSeen) {
+            osdTracker.wifiSeen = true;
+            osdTracker.wifiEnabled = enabled;
+        } else if (enabled != osdTracker.wifiEnabled) {
+            osdTracker.wifiEnabled = enabled;
+            OsdContent c;
+            c.kind = OsdKind::Wifi;
+            c.icon = enabled ? "wifi" : "wifi-off";
+            c.value = enabled ? "Wi-Fi 已开启" : "Wi-Fi 已关闭";
+            c.showProgress = false;
+            c.inactive = !enabled;
+            showOsd(c);
+        }
+    }
+}
+void Controls::observeAudioForOsd() {
+    if (!audio || !audio->connected)
+        return;
+    if (const auto *d = sink()) {
+        if (!osdTracker.sinkSeen) {
+            osdTracker.sinkSeen = true;
+            osdTracker.sinkId = d->id;
+            osdTracker.sinkVolume = d->volume;
+            osdTracker.sinkMuted = d->muted;
+        } else if (d->id != osdTracker.sinkId) {
+            osdTracker.sinkId = d->id;
+            osdTracker.sinkVolume = d->volume;
+            osdTracker.sinkMuted = d->muted;
+        } else if (d->volume != osdTracker.sinkVolume || d->muted != osdTracker.sinkMuted) {
+            osdTracker.sinkVolume = d->volume;
+            osdTracker.sinkMuted = d->muted;
+            OsdContent c;
+            c.kind = OsdKind::Volume;
+            c.icon = (d->muted || d->volume == 0) ? "volume-off" : (d->volume < 50 ? "volume-2" : "volume");
+            c.value = d->muted ? "静音" : (to_string(d->volume) + "%");
+            c.progress = d->muted ? 0.f : (d->volume / 100.f);
+            c.showProgress = true;
+            c.overLimit = !d->muted && d->volume > 100;
+            c.inactive = d->muted;
+            showOsd(c);
+        }
+    }
+    const Audio::Device *src = nullptr;
+    for (const auto &d : audio->devices) {
+        if (d.kind == Audio::Input && d.active) {
+            src = &d;
+            break;
+        }
+    }
+    if (src) {
+        if (!osdTracker.sourceSeen) {
+            osdTracker.sourceSeen = true;
+            osdTracker.sourceId = src->id;
+            osdTracker.sourceMuted = src->muted;
+        } else if (src->id != osdTracker.sourceId) {
+            osdTracker.sourceId = src->id;
+            osdTracker.sourceMuted = src->muted;
+        } else if (src->muted != osdTracker.sourceMuted) {
+            osdTracker.sourceMuted = src->muted;
+            OsdContent c;
+            c.kind = OsdKind::Microphone;
+            c.icon = src->muted ? "microphone-off" : "microphone";
+            c.value = src->muted ? "麦克风已静音" : "麦克风已开启";
+            c.showProgress = false;
+            c.inactive = src->muted;
+            showOsd(c);
+        }
+    }
+}
+void Controls::observeNoticesForOsd() {
+    if (!notices)
+        return;
+    const bool dnd = notices->dnd;
+    if (!osdTracker.dndSeen) {
+        osdTracker.dndSeen = true;
+        osdTracker.dnd = dnd;
+        return;
+    }
+    if (dnd != osdTracker.dnd) {
+        osdTracker.dnd = dnd;
+        OsdContent c;
+        c.kind = OsdKind::Dnd;
+        c.icon = dnd ? "bell-off" : "bell";
+        c.value = dnd ? "勿扰模式已开启" : "勿扰模式已关闭";
+        c.showProgress = false;
+        c.inactive = !dnd;
+        showOsd(c);
+    }
+}
+void Controls::observeMediaForOsd() {
+    const auto view = mediaView();
+    if (!osdTracker.mediaSeen) {
+        osdTracker.mediaSeen = true;
+        osdTracker.mediaIdentity = view.identity;
+        osdTracker.mediaTitle = view.title;
+        return;
+    }
+    const bool switchedTrack = view.has && view.playing && !view.title.empty() && !osdTracker.mediaTitle.empty() &&
+                               view.title != osdTracker.mediaTitle && view.identity == osdTracker.mediaIdentity;
+    osdTracker.mediaIdentity = view.identity;
+    osdTracker.mediaTitle = view.title;
+    if (switchedTrack) {
+        OsdContent c;
+        c.kind = OsdKind::Media;
+        c.icon = "music";
+        c.value = view.title;
+        c.showProgress = false;
+        showOsd(c);
+    }
 }
 void Controls::addPoll(vector<pollfd> &fds) {
     fds.push_back({notices->fd, POLLIN, 0});
@@ -6110,6 +6360,7 @@ void Controls::dispatch(const vector<pollfd> &fds) {
                 deviceRevision = standalone->revision;
                 devices = standalone->state;
                 deviceChanged = true;
+                observeDevicesForOsd();
                 trace("devices_state", "brightness=%d battery=%d network=%d bluetooth=%d",
                       devices.brightness.available, devices.battery.available, devices.network.wifiAvailable,
                       devices.bluetooth.available);
@@ -6179,6 +6430,7 @@ bool Controls::tick() {
         if (signature != displayedMedia) {
             const bool wasPresent = !displayedMedia.empty();
             displayedMedia = signature;
+            observeMediaForOsd();
             if (wasPresent || view.has) {
                 changed = true;
                 if (onVisualUpdate)
@@ -6202,6 +6454,7 @@ bool Controls::tick() {
     bool updated = noticeRevision != notices->revision;
     if (updated) {
         noticeRevision = notices->revision;
+        observeNoticesForOsd();
         trace("notices", "connected=%d count=%zu popups=%zu dnd=%d", notices->connected, notices->history.size(),
               size_t(ranges::count(notices->history, true, &Notices::Entry::popup)), notices->dnd);
         refresh(Control::Center);
@@ -6219,6 +6472,7 @@ bool Controls::tick() {
         toasts->refresh();
     if (audio && audio->revision != audioRevision) {
         audioRevision = audio->revision;
+        observeAudioForOsd();
         trace("audio_state", "connected=%d devices=%zu", audio->connected, audio->devices.size());
         auto d = sink();
         int level = !d ? -2 : d->muted ? -1 : d->volume;
@@ -6251,6 +6505,12 @@ bool Controls::tick() {
     }
     if (overlay)
         overlay->tick();
+    if (osd && osd->isFinished()) {
+        osd.reset();
+        trace("osd_unmapped", "reason=finished");
+    }
+    if (osd)
+        osd->tick();
     if (sidebar && sidebar->isFinished()) {
         if (focusedSurface && focusedSurface == sidebar->wlSurface())
             focusedSurface = nullptr;
@@ -6284,6 +6544,8 @@ int Controls::timeoutMs() const {
     auto next = deadline;
     if (flyout && flyout->due() && (!next || flyout->due() < next))
         next = flyout->due();
+    if (osd && osd->due() && (!next || osd->due() < next))
+        next = osd->due();
     if (sidebar && sidebar->due() && (!next || sidebar->due() < next))
         next = sidebar->due();
     if (leftSidebar && leftSidebar->due() && (!next || leftSidebar->due() < next))
