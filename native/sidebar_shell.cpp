@@ -1039,22 +1039,21 @@ struct SidebarShell::Impl {
             const auto meta = delegate.pageMeta(i);
             const bool sel = (i == pageIdx);
             const auto &subKeys = sectionOrders[size_t(i)];
-            const float fullDrawerH = subKeys.empty() ? 0.f : (float(subKeys.size()) * kRailSubRowH + 6.f);
+            const float fullDrawerH = subKeys.empty() ? 0.f : (float(subKeys.size()) * kRailSubRowH + 12.f);
             const float subH = round(fullDrawerH * clamp(railSubT[size_t(i)].current, 0.f, 1.f));
             const float openP = fullDrawerH > 0.f ? min(1.f, subH / fullDrawerH) : 0.f;
+            const float cardW = max(0.f, colW - 4.f);
 
-            // Unified lighter half-alpha backing silhouette covering active nav row + sub-menu.
-            if (subH > 0.5f) {
-                const float gsH = (kRailNavH - 4.f) + max(0.f, subH - 2.f) + 8.f * openP;
-                auto *gs = box(*railDynamic, withAlpha(col.selectedFill, col.selectedFill.a * 0.5f), 10.f);
-                gs->setOpacity(min(1.f, subH / 40.f));
-                place(*gs, 12.f, curY + 2.f, max(0.f, colW - 4.f), gsH);
+            const float botR = (sel && subH > 0.5f) ? lerp(10.f, 4.f, openP) : 10.f;
+            if (sel) {
+                auto *navBg = box(*railDynamic, col.selectedFill, 0.f);
+                navBg->setRadii(Radii(10.f, 10.f, botR, botR));
+                place(*navBg, 12.f, curY + 2.f, cardW, kRailNavH - 4.f);
             }
-
-            if (sel)
-                place(*box(*railDynamic, col.selectedFill, 10.f), 12.f, curY + 2.f, max(0.f, colW - 4.f), kRailNavH - 4.f);
-            addShellAction(*railDynamic, {12.f, curY + 2.f, max(0.f, colW - 4.f), kRailNavH - 4.f},
+            addShellAction(*railDynamic, {12.f, curY + 2.f, cardW, kRailNavH - 4.f},
                            {ShellAction::NavPage, i}, 10.f, ShellRegion::Rail, 0.f, 0.f);
+            if (sel && subH > 0.5f)
+                regions.back().hover->setRadii(Radii(10.f, 10.f, botR, botR));
 
             const float iconX = round(10.f + 15.f + 10.f * expProg);
             if (!meta.iconPath.empty()) {
@@ -1081,21 +1080,29 @@ struct SidebarShell::Impl {
                 nl->setOpacity(expProg);
             }
 
-            // Expandable sub-items drawer directly under active nav item.
+            // Stepped sub-items card docked directly beneath the active nav item (2px seam).
+            // All sub-item hierarchy (inlaid tree track, indented 15px icon, 12px label,
+            // smooth viewport micro-backing, and collapsed dimming) stays inside x=12..12+cardW
+            // so the outer x=4px lane remains exclusively for the top-level active page mark.
             if (subH > 0.5f && !subKeys.empty()) {
                 auto *drawer = child<Node>(*railDynamic);
                 const float drawerTopY = curY + kRailNavH;
-                place(*drawer, 4.f, drawerTopY, colW + 6.f, subH);
+                place(*drawer, 12.f, drawerTopY, cardW, subH);
                 drawer->setClipChildren(true);
                 const float drawerAlpha = min(1.f, subH / min(fullDrawerH, 44.f)) * (crossMode ? 0.55f : 1.f);
 
-                if (subKeys.size() > 1) {
-                    auto *guide = box(*drawer, col.dividerCol, 0.f);
-                    guide->setOpacity((0.45f + 0.30f * expProg) * drawerAlpha);
-                    place(*guide, 1.5f, 3.f + kRailSubRowH * 0.5f, 1.f, float(subKeys.size() - 1) * kRailSubRowH);
+                auto *cardBg = box(*drawer, withAlpha(col.selectedFill, col.selectedFill.a * 0.36f), 0.f);
+                cardBg->setRadii(Radii(4.f, 4.f, 10.f, 10.f));
+                cardBg->setOpacity(min(1.f, subH / 32.f));
+                place(*cardBg, 0.f, 0.f, cardW, subH);
+
+                if (subKeys.size() > 1 && expProg > 0.05f) {
+                    auto *guide = box(*drawer, col.dividerCol, 1.f);
+                    guide->setOpacity(0.45f * expProg * drawerAlpha);
+                    place(*guide, 14.f, 6.f + kRailSubRowH * 0.5f, 2.f, float(subKeys.size() - 1) * kRailSubRowH);
                 }
                 if (sel)
-                    reorder.subColTopY = drawerTopY + 3.f;
+                    reorder.subColTopY = drawerTopY + 6.f;
 
                 const auto defs = delegate.defaultSubSections(i);
                 auto findDef = [&](string_view k) -> SubSectionDef {
@@ -1105,10 +1112,18 @@ struct SidebarShell::Impl {
                     return {string(k), string(k), ""};
                 };
 
+                const float rowInset = lerp(4.f, 6.f, expProg);
+                const float rowW = max(1.f, cardW - rowInset * 2.f);
+                const float rowH = kRailSubRowH - 4.f;
+                const float markX = lerp(4.f, 13.f, expProg);
+                const float markW = lerp(3.f, 4.f, expProg);
+                const float subIconSize = 15.f;
+                const float subIconX = round(lerp((cardW - subIconSize) * 0.5f, 28.f, expProg));
+
                 for (size_t si = 0; si < subKeys.size(); ++si) {
                     const string &sk = subKeys[si];
                     const auto def = findDef(sk);
-                    const float sy = 3.f + float(si) * kRailSubRowH;
+                    const float sy = 6.f + float(si) * kRailSubRowH;
                     const bool isSubDrag = reorder.dragging && reorder.fromRail && reorder.page == i && reorder.key == sk;
                     float act = 0.f;
                     float exp = 1.f;
@@ -1120,30 +1135,36 @@ struct SidebarShell::Impl {
                     if (isSubDrag)
                         act = 1.f;
 
-                    const float bgW = max(0.f, (kRailSubRowH - 2.f) + expProg * ((colW - 16.f) - (kRailSubRowH - 2.f)));
-                    const float bgX = round(6.f + (colW - bgW) * 0.5f);
-                    if (isSubDrag)
-                        place(*box(*drawer, col.selectedFill, 4.f), bgX, sy + 1.f, bgW, kRailSubRowH - 2.f);
-                    addShellAction(*drawer, {bgX, sy + 1.f, bgW, kRailSubRowH - 2.f},
-                                   {ShellAction::RailSubItem, i, int(si), sk}, 4.f, ShellRegion::Rail, 4.f, drawerTopY);
+                    if (isSubDrag) {
+                        place(*box(*drawer, col.selectedFill, 6.f), rowInset, sy + 2.f, rowW, rowH);
+                    } else if (act > 0.01f) {
+                        place(*box(*drawer, withAlpha(col.selectedFill, col.selectedFill.a * 0.62f * act * drawerAlpha),
+                                   6.f),
+                              rowInset, sy + 2.f, rowW, rowH);
+                    }
+                    addShellAction(*drawer, {rowInset, sy + 2.f, rowW, rowH},
+                                   {ShellAction::RailSubItem, i, int(si), sk}, 6.f, ShellRegion::Rail, 12.f,
+                                   drawerTopY);
 
-                    const float markH = lerp(4.f, 10.f, exp);
-                    auto *sm = box(*drawer, lerpColor(col.secondary, col.accent, act), 2.f);
-                    sm->setOpacity(lerp(lerp(0.45f, 0.70f, exp), 1.f, act) * drawerAlpha);
-                    place(*sm, 0.f, sy + (kRailSubRowH - markH) * 0.5f, 4.f, markH);
+                    const float markH = lerp(4.f, 14.f, exp);
+                    auto *sm = box(*drawer, lerpColor(col.secondary, col.accent, act), markW * 0.5f);
+                    sm->setOpacity(lerp(lerp(0.38f, 0.72f, exp), 1.f, act) * drawerAlpha);
+                    place(*sm, markX, sy + (kRailSubRowH - markH) * 0.5f, markW, markH);
 
+                    const float collapsedDim = lerp(0.56f, 1.f, max(exp, act));
                     if (!def.iconPath.empty()) {
-                        auto *ic = sidebarSvg(*drawer, r, def.iconPath, 20.f,
+                        auto *ic = sidebarSvg(*drawer, r, def.iconPath, subIconSize,
                                               lerpColor(col.look.inactive, col.accent, act));
-                        ic->setOpacity(drawerAlpha);
-                        ic->setPosition(round(6.f + 15.f + 10.f * expProg), round(sy + (kRailSubRowH - 20.f) * 0.5f));
+                        ic->setOpacity(drawerAlpha * collapsedDim);
+                        ic->setPosition(subIconX, round(sy + (kRailSubRowH - subIconSize) * 0.5f));
                     }
 
                     if (expProg > 0.35f) {
-                        const float textAlpha = clamp((expProg - 0.35f) / 0.65f, 0.f, 1.f) * drawerAlpha;
-                        auto *sl = self.drawLine(*drawer, r, def.label, 6.f + 60.f, sy + kRailSubRowH * 0.5f,
-                                                 max(1.f, colW - 66.f), 11.f,
-                                                 act >= 0.5f ? FontWeight::Bold : FontWeight::Normal, false,
+                        const float textAlpha = clamp((expProg - 0.35f) / 0.65f, 0.f, 1.f) * drawerAlpha * collapsedDim;
+                        const float subLblX = 52.f;
+                        auto *sl = self.drawLine(*drawer, r, def.label, subLblX, sy + kRailSubRowH * 0.5f,
+                                                 max(1.f, cardW - subLblX - 8.f), 12.f,
+                                                 act >= 0.5f ? FontWeight::SemiBold : FontWeight::Normal, false,
                                                  lerpColor(col.look.inactive, col.inkColor, act));
                         sl->setOpacity(textAlpha);
                     }

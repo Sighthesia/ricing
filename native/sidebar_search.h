@@ -21,7 +21,7 @@ inline constexpr float kScopeBandH = 30.f;
 inline constexpr float kRailContentTop = 62.f;
 inline constexpr float kRailNavH = 46.f;
 inline constexpr float kRailNavPitch = 50.f;
-inline constexpr float kRailSubRowH = 28.f;
+inline constexpr float kRailSubRowH = 32.f;
 inline constexpr float kCoexistMinOutputW = 2.f * (kContentW + kRailExpandedW); // 1140px
 
 struct RevealLayout {
