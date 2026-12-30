@@ -385,10 +385,10 @@ struct HintItemSpec {
     const char *label = nullptr;
 };
 
-pair<float, float> populateKeycapHintBar(Box &hintBox, Renderer &r, const Look &look,
+pair<float, float> populateKeycapHintBar(Node &hintContent, Renderer &r, const Look &look,
                                          const vector<HintItemSpec> &items) {
-    while (!hintBox.children().empty())
-        hintBox.removeChild(hintBox.children().back().get());
+    while (!hintContent.children().empty())
+        hintContent.removeChild(hintContent.children().back().get());
 
     constexpr float padX = 12.f, padY = 6.f, capH = 22.f, itemGap = 10.f, sepW = 1.f;
     float x = padX;
@@ -396,16 +396,15 @@ pair<float, float> populateKeycapHintBar(Box &hintBox, Renderer &r, const Look &
 
     for (size_t i = 0; i < items.size(); ++i) {
         if (i > 0) {
-            place(*box(hintBox, withAlpha(look.ink, look.light ? 0.14f : 0.16f), 0.f), round(x),
+            place(*box(hintContent, withAlpha(look.ink, look.light ? 0.14f : 0.16f), 0.f), round(x),
                   round((barH - 14.f) * 0.5f), sepW, 14.f);
             x += sepW + itemGap;
         }
         const auto &it = items[i];
         for (size_t k = 0; k < it.keys.size(); ++k) {
             if (k > 0) {
-                auto *plus = label(hintBox, "+", 10.5f, withAlpha(look.muted, 0.85f), FontWeight::SemiBold);
-                plus->measure(r);
-                plus->setPosition(round(x), round((barH - plus->height()) * 0.5f));
+                auto *plus = label(hintContent, "+", 10.5f, withAlpha(look.muted, 0.85f), FontWeight::SemiBold);
+                alignText(r, *plus, x, barH * 0.5f);
                 x += plus->width() + 3.f;
             }
             const auto &cap = it.keys[k];
@@ -420,7 +419,7 @@ pair<float, float> populateKeycapHintBar(Box &hintBox, Renderer &r, const Look &
                 cap.accented ? withAlpha(look.accent, 0.78f) : withAlpha(look.ink, look.light ? 0.20f : 0.24f);
             const Color capFg = cap.accented ? look.accent : look.ink;
 
-            auto *pill = box(hintBox, capBg, 4.f);
+            auto *pill = box(hintContent, capBg, 4.f);
             pill->setBorder(capBorder, 1.f);
 
             Glyph *g = nullptr;
@@ -442,7 +441,7 @@ pair<float, float> populateKeycapHintBar(Box &hintBox, Renderer &r, const Look &
                 innerW += textW;
             }
             const float capW = max(22.f, ceil(innerW) + 12.f);
-            place(*pill, round(x), round(padY), capW, capH);
+            place(*pill, round(x), round((barH - capH) * 0.5f), capW, capH);
             // Subtle bottom key-ledge highlight for crisp physical keycap depth.
             place(*box(*pill, withAlpha(look.ink, look.light ? 0.10f : 0.14f), 0.f), 3.f, capH - 2.f,
                   max(2.f, capW - 6.f), 1.f);
@@ -459,9 +458,8 @@ pair<float, float> populateKeycapHintBar(Box &hintBox, Renderer &r, const Look &
         }
         if (it.label && *it.label) {
             x += 2.f;
-            auto *lbl = label(hintBox, it.label, 11.5f, look.muted, FontWeight::Medium);
-            lbl->measure(r);
-            lbl->setPosition(round(x), round((barH - lbl->height()) * 0.5f));
+            auto *lbl = label(hintContent, it.label, 11.5f, look.muted, FontWeight::Medium);
+            alignText(r, *lbl, x, barH * 0.5f);
             x += lbl->width() + itemGap;
         }
     }
@@ -518,6 +516,8 @@ struct ScreenshotOverlay::Impl {
     Tween overlayReveal;
     Tween toolbarReveal;
     Tween commitFlash;
+    bool revealArmed = false;
+    long long revealArmedAt = 0;
     bool revealStarted = false;
     bool cancelCircleExit = false;
     double revealOriginGlobalX = 0.0;
@@ -588,7 +588,9 @@ struct ScreenshotOverlay::Impl {
         array<Box *, 8> handles{};
         Box *badgeBox = nullptr;
         Label *badgeLabel = nullptr;
+        string lastBadgeText;
         Box *hintBox = nullptr;
+        Node *hintContent = nullptr;
         int hintKey = -1;
         float hintW = 0.f;
         float hintH = 0.f;
@@ -597,6 +599,9 @@ struct ScreenshotOverlay::Impl {
         Box *loupeSwatch = nullptr;
         Label *loupeHex = nullptr;
         Label *loupePos = nullptr;
+        int loupeSamplePx = -1;
+        int loupeSamplePy = -1;
+        wl_output *loupeSampleOut = nullptr;
         Node *toolbarLayer = nullptr;
         vector<HitBtn> toolbarHits;
         bool pointerInside = false;
@@ -1016,63 +1021,68 @@ struct ScreenshotOverlay::Impl {
             return;
         }
 
-        // Build zoomed 15x15 RGBA patch with crisp center reticle.
-        static vector<uint8_t> patch;
-        patch.assign(static_cast<size_t>(kLoupeImgSize) * kLoupeImgSize * 4U, 24);
-        const int half = kLoupeGrid / 2;
-        for (int gy = 0; gy < kLoupeGrid; ++gy) {
-            const int sy = samplePy + gy - half;
-            for (int gx = 0; gx < kLoupeGrid; ++gx) {
-                const int sx = samplePx + gx - half;
-                uint8_t pr = 20, pg = 20, pb = 26;
-                if (sx >= 0 && sx < f->image.width && sy >= 0 && sy < f->image.height) {
-                    const auto *src =
-                        f->image.rgba.data() + (static_cast<size_t>(sy) * f->image.width + sx) * 4U;
-                    pr = src[0];
-                    pg = src[1];
-                    pb = src[2];
-                }
-                const bool isCenter = (gx == half && gy == half);
-                for (int dy = 0; dy < kLoupeCell; ++dy) {
-                    auto *row = patch.data() +
-                                (static_cast<size_t>(gy * kLoupeCell + dy) * kLoupeImgSize + gx * kLoupeCell) * 4U;
-                    for (int dx = 0; dx < kLoupeCell; ++dx) {
-                        uint8_t cr = pr, cg = pg, cb = pb;
-                        // Subtle pixel grid + crisp center highlight box.
-                        if (isCenter && (dx == 0 || dy == 0 || dx == kLoupeCell - 1 || dy == kLoupeCell - 1)) {
-                            cr = static_cast<uint8_t>(clamp(int(look.accent.r * 255.f), 0, 255));
-                            cg = static_cast<uint8_t>(clamp(int(look.accent.g * 255.f), 0, 255));
-                            cb = static_cast<uint8_t>(clamp(int(look.accent.b * 255.f), 0, 255));
-                        } else if (dx == 0 || dy == 0) {
-                            cr = static_cast<uint8_t>((int(cr) * 7 + 40) / 8);
-                            cg = static_cast<uint8_t>((int(cg) * 7 + 40) / 8);
-                            cb = static_cast<uint8_t>((int(cb) * 7 + 40) / 8);
+        // Only rebuild & upload the zoomed patch when the sampled pixel actually changes.
+        if (inst.loupeSamplePx != samplePx || inst.loupeSamplePy != samplePy || inst.loupeSampleOut != inst.output) {
+            static vector<uint8_t> patch;
+            patch.assign(static_cast<size_t>(kLoupeImgSize) * kLoupeImgSize * 4U, 24);
+            const int half = kLoupeGrid / 2;
+            for (int gy = 0; gy < kLoupeGrid; ++gy) {
+                const int sy = samplePy + gy - half;
+                for (int gx = 0; gx < kLoupeGrid; ++gx) {
+                    const int sx = samplePx + gx - half;
+                    uint8_t pr = 20, pg = 20, pb = 26;
+                    if (sx >= 0 && sx < f->image.width && sy >= 0 && sy < f->image.height) {
+                        const auto *src =
+                            f->image.rgba.data() + (static_cast<size_t>(sy) * f->image.width + sx) * 4U;
+                        pr = src[0];
+                        pg = src[1];
+                        pb = src[2];
+                    }
+                    const bool isCenter = (gx == half && gy == half);
+                    for (int dy = 0; dy < kLoupeCell; ++dy) {
+                        auto *row = patch.data() +
+                                    (static_cast<size_t>(gy * kLoupeCell + dy) * kLoupeImgSize + gx * kLoupeCell) * 4U;
+                        for (int dx = 0; dx < kLoupeCell; ++dx) {
+                            uint8_t cr = pr, cg = pg, cb = pb;
+                            // Subtle pixel grid + crisp center highlight box.
+                            if (isCenter && (dx == 0 || dy == 0 || dx == kLoupeCell - 1 || dy == kLoupeCell - 1)) {
+                                cr = static_cast<uint8_t>(clamp(int(look.accent.r * 255.f), 0, 255));
+                                cg = static_cast<uint8_t>(clamp(int(look.accent.g * 255.f), 0, 255));
+                                cb = static_cast<uint8_t>(clamp(int(look.accent.b * 255.f), 0, 255));
+                            } else if (dx == 0 || dy == 0) {
+                                cr = static_cast<uint8_t>((int(cr) * 7 + 40) / 8);
+                                cg = static_cast<uint8_t>((int(cg) * 7 + 40) / 8);
+                                cb = static_cast<uint8_t>((int(cb) * 7 + 40) / 8);
+                            }
+                            row[dx * 4U + 0] = cr;
+                            row[dx * 4U + 1] = cg;
+                            row[dx * 4U + 2] = cb;
+                            row[dx * 4U + 3] = 255;
                         }
-                        row[dx * 4U + 0] = cr;
-                        row[dx * 4U + 1] = cg;
-                        row[dx * 4U + 2] = cb;
-                        row[dx * 4U + 3] = 255;
                     }
                 }
             }
-        }
 
-        inst.loupeImg->setSourceRaw(r, patch.data(), patch.size(), kLoupeImgSize, kLoupeImgSize, kLoupeImgSize * 4,
-                                    PixmapFormat::RGBA, false);
-        const Color sampledColor = rgba(sampleR / 255.f, sampleG / 255.f, sampleB / 255.f, 1.f);
-        if (inst.loupeSwatch)
-            inst.loupeSwatch->setFill(sampledColor);
-        char hexBuf[16];
-        snprintf(hexBuf, sizeof(hexBuf), "#%02X%02X%02X", sampleR, sampleG, sampleB);
-        if (inst.loupeHex) {
-            inst.loupeHex->setText(hexBuf);
-            alignText(r, *inst.loupeHex, 30.f, kLoupeImgSize + 20.f);
-        }
-        char posBuf[24];
-        snprintf(posBuf, sizeof(posBuf), "%d, %d", samplePx, samplePy);
-        if (inst.loupePos) {
-            inst.loupePos->setText(posBuf);
-            alignText(r, *inst.loupePos, 8.f, kLoupeImgSize + 36.f);
+            inst.loupeImg->setSourceRaw(r, patch.data(), patch.size(), kLoupeImgSize, kLoupeImgSize, kLoupeImgSize * 4,
+                                        PixmapFormat::RGBA, false);
+            const Color sampledColor = rgba(sampleR / 255.f, sampleG / 255.f, sampleB / 255.f, 1.f);
+            if (inst.loupeSwatch)
+                inst.loupeSwatch->setFill(sampledColor);
+            char hexBuf[16];
+            snprintf(hexBuf, sizeof(hexBuf), "#%02X%02X%02X", sampleR, sampleG, sampleB);
+            if (inst.loupeHex) {
+                inst.loupeHex->setText(hexBuf);
+                alignText(r, *inst.loupeHex, 30.f, kLoupeImgSize + 20.f);
+            }
+            char posBuf[24];
+            snprintf(posBuf, sizeof(posBuf), "%d, %d", samplePx, samplePy);
+            if (inst.loupePos) {
+                inst.loupePos->setText(posBuf);
+                alignText(r, *inst.loupePos, 8.f, kLoupeImgSize + 36.f);
+            }
+            inst.loupeSamplePx = samplePx;
+            inst.loupeSamplePy = samplePy;
+            inst.loupeSampleOut = inst.output;
         }
 
         const float localX = static_cast<float>(cursorGlobalX - f->logicalX);
@@ -1127,13 +1137,12 @@ struct ScreenshotOverlay::Impl {
         float uiAlpha = alpha;
         if (inst.circleMask) {
             if (!closing && alpha < 0.995f) {
-                const float radiusT = min(1.f, alpha / 0.85f);
-                const float handoff = clamp((alpha - 0.80f) / 0.20f, 0.f, 1.f);
-                const float R = max(1.f, maxR * radiusT);
+                const float handoff = clamp((alpha - 0.88f) / 0.12f, 0.f, 1.f);
+                const float R = max(1.f, maxR * alpha);
                 const float circleFillAlpha = dimTarget * (1.f - handoff);
                 // Exact compensating alpha so outside-cutout scrim stays constant during handoff.
                 stripAlpha = (dimTarget - circleFillAlpha) / max(0.001f, 1.f - circleFillAlpha);
-                const float rimAlpha = 0.78f * (1.f - radiusT);
+                const float rimAlpha = 0.82f * (1.f - alpha) * min(1.f, alpha * 6.f);
                 inst.circleMask->setStyle({
                     .fill = rgba(0.f, 0.f, 0.f, circleFillAlpha),
                     .border = withAlpha(look.accent, rimAlpha),
@@ -1143,10 +1152,10 @@ struct ScreenshotOverlay::Impl {
                 });
                 place(*inst.circleMask, ox - R, oy - R, R * 2.f, R * 2.f);
                 inst.circleMask->setVisible(true);
-                uiAlpha = clamp((alpha - 0.18f) / 0.82f, 0.f, 1.f);
+                uiAlpha = clamp((alpha - 0.25f) / 0.75f, 0.f, 1.f);
             } else if (closing && cancelCircleExit) {
                 const float R = max(0.f, maxR * alpha);
-                const float rimAlpha = 0.55f * (1.f - alpha) * min(1.f, alpha * 4.f);
+                const float rimAlpha = 0.65f * (1.f - alpha) * min(1.f, alpha * 4.f);
                 inst.circleMask->setStyle({
                     .fill = rgba(0.f, 0.f, 0.f, dimTarget),
                     .border = withAlpha(look.accent, rimAlpha),
@@ -1354,8 +1363,11 @@ struct ScreenshotOverlay::Impl {
                     } else {
                         snprintf(dimBuf, sizeof(dimBuf), "%d × %d", pxSize.width, pxSize.height);
                     }
-                    inst.badgeLabel->setText(dimBuf);
-                    inst.badgeLabel->measure(r);
+                    if (inst.lastBadgeText != dimBuf) {
+                        inst.badgeLabel->setText(dimBuf);
+                        inst.badgeLabel->measure(r);
+                        inst.lastBadgeText = dimBuf;
+                    }
                     const float badgeW = inst.badgeLabel->width() + 16.f;
                     const float badgeH = inst.badgeLabel->height() + 10.f;
                     const auto [bx, by] =
@@ -1407,7 +1419,7 @@ struct ScreenshotOverlay::Impl {
                         items.push_back({{{nullptr, "Ctrl"}, {nullptr, "A"}}, "全屏"});
                         items.push_back({{{nullptr, "Esc"}}, "取消"});
                     }
-                    auto [hw, hh] = populateKeycapHintBar(*inst.hintBox, r, look, items);
+                    auto [hw, hh] = populateKeycapHintBar(*inst.hintContent, r, look, items);
                     inst.hintW = hw;
                     inst.hintH = hh;
                     inst.hintKey = key;
@@ -1431,9 +1443,14 @@ struct ScreenshotOverlay::Impl {
             }
         }
 
-        updateLoupe(inst, r, sw, sh);
-        if (inst.loupeBox && inst.loupeBox->visible())
-            inst.loupeBox->setOpacity(uiAlpha);
+        if (!closing && alpha < 0.70f) {
+            if (inst.loupeBox)
+                inst.loupeBox->setVisible(false);
+        } else {
+            updateLoupe(inst, r, sw, sh);
+            if (inst.loupeBox && inst.loupeBox->visible())
+                inst.loupeBox->setOpacity(uiAlpha);
+        }
     }
 
     void prepareInstanceFrame(Instance &inst) {
@@ -1492,10 +1509,12 @@ struct ScreenshotOverlay::Impl {
             inst.badgeBox->setBorder(look.accent, 1.f);
             inst.badgeBox->setVisible(false);
             inst.badgeLabel = label(*inst.badgeBox, "", 12.f, look.ink, FontWeight::SemiBold);
+            inst.lastBadgeText.clear();
 
             inst.hintBox = box(*inst.root, withAlpha(look.surface, 0.94f), 6.f);
             inst.hintBox->setBorder(withAlpha(look.ink, look.light ? 0.14f : 0.18f), 1.f);
             inst.hintBox->setVisible(false);
+            inst.hintContent = child<Node>(*inst.hintBox);
             inst.hintKey = -1;
 
             inst.loupeBox = box(*inst.root, withAlpha(look.surface, 0.96f), 6.f);
@@ -1510,6 +1529,9 @@ struct ScreenshotOverlay::Impl {
             place(*inst.loupeSwatch, 8.f, kLoupeImgSize + 13.f, 14.f, 14.f);
             inst.loupeHex = label(*inst.loupeBox, "#000000", 11.5f, look.ink, FontWeight::Bold);
             inst.loupePos = label(*inst.loupeBox, "0, 0", 10.5f, look.muted);
+            inst.loupeSamplePx = -1;
+            inst.loupeSamplePy = -1;
+            inst.loupeSampleOut = nullptr;
 
             inst.toolbarLayer = child<Node>(*inst.root);
             place(*inst.toolbarLayer, 0.f, 0.f, static_cast<float>(w), static_cast<float>(h));
@@ -1518,16 +1540,29 @@ struct ScreenshotOverlay::Impl {
             inst.surface->setSceneRoot(inst.root.get());
         }
 
-        if (!revealStarted && !closing) {
-            revealStarted = true;
-            if (reducedMotion())
+        updateInstanceVisuals(inst, r);
+        // Arm the circular reveal AFTER the heavy backdrop GPU upload completes so t=0 never stalls.
+        if (!revealArmed && !closing) {
+            revealArmed = true;
+            revealArmedAt = micros();
+            if (reducedMotion()) {
+                revealStarted = true;
                 overlayReveal.jump(1.f);
-            else {
-                overlayReveal.jump(0.f);
-                overlayReveal.target(1.f);
             }
         }
-        updateInstanceVisuals(inst, r);
+    }
+
+    void onSurfaceFrameDone() {
+        if (!active)
+            return;
+        if (revealArmed && !revealStarted && !closing) {
+            revealStarted = true;
+            overlayReveal.jump(0.f);
+            overlayReveal.target(1.f);
+            requestRedrawAll();
+            return;
+        }
+        tick();
     }
 
     void handleToolbarClick(int btnId) {
@@ -2199,10 +2234,22 @@ struct ScreenshotOverlay::Impl {
         if (!active)
             return;
         const bool red = reducedMotion();
+        // Fallback start if compositor delays the first wl_surface_frame callback.
+        if (revealArmed && !revealStarted && !closing && (red || elapsed(revealArmedAt) >= 35.f)) {
+            revealStarted = true;
+            if (red) {
+                overlayReveal.jump(1.f);
+            } else {
+                overlayReveal.jump(0.f);
+                overlayReveal.target(1.f);
+            }
+            requestRedrawAll();
+            return;
+        }
         bool moving = false;
         const float prevRev = overlayReveal.current;
-        const float revMs = closing ? (cancelCircleExit ? 155.f : 135.f) : 220.f;
-        moving |= overlayReveal.advance(revMs, red, closing ? Ease::OutCubic : Ease::OutQuint);
+        const float revMs = closing ? (cancelCircleExit ? 170.f : 135.f) : 260.f;
+        moving |= overlayReveal.advance(revMs, red, Ease::OutCubic);
         if (overlayReveal.current != prevRev)
             moving = true;
 
@@ -2234,16 +2281,18 @@ struct ScreenshotOverlay::Impl {
         if (!active)
             return -1;
         if (closing)
-            return reducedMotion() ? 0 : 16;
+            return reducedMotion() ? 0 : 8;
         if (reducedMotion())
             return -1;
+        if (revealArmed && !revealStarted)
+            return 8;
         if (overlayReveal.current != overlayReveal.to || toolbarReveal.current != toolbarReveal.to ||
             commitFlash.current != commitFlash.to)
-            return 16;
+            return 8;
         if (hoverAnimReady && !confirming && !dragging &&
             (hoverX0.current != hoverX0.to || hoverY0.current != hoverY0.to || hoverX1.current != hoverX1.to ||
              hoverY1.current != hoverY1.to))
-            return 16;
+            return 8;
         return -1;
     }
 };
@@ -2289,10 +2338,13 @@ void ScreenshotOverlay::begin(OverlayMode mode, const OverlayConfig &config, vec
     d->annotOverlayCache = {};
     d->annotDirty = false;
     d->commitFlash.jump(0.f);
+    d->revealArmed = false;
+    d->revealArmedAt = 0;
     d->revealStarted = false;
     if (reducedMotion()) {
         d->overlayReveal.jump(1.f);
         d->toolbarReveal.jump(1.f);
+        d->revealArmed = true;
         d->revealStarted = true;
     } else {
         d->overlayReveal.jump(0.f);
@@ -2345,7 +2397,7 @@ void ScreenshotOverlay::begin(OverlayMode mode, const OverlayConfig &config, vec
                     ip->surface->requestRedraw();
                 }
             },
-            function<void()>{});
+            [this]() { d->onSurfaceFrameDone(); });
         inst->surface->setPrepareFrameCallback([this, ip](bool, bool) { d->prepareInstanceFrame(*ip); });
         if (inst->surface->initialize())
             d->instances.push_back(std::move(inst));
