@@ -1152,7 +1152,7 @@ struct ScreenshotOverlay::Impl {
                 });
                 place(*inst.circleMask, ox - R, oy - R, R * 2.f, R * 2.f);
                 inst.circleMask->setVisible(true);
-                uiAlpha = clamp((alpha - 0.25f) / 0.75f, 0.f, 1.f);
+                uiAlpha = clamp((alpha - 0.30f) / 0.70f, 0.f, 1.f);
             } else if (closing && cancelCircleExit) {
                 const float R = max(0.f, maxR * alpha);
                 const float rimAlpha = 0.65f * (1.f - alpha) * min(1.f, alpha * 4.f);
@@ -2248,8 +2248,9 @@ struct ScreenshotOverlay::Impl {
         }
         bool moving = false;
         const float prevRev = overlayReveal.current;
-        const float revMs = closing ? (cancelCircleExit ? 170.f : 135.f) : 260.f;
-        moving |= overlayReveal.advance(revMs, red, Ease::OutCubic);
+        const float revMs = closing ? (cancelCircleExit ? 240.f : 145.f) : 380.f;
+        const Ease revEase = (closing && !cancelCircleExit) ? Ease::OutCubic : Ease::OutQuad;
+        moving |= overlayReveal.advance(revMs, red, revEase);
         if (overlayReveal.current != prevRev)
             moving = true;
 
