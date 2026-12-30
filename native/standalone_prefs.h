@@ -5,6 +5,7 @@
 
 class AppIndex;
 class ClockPlacementService;
+class WallpaperCatalog;
 
 struct StandalonePrefsContext {
     const NativePalette *palette = nullptr;
@@ -12,7 +13,10 @@ struct StandalonePrefsContext {
     const PresetCatalog *presets = nullptr;
     const FontCatalog *fonts = nullptr;
     const ClockPlacementService *clockPlacement = nullptr;
+    const WallpaperCatalog *wallpaperCatalog = nullptr;
     const std::string *locationError = nullptr;
+    const std::string *wallpaperPathError = nullptr;
+    const std::string *wallpaperDirError = nullptr;
     float outputWidth = 0.f;
     float outputHeight = 0.f;
     int wallpaperSourceWidth = 0;

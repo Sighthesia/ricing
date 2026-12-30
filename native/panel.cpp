@@ -878,14 +878,15 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
                 }
                 if (!index.cover.enabled || !panel.sessionActions)
                     return;
-                if (app.id == "cmd-lock" || app.id == "cmd-suspend") {
+                if (app.id == "cmd-lock" || app.id == "cmd-suspend" || app.id == "cmd-wallpaper" ||
+                    app.id == "cmd-wallpaper-next" || app.id == "cmd-wallpaper-random") {
                     if (app.id == "cmd-suspend") {
                         if (!panel.sessionActions->execute("suspend"))
                             return;
                         trace("builtin", "id=%s action=suspend", app.id.c_str());
                     } else {
                         panel.hostRequest = "builtin:" + app.id;
-                        trace("builtin", "id=%s action=lock", app.id.c_str());
+                        trace("builtin", "id=%s", app.id.c_str());
                     }
                     pressed = -1;
                     dispatch.setFocus(nullptr);

@@ -1961,6 +1961,9 @@ class Flyout final : public Surface {
         rootRows.push_back({"shell", "桌面设置", "lazer:desktop.svg", "", 2, true, false,
                             {Action::ContextAction, owner.section, Audio::Output, uint32_t(max(0, owner.index)),
                              "shell-settings"}});
+        rootRows.push_back({"wallpaper", "壁纸切换", "lazer:wallpaper.svg", "", 2, true, false,
+                            {Action::ContextAction, owner.section, Audio::Output, uint32_t(max(0, owner.index)),
+                             "wallpaper-switcher"}});
 
         int secIdx = owner.section, slotIdx = owner.index;
         if (hasWidget && !host.config.managed) {
@@ -4091,6 +4094,11 @@ class Flyout final : public Surface {
                     host.openLeftSidebar("settings", -1, output);
                     break;
                 }
+                if (a.key == "wallpaper-switcher") {
+                    hide();
+                    host.openLeftSidebar("wallpaper", -1, output);
+                    break;
+                }
                 if (a.key == "remove") {
                     const string ik = owner.instanceKey;
                     host.dismissPopups();
@@ -5404,6 +5412,9 @@ void Controls::closeLeftSidebar(bool immediate) {
 bool Controls::isLeftSidebarOpen() const {
     return leftSidebar && !leftSidebar->isClosing() && !leftSidebar->isFinished();
 }
+bool Controls::isLeftSidebarOpenPage(string_view page) const {
+    return leftSidebar && leftSidebar->isOpenPage(page);
+}
 wl_output *Controls::leftSidebarTargetOutput() const {
     return leftSidebar ? leftSidebar->targetOutput() : nullptr;
 }
@@ -5433,6 +5444,10 @@ void Controls::yieldOtherSidebarEditor(wl_surface *claimingSurface) {
 void Controls::preferencesChanged() {
     if (leftSidebar && !leftSidebar->isClosing() && !leftSidebar->isFinished())
         leftSidebar->preferencesChanged();
+}
+void Controls::wallpaperCatalogChanged() {
+    if (leftSidebar && !leftSidebar->isClosing() && !leftSidebar->isFinished())
+        leftSidebar->wallpaperCatalogChanged();
 }
 bool Controls::updateDevices(string_view body) {
     if (standalone)

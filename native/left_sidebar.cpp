@@ -1,6 +1,7 @@
 #include "left_sidebar.h"
 #include "settings_page.h"
 #include "sidebar_shell.h"
+#include "wallpaper_page.h"
 
 using namespace std;
 using namespace sidebar;
@@ -13,6 +14,7 @@ struct LeftSidebar::Impl : SidebarDelegate {
     // and destroy pages before shell in ~Impl() so teardown order stays strict.
     unique_ptr<SidebarShell> shell;
     unique_ptr<SettingsPage> settingsPage;
+    unique_ptr<WallpaperPage> wallpaperPage;
 
     Impl(Controls &h, WaylandConnection &wayland, RenderContext &context, wl_output *target) : host(h) {
         ShellConfig cfg{
@@ -26,18 +28,31 @@ struct LeftSidebar::Impl : SidebarDelegate {
         };
         shell = make_unique<SidebarShell>(host, wayland, context, std::move(cfg), *this, target);
         settingsPage = make_unique<SettingsPage>(*shell, host, host.index, 0);
+        wallpaperPage = make_unique<WallpaperPage>(*shell, host, 1);
         shell->reloadLayoutSettings();
     }
 
     ~Impl() override {
+        wallpaperPage.reset();
         settingsPage.reset();
         shell.reset();
     }
 
     // --- SidebarDelegate ---
-    int pageCount() const override { return 1; }
+    int pageCount() const override { return 2; }
 
-    PageMeta pageMeta(int /*pageIdx*/) const override {
+    PageMeta pageMeta(int pageIdx) const override {
+        if (pageIdx == 1) {
+            return {
+                .key = "wallpaper",
+                .title = "壁纸",
+                .iconPath = "icons/wallpaper.svg",
+                .allowUnclippedContent = false,
+                .retainedBody = true,
+                .bodyInsetX = 16.f,
+                .bodyW = kContentW - 32.f,
+            };
+        }
         return {
             .key = "settings",
             .title = "设置",
@@ -49,33 +64,72 @@ struct LeftSidebar::Impl : SidebarDelegate {
         };
     }
 
+    std::string pageBadge(int pageIdx) const override {
+        if (pageIdx == 1 && wallpaperPage)
+            return wallpaperPage->badge();
+        return {};
+    }
+
+    std::vector<BottomAction> bottomActions(int pageIdx) const override {
+        if (pageIdx == 1 && wallpaperPage)
+            return wallpaperPage->bottomActions();
+        return {};
+    }
+
     vector<SubSectionDef> defaultSubSections(int pageIdx) const override {
         if (pageIdx == 0 && settingsPage)
             return settingsPage->defaultSubSections();
+        if (pageIdx == 1 && wallpaperPage)
+            return wallpaperPage->defaultSubSections();
         return {};
     }
 
     float layoutRetainedPage(int pageIdx, Node &retainedHost, Renderer &r, float viewH, float scrollY,
                              string_view foldedQuery, bool &moving) override {
-        if (pageIdx == 0 && settingsPage)
+        if (pageIdx == 0 && settingsPage) {
+            if (wallpaperPage)
+                wallpaperPage->hide();
             return settingsPage->layoutAndDraw(retainedHost, r, viewH, scrollY, foldedQuery, moving);
+        }
+        if (pageIdx == 1 && wallpaperPage) {
+            if (settingsPage)
+                settingsPage->hide();
+            return wallpaperPage->layoutAndDraw(retainedHost, r, viewH, scrollY, foldedQuery, moving);
+        }
         return 0.f;
     }
 
     void hideRetainedPages() override {
         if (settingsPage)
             settingsPage->hide();
+        if (wallpaperPage)
+            wallpaperPage->hide();
     }
 
     vector<SearchHit> searchPage(int pageIdx, string_view foldedQuery) override {
         if (pageIdx == 0 && settingsPage)
             return settingsPage->searchHits(foldedQuery);
+        if (pageIdx == 1 && wallpaperPage)
+            return wallpaperPage->searchHits(foldedQuery);
         return {};
     }
 
     void onJumpToHit(const SearchHit &hit) override {
         if (hit.pageIdx == 0 && settingsPage && hit.rowIndex >= 0)
             settingsPage->focusRow(hit.rowIndex);
+        else if (hit.pageIdx == 1 && wallpaperPage && hit.sectionKey == "library" && !hit.itemKey.empty())
+            wallpaperPage->focusWallpaperPath(hit.itemKey);
+    }
+
+    void onPageSwitched(int oldPage, int newPage) override {
+        if (oldPage == 0 && settingsPage)
+            settingsPage->hide();
+        if (oldPage == 1 && wallpaperPage)
+            wallpaperPage->hide();
+        if (newPage == 0 && settingsPage)
+            settingsPage->onOpen(-1);
+        if (newPage == 1 && wallpaperPage)
+            wallpaperPage->onOpen();
     }
 
     void onSectionCollapsed(int pageIdx, string_view secKey) override {
@@ -85,23 +139,36 @@ struct LeftSidebar::Impl : SidebarDelegate {
 
     void onOpen(int pageIdx) override {
         const int target = exchange(pendingTargetRow, -1);
-        if (pageIdx == 0 && settingsPage)
+        if (pageIdx == 0 && settingsPage) {
+            if (wallpaperPage)
+                wallpaperPage->hide();
             settingsPage->onOpen(target);
+        } else if (pageIdx == 1 && wallpaperPage) {
+            if (settingsPage)
+                settingsPage->hide();
+            wallpaperPage->onOpen();
+        }
     }
 
     void onClose() override {
         if (settingsPage)
             settingsPage->onClose();
+        if (wallpaperPage)
+            wallpaperPage->onClose();
     }
 
     void onLookChanged(const SidebarColors &colors) override {
         if (settingsPage)
             settingsPage->onLookChanged(colors);
+        if (wallpaperPage)
+            wallpaperPage->onLookChanged(colors);
     }
 
     bool handlePointer(const PointerEvent &e, float contentX, float topChromeH, float viewH) override {
         if (shell->activePageIndex() == 0 && settingsPage)
             return settingsPage->handlePointer(e, contentX, topChromeH, viewH);
+        if (shell->activePageIndex() == 1 && wallpaperPage)
+            return wallpaperPage->handlePointer(e, contentX, topChromeH, viewH);
         return false;
     }
 
@@ -114,16 +181,24 @@ struct LeftSidebar::Impl : SidebarDelegate {
     bool handleKey(const KeyboardEvent &e) override {
         if (shell->activePageIndex() == 0 && settingsPage)
             return settingsPage->handleKey(e);
+        if (shell->activePageIndex() == 1 && wallpaperPage)
+            return wallpaperPage->handleKey(e);
         return false;
     }
 
     void onPointerLeave() override {
         if (settingsPage)
             settingsPage->onPointerLeave();
+        if (wallpaperPage)
+            wallpaperPage->onPointerLeave();
     }
 
-    bool hasInlineEditor() const override { return settingsPage && settingsPage->hasInlineEditor(); }
-    bool hasDropdownOpen() const override { return settingsPage && settingsPage->hasDropdownOpen(); }
+    bool hasInlineEditor() const override {
+        return shell->activePageIndex() == 0 && settingsPage && settingsPage->hasInlineEditor();
+    }
+    bool hasDropdownOpen() const override {
+        return shell->activePageIndex() == 0 && settingsPage && settingsPage->hasDropdownOpen();
+    }
     void exitInlineEditor() override {
         if (settingsPage)
             settingsPage->exitInlineEditor();
@@ -170,6 +245,14 @@ void LeftSidebar::refresh() { d->shell->refresh(); }
 void LeftSidebar::preferencesChanged() {
     if (d->settingsPage)
         d->settingsPage->refresh();
+    if (d->wallpaperPage)
+        d->wallpaperPage->refresh();
+    d->shell->refresh();
+}
+
+void LeftSidebar::wallpaperCatalogChanged() {
+    if (d->wallpaperPage)
+        d->wallpaperPage->refresh();
     d->shell->refresh();
 }
 

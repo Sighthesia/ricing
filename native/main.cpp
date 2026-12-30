@@ -7,6 +7,7 @@
 #include "config_lease.h"
 #include "config_snapshot.h"
 #include "config_store.h"
+#include "file_picker.h"
 #include "layout_edit.h"
 #include "lock_client.h"
 #include "palette.h"
@@ -17,6 +18,7 @@
 #include "ipc_protocol.h"
 #include "style.h"
 #include "wallpaper.h"
+#include "wallpaper_catalog.h"
 #include "window_hint_service.h"
 #include "feedback.h"
 #include "launcher_prime.h"
@@ -224,6 +226,9 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     FontCatalog fontCatalog;
     PresetCatalog presetCatalog;
     LocationGeocoder geocoder;
+    WallpaperCatalog wallpaperCatalog;
+    FilePicker filePicker;
+    long long lastWallpaperCycleUs = micros();
     SystemColorScheme systemScheme;
     std::function<void()> syncAppThemes;
     vector<unique_ptr<Bar>> bars;
@@ -625,10 +630,13 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     std::function<void()> reloadStandalone;
     std::function<void()> refreshPrefs;
     std::function<void()> syncPowerSavingState;
+    std::function<bool(const std::string &, wl_output *, bool, float, float)> applyWallpaperPath;
+    std::function<std::string(int)> stepWallpaper;
     bool lastEffectiveReducedMotion = lazer::reducedMotion();
     bool lastEffectiveEffectsSuppressed = false;
     if (shell) {
         barHost = make_unique<BarHost>(wayland, renderer, index, managed);
+        barHost->controls.wallpaperCatalog = &wallpaperCatalog;
         barHost->controls.ripple.setEnabled(barHost->settings.ripplePulse);
         barHost->controls.ripple.setStartupMuted(true);
         barHost->controls.ripple.onChanged = [&] {
@@ -647,10 +655,65 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 return;
             fontCatalog.ensureLoaded();
             presetCatalog.ensureLoaded();
+            wallpaperCatalog.configure(barHost->settings.wallpaperDir, barHost->settings.wallpaperPath,
+                                       barHost->settings.wallpaperRecursive, barHost->settings.wallpaperSort);
             if (palettes)
                 palettes->requestPreviews(wallpaperConfig.path);
             if (refreshPrefs)
                 refreshPrefs();
+        };
+        barHost->controls.onWallpaperPageOpened = [&] {
+            if (managed || !barHost)
+                return;
+            wallpaperCatalog.configure(barHost->settings.wallpaperDir, barHost->settings.wallpaperPath,
+                                       barHost->settings.wallpaperRecursive, barHost->settings.wallpaperSort);
+        };
+        barHost->controls.onSetWallpaper = [&](const std::string &path, wl_output *out, bool hasOrigin, float ox,
+                                               float oy) {
+            if (applyWallpaperPath)
+                applyWallpaperPath(path, out, hasOrigin, ox, oy);
+        };
+        barHost->controls.onStepWallpaper = [&](int dir) {
+            if (stepWallpaper)
+                stepWallpaper(dir);
+        };
+        barHost->controls.onPickWallpaperFile = [&] {
+            if (managed || !barHost)
+                return;
+            barHost->controls.wallpaperPathError.clear();
+            string startDir = wallpaperCatalog.resolvedDir();
+            if (!barHost->settings.wallpaperPath.empty()) {
+                const auto parent = std::filesystem::path(barHost->settings.wallpaperPath).parent_path();
+                if (!parent.empty())
+                    startDir = parent.string();
+            }
+            if (filePicker.request(FilePicker::Kind::WallpaperFile, startDir)) {
+                barHost->controls.wallpaperFilePickerBusy = true;
+                if (refreshPrefs)
+                    refreshPrefs();
+                barHost->controls.wallpaperCatalogChanged();
+            }
+        };
+        barHost->controls.onPickWallpaperDir = [&] {
+            if (managed || !barHost)
+                return;
+            barHost->controls.wallpaperDirError.clear();
+            const string startDir = !barHost->settings.wallpaperDir.empty() ? barHost->settings.wallpaperDir
+                                                                            : wallpaperCatalog.resolvedDir();
+            if (filePicker.request(FilePicker::Kind::WallpaperDirectory, startDir)) {
+                barHost->controls.wallpaperDirPickerBusy = true;
+                if (refreshPrefs)
+                    refreshPrefs();
+                barHost->controls.wallpaperCatalogChanged();
+            }
+        };
+        barHost->controls.onRefreshWallpaperCatalog = [&] {
+            if (managed || !barHost)
+                return;
+            wallpaperCatalog.configure(barHost->settings.wallpaperDir, barHost->settings.wallpaperPath,
+                                       barHost->settings.wallpaperRecursive, barHost->settings.wallpaperSort);
+            wallpaperCatalog.refresh();
+            barHost->controls.wallpaperCatalogChanged();
         };
         barHost->controls.onGeocodeCity = [&](const std::string &city) {
             if (managed || !barHost)
@@ -725,6 +788,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             palettes->startStandalone(wallpaperConfig.path, settings.themeScheme, wallpaperConfig.light,
                                       settings.themeAdaptation || !settings.presetScheme.empty(),
                                       presetActive ? settings.presetScheme : std::string{});
+            wallpaperCatalog.configure(settings.wallpaperDir, settings.wallpaperPath, settings.wallpaperRecursive,
+                                       settings.wallpaperSort);
         }
     }
     if (!managed && barHost) {
@@ -1010,7 +1075,10 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         ctx.presets = &presetCatalog;
         ctx.fonts = &fontCatalog;
         ctx.clockPlacement = clockPlacement.get();
+        ctx.wallpaperCatalog = &wallpaperCatalog;
         ctx.locationError = &geocoder.error();
+        ctx.wallpaperPathError = &barHost->controls.wallpaperPathError;
+        ctx.wallpaperDirError = &barHost->controls.wallpaperDirError;
         ctx.reducedMotion = wallpaperConfig.reducedMotion;
         ctx.floorColor = wallpaperConfig.light ? wallpaperConfig.floorLight : wallpaperConfig.floorDark;
         wl_output *previewOut =
@@ -1239,6 +1307,74 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         syncLockBackdrop();
         lockClient->start();
     }
+    applyWallpaperPath = [&](const std::string &rawPath, wl_output *preferredOut, bool hasOrigin, float ox,
+                             float oy) -> bool {
+        if (managed || !barHost)
+            return false;
+        const string normalized = wallpaper_util::normalizeUserPath(rawPath);
+        if (!normalized.empty()) {
+            std::error_code ec;
+            if (!std::filesystem::is_regular_file(normalized, ec))
+                return false;
+        }
+        barHost->controls.wallpaperPathError.clear();
+        if (normalized == barHost->settings.wallpaperPath)
+            return true;
+        if (hasOrigin) {
+            wl_output *targetOut = preferredOut ? preferredOut : resolveTargetOutput();
+            for (auto &w : wallpapers) {
+                if (w && (!targetOut || w->targetOutput() == targetOut))
+                    w->setNextRevealOrigin(ox, oy);
+                else if (w)
+                    w->clearNextRevealOrigin();
+            }
+        } else {
+            for (auto &w : wallpapers)
+                if (w)
+                    w->clearNextRevealOrigin();
+        }
+        const auto written = ConfigStore::set("settings", "appearance.wallpaperPath", nlohmann::json(normalized).dump());
+        if (!written.ok) {
+            trace("config_write_failed", "domain=settings error=%s action=set_wallpaper", written.error.c_str());
+            return false;
+        }
+        lastWallpaperCycleUs = micros();
+        trace("wallpaper_switch", "path_set=%d origin=%d", !normalized.empty() ? 1 : 0, hasOrigin ? 1 : 0);
+        if (reloadStandalone)
+            reloadStandalone();
+        return true;
+    };
+    stepWallpaper = [&](int dir) -> std::string {
+        if (managed || !barHost)
+            return {};
+        const string &cur = barHost->settings.wallpaperPath;
+        string next;
+        if (!wallpaperCatalog.entries().empty()) {
+            if (dir > 0)
+                next = wallpaperCatalog.nextPath(cur);
+            else if (dir < 0)
+                next = wallpaperCatalog.prevPath(cur);
+            else
+                next = wallpaperCatalog.randomPath(cur);
+        } else if (!barHost->settings.wallpaperFavorites.empty()) {
+            vector<WallpaperCatalog::Entry> favEntries;
+            std::error_code ec;
+            for (const auto &p : barHost->settings.wallpaperFavorites)
+                if (std::filesystem::is_regular_file(p, ec))
+                    favEntries.push_back({.path = p});
+            if (!favEntries.empty()) {
+                if (dir > 0)
+                    next = wallpaper_util::stepWallpaperPath(favEntries, cur, 1);
+                else if (dir < 0)
+                    next = wallpaper_util::stepWallpaperPath(favEntries, cur, -1);
+                else
+                    next = wallpaper_util::pickRandomWallpaperPath(favEntries, cur, uint64_t(micros()));
+            }
+        }
+        if (next.empty() || !applyWallpaperPath(next, nullptr, false, 0.f, 0.f))
+            return {};
+        return next;
+    };
     togglePreferences = [&] {
         if (!barHost || !shell || managed)
             return;
@@ -1261,6 +1397,9 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         barHost->applyStandalone(next, moved, sectionsChanged, visualChanged);
         const bool wallpaperChanged =
             old.wallpaperPath != next.wallpaperPath || old.wallpaperMode != next.wallpaperMode || oldLight != newLight;
+        if (old.wallpaperPath != next.wallpaperPath || old.wallpaperCycleInterval != next.wallpaperCycleInterval)
+            lastWallpaperCycleUs = micros();
+        wallpaperCatalog.configure(next.wallpaperDir, next.wallpaperPath, next.wallpaperRecursive, next.wallpaperSort);
         const bool parallaxChanged =
             old.wallpaperParallax != next.wallpaperParallax ||
             old.wallpaperParallaxHorizontal != next.wallpaperParallaxHorizontal ||
@@ -1342,6 +1481,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         barHost->controls.setSidebarInsets(barHost->topInset(), barHost->bottomInset());
         barHost->controls.refresh();
         refreshPrefs();
+        barHost->controls.wallpaperCatalogChanged();
         if (panel) {
             panel->setLook(look);
             panel->preferencesChanged();
@@ -1525,6 +1665,31 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 reloadStandalone();
             return "ok";
         }
+        if (request.target == "wallpaper") {
+            if (managed || !barHost)
+                return "error unavailable";
+            if (request.method == "toggle") {
+                if (!index.preferences.revision)
+                    refreshPrefs();
+                barHost->controls.openLeftSidebar("wallpaper", -1, resolveTargetOutput());
+                return "ok";
+            }
+            if (request.method == "open") {
+                if (!index.preferences.revision)
+                    refreshPrefs();
+                if (!barHost->controls.isLeftSidebarOpenPage("wallpaper"))
+                    barHost->controls.openLeftSidebar("wallpaper", -1, resolveTargetOutput());
+                return "ok";
+            }
+            if (request.method == "next" || request.method == "prev" || request.method == "random") {
+                const int dir = request.method == "next" ? 1 : (request.method == "prev" ? -1 : 0);
+                const string chosen = stepWallpaper ? stepWallpaper(dir) : string{};
+                return chosen.empty() ? "error unavailable" : ("ok " + chosen);
+            }
+            if (request.method == "current")
+                return wallpaperConfig.path.empty() ? "ok" : ("ok " + wallpaperConfig.path);
+            return "error unsupported";
+        }
         return "error unsupported";
     };
     wayland.setKeyboardEventCallback([&](auto &event) {
@@ -1626,6 +1791,17 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                     }
                     if (syncAppThemes)
                         syncAppThemes();
+                    if (barHost && barHost->settings.wallpaperCycleInterval > 0 &&
+                        !(lockClient && lockClient->active())) {
+                        const int64_t intervalUs =
+                            int64_t(barHost->settings.wallpaperCycleInterval) * 60LL * 1'000'000LL;
+                        if (micros() - lastWallpaperCycleUs >= intervalUs) {
+                            lastWallpaperCycleUs = micros();
+                            const int dir = barHost->settings.wallpaperCycleOrder == "random" ? 0 : 1;
+                            if (stepWallpaper)
+                                stepWallpaper(dir);
+                        }
+                    }
                 }
                 if (windowHint && windowHint->tick(niri, index, hintSuppressed()))
                     publishWindowHint();
@@ -1685,6 +1861,14 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                         barHost->controls.dismiss(true);
                     trace("lock_request_source", "source=launcher");
                 }
+            } else if (!managed && request == "builtin:cmd-wallpaper" && barHost) {
+                if (!index.preferences.revision)
+                    refreshPrefs();
+                barHost->controls.openLeftSidebar("wallpaper", -1, resolveTargetOutput());
+            } else if (!managed && request == "builtin:cmd-wallpaper-next" && stepWallpaper) {
+                stepWallpaper(1);
+            } else if (!managed && request == "builtin:cmd-wallpaper-random" && stepWallpaper) {
+                stepWallpaper(0);
             }
         }
         if (wl_display_prepare_read(display) != 0)
@@ -1711,6 +1895,10 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             fds.push_back({fontCatalog.fd(), POLLIN, 0});
         if (geocoder.fd() >= 0)
             fds.push_back({geocoder.fd(), POLLIN, 0});
+        if (wallpaperCatalog.fd() >= 0)
+            fds.push_back({wallpaperCatalog.fd(), POLLIN, 0});
+        if (filePicker.fd() >= 0)
+            fds.push_back({filePicker.fd(), POLLIN, 0});
         if (clockPlacement && clockPlacement->fd() >= 0)
             fds.push_back({clockPlacement->fd(), POLLIN, 0});
         if (windowHint)
@@ -2106,6 +2294,67 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                     if (panel)
                         panel->preferencesChanged();
                 }
+            }
+        }
+        if (polled(wallpaperCatalog.fd()) && wallpaperCatalog.drain()) {
+            if (!managed && barHost) {
+                trace("wallpaper_catalog", "count=%zu dir_ok=%d", wallpaperCatalog.entries().size(),
+                      wallpaperCatalog.error().empty() ? 1 : 0);
+                refreshPrefs();
+                barHost->controls.wallpaperCatalogChanged();
+                if (panel)
+                    panel->preferencesChanged();
+            }
+        }
+        if (polled(filePicker.fd())) {
+            if (auto picked = filePicker.drain(); picked && !managed && barHost) {
+                barHost->controls.wallpaperFilePickerBusy = false;
+                barHost->controls.wallpaperDirPickerBusy = false;
+                if (picked->ok) {
+                    if (picked->kind == FilePicker::Kind::WallpaperFile) {
+                        std::error_code ec;
+                        if (std::filesystem::is_regular_file(picked->path, ec)) {
+                            barHost->controls.wallpaperPathError.clear();
+                            if (applyWallpaperPath)
+                                applyWallpaperPath(picked->path, nullptr, false, 0.f, 0.f);
+                        } else {
+                            barHost->controls.wallpaperPathError = "所选文件不存在或无法读取";
+                            refreshPrefs();
+                            barHost->controls.wallpaperCatalogChanged();
+                        }
+                    } else {
+                        std::error_code ec;
+                        if (std::filesystem::is_directory(picked->path, ec)) {
+                            barHost->controls.wallpaperDirError.clear();
+                            const auto written = ConfigStore::set("settings", "appearance.wallpaperDir",
+                                                                  nlohmann::json(picked->path).dump());
+                            if (written.ok) {
+                                trace("config_write", "domain=settings ok=1 action=pick_wallpaper_dir");
+                                if (reloadStandalone)
+                                    reloadStandalone();
+                            } else {
+                                barHost->controls.wallpaperDirError = "保存壁纸目录失败";
+                                refreshPrefs();
+                                barHost->controls.wallpaperCatalogChanged();
+                            }
+                        } else {
+                            barHost->controls.wallpaperDirError = "所选路径不是有效目录";
+                            refreshPrefs();
+                            barHost->controls.wallpaperCatalogChanged();
+                        }
+                    }
+                } else {
+                    if (!picked->cancelled && !picked->error.empty()) {
+                        if (picked->kind == FilePicker::Kind::WallpaperFile)
+                            barHost->controls.wallpaperPathError = picked->error;
+                        else
+                            barHost->controls.wallpaperDirError = picked->error;
+                    }
+                    refreshPrefs();
+                    barHost->controls.wallpaperCatalogChanged();
+                }
+                if (panel)
+                    panel->preferencesChanged();
             }
         }
         textures.dispatch(fds, texIdx);

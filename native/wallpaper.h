@@ -95,6 +95,8 @@ class WallpaperSurface final : public Surface {
     const std::string &outputName() const { return name; }
     void setOutputName(std::string value) { name = std::move(value); }
     void setConfig(const WallpaperConfig &);
+    void setNextRevealOrigin(float x, float y);
+    void clearNextRevealOrigin();
     void setParallaxTarget(int colIndex, int colCount, int workspaceIndex, int workspaceCount, bool immediate = false);
     std::pair<int, int> sourceSize() const;
     std::function<void()> onSourceReady;

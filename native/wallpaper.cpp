@@ -705,6 +705,8 @@ struct WallpaperSurface::Impl {
     bool revealing = false, revealBoot = false;
     float revealRadius = 0.f, revealDuration = 0.f, revealFrom = 0.f, revealTo = 0.f;
     float originX = 0.f, originY = 0.f;
+    bool hasNextOrigin = false;
+    float nextOriginX = 0.f, nextOriginY = 0.f;
     long long revealStart = 0;
 
     bool hiding = false;
@@ -1130,8 +1132,15 @@ struct WallpaperSurface::Impl {
         }
         if (!pendingPath.empty())
             promoteIncoming();
-        originX = static_cast<float>(surface.width()) * 0.5f;
-        originY = static_cast<float>(surface.height()) * 0.5f;
+        if (hasNextOrigin && !bootRevealActive) {
+            originX = clamp(nextOriginX, 0.f, max(0.f, float(surface.width())));
+            originY = clamp(nextOriginY, 0.f, max(0.f, float(surface.height())));
+            hasNextOrigin = false;
+        } else {
+            originX = static_cast<float>(surface.width()) * 0.5f;
+            originY = static_cast<float>(surface.height()) * 0.5f;
+            hasNextOrigin = false;
+        }
         pendingPath = path;
         revealRadius = 0.f;
         revealWaitingForImage = true;
@@ -1387,6 +1396,14 @@ bool WallpaperSurface::initialize() {
 }
 
 void WallpaperSurface::setConfig(const WallpaperConfig &next) { impl->setConfig(next); }
+
+void WallpaperSurface::setNextRevealOrigin(float x, float y) {
+    impl->hasNextOrigin = true;
+    impl->nextOriginX = x;
+    impl->nextOriginY = y;
+}
+
+void WallpaperSurface::clearNextRevealOrigin() { impl->hasNextOrigin = false; }
 
 void WallpaperSurface::setParallaxTarget(int colIndex, int colCount, int workspaceIndex, int workspaceCount,
                                          bool immediate) {

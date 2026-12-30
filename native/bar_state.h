@@ -38,7 +38,12 @@ struct BarSettings {
     std::string uiFontFamily; // empty means follow the system default
     float uiFontScale = 1;
     bool clockRolling = true, clockHasSeconds = false;
-    std::string wallpaperPath, wallpaperMode = "crop";
+    std::string wallpaperPath, wallpaperDir, wallpaperMode = "crop";
+    bool wallpaperRecursive = false;
+    std::string wallpaperSort = "name";
+    std::vector<std::string> wallpaperFavorites;
+    int wallpaperCycleInterval = 0; // minutes, 0 = off
+    std::string wallpaperCycleOrder = "sequential"; // "sequential" | "random"
     std::string wallpaperParallax = "adaptive";           // "adaptive", "force", "off"
     bool wallpaperParallaxHorizontal = true;              // used in "force" mode
     bool wallpaperParallaxVertical = false;               // used in "force" mode

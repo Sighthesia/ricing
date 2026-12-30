@@ -46,6 +46,7 @@ class MusicOverlay;
 class RightSidebar;
 class LeftSidebar;
 class ToastStack;
+class WallpaperCatalog;
 
 // Shared lifecycle for non-grabbing previews and click-pinned system panels.
 class Controls {
@@ -107,6 +108,17 @@ class Controls {
     std::function<void()> onPreferencesOpened;
     std::function<void(const std::string &)> onGeocodeCity;
     std::function<void()> onStandaloneConfigChanged;
+    WallpaperCatalog *wallpaperCatalog = nullptr;
+    bool wallpaperFilePickerBusy = false;
+    bool wallpaperDirPickerBusy = false;
+    std::string wallpaperPathError;
+    std::string wallpaperDirError;
+    std::function<void(const std::string &, wl_output *, bool, float, float)> onSetWallpaper;
+    std::function<void(int)> onStepWallpaper;
+    std::function<void()> onPickWallpaperFile;
+    std::function<void()> onPickWallpaperDir;
+    std::function<void()> onRefreshWallpaperCatalog;
+    std::function<void()> onWallpaperPageOpened;
     std::function<bool()> isLayoutMode;
     std::function<void(bool)> onSetLayoutMode;
     bool keepContextOpen() const;
@@ -168,11 +180,13 @@ class Controls {
     void openLeftSidebar(std::string_view page = "settings", int targetRow = -1, wl_output *output = nullptr);
     void closeLeftSidebar(bool immediate = false);
     bool isLeftSidebarOpen() const;
+    bool isLeftSidebarOpenPage(std::string_view page) const;
     wl_output *leftSidebarTargetOutput() const;
     void setSidebarInsets(int top, int bottom);
     void setKeyboardFocus(wl_surface *surface, bool entered);
     void yieldOtherSidebarEditor(wl_surface *claimingSurface);
     void preferencesChanged();
+    void wallpaperCatalogChanged();
     void wheel(Control, const PointerEvent &);
     void dismissPopups(bool immediate = false);
     void dismiss(bool immediate = false);

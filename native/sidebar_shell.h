@@ -258,6 +258,7 @@ class SidebarShell final : public Surface {
     Node &rootNode();
     Node *contentNode() const;
     float topChromeHeight() const;
+    int topInset() const;
     float scrollY() const;
     float scrollTargetY() const;
     float maxScrollY() const;

@@ -4,6 +4,7 @@
 #include "power_policy.h"
 #include "theme_schedule.h"
 #include "ui_controls.h"
+#include "wallpaper_catalog.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -26,7 +27,7 @@ constexpr float choiceHeaderHeight = 52.f, menuPitch = 30.f, menuPadding = 9.f, 
                 menuMaxHeight = 200.f, wallpaperPreviewHeight = 228.f;
 constexpr int menuLimit = 6;
 
-enum class Part { None, Header, HeaderGrip, Card, CardItem, Reset, Slider, Option, Dismiss };
+enum class Part { None, Header, HeaderGrip, Card, CardItem, ActionBtn, Reset, Slider, Option, Dismiss };
 struct Hit {
     Part part = Part::None;
     int id = -1;
@@ -34,27 +35,16 @@ struct Hit {
     bool operator==(const Hit &) const = default;
 };
 
+bool isPathActionRow(const AppIndex::Preference &f) {
+    return f.kind == "text" && (f.key == "wallpaperPath" || f.key == "wallpaperDir");
+}
+
 string trimText(const string &text) {
     const size_t first = text.find_first_not_of(" \t\r\n");
     if (first == string::npos)
         return {};
     const size_t last = text.find_last_not_of(" \t\r\n");
     return text.substr(first, last - first + 1);
-}
-
-string expandTilde(const string &path) {
-    if (path.empty() || path[0] != '~')
-        return path;
-    const char *home = g_getenv("HOME");
-    if (!home || !*home)
-        home = g_get_home_dir();
-    if (!home || !*home)
-        return path;
-    if (path == "~")
-        return home;
-    if (path.size() > 1 && path[1] == '/')
-        return string(home) + path.substr(1);
-    return path;
 }
 
 bool parseClockMinutes(const string &text, int &minutes) {
@@ -135,6 +125,20 @@ struct WallpaperPreviewNodes {
     bool geomInit = false;
 };
 
+struct PathActionButton {
+    Box *bg = nullptr;
+    Image *icon = nullptr;
+    Node *spinner = nullptr;
+    Label *lbl = nullptr;
+    Pulse flash{};
+    Tween hover{}, pressed{};
+};
+
+struct PathActionsNodes {
+    Label *meta = nullptr;
+    array<PathActionButton, 2> buttons{};
+};
+
 struct Row {
     Node *root = nullptr;
     Box *card = nullptr, *reset = nullptr, *control = nullptr, *knob = nullptr, *marker = nullptr;
@@ -143,6 +147,7 @@ struct Row {
     vector<CardNode> cards;
     Tween cardsDim;
     unique_ptr<WallpaperPreviewNodes> preview;
+    unique_ptr<PathActionsNodes> pathActions;
     Input *field = nullptr;
     unique_ptr<EditorFeedback> caret;
     Label *title = nullptr, *value = nullptr, *note = nullptr, *warning = nullptr;
@@ -213,6 +218,7 @@ struct SettingsPage::Impl {
     int pageIdx = 0;
 
     Node *hostNode = nullptr;
+    Node *pageRoot = nullptr;
     Box *menu = nullptr;
     array<Option, menuLimit> choices;
     Label *emptyLbl = nullptr;
@@ -328,6 +334,15 @@ struct SettingsPage::Impl {
                 row.control->setFill(fieldColor);
                 if (row.caret)
                     row.caret->recolor(*row.field, look);
+                if (row.pathActions) {
+                    row.pathActions->meta->setColor(look.muted);
+                    for (auto &b : row.pathActions->buttons) {
+                        b.flash.recolor(look, choiceRadius);
+                        b.lbl->setColor(look.ink);
+                        if (b.icon)
+                            b.icon->setForegroundTint(fixedColorSpec(look.ink));
+                    }
+                }
             } else if (row.tick.track) {
                 row.control->setFill(track);
                 row.tick.fill->setFill(look.accent);
@@ -349,17 +364,9 @@ struct SettingsPage::Impl {
     }
 
     void teardownTree() {
-        if (hostNode) {
-            for (auto &sec : sections)
-                if (sec.root)
-                    hostNode->removeChild(sec.root);
-            if (menu)
-                hostNode->removeChild(menu);
-            if (emptyLbl)
-                hostNode->removeChild(emptyLbl);
-            if (emptyHintLbl)
-                hostNode->removeChild(emptyHintLbl);
-        }
+        if (hostNode && pageRoot)
+            hostNode->removeChild(pageRoot);
+        pageRoot = nullptr;
         sections.clear();
         rows.clear();
         menu = nullptr;
@@ -368,10 +375,12 @@ struct SettingsPage::Impl {
     }
 
     void ensureMounted(Node &host, Renderer &r) {
-        if (mounted && hostNode == &host && sections.size() == model.sections.size() && rows.size() == model.rows.size())
+        if (mounted && hostNode == &host && pageRoot && sections.size() == model.sections.size() &&
+            rows.size() == model.rows.size())
             return;
         teardownTree();
         hostNode = &host;
+        pageRoot = child<Node>(host);
         syncColorsFromModel();
 
         const int secCount = int(model.sections.size());
@@ -381,7 +390,7 @@ struct SettingsPage::Impl {
         for (int g = 0; g < secCount; ++g) {
             auto &sec = sections[size_t(g)];
             sec.key = sectionKeyFor(g);
-            sec.root = child<Node>(host);
+            sec.root = child<Node>(*pageRoot);
             const string iconName = g < int(model.icons.size()) && !model.icons[size_t(g)].empty()
                                         ? model.icons[size_t(g)]
                                         : (g < 6 ? string(fallbackIcons[g]) : string("settings.svg"));
@@ -395,7 +404,7 @@ struct SettingsPage::Impl {
 
         rows.resize(model.rows.size());
 
-        menu = box(host, menuBg, 5.f);
+        menu = box(*pageRoot, menuBg, 5.f);
         menu->setClipChildren(true);
         menu->setZIndex(30);
         menu->setBorder(look.accent, 2.f);
@@ -406,9 +415,9 @@ struct SettingsPage::Impl {
             c.flash.mount(*c.face, look, 5.f);
         }
 
-        emptyLbl = label(host, model.empty.empty() ? "无匹配项" : model.empty, 15.f, look.ink);
+        emptyLbl = label(*pageRoot, model.empty.empty() ? "无匹配项" : model.empty, 15.f, look.ink);
         emptyLbl->setVisible(false);
-        emptyHintLbl = label(host, "尝试其他关键词", 12.f, look.muted);
+        emptyHintLbl = label(*pageRoot, "尝试其他关键词", 12.f, look.muted);
         emptyHintLbl->setVisible(false);
 
         mounted = true;
@@ -548,6 +557,29 @@ struct SettingsPage::Impl {
             row.field->setClearButtonEnabled(false);
             row.caret = make_unique<EditorFeedback>();
             row.caret->mount(*row.field, *row.control, look);
+            if (isPathActionRow(f)) {
+                auto pa = make_unique<PathActionsNodes>();
+                pa->meta = label(*row.card, "", 10.5f, look.muted);
+                pa->meta->setZIndex(2);
+                const bool isFile = f.key == "wallpaperPath";
+                const array<pair<const char *, const char *>, 2> specs = {
+                    {{isFile ? "folder.svg" : "folder.svg", isFile ? "选择文件" : "选择目录"},
+                     {"wallpaper.svg", isFile ? "壁纸切换器" : "打开壁纸库"}}};
+                for (int b = 0; b < 2; ++b) {
+                    auto &btn = pa->buttons[size_t(b)];
+                    btn.bg = box(*row.card, actionSurface(look), choiceRadius);
+                    btn.bg->setZIndex(2);
+                    btn.icon = svg(*btn.bg, r, specs[size_t(b)].first, 14.f, look.ink);
+                    btn.icon->setZIndex(2);
+                    btn.spinner = ui_controls::addSpinner(*btn.bg, 0.f, 0.f, 14.f, look);
+                    btn.spinner->setZIndex(2);
+                    btn.spinner->setVisible(false);
+                    btn.lbl = label(*btn.bg, specs[size_t(b)].second, 12.f, look.ink, FontWeight::SemiBold);
+                    btn.lbl->setZIndex(2);
+                    btn.flash.mount(*btn.bg, look, choiceRadius);
+                }
+                row.pathActions = std::move(pa);
+            }
         } else if (f.kind == "toggle") {
             row.control = box(*row.card, off, ui_controls::kSwitchTrackH * 0.5f);
             row.knob = box(*row.control, look.muted, ui_controls::kSwitchKnobSz * 0.5f);
@@ -627,6 +659,10 @@ struct SettingsPage::Impl {
             }
             if (rows[size_t(i)].root && !look.reduce)
                 rows[size_t(i)].resetFlash.restart(false);
+            if (key == "wallpaperPath")
+                controls.wallpaperPathError.clear();
+            else if (key == "wallpaperDir")
+                controls.wallpaperDirError.clear();
             if (controls.onStandaloneConfigChanged)
                 controls.onStandaloneConfigChanged();
             if (key == "autoCity" && controls.onGeocodeCity)
@@ -702,15 +738,48 @@ struct SettingsPage::Impl {
         bool valid = true, write = false;
         if (key == "wallpaperPath") {
             if (draftVal.empty()) {
+                controls.wallpaperPathError.clear();
                 next.clear();
                 write = next != old;
             } else {
-                const string candidate = expandTilde(draftVal);
+                const string candidate = wallpaper_util::normalizeUserPath(draftVal);
                 error_code ec;
-                if (filesystem::is_regular_file(candidate, ec)) {
+                if (filesystem::is_directory(candidate, ec)) {
+                    controls.wallpaperPathError = "这是目录，请在「壁纸目录」中设置";
+                    valid = false;
+                } else if (filesystem::is_regular_file(candidate, ec)) {
+                    controls.wallpaperPathError.clear();
                     next = candidate;
                     write = next != old;
                 } else {
+                    controls.wallpaperPathError = "文件不存在或无法读取";
+                    valid = false;
+                }
+            }
+        } else if (key == "wallpaperDir") {
+            if (draftVal.empty()) {
+                controls.wallpaperDirError.clear();
+                next.clear();
+                write = next != old;
+            } else {
+                const string candidate = wallpaper_util::normalizeUserPath(draftVal);
+                error_code ec;
+                if (filesystem::is_directory(candidate, ec)) {
+                    controls.wallpaperDirError.clear();
+                    next = candidate;
+                    write = next != old;
+                } else if (filesystem::is_regular_file(candidate, ec)) {
+                    const auto parent = filesystem::path(candidate).parent_path();
+                    if (!parent.empty() && filesystem::is_directory(parent, ec)) {
+                        controls.wallpaperDirError.clear();
+                        next = parent.string();
+                        write = next != old;
+                    } else {
+                        controls.wallpaperDirError = "目录不存在";
+                        valid = false;
+                    }
+                } else {
+                    controls.wallpaperDirError = "目录不存在";
                     valid = false;
                 }
             }
@@ -773,6 +842,8 @@ struct SettingsPage::Impl {
             row.caret->reset();
         if (row.field)
             row.field->setValue(next);
+        if (!valid && (key == "wallpaperPath" || key == "wallpaperDir") && controls.onStandaloneConfigChanged)
+            controls.onStandaloneConfigChanged();
         if (key == "autoCity" && controls.onGeocodeCity)
             controls.onGeocodeCity(next);
         shell.releaseEditor();
@@ -892,6 +963,19 @@ struct SettingsPage::Impl {
             }
             if (contentLocalX > kContentW - 36.f)
                 return f.changed && f.reset >= 0 ? Hit{Part::Reset, i} : Hit{};
+            if (isPathActionRow(f)) {
+                const float localX = contentLocalX - 8.f;
+                const float localY = py - row.absY;
+                const float cardW = kContentW - 44.f;
+                const float innerW = cardW - 24.f;
+                const float btnW = (innerW - 6.f) * 0.5f;
+                if (localY >= 72.f && localY < 102.f) {
+                    if (localX >= 12.f && localX < 12.f + btnW)
+                        return {Part::ActionBtn, i, 0};
+                    if (localX >= 12.f + btnW + 6.f && localX < 12.f + innerW)
+                        return {Part::ActionBtn, i, 1};
+                }
+            }
             if (f.kind == "slider" && py < row.absY + row.baseHeight && contentLocalX >= trackXContent() - 6.f &&
                 contentLocalX <= trackXContent() + trackWidth() + 6.f)
                 return {Part::Slider, i};
@@ -1410,12 +1494,17 @@ struct SettingsPage::Impl {
         }
 
         const bool hasNote = !f.note.empty();
-        const bool showWarn = !f.enabled && hasNote;
+        const bool isPathErr =
+            (f.key == "wallpaperPath" && !controls.wallpaperPathError.empty()) ||
+            (f.key == "wallpaperDir" && !controls.wallpaperDirError.empty());
+        const bool showWarn = (!f.enabled && hasNote) || isPathErr;
         row.note->setVisible(hasNote);
         row.warning->setVisible(showWarn);
         if (hasNote) {
             const float footerCenterY = row.height - 18.f;
             row.note->setText(f.note);
+            row.note->setColor(isPathErr ? look.error : look.muted);
+            row.warning->setColor(isPathErr ? look.error : warning);
             if (showWarn) {
                 row.note->setMaxWidth(max(1.f, width - 36.f));
                 alignText(r, *row.warning, 12.f, footerCenterY);
@@ -1437,15 +1526,82 @@ struct SettingsPage::Impl {
             alignText(r, *row.value, 12.f, 35.f);
         }
         if (row.field) {
-            place(*row.control, 12.f, 30.f, width - 36.f, 38.f);
+            const bool hasActions = bool(row.pathActions);
+            const float fieldW = hasActions ? (width - 24.f) : (width - 36.f);
+            place(*row.control, 12.f, hasActions ? 28.f : 30.f, fieldW, 38.f);
             row.control->setBorder(writing == i ? look.accent : look.hoverWash, writing == i ? 2.f : 1.f);
-            place(*row.field, 0.f, 0.f, width - 36.f, 38.f);
+            place(*row.field, 0.f, 0.f, fieldW, 38.f);
             if (!f.labels.empty())
                 row.field->setPlaceholder(f.labels[0]);
             if (writing != i && row.field->value() != f.text)
                 row.field->setValue(f.text);
             row.field->layout(r);
             moving |= row.caret->draw(r, *row.field, look.ink);
+            if (row.pathActions) {
+                auto &pa = *row.pathActions;
+                string metaTxt;
+                if (f.key == "wallpaperPath" && !f.text.empty()) {
+                    metaTxt = filesystem::path(f.text).filename().string();
+                } else if (f.key == "wallpaperDir" && controls.wallpaperCatalog) {
+                    if (controls.wallpaperCatalog->scanning())
+                        metaTxt = "扫描中…";
+                    else if (controls.wallpaperCatalog->loaded())
+                        metaTxt = to_string(controls.wallpaperCatalog->entries().size()) + " 张";
+                }
+                pa.meta->setVisible(!metaTxt.empty());
+                if (!metaTxt.empty()) {
+                    pa.meta->setText(metaTxt);
+                    pa.meta->setColor(look.muted);
+                    pa.meta->setMaxWidth(max(40.f, width - 110.f));
+                    pa.meta->measure(r);
+                    pa.meta->setPosition(round(width - 12.f - pa.meta->width()),
+                                         round(14.f - pa.meta->height() * 0.5f));
+                }
+
+                const float btnW = (fieldW - 6.f) * 0.5f;
+                const float btnH = 30.f;
+                const Color baseBtn = actionSurface(look);
+                const Color hoverOverlay = actionHoverVeil(look);
+                const Color hoveredBtn = blendColor(baseBtn, withAlpha(hoverOverlay, 1.f), hoverOverlay.a);
+                const bool busyPick = f.key == "wallpaperPath" ? controls.wallpaperFilePickerBusy
+                                                               : controls.wallpaperDirPickerBusy;
+                const float spinAngle =
+                    look.reduce ? 0.f : fmod(float(micros() % 960000) / 960000.f, 1.f) * 2.f * numbers::pi_v<float>;
+                for (int b = 0; b < 2; ++b) {
+                    auto &btn = pa.buttons[size_t(b)];
+                    const bool isBusy = (b == 0 && busyPick);
+                    const bool isHover = !isBusy && hover == Hit{Part::ActionBtn, i, b};
+                    const bool isPress = !isBusy && down == Hit{Part::ActionBtn, i, b};
+                    btn.hover.target(isHover ? 1.f : 0.f);
+                    btn.pressed.target(isPress ? 1.f : 0.f);
+                    moving |= btn.hover.advance(fast, look.reduce);
+                    moving |= btn.pressed.advance(fast, look.reduce);
+                    const float bx = 12.f + float(b) * (btnW + 6.f);
+                    place(*btn.bg, bx, 72.f, btnW, btnH);
+                    btn.bg->setFill(lerpColor(baseBtn, hoveredBtn, btn.hover.current));
+                    btn.bg->setTransformOrigin(btnW * 0.5f, btnH * 0.5f);
+                    btn.bg->setScale(1.f - 0.015f * btn.pressed.current);
+                    btn.bg->setOpacity(isBusy ? 0.72f : 1.f);
+                    btn.lbl->setColor(look.ink);
+                    btn.lbl->setMaxWidth(max(1.f, btnW - 30.f));
+                    btn.lbl->measure(r);
+                    const float groupW = 14.f + 6.f + btn.lbl->width();
+                    const float gx = round((btnW - groupW) * 0.5f);
+                    btn.icon->setVisible(!isBusy);
+                    btn.spinner->setVisible(isBusy);
+                    if (isBusy) {
+                        place(*btn.spinner, gx, round((btnH - 14.f) * 0.5f), 14.f, 14.f);
+                        btn.spinner->setRotation(spinAngle);
+                        if (!look.reduce)
+                            moving = true;
+                    } else {
+                        btn.icon->setPosition(gx, round((btnH - 14.f) * 0.5f));
+                        btn.icon->setForegroundTint(fixedColorSpec(look.ink));
+                    }
+                    btn.lbl->setPosition(gx + 20.f, round((btnH - btn.lbl->height()) * 0.5f));
+                    moving |= btn.flash.draw(0.f, 0.f, btnW, btnH);
+                }
+            }
         } else if (row.tick.track) {
             const float length = trackWidth();
             const float frac = unit(row.position.current / float(max(1, int(f.labels.size()) - 1)));
@@ -1536,6 +1692,8 @@ struct SettingsPage::Impl {
 
     float layoutAndDraw(Node &host, Renderer &r, float viewH, float scrollY, string_view foldedQuery, bool &moving) {
         ensureMounted(host, r);
+        if (pageRoot)
+            pageRoot->setVisible(true);
         lastViewH = viewH;
         lastScrollY = scrollY;
         lastTopChromeH = shell.topChromeHeight();
@@ -1608,7 +1766,10 @@ struct SettingsPage::Impl {
                 } else if (f.kind == "wallpaperPreview") {
                     row.baseHeight = row.height = wallpaperPreviewHeight;
                 } else {
-                    row.baseHeight = f.kind == "toggle" ? 44.f : f.kind == "text" ? 78.f : choiceHeaderHeight;
+                    row.baseHeight = f.kind == "toggle" ? 44.f
+                                     : isPathActionRow(f) ? 112.f
+                                     : f.kind == "text" ? 78.f
+                                                        : choiceHeaderHeight;
                     const float menuExtra = (i == activeMenuRow && menuReveal.current > 0.f)
                                                 ? (menuGap + activeMenuTargetHeight + menuBottomGap) * menuReveal.current
                                                 : 0.f;
@@ -1833,6 +1994,22 @@ struct SettingsPage::Impl {
             if (gestureRevision == model.revision)
                 activate(at.id);
             return true;
+        case Part::ActionBtn: {
+            if (at.id < 0 || at.id >= int(model.rows.size()) || at.sub < 0 || at.sub > 1)
+                return true;
+            const auto &f = model.rows[size_t(at.id)];
+            if (at.id < int(rows.size()) && rows[size_t(at.id)].pathActions)
+                rows[size_t(at.id)].pathActions->buttons[size_t(at.sub)].flash.restart(look.reduce);
+            if (at.sub == 0) {
+                if (f.key == "wallpaperPath" && controls.onPickWallpaperFile)
+                    controls.onPickWallpaperFile();
+                else if (f.key == "wallpaperDir" && controls.onPickWallpaperDir)
+                    controls.onPickWallpaperDir();
+            } else if (at.sub == 1) {
+                shell.selectPage("wallpaper");
+            }
+            return true;
+        }
         case Part::CardItem: {
             if (at.id < 0 || at.id >= int(model.rows.size()) || at.sub < 0)
                 return true;
@@ -1978,6 +2155,8 @@ void SettingsPage::hide() {
         d->endEdit(false);
     if (d->dropdown >= 0)
         d->dismissMenu();
+    if (d->pageRoot)
+        d->pageRoot->setVisible(false);
 }
 
 void SettingsPage::refresh() {

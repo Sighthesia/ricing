@@ -29,6 +29,7 @@ class LeftSidebar final {
     void hide();
     void refresh();
     void preferencesChanged();
+    void wallpaperCatalogChanged();
     void setInsets(int top, int bottom);
     void setKeyboardFocused(bool focused);
     void yieldEditor();

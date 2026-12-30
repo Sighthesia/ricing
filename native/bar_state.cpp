@@ -324,6 +324,34 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
     out.flashGlow = value(appearance, "flashGlowEnabled", true);
     out.opacity = clamp(value(appearance, "panelOpacity", .9f), .35f, 1.f);
     out.wallpaperPath = value(appearance, "wallpaperPath", ""s);
+    out.wallpaperDir = value(appearance, "wallpaperDir", ""s);
+    out.wallpaperRecursive = value(appearance, "wallpaperRecursive", false);
+    {
+        auto sortMode = textField("wallpaperSort");
+        for (auto &c : sortMode)
+            c = char(g_ascii_tolower(static_cast<unsigned char>(c)));
+        out.wallpaperSort = (sortMode == "mtime" || sortMode == "size") ? sortMode : "name";
+    }
+    if (auto it = appearance.find("wallpaperFavorites"); it != appearance.end() && it->is_array()) {
+        for (const auto &entry : *it) {
+            if (entry.is_string()) {
+                const string s = entry.get<string>();
+                if (!s.empty() && s.size() <= 4096)
+                    out.wallpaperFavorites.push_back(s);
+            }
+        }
+    }
+    {
+        const int interval = value(appearance, "wallpaperCycleInterval", 0);
+        out.wallpaperCycleInterval = (interval == 5 || interval == 15 || interval == 30 || interval == 60 ||
+                                      interval == 180 || interval == 1440)
+                                         ? interval
+                                         : 0;
+        auto order = textField("wallpaperCycleOrder");
+        for (auto &c : order)
+            c = char(g_ascii_tolower(static_cast<unsigned char>(c)));
+        out.wallpaperCycleOrder = order == "random" ? "random" : "sequential";
+    }
     out.lockClockAutoPlacement = value(appearance, "lockClockAutoPlacement", true);
     auto wallpaperMode = value(appearance, "wallpaperMode", "crop"s);
     if (wallpaperMode == "fit" || wallpaperMode == "stretch" || wallpaperMode == "tile" || wallpaperMode == "center" ||

@@ -361,12 +361,18 @@ bool AppIndex::setStandaloneCommands() {
     struct Row {
         const char *id, *glyph, *title, *comment, *keywords;
     };
-    static constexpr array<Row, 5> rows{{
+    static constexpr array<Row, 8> rows{{
         {"cmd-lock", "lock", "锁屏", "锁定当前会话", "lock lockscreen 锁屏 锁定 锁定屏幕"},
         {"cmd-suspend", "suspend", "睡眠", "挂起系统", "suspend sleep 睡眠 挂起 休眠"},
         {"cmd-reboot", "reboot", "重启", "重新启动计算机", "reboot restart 重启 重新启动"},
         {"cmd-shutdown", "power", "关机", "关闭计算机", "shutdown poweroff power-off 关机 关闭电源"},
         {"cmd-logout", "logout", "注销", "结束当前会话", "logout log-out 注销 退出登录 登出"},
+        {"cmd-wallpaper", "wallpaper", "壁纸切换器", "打开壁纸选择与切换侧栏",
+         "wallpaper gallery switcher picker 壁纸 切换 选择 壁纸库 桌面背景"},
+        {"cmd-wallpaper-next", "chevron-right", "下一张壁纸", "切换到壁纸库中的下一张壁纸",
+         "wallpaper next switch 下一张 壁纸 切换"},
+        {"cmd-wallpaper-random", "shuffle", "随机壁纸", "从壁纸库中随机切换一张壁纸",
+         "wallpaper random shuffle 随机 壁纸 切换"},
     }};
     auto bucket = ranges::find(categories, string("system"), &Category::id);
     if (bucket == end(categories) || bucket == begin(categories))

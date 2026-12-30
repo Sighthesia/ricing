@@ -6,8 +6,10 @@
 #include "power_policy.h"
 #include "theme_schedule.h"
 #include "wallpaper.h"
+#include "wallpaper_catalog.h"
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <glib.h>
 #include <nlohmann/json.hpp>
 #include <string>
@@ -264,14 +266,45 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look,
     scaleSlider("fontFixedScale", "等宽字号", "appearance.fontFixedScale");
 
     const string wallpaperPath = stringValue("appearance.wallpaperPath", "");
+    const string wallpaperDir = stringValue("appearance.wallpaperDir", "");
     const string wallpaperModeRaw = lowerText(stringValue("appearance.wallpaperMode", "crop"));
     const string wallpaperMode =
         (wallpaperModeRaw == "fit" || wallpaperModeRaw == "stretch" || wallpaperModeRaw == "tile" ||
          wallpaperModeRaw == "center")
             ? wallpaperModeRaw
             : "crop";
-    textRow(0, "wallpaperPath", "壁纸路径", "appearance.wallpaperPath", "文件路径", "",
-            wallpaperPath, true, "", "壁纸 wallpaper path");
+    string wallpaperPathNote;
+    if (context.wallpaperPathError && !context.wallpaperPathError->empty()) {
+        wallpaperPathNote = *context.wallpaperPathError;
+    } else if (!wallpaperPath.empty()) {
+        error_code ec;
+        if (!filesystem::is_regular_file(wallpaperPath, ec))
+            wallpaperPathNote = "文件不存在或无法读取";
+    }
+    textRow(0, "wallpaperPath", "壁纸路径", "appearance.wallpaperPath", "输入路径或点击下方选择文件", "",
+            wallpaperPath, true, wallpaperPathNote, "壁纸 路径 文件 选择 图片 wallpaper path file browse");
+
+    string wallpaperDirPlaceholder = "留空则自动跟随当前壁纸所在目录";
+    if (context.wallpaperCatalog && !context.wallpaperCatalog->resolvedDir().empty()) {
+        wallpaperDirPlaceholder =
+            "自动：" + wallpaper_util::shortenHomePath(context.wallpaperCatalog->resolvedDir());
+    }
+    string wallpaperDirNote;
+    if (context.wallpaperDirError && !context.wallpaperDirError->empty()) {
+        wallpaperDirNote = *context.wallpaperDirError;
+    } else if (!wallpaperDir.empty()) {
+        error_code ec;
+        if (!filesystem::is_directory(wallpaperDir, ec))
+            wallpaperDirNote = "目录不存在";
+    }
+    if (wallpaperDirNote.empty() && context.wallpaperCatalog) {
+        if (context.wallpaperCatalog->scanning())
+            wallpaperDirNote = "正在扫描壁纸目录…";
+        else if (context.wallpaperCatalog->loaded() && !context.wallpaperCatalog->error().empty())
+            wallpaperDirNote = context.wallpaperCatalog->error();
+    }
+    textRow(0, "wallpaperDir", "壁纸目录", "appearance.wallpaperDir", wallpaperDirPlaceholder, "",
+            wallpaperDir, true, wallpaperDirNote, "壁纸 目录 文件夹 壁纸库 扫描 切换 wallpaper dir folder library");
     choice(0, "wallpaperMode", "壁纸显示", "appearance.wallpaperMode",
            {"crop", "fit", "stretch", "tile", "center"}, {"裁剪填充", "完整显示", "拉伸", "平铺", "居中"}, "crop",
            true, "", "壁纸 wallpaper mode");

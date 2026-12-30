@@ -2319,6 +2319,7 @@ const Controls &SidebarShell::controls() const { return d->host; }
 Node &SidebarShell::rootNode() { return d->root; }
 Node *SidebarShell::contentNode() const { return d->contentNode; }
 float SidebarShell::topChromeHeight() const { return d->currentTopChromeH(); }
+int SidebarShell::topInset() const { return d->insetTop; }
 float SidebarShell::scrollY() const { return d->scrollT.current; }
 float SidebarShell::scrollTargetY() const { return d->scrollT.to; }
 float SidebarShell::maxScrollY() const { return d->maxScroll; }
