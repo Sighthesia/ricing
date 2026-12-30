@@ -723,11 +723,11 @@ class Flyout final : public Surface {
             sections.pop_back();
         return sections;
     }
-    static float measureMenuHeight(const Entries &entries) {
+    static float measureMenuHeight(const Entries &entries, bool includePadY = true) {
         const auto sections = sectionizeEntries(entries);
         if (sections.empty())
-            return 48.f;
-        float h = kMenuPad * 2.f;
+            return includePadY ? 48.f : 32.f;
+        float h = includePadY ? kMenuPad * 2.f : 0.f;
         for (size_t s = 0; s < sections.size(); ++s) {
             if (s > 0)
                 h += kMenuBlockGap;
@@ -910,9 +910,9 @@ class Flyout final : public Surface {
             return 36.f;
         return float(items.size()) * 36.f + float(items.size() - 1) * 4.f;
     }
-    float menuRowOffsetY(const Entries &entries, int targetId) const {
+    float menuRowOffsetY(const Entries &entries, int targetId, float padY = kMenuPad) const {
         const auto sections = sectionizeEntries(entries);
-        float y = kMenuPad;
+        float y = padY;
         for (size_t s = 0; s < sections.size(); ++s) {
             if (s > 0)
                 y += kMenuBlockGap;
@@ -922,7 +922,7 @@ class Flyout final : public Surface {
                 y += kMenuRowH;
             }
         }
-        return kMenuPad;
+        return padY;
     }
     // Render grouped menu rows matching BarContextPopupActions / ContextMenuRow:
     // separator-delimited 6px-rounded `look.face` blocks separated by 6px gaps,
@@ -1133,16 +1133,14 @@ class Flyout final : public Surface {
         drawTrayIcon(*hl, r, item, 12.f, 16.f, 16.f, inkColor);
         const string pinKey = trayPinKey(item);
         const bool hasPin = !pinKey.empty();
-        line(*hl, r, trayDisplayTitle(item), 36.f, 24.f, w - (hasPin ? 116.f : 84.f), 13.f, FontWeight::Bold);
+        line(*hl, r, trayDisplayTitle(item), 36.f, 24.f, w - (hasPin ? 84.f : 48.f), 13.f, FontWeight::Bold);
         const float savedY = originY;
         originY = mainRect.y + headerBaseY;
         if (hasPin) {
             const bool isPinned = isTrayPinned(item);
-            action(*hl, {w - 72.f, 8.f, 32.f, 32.f}, {Action::TrayPin, 0, Audio::Output, 0, pinKey}, 6.f);
-            drawIconSpec(*hl, r, "lazer:pin.svg", w - 56.f, 24.f, 14.f, isPinned ? accent : withAlpha(secondary, 0.72f));
+            action(*hl, {w - 40.f, 8.f, 32.f, 32.f}, {Action::TrayPin, 0, Audio::Output, 0, pinKey}, 6.f);
+            drawIconSpec(*hl, r, "lazer:pin.svg", w - 24.f, 24.f, 14.f, isPinned ? accent : withAlpha(secondary, 0.72f));
         }
-        action(*hl, {w - 40.f, 8.f, 32.f, 32.f}, {Action::Dismiss}, 0.f);
-        glyph(*hl, r, "x", w - 24.f, 24.f, 14.f, secondary);
         originY = savedY;
     }
     void trayPanel(Renderer &r) {
@@ -1197,7 +1195,7 @@ class Flyout final : public Surface {
         }
         const float maxMenuH = max(180.f, float(height()) * 0.7f);
         const float listNatH = min(360.f, measureDrawerListHeight(items));
-        const float rawMenuH = selected ? (loaded ? measureMenuHeight(entries) : max(72.f, heldTrayHeight)) : 48.f;
+        const float rawMenuH = selected ? (loaded ? measureMenuHeight(entries, false) : max(56.f, heldTrayHeight)) : 32.f;
         if (selected && loaded && rawMenuH > 20.f)
             heldTrayHeight = rawMenuH;
         const float menuNatH = min(max(180.f, maxMenuH - 48.f - 46.f), rawMenuH);
@@ -1328,9 +1326,10 @@ class Flyout final : public Surface {
             originX = baseOx + kMenuPad;
             originY = baseOy + clipTop;
             auto &menuPane = pane(*pg, kMenuContentW, menuNatH, 0.f, rawMenuH, 0);
-            renderMenuBody(menuPane, r, entries, selected && !loaded, isIn && regEnabled, 0.f, kMenuPad);
+            renderMenuBody(menuPane, r, entries, selected && !loaded, isIn && regEnabled, 0.f, 0.f);
             if (isIn && regEnabled && !path.empty()) {
-                const float triggerLocalY = bodyBaseY + clipTop + menuRowOffsetY(entries, path.back()) - scroll[0].current;
+                const float triggerLocalY =
+                    bodyBaseY + clipTop + menuRowOffsetY(entries, path.back(), 0.f) - scroll[0].current;
                 mountSubmenu(r, entries, triggerLocalY);
             }
         }
