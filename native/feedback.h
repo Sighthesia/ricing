@@ -84,7 +84,7 @@ inline Color panelSurface(const Look &look) {
     return look.light ? blendColor(look.railInk, look.section, .50f) : look.surface;
 }
 inline Color actionSurface(const Look &look) {
-    return look.light ? blendColor(hex("#FFFFFF"), look.accent, .105f) : blendColor(look.face, look.ink, .09f);
+    return look.light ? blendColor(hex("#FFFFFF"), look.accent, .105f) : blendColor(look.face, look.accent, .16f);
 }
 inline Color actionHoverVeil(const Look &look) {
     return look.light ? withAlpha(blendColor(look.accent, look.ink, .32f), .24f)
