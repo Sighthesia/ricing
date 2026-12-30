@@ -30,6 +30,7 @@ struct Control {
         Brightness,
         Battery,
         Network,
+        Screenshot,
         Context,
         Hint
     } type = None;
@@ -111,12 +112,16 @@ class Controls {
     WallpaperCatalog *wallpaperCatalog = nullptr;
     bool wallpaperFilePickerBusy = false;
     bool wallpaperDirPickerBusy = false;
+    bool screenshotDirPickerBusy = false;
     std::string wallpaperPathError;
     std::string wallpaperDirError;
+    std::string screenshotDirError;
     std::function<void(const std::string &, wl_output *, bool, float, float)> onSetWallpaper;
     std::function<void(int)> onStepWallpaper;
     std::function<void()> onPickWallpaperFile;
     std::function<void()> onPickWallpaperDir;
+    std::function<void()> onPickScreenshotDir;
+    std::function<void(std::string_view, wl_output *)> onScreenshotAction;
     std::function<void()> onRefreshWallpaperCatalog;
     std::function<void()> onWallpaperPageOpened;
     std::function<bool()> isLayoutMode;

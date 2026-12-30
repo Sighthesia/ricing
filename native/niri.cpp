@@ -252,20 +252,33 @@ std::pair<unsigned, unsigned> position(const Json &layout) {
     return {it->at(0).get<unsigned>(), it->at(1).get<unsigned>()};
 }
 
-std::pair<double, double> tileSize(const Json &layout) {
-    auto it = layout.find("tile_size");
+std::pair<double, double> pairDoubles(const Json &layout, const char *key, bool *presentOut = nullptr) {
+    auto it = layout.find(key);
     if (it == layout.end() || !it->is_array() || it->size() != 2 || !it->at(0).is_number() ||
-        !it->at(1).is_number())
+        !it->at(1).is_number()) {
+        if (presentOut)
+            *presentOut = false;
         return {0, 0};
+    }
+    if (presentOut)
+        *presentOut = true;
     return {it->at(0).get<double>(), it->at(1).get<double>()};
 }
 
 Niri::Window window(const Json &row) {
     const auto &ws = row.at("workspace_id");
     const auto &layout = row.at("layout");
-    const auto [tileWidth, tileHeight] = tileSize(layout);
+    const auto [tileWidth, tileHeight] = pairDoubles(layout, "tile_size");
+    const auto [winWidth, winHeight] = pairDoubles(layout, "window_size");
+    bool hasViewPos = false;
+    const auto [viewX, viewY] = pairDoubles(layout, "tile_pos_in_workspace_view", &hasViewPos);
+    const auto [offX, offY] = pairDoubles(layout, "window_offset_in_tile");
+    const bool floating = row.contains("is_floating") && row.at("is_floating").is_boolean()
+                              ? row.at("is_floating").get<bool>()
+                              : false;
     return {row.at("id").get<uint64_t>(), ws.is_null() ? 0 : ws.get<uint64_t>(), text(row, "title"),
-            text(row, "app_id"), row.at("is_focused").get<bool>(), position(layout), tileWidth, tileHeight};
+            text(row, "app_id"), row.at("is_focused").get<bool>(), floating, position(layout), tileWidth, tileHeight,
+            winWidth, winHeight, hasViewPos, viewX, viewY, offX, offY};
 }
 
 void replaceWindows(Niri &state, const Json &rows, uint64_t &focusSeq,
@@ -348,13 +361,27 @@ bool Niri::receive(Channel &ch) try {
                 auto it = std::ranges::find(windows, change.at(0).get<uint64_t>(), &Window::id);
                 if (it == windows.end())
                     continue;
-                auto pos = position(change.at(1));
-                const auto [w, h] = tileSize(change.at(1));
-                if (it->position != pos || it->tileWidth != w || it->tileHeight != h) {
+                const auto &layout = change.at(1);
+                auto pos = position(layout);
+                const auto [w, h] = pairDoubles(layout, "tile_size");
+                const auto [ww, wh] = pairDoubles(layout, "window_size");
+                bool hasView = false;
+                const auto [vx, vy] = pairDoubles(layout, "tile_pos_in_workspace_view", &hasView);
+                const auto [ox, oy] = pairDoubles(layout, "window_offset_in_tile");
+                if (it->position != pos || it->tileWidth != w || it->tileHeight != h || it->windowWidth != ww ||
+                    it->windowHeight != wh || it->hasViewPos != hasView || it->viewX != vx || it->viewY != vy ||
+                    it->offsetInTileX != ox || it->offsetInTileY != oy) {
                     moved = true;
                     it->position = pos;
                     it->tileWidth = w;
                     it->tileHeight = h;
+                    it->windowWidth = ww;
+                    it->windowHeight = wh;
+                    it->hasViewPos = hasView;
+                    it->viewX = vx;
+                    it->viewY = vy;
+                    it->offsetInTileX = ox;
+                    it->offsetInTileY = oy;
                 }
             }
             if (!moved)

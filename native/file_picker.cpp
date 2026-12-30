@@ -169,7 +169,9 @@ bool tryXdgPortal(FilePicker::Kind kind, const string &startDir, mutex &cancelMu
     g_variant_builder_add(&opts, "{sv}", "handle_token", g_variant_new_string(token.c_str()));
     g_variant_builder_add(&opts, "{sv}", "modal", g_variant_new_boolean(TRUE));
     g_variant_builder_add(&opts, "{sv}", "multiple", g_variant_new_boolean(FALSE));
-    if (kind == FilePicker::Kind::WallpaperDirectory) {
+    const bool isDirectory =
+        kind == FilePicker::Kind::WallpaperDirectory || kind == FilePicker::Kind::ScreenshotDirectory;
+    if (isDirectory) {
         g_variant_builder_add(&opts, "{sv}", "directory", g_variant_new_boolean(TRUE));
         g_variant_builder_add(&opts, "{sv}", "accept_label", g_variant_new_string("选择目录"));
     } else {
@@ -183,7 +185,9 @@ bool tryXdgPortal(FilePicker::Kind kind, const string &startDir, mutex &cancelMu
         g_variant_builder_add(&opts, "{sv}", "current_folder", folderBytes);
     }
 
-    const char *title = kind == FilePicker::Kind::WallpaperDirectory ? "选择壁纸目录" : "选择壁纸图片";
+    const char *title = kind == FilePicker::Kind::ScreenshotDirectory ? "选择截图保存目录"
+                      : kind == FilePicker::Kind::WallpaperDirectory  ? "选择壁纸目录"
+                                                                      : "选择壁纸图片";
     g_autoptr(GVariant) reply = g_dbus_connection_call_sync(
         bus, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.FileChooser",
         "OpenFile", g_variant_new("(ss@a{sv})", "", title, g_variant_builder_end(&opts)),
@@ -301,8 +305,10 @@ FilePicker::Result FilePicker::runPortalOrFallback(const Job &job) {
     // Fallback 1: kdialog
     string out;
     int code = -1;
-    if (job.kind == Kind::WallpaperDirectory) {
-        if (runHelperCommand({"kdialog", "--title", "选择壁纸目录", "--getexistingdirectory", startDir.c_str(), nullptr},
+    const bool isDirectory = job.kind == Kind::WallpaperDirectory || job.kind == Kind::ScreenshotDirectory;
+    const char *dirTitle = job.kind == Kind::ScreenshotDirectory ? "选择截图保存目录" : "选择壁纸目录";
+    if (isDirectory) {
+        if (runHelperCommand({"kdialog", "--title", dirTitle, "--getexistingdirectory", startDir.c_str(), nullptr},
                              out, code)) {
             if (code == 0 && !out.empty()) {
                 result.ok = true;
@@ -329,8 +335,9 @@ FilePicker::Result FilePicker::runPortalOrFallback(const Job &job) {
 
     // Fallback 2: zenity
     const string zenDir = startDir.empty() ? string{} : (startDir + "/");
-    if (job.kind == Kind::WallpaperDirectory) {
-        if (runHelperCommand({"zenity", "--file-selection", "--directory", "--title=选择壁纸目录",
+    if (isDirectory) {
+        const string titleArg = string("--title=") + dirTitle;
+        if (runHelperCommand({"zenity", "--file-selection", "--directory", titleArg.c_str(),
                               ("--filename=" + zenDir).c_str(), nullptr},
                              out, code)) {
             if (code == 0 && !out.empty()) {

@@ -36,7 +36,7 @@ struct Hit {
 };
 
 bool isPathActionRow(const AppIndex::Preference &f) {
-    return f.kind == "text" && (f.key == "wallpaperPath" || f.key == "wallpaperDir");
+    return f.kind == "text" && (f.key == "wallpaperPath" || f.key == "wallpaperDir" || f.key == "screenshotDir");
 }
 
 string trimText(const string &text) {
@@ -386,14 +386,14 @@ struct SettingsPage::Impl {
         const int secCount = int(model.sections.size());
         sections.resize(size_t(secCount));
         const char *fallbackIcons[] = {"settings.svg", "podium.svg", "bell.svg", "control-center.svg", "power.svg",
-                                       "widget-add.svg"};
+                                       "widget-add.svg", "screenshot.svg"};
         for (int g = 0; g < secCount; ++g) {
             auto &sec = sections[size_t(g)];
             sec.key = sectionKeyFor(g);
             sec.root = child<Node>(*pageRoot);
             const string iconName = g < int(model.icons.size()) && !model.icons[size_t(g)].empty()
                                         ? model.icons[size_t(g)]
-                                        : (g < 6 ? string(fallbackIcons[g]) : string("settings.svg"));
+                                        : (g < 7 ? string(fallbackIcons[g]) : string("settings.svg"));
             shell.mountRetainedSectionHeader(*sec.root, r, iconName, true, sec.header);
             sec.drawer = child<Node>(*sec.root);
             place(*sec.drawer, 0.f, kSectionHeaderH, kSectionSurfaceW, 0.f);
@@ -562,9 +562,11 @@ struct SettingsPage::Impl {
                 pa->meta = label(*row.card, "", 10.5f, look.muted);
                 pa->meta->setZIndex(2);
                 const bool isFile = f.key == "wallpaperPath";
+                const bool isShotDir = f.key == "screenshotDir";
                 const array<pair<const char *, const char *>, 2> specs = {
-                    {{isFile ? "folder.svg" : "folder.svg", isFile ? "选择文件" : "选择目录"},
-                     {"wallpaper.svg", isFile ? "壁纸切换器" : "打开壁纸库"}}};
+                    {{"folder.svg", isFile ? "选择文件" : "选择目录"},
+                     {isShotDir ? "screenshot.svg" : "wallpaper.svg",
+                      isShotDir ? "立即区域截图" : (isFile ? "壁纸切换器" : "打开壁纸库")}}};
                 for (int b = 0; b < 2; ++b) {
                     auto &btn = pa->buttons[size_t(b)];
                     btn.bg = box(*row.card, actionSurface(look), choiceRadius);
@@ -1564,6 +1566,7 @@ struct SettingsPage::Impl {
                 const Color hoverOverlay = actionHoverVeil(look);
                 const Color hoveredBtn = blendColor(baseBtn, withAlpha(hoverOverlay, 1.f), hoverOverlay.a);
                 const bool busyPick = f.key == "wallpaperPath" ? controls.wallpaperFilePickerBusy
+                                    : f.key == "screenshotDir" ? controls.screenshotDirPickerBusy
                                                                : controls.wallpaperDirPickerBusy;
                 const float spinAngle =
                     look.reduce ? 0.f : fmod(float(micros() % 960000) / 960000.f, 1.f) * 2.f * numbers::pi_v<float>;
@@ -2005,8 +2008,16 @@ struct SettingsPage::Impl {
                     controls.onPickWallpaperFile();
                 else if (f.key == "wallpaperDir" && controls.onPickWallpaperDir)
                     controls.onPickWallpaperDir();
+                else if (f.key == "screenshotDir" && controls.onPickScreenshotDir)
+                    controls.onPickScreenshotDir();
             } else if (at.sub == 1) {
-                shell.selectPage("wallpaper");
+                if (f.key == "screenshotDir") {
+                    controls.closeLeftSidebar(true);
+                    if (controls.onScreenshotAction)
+                        controls.onScreenshotAction("region", controls.leftSidebarTargetOutput());
+                } else {
+                    shell.selectPage("wallpaper");
+                }
             }
             return true;
         }
@@ -2133,13 +2144,13 @@ SettingsPage::~SettingsPage() = default;
 vector<SubSectionDef> SettingsPage::defaultSubSections() const {
     vector<SubSectionDef> out;
     const char *fallbackIcons[] = {"settings.svg", "podium.svg", "bell.svg", "control-center.svg", "power.svg",
-                                   "widget-add.svg"};
+                                   "widget-add.svg", "screenshot.svg"};
     const int n = int(d->model.sections.size());
     out.reserve(size_t(n));
     for (int g = 0; g < n; ++g) {
         const string icon = g < int(d->model.icons.size()) && !d->model.icons[size_t(g)].empty()
                                 ? ("icons/" + d->model.icons[size_t(g)])
-                                : (g < 6 ? (string("icons/") + fallbackIcons[g]) : string("icons/settings.svg"));
+                                : (g < 7 ? (string("icons/") + fallbackIcons[g]) : string("icons/settings.svg"));
         out.push_back({d->sectionKeyFor(g), d->model.sections[size_t(g)], icon});
     }
     return out;

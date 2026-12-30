@@ -20,9 +20,14 @@ class Niri {
     struct Window {
         uint64_t id, workspace;
         std::string title, appId;
-        bool focused;
+        bool focused = false;
+        bool floating = false;
         std::pair<unsigned, unsigned> position;
         double tileWidth = 0, tileHeight = 0;
+        double windowWidth = 0, windowHeight = 0;
+        bool hasViewPos = false;
+        double viewX = 0, viewY = 0;
+        double offsetInTileX = 0, offsetInTileY = 0;
         bool operator==(const Window &) const = default;
     };
     std::vector<Workspace> workspaces;

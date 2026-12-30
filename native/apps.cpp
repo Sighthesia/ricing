@@ -361,7 +361,7 @@ bool AppIndex::setStandaloneCommands() {
     struct Row {
         const char *id, *glyph, *title, *comment, *keywords;
     };
-    static constexpr array<Row, 8> rows{{
+    static constexpr array<Row, 12> rows{{
         {"cmd-lock", "lock", "锁屏", "锁定当前会话", "lock lockscreen 锁屏 锁定 锁定屏幕"},
         {"cmd-suspend", "suspend", "睡眠", "挂起系统", "suspend sleep 睡眠 挂起 休眠"},
         {"cmd-reboot", "reboot", "重启", "重新启动计算机", "reboot restart 重启 重新启动"},
@@ -373,6 +373,14 @@ bool AppIndex::setStandaloneCommands() {
          "wallpaper next switch 下一张 壁纸 切换"},
         {"cmd-wallpaper-random", "shuffle", "随机壁纸", "从壁纸库中随机切换一张壁纸",
          "wallpaper random shuffle 随机 壁纸 切换"},
+        {"cmd-screenshot-region", "screenshot", "区域截图", "冻结画面并智能识别窗口与选区进行截图",
+         "screenshot region capture snip 截图 截屏 选区 识别 标注"},
+        {"cmd-screenshot-fullscreen", "screenshot", "全屏截图", "立即截取当前屏幕画面",
+         "screenshot fullscreen screen 全屏 截图 截屏"},
+        {"cmd-screenshot-window", "window", "窗口截图", "截取当前活动窗口",
+         "screenshot window active 窗口 截图 截屏"},
+        {"cmd-screenshot-ocr", "screenshot", "屏幕文字识别 (OCR)", "框选屏幕区域提取文字到剪贴板",
+         "ocr scan text recognition screenshot 识别 文字 提取 截图 截屏"},
     }};
     auto bucket = ranges::find(categories, string("system"), &Category::id);
     if (bucket == end(categories) || bucket == begin(categories))

@@ -690,6 +690,85 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look,
     addRow(5, "media.minWidth", "媒体组件最小宽度", "slider", mediaWidths, mediaLabels, 180,
            value("widgetInstanceSettings.media:0.minWidth", 180), "widgetInstanceSettings.media:0.minWidth");
 
+    // 6 · 截图与 OCR
+    toggle(6, "screenshot.freezeScreen", "截图时冻结画面", "screenshot.freezeScreen", true, true,
+           "开启后先冻结所有屏幕画面再框选，便于捕捉动态内容与像素取色", "screenshot freeze 截图 冻结");
+    toggle(6, "screenshot.smartDetect", "智能选区识别", "screenshot.smartDetect", true, true,
+           "悬停自动识别窗口与界面区域，滚轮或 Tab 切换层级，Alt 临时关闭吸附",
+           "screenshot smart detect window region 智能 选区 识别 窗口 吸附");
+    toggle(6, "screenshot.confirmRegion", "选区后显示操作栏", "screenshot.confirmRegion", true, true,
+           "开启后可在选区上微调尺寸、标注或执行 OCR；关闭则松手立即保存/复制",
+           "screenshot confirm toolbar annotate 选区 确认 操作栏 标注");
+    toggle(6, "screenshot.rememberLastRegion", "记住上次选区", "screenshot.rememberLastRegion", false, true,
+           "再次截图时预选上一次的区域", "screenshot remember region 记住 选区");
+    toggle(6, "screenshot.showMagnifier", "像素放大镜与取色", "screenshot.showMagnifier", true, true,
+           "冻结选区时显示像素网格放大镜与 #RRGGBB 色值", "screenshot magnifier loupe color 放大镜 取色");
+    toggle(6, "screenshot.showDimensions", "显示选区尺寸与提示", "screenshot.showDimensions", true, true, "",
+           "screenshot dimensions badge hint 尺寸 提示");
+    toggle(6, "screenshot.showCursor", "包含鼠标指针", "screenshot.showCursor", false, true, "",
+           "screenshot cursor pointer 鼠标 指针");
+    slider(6, "screenshot.dimOpacity", "遮罩暗度", "screenshot.dimOpacity", 0, 90, 5, 100.0, "%", 0.58, true, "",
+           "screenshot dim opacity scrim 遮罩 暗度");
+    toggle(6, "screenshot.saveToFile", "保存到文件", "screenshot.saveToFile", true, true, "",
+           "screenshot save file 保存 文件");
+    toggle(6, "screenshot.copyToClipboard", "复制到剪贴板", "screenshot.copyToClipboard", true, true, "",
+           "screenshot copy clipboard 复制 剪贴板");
+    const string shotDirErr = context.screenshotDirError ? *context.screenshotDirError : "";
+    textRow(6, "screenshotDir", "截图保存目录", "screenshot.directory", "默认 ~/Pictures/Screenshots", "",
+            stringValue("screenshot.directory", ""), true, shotDirErr,
+            "screenshot directory folder path 保存 目录 路径");
+    textRow(6, "screenshot.filenamePattern", "文件名模板", "screenshot.filenamePattern", "screenshot_%Y%m%d_%H%M%S",
+            "screenshot_%Y%m%d_%H%M%S", stringValue("screenshot.filenamePattern", "screenshot_%Y%m%d_%H%M%S"), true,
+            "支持 strftime 时间占位符", "screenshot filename pattern 文件名 模板");
+    toggle(6, "screenshot.appendModeSuffix", "文件名追加模式后缀", "screenshot.appendModeSuffix", true, true,
+           "例如 -region / -fullscreen / -window / -annotated", "screenshot suffix 后缀");
+    const string shotFmt = stringValue("screenshot.format", "png");
+    choice(6, "screenshot.format", "保存格式", "screenshot.format", {"png", "webp", "jpeg", "jxl"},
+           {"PNG（无损）", "WebP", "JPEG", "JPEG XL"}, "png", true, "", "screenshot format png webp jpeg jxl 格式");
+    slider(6, "screenshot.quality", "压缩质量", "screenshot.quality", 50, 100, 5, 1.0, "%", 90, shotFmt != "png",
+           shotFmt == "png" ? "PNG 为无损格式，无需设置质量" : "", "screenshot quality 质量");
+    const bool pipeOn = boolean("screenshot.pipeToCommand", false);
+    toggle(6, "screenshot.pipeToCommand", "管道输出到外部命令", "screenshot.pipeToCommand", false, true,
+           "将 PNG 字节流通过 stdin 发送给自定义脚本或外部标注工具", "screenshot pipe command 管道 命令");
+    textRow(6, "screenshot.pipeCommand", "外部管道命令", "screenshot.pipeCommand", "例如 satty -f -", "",
+            stringValue("screenshot.pipeCommand", ""), pipeOn,
+            pipeOn ? "可通过 $AFLOAT_SCREENSHOT_PATH 获取目标路径" : "开启「管道输出到外部命令」后可用",
+            "screenshot pipe command 管道 命令");
+
+    // Optional OCR controls inside the Screenshot section.
+    const bool ocrOn = boolean("screenshot.ocrEnabled", true);
+    toggle(6, "screenshot.ocrEnabled", "启用 OCR 文字识别（可选）", "screenshot.ocrEnabled", true, true,
+           context.ocrStatusNote, "ocr text recognition tesseract 可选 文字 识别 扫描");
+    const string ocrBe = stringValue("screenshot.ocrBackend", "auto");
+    choice(6, "screenshot.ocrBackend", "OCR 引擎", "screenshot.ocrBackend", {"auto", "tesseract", "command"},
+           {"自动检测", "Tesseract", "自定义命令"}, "auto", ocrOn, ocrOn ? "" : "开启「启用 OCR 文字识别」后可用",
+           "ocr backend engine tesseract command 引擎");
+    vector<string> langVals = {"auto", "chi_sim+eng", "eng", "chi_tra+eng", "jpn+eng"};
+    vector<string> langLabels = {"自动匹配", "简体中文 + 英文 (chi_sim+eng)", "英文 (eng)", "繁体中文 + 英文 (chi_tra+eng)",
+                                 "日文 + 英文 (jpn+eng)"};
+    for (const auto &installed : context.ocrAvailableLangs) {
+        if (ranges::find(langVals, installed) == langVals.end()) {
+            langVals.push_back(installed);
+            langLabels.push_back(installed);
+        }
+    }
+    choice(6, "screenshot.ocrLanguage", "OCR 识别语言", "screenshot.ocrLanguage", langVals, langLabels, "auto",
+           ocrOn && ocrBe != "command", ocrOn ? "" : "开启「启用 OCR 文字识别」后可用",
+           "ocr language chi_sim eng 语言 中文 英文");
+    choice(6, "screenshot.ocrPsm", "OCR 版面模式", "screenshot.ocrPsm", {"auto", "3", "6", "7", "11"},
+           {"自动推断", "自动版面 (PSM 3)", "统一文本块 (PSM 6)", "单行文本 (PSM 7)", "稀疏文字 (PSM 11)"}, "auto",
+           ocrOn && ocrBe != "command", "", "ocr psm layout 版面 模式");
+    toggle(6, "screenshot.ocrAutoCopy", "OCR 后自动复制文字", "screenshot.ocrAutoCopy", true, ocrOn, "",
+           "ocr auto copy clipboard 自动 复制");
+    toggle(6, "screenshot.ocrShowResult", "显示 OCR 结果面板", "screenshot.ocrShowResult", true, ocrOn,
+           "关闭则静默复制到剪贴板并弹出通知预览", "ocr result panel popup 结果 面板");
+    textRow(6, "screenshot.ocrCommand", "自定义 OCR 命令", "screenshot.ocrCommand",
+            "例如 rapidocr $AFLOAT_OCR_IMAGE", "", stringValue("screenshot.ocrCommand", ""),
+            ocrOn && ocrBe == "command",
+            ocrBe == "command" ? "通过 stdin 或 $AFLOAT_OCR_IMAGE 接收 PNG，stdout 输出识别文字"
+                               : "将 OCR 引擎切换为「自定义命令」后可用",
+            "ocr custom command rapidocr paddleocr 自定义 命令");
+
     const NativePalette *palette = context.palette;
     Json colors = Json::array();
     // Mirror LazerTheme.qml's 5-level surface ladder and slider/reset roles:
@@ -711,10 +790,10 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look,
         colors.push_back(Json::array({entry[0], entry[1], entry[2], entry[3]}));
     }
 
-    Json view = {{"sections", {"外观", "顶部栏", "通知", "操控", "电源", "组件"}},
-                 {"sectionKeys", {"appearance", "bar", "notifications", "controls", "power", "widgets"}},
+    Json view = {{"sections", {"外观", "顶部栏", "通知", "操控", "电源", "组件", "截图"}},
+                 {"sectionKeys", {"appearance", "bar", "notifications", "controls", "power", "widgets", "screenshot"}},
                  {"icons", {"settings.svg", "podium.svg", "bell.svg", "control-center.svg", "power.svg",
-                            "widget-add.svg"}},
+                            "widget-add.svg", "screenshot.svg"}},
                  {"title", "壳层设置"},
                  {"empty", "无匹配项"},
                  {"placeholder", "搜索设置"},

@@ -78,6 +78,7 @@ struct Action {
         WifiPasswordSubmit,
         WifiPasswordCancel,
         ContextAction,
+        ScreenshotAction,
         CtxPage,
         CtxAddWidget,
         CtxSettingToggle,
@@ -1369,6 +1370,43 @@ class Flyout final : public Surface {
                 0.f);
             drawerMenuNode->setOpacity(drawerPage == "menu" ? (drawerSwapActive ? p : 1.f)
                                                             : (drawerSwapActive ? 1.f - p : 0.f));
+        }
+    }
+    void screenshotPanel(Renderer &r) {
+        struct Entry {
+            const char *id;
+            const char *title;
+            const char *hint;
+            const char *glyph;
+        };
+        vector<Entry> items;
+        items.push_back({"region", "区域截图", "智能识别 / 框选", "screenshot"});
+        items.push_back({"fullscreen", "全屏截图", "当前显示器", "maximize"});
+        items.push_back({"window", "窗口截图", "当前活动窗口", "app-window"});
+        if (host.config.screenshot.ocrEnabled)
+            items.push_back({"ocr", "文字识别 (OCR)", "框选并提取文字", "text-recognition"});
+        items.push_back({"color", "屏幕取色", "像素放大镜", "color-picker"});
+        items.push_back({"settings", "截图设置", "输出 / OCR 配置", "settings"});
+
+        constexpr float w = 248.f;
+        constexpr float rowH = 38.f;
+        constexpr float gap = 4.f;
+        const float bodyH = 16.f + float(items.size()) * rowH + float(items.size() - 1) * gap;
+        rootPanel(w, 48.f + bodyH);
+        header(r, "截图与识别", "screenshot", w);
+        float y = 8.f;
+        for (const auto &it : items) {
+            action(*bodyLayer, {8.f, y, w - 16.f, rowH}, {Action::ScreenshotAction, 0, Audio::Output, 0, it.id}, 6.f);
+            auto *g = child<Glyph>(*bodyLayer);
+            g->setGlyph(it.glyph);
+            g->setGlyphSize(16.f);
+            g->setColor(string_view(it.id) == "region" ? look.accent : inkColor);
+            g->setHitTestVisible(false);
+            g->measure(r);
+            g->setPosition(18.f, round(y + (rowH - g->height()) * 0.5f));
+            line(*bodyLayer, r, it.title, 42.f, y + 13.f, 188.f, 12.5f, FontWeight::SemiBold);
+            line(*bodyLayer, r, it.hint, 42.f, y + 27.f, 188.f, 10.5f, FontWeight::Normal, true);
+            y += rowH + gap;
         }
     }
     void systemPanel(Renderer &r) {
@@ -3119,6 +3157,9 @@ class Flyout final : public Surface {
         case Control::Bluetooth:
             bluetoothPanel(r);
             break;
+        case Control::Screenshot:
+            screenshotPanel(r);
+            break;
         case Control::Context:
             contextPanel(r);
             break;
@@ -3859,6 +3900,17 @@ class Flyout final : public Surface {
         case Action::Volume:
         case Action::BrightnessSet:
             break;
+        case Action::ScreenshotAction: {
+            wl_output *out = targetOutput();
+            const string act = a.key;
+            host.dismissPopups(true);
+            if (act == "settings") {
+                host.openLeftSidebar("settings", -1, out);
+            } else if (host.onScreenshotAction) {
+                host.onScreenshotAction(act, out);
+            }
+            break;
+        }
         case Action::LidToggle:
             if (host.config.managed)
                 sendHost("lid-toggle");
@@ -5712,6 +5764,20 @@ void Controls::click(Control c, float x, uint32_t button, wl_output *output) {
             openLeftSidebar("settings", -1, output);
         }
         return;
+    }
+    if (c.type == Control::Screenshot) {
+        if (button == BTN_LEFT) {
+            dismissPopups(true);
+            if (onScreenshotAction)
+                onScreenshotAction("region", output);
+            return;
+        }
+        if (button == BTN_MIDDLE) {
+            dismissPopups(true);
+            if (onScreenshotAction)
+                onScreenshotAction(config.screenshot.ocrEnabled ? "ocr" : "fullscreen", output);
+            return;
+        }
     }
     if (c.type == Control::Center && (button == BTN_MIDDLE || button == BTN_RIGHT)) {
         notices->setDnd(!notices->dnd);

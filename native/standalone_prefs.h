@@ -17,6 +17,9 @@ struct StandalonePrefsContext {
     const std::string *locationError = nullptr;
     const std::string *wallpaperPathError = nullptr;
     const std::string *wallpaperDirError = nullptr;
+    const std::string *screenshotDirError = nullptr;
+    std::string ocrStatusNote;
+    std::vector<std::string> ocrAvailableLangs;
     float outputWidth = 0.f;
     float outputHeight = 0.f;
     int wallpaperSourceWidth = 0;

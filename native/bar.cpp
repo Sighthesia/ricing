@@ -2000,7 +2000,7 @@ class BarScene {
     float ideal(Renderer &r, const string &id, string_view instanceKey = {}) {
         const auto *st = slotStyle(instanceKey);
         const float h = float(config.height);
-        if (id == "settings")
+        if (id == "settings" || id == "screenshot")
             return 42;
         if (id == "bluetooth" && (config.managed || host.controls.devices.bluetooth.known)) {
             const auto bt = bluetoothReadout();
@@ -2120,6 +2120,11 @@ class BarScene {
             auto gear = svg(*content, r, "settings.svg", 24, text);
             gear->setPosition(x + 9, mid - 12);
             gear->setOpacity(.85f);
+        } else if (id == "screenshot") {
+            button({Target::Popup, 0, {Control::Screenshot}}, x, w);
+            auto shot = svg(*content, r, "screenshot.svg", 22, text);
+            shot->setPosition(x + 10, mid - 11);
+            shot->setOpacity(.88f);
         } else if (id == "bluetooth") {
             // Bluetooth.qml: adapter glyph, signal track, optional device battery + two-line readout with marquee.
             const auto bt = bluetoothReadout();
@@ -3193,7 +3198,7 @@ class BarScene {
                     Node *savedContent = content;
                     content = slotInner;
                     currentSlotNode = slotClip;
-                    currentSlotIconHover = (slot.key == "launcher" || slot.key == "settings");
+                    currentSlotIconHover = (slot.key == "launcher" || slot.key == "settings" || slot.key == "screenshot");
                     draw(r, slot, x);
                     slotClip->setClipChildren(clipElastic && (morphing || slotHasSweep(slot.key)));
                     currentSlotNode = nullptr;

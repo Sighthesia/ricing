@@ -13,7 +13,7 @@
 // Delivers results to the Wayland poll loop via eventfd without blocking UI.
 class FilePicker {
   public:
-    enum class Kind { WallpaperFile, WallpaperDirectory };
+    enum class Kind { WallpaperFile, WallpaperDirectory, ScreenshotDirectory };
 
     struct Result {
         Kind kind = Kind::WallpaperFile;

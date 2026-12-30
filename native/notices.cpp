@@ -137,7 +137,20 @@ struct Snapshot {
     std::uint64_t revision = 0;
 };
 
-enum class Operation { Dnd, Suppress, Dismiss, Remove, Invoke, ToggleSticky, MarkRead, MarkReadOne, Clear, Hover, Config };
+enum class Operation {
+    Dnd,
+    Suppress,
+    Dismiss,
+    Remove,
+    Invoke,
+    ToggleSticky,
+    MarkRead,
+    MarkReadOne,
+    Clear,
+    Hover,
+    Config,
+    PostLocal
+};
 enum class CloseReason : guint32 { Expired = 1, Dismissed = 2, Client = 3, Undisplayed = 4 };
 struct Command {
     Operation operation;
@@ -145,6 +158,7 @@ struct Command {
     bool enabled = false;
     std::string action = {};
     Notices::Config config = {};
+    Notices::LocalRequest local = {};
 };
 } // namespace
 
@@ -205,7 +219,7 @@ struct Notices::Worker {
         record.entry.actions.clear();
         record.deadline = noDeadline;
         record.pausedFor = 0;
-        if (connected)
+        if (connected && sender != "__local__")
             signal(sender, "NotificationClosed", g_variant_new("(uu)", record.entry.id, guint32(reason)));
         dirty = true;
     }
@@ -427,6 +441,32 @@ struct Notices::Worker {
         case Operation::Hover:
             hover(command.id);
             return;
+        case Operation::PostLocal: {
+            Record next;
+            next.entry.id = nextId();
+            next.entry.key = command.local.key.empty() ? ("local:" + std::to_string(next.entry.id)) : command.local.key;
+            next.entry.app = copyText(command.local.app.empty() ? "Afloat" : command.local.app, 128);
+            next.entry.summary = copyText(command.local.summary, 256);
+            next.entry.body = copyText(command.local.body, 2048);
+            next.entry.icon = copyText(command.local.icon, 4096);
+            next.entry.urgency = std::clamp(command.local.urgency, 0, 2);
+            next.entry.actions = command.local.actions;
+            next.entry.image = command.local.image;
+            next.entry.timestamp = g_get_real_time() / 1000;
+            next.sender = "__local__";
+            next.timeout = command.local.timeoutMs >= 0 ? command.local.timeoutMs : defaultTimeout(next.entry.urgency);
+            const bool showPopup = !suppressed && (!config.dnd || next.entry.urgency == 2) && config.maxVisible > 0;
+            if (showPopup) {
+                makeRoomForPopup();
+                next.entry.popup = true;
+                if (next.timeout > 0)
+                    next.deadline = g_get_monotonic_time() + gint64(next.timeout) * 1000;
+            }
+            records.push_front(std::move(next));
+            boundHistory();
+            dirty = true;
+            return;
+        }
         default:
             break;
         }
@@ -728,11 +768,27 @@ void Notices::remove(std::uint32_t id) {
     }
     worker->send({Operation::Remove, id});
 }
+void Notices::postLocal(LocalRequest request) {
+    if (remoteMode)
+        return;
+    Command cmd{Operation::PostLocal};
+    cmd.local = std::move(request);
+    worker->send(std::move(cmd));
+}
+
 void Notices::invoke(std::uint32_t id, std::string action) {
     if (remoteMode) {
         auto it = std::ranges::find(history, id, &Entry::id);
         if (it != history.end() && !it->key.empty() && onHostIntent)
             onHostIntent("notice-invoke:" + encodeNoticeToken(it->key) + ":" + encodeNoticeToken(action));
+        return;
+    }
+    if (auto it = std::ranges::find(history, id, &Entry::id);
+        it != history.end() && it->key.starts_with("local:")) {
+        const std::string key = it->key;
+        worker->send({Operation::Dismiss, id});
+        if (onLocalAction)
+            onLocalAction(key, action);
         return;
     }
     worker->send({Operation::Invoke, id, false, std::move(action)});

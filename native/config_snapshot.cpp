@@ -102,7 +102,7 @@ int ConfigSnapshot::inspect() const {
     const auto bar = BarSettings::project(*this);
     Json domains = Json::array();
     for (const char *key : {"bar", "appearance", "notifications", "controls", "power", "media", "tray", "ui",
-                            "widgetSettings", "widgetInstanceSettings"})
+                            "screenshot", "widgetSettings", "widgetInstanceSettings"})
         if (settings.data.contains(key))
             domains.push_back(key);
     Json result = {{"schema", 1}, {"settings", settings.status()}, {"layout", layout.status()},

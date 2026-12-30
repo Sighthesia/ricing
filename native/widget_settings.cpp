@@ -18,6 +18,7 @@ const std::vector<CatalogWidget> &allCatalogEntries() {
         {"network", "网络", "right", "bar:wifi.svg", "../../modules/bar/widgets/Network.qml"},
         {"media", "媒体", "left", "lazer:music.svg", "../../modules/bar/widgets/Media.qml"},
         {"notifications", "通知", "right", "lazer:bell.svg", "../../modules/bar/widgets/Notifications.qml"},
+        {"screenshot", "截图", "right", "lazer:screenshot.svg", ""},
         {"settings", "设置", "right", "lazer:settings.svg", "../../modules/bar/widgets/SettingsButton.qml"},
         {"launcher", "启动器", "left", "lazer:launcher.svg", "../../modules/bar/widgets/LauncherButton.qml"},
         {"divider", "分隔线", "right", "lazer:widget-divider.svg", "../../modules/bar/widgets/Divider.qml"},

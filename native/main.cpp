@@ -12,6 +12,7 @@
 #include "lock_client.h"
 #include "palette.h"
 #include "power_policy.h"
+#include "screenshot_service.h"
 #include "session_actions.h"
 #include "standalone_prefs.h"
 #include "theme_schedule.h"
@@ -244,6 +245,35 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     unique_ptr<LockClient> lockClient;
     unique_ptr<ClockPlacementService> clockPlacement;
     unique_ptr<WindowHintService> windowHint;
+    unique_ptr<capture::ScreenshotService> screenshot;
+    auto toScreenshotSettings = [](const ScreenshotConfig &c) {
+        capture::ScreenshotSettings s;
+        s.freezeScreen = c.freezeScreen;
+        s.smartDetect = c.smartDetect;
+        s.confirmRegion = c.confirmRegion;
+        s.rememberLastRegion = c.rememberLastRegion;
+        s.showMagnifier = c.showMagnifier;
+        s.showDimensions = c.showDimensions;
+        s.showCursor = c.showCursor;
+        s.dimOpacity = c.dimOpacity;
+        s.saveToFile = c.saveToFile;
+        s.copyToClipboard = c.copyToClipboard;
+        s.directory = c.directory;
+        s.filenamePattern = c.filenamePattern;
+        s.appendModeSuffix = c.appendModeSuffix;
+        s.format = c.format;
+        s.quality = c.quality;
+        s.pipeToCommand = c.pipeToCommand;
+        s.pipeCommand = c.pipeCommand;
+        s.ocrEnabled = c.ocrEnabled;
+        s.ocrBackend = c.ocrBackend;
+        s.ocrLanguage = c.ocrLanguage;
+        s.ocrPsm = c.ocrPsm;
+        s.ocrAutoCopy = c.ocrAutoCopy;
+        s.ocrShowResult = c.ocrShowResult;
+        s.ocrCommand = c.ocrCommand;
+        return s;
+    };
     // Destroyed BEFORE panel/bars/wallpapers/barHost/lockClient/clockPlacement
     // even during exception unwind, so WaylandConnection::cleanup never calls
     // a dangling output callback (e.g. Devices::notifyOutputsChanged).
@@ -707,6 +737,39 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 barHost->controls.wallpaperCatalogChanged();
             }
         };
+        barHost->controls.onPickScreenshotDir = [&] {
+            if (managed || !barHost)
+                return;
+            barHost->controls.screenshotDirError.clear();
+            string startDir = barHost->settings.screenshot.directory;
+            if (startDir.empty()) {
+                if (const char *pics = g_get_user_special_dir(G_USER_DIRECTORY_PICTURES); pics && *pics)
+                    startDir = string(pics);
+            }
+            if (filePicker.request(FilePicker::Kind::ScreenshotDirectory, startDir)) {
+                barHost->controls.screenshotDirPickerBusy = true;
+                if (refreshPrefs)
+                    refreshPrefs();
+            }
+        };
+        barHost->controls.onScreenshotAction = [&](string_view act, wl_output *out) {
+            if (managed || !screenshot)
+                return;
+            if (act == "region")
+                screenshot->startRegion(out, true);
+            else if (act == "fullscreen")
+                screenshot->startFullscreen(out, true);
+            else if (act == "all")
+                screenshot->startAllOutputs(true);
+            else if (act == "window")
+                screenshot->startWindow(out, true);
+            else if (act == "ocr")
+                screenshot->startOcrRegion(out, true);
+            else if (act == "ocrFullscreen")
+                screenshot->startOcrFullscreen(out, true);
+            else if (act == "color")
+                screenshot->startColorPick(out, true);
+        };
         barHost->controls.onRefreshWallpaperCatalog = [&] {
             if (managed || !barHost)
                 return;
@@ -834,6 +897,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             fullscreenDirty = true;
             if (barHost)
                 barHost->controls.outputRemoved(out);
+            if (screenshot)
+                screenshot->onOutputRemoved(out);
             if (panel && panel->targetOutput() == out) {
                 panel.reset();
                 if (sources.mode != Sources::Apps)
@@ -900,9 +965,56 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         clockPlacement = make_unique<ClockPlacementService>();
         lockClient = make_unique<LockClient>();
         windowHint = make_unique<WindowHintService>();
+        screenshot = make_unique<capture::ScreenshotService>(wayland, renderer, niri);
+        if (barHost) {
+            screenshot->setSettings(toScreenshotSettings(barHost->settings.screenshot));
+            screenshot->setNotices(barHost->controls.notices.get());
+            if (barHost->controls.notices) {
+                barHost->controls.notices->onLocalAction = [&](const string &key, const string &act) {
+                    if (screenshot)
+                        screenshot->handleNotificationAction(key, act);
+                };
+            }
+            screenshot->setInsetsProvider([&] {
+                vector<capture::OutputInsets> out;
+                for (const auto &b : bars) {
+                    if (!b)
+                        continue;
+                    const bool shown = b->revealed();
+                    out.push_back({b->outputName(), shown ? barHost->topInset() : 0, shown ? barHost->bottomInset() : 0});
+                }
+                return out;
+            });
+            screenshot->setBeforeCaptureHook([&] {
+                if (barHost) {
+                    barHost->controls.dismiss(true);
+                    barHost->controls.closeLeftSidebar(true);
+                    barHost->controls.closeSidebar(true);
+                    if (barHost->controls.notices) {
+                        for (const auto &entry : barHost->controls.notices->history)
+                            if (entry.popup)
+                                barHost->controls.notices->dismiss(entry.id);
+                    }
+                    barHost->controls.resetToasts();
+                }
+                if (panel && panel->open)
+                    panel->setOpen(false);
+            });
+            screenshot->setOnOcrCapabilitiesChanged([&] {
+                if (!managed && barHost && refreshPrefs &&
+                    ((panel && panel->open && panel->editingPreferences()) ||
+                     barHost->controls.isLeftSidebarOpen())) {
+                    refreshPrefs();
+                    if (panel)
+                        panel->preferencesChanged();
+                }
+            });
+        }
+        screenshot->probeOcrAsync();
     }
     auto hintSuppressed = [&]() -> bool {
-        return (panel && !panel->finished) || (lockClient && lockClient->active()) || remoteLockStandby;
+        return (panel && !panel->finished) || (lockClient && lockClient->active()) || remoteLockStandby ||
+               (screenshot && screenshot->busy());
     };
     auto publishWindowHint = [&] {
         if (!windowHint || !barHost)
@@ -1079,6 +1191,26 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         ctx.locationError = &geocoder.error();
         ctx.wallpaperPathError = &barHost->controls.wallpaperPathError;
         ctx.wallpaperDirError = &barHost->controls.wallpaperDirError;
+        ctx.screenshotDirError = &barHost->controls.screenshotDirError;
+        if (screenshot) {
+            const auto caps = screenshot->ocrCapabilities();
+            ctx.ocrAvailableLangs = caps.tesseractLangs;
+            if (!caps.probed) {
+                ctx.ocrStatusNote = "正在检测 OCR 引擎…";
+            } else if (caps.hasTesseract) {
+                string langs;
+                for (size_t i = 0; i < caps.tesseractLangs.size(); ++i) {
+                    if (i > 0)
+                        langs += ", ";
+                    langs += caps.tesseractLangs[i];
+                }
+                const bool hasChi = ranges::find(caps.tesseractLangs, "chi_sim") != caps.tesseractLangs.end();
+                ctx.ocrStatusNote = "Tesseract 就绪（已装语言: " + (langs.empty() ? string("无") : langs) +
+                                    (hasChi ? "）" : "；安装 tesseract-data-chi_sim 可支持中文）");
+            } else {
+                ctx.ocrStatusNote = "未检测到 tesseract（可安装 tesseract，或切换为自定义 OCR 命令）";
+            }
+        }
         ctx.reducedMotion = wallpaperConfig.reducedMotion;
         ctx.floorColor = wallpaperConfig.light ? wallpaperConfig.floorLight : wallpaperConfig.floorDark;
         wl_output *previewOut =
@@ -1191,6 +1323,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             refreshPrefs();
             if (panel)
                 panel->setLook(look);
+            if (screenshot)
+                screenshot->setLook(look);
         }
         syncStandaloneCover();
         syncLockBackdrop();
@@ -1248,6 +1382,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             barHost->controls.refresh();
             if (panel)
                 panel->setLook(look);
+            if (screenshot)
+                screenshot->setLook(look);
         }
         for (auto &bar : bars)
             bar->invalidate();
@@ -1263,6 +1399,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                                    barHost->settings.flashGlow && !barHost->controls.suppressEffects);
         look.reduce = lastEffectiveReducedMotion;
         barHost->controls.hostLook = look;
+        if (screenshot)
+            screenshot->setLook(look);
         syncFallbackPalette();
     }
     if (syncAppThemes)
@@ -1480,6 +1618,10 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             panel->setInsets(barHost->topInset(), barHost->bottomInset());
         barHost->controls.setSidebarInsets(barHost->topInset(), barHost->bottomInset());
         barHost->controls.refresh();
+        if (screenshot) {
+            screenshot->setSettings(toScreenshotSettings(barHost->settings.screenshot));
+            screenshot->setLook(look);
+        }
         refreshPrefs();
         barHost->controls.wallpaperCatalogChanged();
         if (panel) {
@@ -1690,9 +1832,48 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 return wallpaperConfig.path.empty() ? "ok" : ("ok " + wallpaperConfig.path);
             return "error unsupported";
         }
+        if (request.target == "screenshot") {
+            if (managed || !screenshot)
+                return "error unavailable";
+            if (request.method == "status")
+                return "ok " + screenshot->statusString();
+            if (request.method == "cancel") {
+                screenshot->cancel();
+                return "ok";
+            }
+            if (!screenshot->available())
+                return "error unavailable";
+            const bool needHideDelay =
+                (panel && panel->open) || (barHost && (barHost->controls.isOpen() || barHost->controls.isLeftSidebarOpen()));
+            wl_output *out = resolveTargetOutput();
+            bool started = false;
+            if (request.method == "region")
+                started = screenshot->startRegion(out, needHideDelay);
+            else if (request.method == "fullscreen")
+                started = screenshot->startFullscreen(out, needHideDelay);
+            else if (request.method == "all")
+                started = screenshot->startAllOutputs(needHideDelay);
+            else if (request.method == "window")
+                started = screenshot->startWindow(out, needHideDelay);
+            else if (request.method == "ocr") {
+                if (!barHost->settings.screenshot.ocrEnabled)
+                    return "error disabled";
+                started = screenshot->startOcrRegion(out, needHideDelay);
+            } else if (request.method == "ocrFullscreen") {
+                if (!barHost->settings.screenshot.ocrEnabled)
+                    return "error disabled";
+                started = screenshot->startOcrFullscreen(out, needHideDelay);
+            } else if (request.method == "color")
+                started = screenshot->startColorPick(out, needHideDelay);
+            else
+                return "error unsupported";
+            return started ? "ok" : "error busy";
+        }
         return "error unsupported";
     };
     wayland.setKeyboardEventCallback([&](auto &event) {
+        if (screenshot && screenshot->onKeyboardEvent(event))
+            return;
         if (panel && panel->open)
             panel->keyboard(event);
         else if (barHost)
@@ -1705,6 +1886,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             barHost->controls.setKeyboardFocus(s, entered);
     });
     wayland.setPointerEventCallback([&](auto &e) {
+        if (screenshot && screenshot->onPointerEvent(e))
+            return;
         if (e.surface) {
             for (auto &b : bars) {
                 if (e.surface == b->wlSurface()) {
@@ -1728,6 +1911,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         timers.tick();
         wayland.repeatTick();
         sessionActions.tick();
+        if (screenshot)
+            screenshot->tick();
         if (lockClient) {
             lockClient->tick();
             if (standbyClearPending) {
@@ -1869,6 +2054,14 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 stepWallpaper(1);
             } else if (!managed && request == "builtin:cmd-wallpaper-random" && stepWallpaper) {
                 stepWallpaper(0);
+            } else if (!managed && screenshot && request == "builtin:cmd-screenshot-region") {
+                screenshot->startRegion(resolveTargetOutput(), true);
+            } else if (!managed && screenshot && request == "builtin:cmd-screenshot-fullscreen") {
+                screenshot->startFullscreen(resolveTargetOutput(), true);
+            } else if (!managed && screenshot && request == "builtin:cmd-screenshot-window") {
+                screenshot->startWindow(resolveTargetOutput(), true);
+            } else if (!managed && screenshot && request == "builtin:cmd-screenshot-ocr") {
+                screenshot->startOcrRegion(resolveTargetOutput(), true);
             }
         }
         if (wl_display_prepare_read(display) != 0)
@@ -1905,8 +2098,15 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             windowHint->addPoll(fds);
         if (lockClient)
             lockClient->addPoll(fds);
+        if (screenshot)
+            screenshot->addPoll(fds);
         auto texIdx = textures.addPollFds(fds);
         int timeout = timers.pollTimeoutMs();
+        if (screenshot) {
+            const int limit = screenshot->timeoutMs();
+            if (limit >= 0 && (timeout < 0 || limit < timeout))
+                timeout = limit;
+        }
         if (barHost)
             for (int limit : {barTimeout(), niri.timeoutMs()})
                 if (limit >= 0 && (timeout < 0 || limit < timeout))
@@ -1952,6 +2152,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             break;
         if (lockClient)
             lockClient->dispatch(fds);
+        if (screenshot)
+            screenshot->dispatch(fds);
         if (fds[3].revents)
             DeferredCall::drainWakeFd();
         if (managed && fds[6].revents) {
@@ -2310,6 +2512,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             if (auto picked = filePicker.drain(); picked && !managed && barHost) {
                 barHost->controls.wallpaperFilePickerBusy = false;
                 barHost->controls.wallpaperDirPickerBusy = false;
+                barHost->controls.screenshotDirPickerBusy = false;
                 if (picked->ok) {
                     if (picked->kind == FilePicker::Kind::WallpaperFile) {
                         std::error_code ec;
@@ -2321,6 +2524,24 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                             barHost->controls.wallpaperPathError = "所选文件不存在或无法读取";
                             refreshPrefs();
                             barHost->controls.wallpaperCatalogChanged();
+                        }
+                    } else if (picked->kind == FilePicker::Kind::ScreenshotDirectory) {
+                        std::error_code ec;
+                        if (std::filesystem::is_directory(picked->path, ec)) {
+                            barHost->controls.screenshotDirError.clear();
+                            const auto written = ConfigStore::set("settings", "screenshot.directory",
+                                                                  nlohmann::json(picked->path).dump());
+                            if (written.ok) {
+                                trace("config_write", "domain=settings ok=1 action=pick_screenshot_dir");
+                                if (reloadStandalone)
+                                    reloadStandalone();
+                            } else {
+                                barHost->controls.screenshotDirError = "保存截图目录失败";
+                                refreshPrefs();
+                            }
+                        } else {
+                            barHost->controls.screenshotDirError = "所选路径不是有效目录";
+                            refreshPrefs();
                         }
                     } else {
                         std::error_code ec;
@@ -2347,6 +2568,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                     if (!picked->cancelled && !picked->error.empty()) {
                         if (picked->kind == FilePicker::Kind::WallpaperFile)
                             barHost->controls.wallpaperPathError = picked->error;
+                        else if (picked->kind == FilePicker::Kind::ScreenshotDirectory)
+                            barHost->controls.screenshotDirError = picked->error;
                         else
                             barHost->controls.wallpaperDirError = picked->error;
                     }
@@ -2393,6 +2616,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     wayland.setOutputChangeCallback({});
     if (barHost)
         barHost->controls.ripple.onChanged = {};
+    screenshot.reset();
     panel.reset();
     bars.clear();
     overviewBackdrops.clear();

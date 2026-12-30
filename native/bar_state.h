@@ -11,8 +11,40 @@
 
 struct ConfigSnapshot;
 
+struct ScreenshotConfig {
+    bool freezeScreen = true;
+    bool smartDetect = true;
+    bool confirmRegion = true;
+    bool rememberLastRegion = false;
+    bool showMagnifier = true;
+    bool showDimensions = true;
+    bool showCursor = false;
+    float dimOpacity = 0.58f;
+
+    bool saveToFile = true;
+    bool copyToClipboard = true;
+    std::string directory;
+    std::string filenamePattern = "screenshot_%Y%m%d_%H%M%S";
+    bool appendModeSuffix = true;
+    std::string format = "png";
+    int quality = 90;
+    bool pipeToCommand = false;
+    std::string pipeCommand;
+
+    bool ocrEnabled = true;
+    std::string ocrBackend = "auto";
+    std::string ocrLanguage = "auto";
+    std::string ocrPsm = "auto";
+    bool ocrAutoCopy = true;
+    bool ocrShowResult = true;
+    std::string ocrCommand;
+
+    bool operator==(const ScreenshotConfig &) const = default;
+};
+
 struct BarSettings {
     Notices::Config notifications;
+    ScreenshotConfig screenshot;
     std::string noticePosition = "top-right";
     int height = 48, margin = 0, volumeStep = 5, brightnessStep = 5, cornerRadius = 16, activeMaxWidth = 240;
     float opacity = 1;

@@ -171,7 +171,8 @@ static bool readNetDev(uint64_t &rx, uint64_t &tx) {
 static bool supportedWidget(const string &id) {
     static const vector<string> supported{"launcher", "active-window", "workspaces", "clock", "divider",
                                           "tray", "volume", "network", "brightness", "battery",
-                                          "bluetooth", "system-monitor", "notifications", "media", "settings"};
+                                          "bluetooth", "system-monitor", "notifications", "media", "settings",
+                                          "screenshot"};
     return ranges::find(supported, id) != supported.end();
 }
 
@@ -500,6 +501,44 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
     out.showAudioSpectrum = value(mediaCfg, "showAudioSpectrum", true);
     out.preferTranslatedLyrics = value(mediaCfg, "lyricsDisplayMode", "Translated"s) != "Original";
     out.mediaMinWidth = clamp(value(mediaCfg, "minWidth", 180), 0, 600);
+
+    const auto shot = value(settings, "screenshot", Json::object());
+    out.screenshot.freezeScreen = value(shot, "freezeScreen", true);
+    out.screenshot.smartDetect = value(shot, "smartDetect", true);
+    out.screenshot.confirmRegion = value(shot, "confirmRegion", true);
+    out.screenshot.rememberLastRegion = value(shot, "rememberLastRegion", false);
+    out.screenshot.showMagnifier = value(shot, "showMagnifier", true);
+    out.screenshot.showDimensions = value(shot, "showDimensions", true);
+    out.screenshot.showCursor = value(shot, "showCursor", false);
+    out.screenshot.dimOpacity = clamp(float(value(shot, "dimOpacity", 0.58)), 0.f, 0.90f);
+    out.screenshot.saveToFile = value(shot, "saveToFile", true);
+    out.screenshot.copyToClipboard = value(shot, "copyToClipboard", true);
+    out.screenshot.directory = value(shot, "directory", ""s);
+    out.screenshot.filenamePattern = value(shot, "filenamePattern", "screenshot_%Y%m%d_%H%M%S"s);
+    out.screenshot.appendModeSuffix = value(shot, "appendModeSuffix", true);
+    {
+        auto fmt = value(shot, "format", "png"s);
+        if (fmt == "png" || fmt == "webp" || fmt == "jpeg" || fmt == "jxl")
+            out.screenshot.format = std::move(fmt);
+    }
+    out.screenshot.quality = clamp(value(shot, "quality", 90), 1, 100);
+    out.screenshot.pipeToCommand = value(shot, "pipeToCommand", false);
+    out.screenshot.pipeCommand = value(shot, "pipeCommand", ""s);
+    out.screenshot.ocrEnabled = value(shot, "ocrEnabled", true);
+    {
+        auto be = value(shot, "ocrBackend", "auto"s);
+        if (be == "auto" || be == "tesseract" || be == "command")
+            out.screenshot.ocrBackend = std::move(be);
+    }
+    out.screenshot.ocrLanguage = value(shot, "ocrLanguage", "auto"s);
+    {
+        auto psm = value(shot, "ocrPsm", "auto"s);
+        if (psm == "auto" || psm == "3" || psm == "4" || psm == "6" || psm == "7" || psm == "11")
+            out.screenshot.ocrPsm = std::move(psm);
+    }
+    out.screenshot.ocrAutoCopy = value(shot, "ocrAutoCopy", true);
+    out.screenshot.ocrShowResult = value(shot, "ocrShowResult", true);
+    out.screenshot.ocrCommand = value(shot, "ocrCommand", ""s);
 
     // A missing model uses Quick's shipped default. An explicitly empty
     // widgets array is a valid empty bar, not a request to seed defaults.

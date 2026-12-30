@@ -32,6 +32,15 @@ class Notices {
         std::shared_ptr<const Image> image;
     };
 
+    struct LocalRequest {
+        std::string key;
+        std::string app, summary, body, icon;
+        int urgency = 1;
+        int timeoutMs = 5000;
+        std::vector<std::pair<std::string, std::string>> actions;
+        std::shared_ptr<const Image> image;
+    };
+
     explicit Notices(Config);
     ~Notices();
     Notices(const Notices &) = delete;
@@ -42,7 +51,9 @@ class Notices {
     int fd;
     std::uint64_t revision = 0;
     std::function<void(std::string)> onHostIntent;
+    std::function<void(const std::string &key, const std::string &action)> onLocalAction;
 
+    void postLocal(LocalRequest request);
     bool applyRemoteSnapshot(std::string_view json, std::string &outPosition);
     void drain();
     void setDnd(bool enabled);
