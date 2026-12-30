@@ -530,6 +530,168 @@ LogicalRect gridToGlobalLogical(const FrozenOutput &out, const Grid &g, const Gr
     return {out.logicalX + x0, out.logicalY + y0, x1 - x0, y1 - y0};
 }
 
+// Snap coarse-grid candidate edges onto the exact full-resolution image gradients (±6 logical px).
+// Eliminates the 2–5 logical px quantization drift from kMaxGridDim / contour downscaling on HiDPI displays.
+void refineRectToImageEdges(const FrozenOutput &out, LogicalRect &lr) {
+    if (out.image.empty() || out.logicalWidth <= 0 || out.logicalHeight <= 0 || !lr.valid())
+        return;
+    const int sw = out.image.width;
+    const int sh = out.image.height;
+    if (sw < 8 || sh < 8)
+        return;
+
+    const double sx = static_cast<double>(sw) / static_cast<double>(out.logicalWidth);
+    const double sy = static_cast<double>(sh) / static_cast<double>(out.logicalHeight);
+    const auto *rgba = out.image.rgba.data();
+
+    int lx0 = lr.x - out.logicalX;
+    int ly0 = lr.y - out.logicalY;
+    int lx1 = lx0 + lr.width;
+    int ly1 = ly0 + lr.height;
+
+    constexpr int kSearchLogical = 6;
+    constexpr int kSamples = 48;
+    const int radX = std::clamp(static_cast<int>(std::ceil(kSearchLogical * sx)), 4, 16);
+    const int radY = std::clamp(static_cast<int>(std::ceil(kSearchLogical * sy)), 4, 16);
+
+    auto pxDiff = [&](int x0, int y0, int x1, int y1) -> int {
+        const auto *a = rgba + (static_cast<std::size_t>(y0) * sw + x0) * 4U;
+        const auto *b = rgba + (static_cast<std::size_t>(y1) * sw + x1) * 4U;
+        return std::max({std::abs(int(a[0]) - int(b[0])), std::abs(int(a[1]) - int(b[1])),
+                         std::abs(int(a[2]) - int(b[2]))});
+    };
+
+    auto refineVertical = [&](int logicalX, int spanY0, int spanY1, bool preferOuterMin) -> int {
+        if (logicalX <= 1 || logicalX >= out.logicalWidth - 1)
+            return logicalX;
+        const int pySpan = spanY1 - spanY0;
+        if (pySpan < 8)
+            return logicalX;
+        const int inset = std::max(2, pySpan / 12);
+        const int yStart = std::clamp(spanY0 + inset, 0, sh - 1);
+        const int yEnd = std::clamp(spanY1 - inset, yStart + 1, sh);
+        const int center = std::clamp(static_cast<int>(std::lround(logicalX * sx)), 1, sw - 1);
+        const int lo = std::max(1, center - radX);
+        const int hi = std::min(sw - 1, center + radX);
+
+        double bestScore = 0.0;
+        int bestPos = center;
+        std::vector<double> scores(static_cast<std::size_t>(hi - lo + 1), 0.0);
+
+        for (int x = lo; x <= hi; ++x) {
+            double sum = 0.0;
+            int hits = 0;
+            for (int i = 0; i < kSamples; ++i) {
+                const int y = yStart + ((yEnd - yStart - 1) * i) / std::max(1, kSamples - 1);
+                const int d = pxDiff(x, y, x - 1, y);
+                sum += static_cast<double>(std::min(96, d));
+                if (d >= 14)
+                    ++hits;
+            }
+            const double avg = sum / static_cast<double>(kSamples);
+            const double sup = static_cast<double>(hits) / static_cast<double>(kSamples);
+            const double sc = avg * (0.35 + 0.65 * sup);
+            scores[static_cast<std::size_t>(x - lo)] = sc;
+            if (sc > bestScore) {
+                bestScore = sc;
+                bestPos = x;
+            }
+        }
+        if (bestScore < 10.0)
+            return logicalX;
+
+        const double keepThr = bestScore * 0.86;
+        if (preferOuterMin) {
+            for (int x = lo; x <= hi; ++x) {
+                if (scores[static_cast<std::size_t>(x - lo)] >= keepThr) {
+                    bestPos = x;
+                    break;
+                }
+            }
+        } else {
+            for (int x = hi; x >= lo; --x) {
+                if (scores[static_cast<std::size_t>(x - lo)] >= keepThr) {
+                    bestPos = x;
+                    break;
+                }
+            }
+        }
+        return std::clamp(static_cast<int>(std::lround(bestPos / sx)), 0, out.logicalWidth);
+    };
+
+    auto refineHorizontal = [&](int logicalY, int spanX0, int spanX1, bool preferOuterMin) -> int {
+        if (logicalY <= 1 || logicalY >= out.logicalHeight - 1)
+            return logicalY;
+        const int pxSpan = spanX1 - spanX0;
+        if (pxSpan < 8)
+            return logicalY;
+        const int inset = std::max(2, pxSpan / 12);
+        const int xStart = std::clamp(spanX0 + inset, 0, sw - 1);
+        const int xEnd = std::clamp(spanX1 - inset, xStart + 1, sw);
+        const int center = std::clamp(static_cast<int>(std::lround(logicalY * sy)), 1, sh - 1);
+        const int lo = std::max(1, center - radY);
+        const int hi = std::min(sh - 1, center + radY);
+
+        double bestScore = 0.0;
+        int bestPos = center;
+        std::vector<double> scores(static_cast<std::size_t>(hi - lo + 1), 0.0);
+
+        for (int y = lo; y <= hi; ++y) {
+            double sum = 0.0;
+            int hits = 0;
+            for (int i = 0; i < kSamples; ++i) {
+                const int x = xStart + ((xEnd - xStart - 1) * i) / std::max(1, kSamples - 1);
+                const int d = pxDiff(x, y, x, y - 1);
+                sum += static_cast<double>(std::min(96, d));
+                if (d >= 14)
+                    ++hits;
+            }
+            const double avg = sum / static_cast<double>(kSamples);
+            const double sup = static_cast<double>(hits) / static_cast<double>(kSamples);
+            const double sc = avg * (0.35 + 0.65 * sup);
+            scores[static_cast<std::size_t>(y - lo)] = sc;
+            if (sc > bestScore) {
+                bestScore = sc;
+                bestPos = y;
+            }
+        }
+        if (bestScore < 10.0)
+            return logicalY;
+
+        const double keepThr = bestScore * 0.86;
+        if (preferOuterMin) {
+            for (int y = lo; y <= hi; ++y) {
+                if (scores[static_cast<std::size_t>(y - lo)] >= keepThr) {
+                    bestPos = y;
+                    break;
+                }
+            }
+        } else {
+            for (int y = hi; y >= lo; --y) {
+                if (scores[static_cast<std::size_t>(y - lo)] >= keepThr) {
+                    bestPos = y;
+                    break;
+                }
+            }
+        }
+        return std::clamp(static_cast<int>(std::lround(bestPos / sy)), 0, out.logicalHeight);
+    };
+
+    const int py0 = std::clamp(static_cast<int>(std::lround(ly0 * sy)), 0, sh - 1);
+    const int py1 = std::clamp(static_cast<int>(std::lround(ly1 * sy)), py0 + 1, sh);
+    const int px0 = std::clamp(static_cast<int>(std::lround(lx0 * sx)), 0, sw - 1);
+    const int px1 = std::clamp(static_cast<int>(std::lround(lx1 * sx)), px0 + 1, sw);
+
+    const int nx0 = refineVertical(lx0, py0, py1, true);
+    const int nx1 = refineVertical(lx1, py0, py1, false);
+    const int ny0 = refineHorizontal(ly0, px0, px1, true);
+    const int ny1 = refineHorizontal(ly1, px0, px1, false);
+
+    if (nx1 - nx0 >= kMinLogicalW && ny1 - ny0 >= kMinLogicalH) {
+        lr = {out.logicalX + nx0, out.logicalY + ny0, nx1 - nx0, ny1 - ny0};
+    }
+}
+
 double rectIoU(const LogicalRect &a, const LogicalRect &b) {
     const int ix0 = std::max(a.x, b.x);
     const int iy0 = std::max(a.y, b.y);
@@ -752,6 +914,7 @@ DetectedScene detectSmartRegions(const std::vector<FrozenOutput> &frozen, const 
             std::unordered_set<uint64_t> matchedNiriIds;
             for (const auto &vr : visual) {
                 LogicalRect lr = gridToGlobalLogical(out, g, vr);
+                refineRectToImageEdges(out, lr);
                 if (lr.width < kMinLogicalW || lr.height < kMinLogicalH)
                     continue;
                 DetectedRegion cand{lr, DetectedKind::Element, "智能选区", vr.score, 0};

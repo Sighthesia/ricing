@@ -6,6 +6,7 @@
 #include "cursor-shape-v1-client-protocol.h"
 #include "render/core/texture_manager.h"
 #include "ui/controls/glyph.h"
+#include "xdg-shell-client-protocol.h"
 
 #include <algorithm>
 #include <array>
@@ -251,6 +252,128 @@ class OverlayLayerSurface final : public Surface {
     OverlayLayerOpts opts_;
 };
 
+// Non-blocking xdg_toplevel floating window surface (no wl_display_roundtrip inside callbacks).
+// Participates in Niri's native floating window animations, focus ring, z-order above tiled windows,
+// interactive move/resize, and Mod+Q close.
+class FloatingToplevelSurface final : public Surface {
+  public:
+    FloatingToplevelSurface(WaylandConnection &w, RenderContext &rc, wl_output *target, string appId, string title,
+                            uint32_t defaultW, uint32_t defaultH, uint32_t minW, uint32_t minH,
+                            function<void(uint32_t, uint32_t)> onCfg, function<void()> onClosed)
+        : Surface(w), wayland_(w), target_(target), appId_(std::move(appId)), title_(std::move(title)),
+          defaultW_(max<uint32_t>(1, defaultW)), defaultH_(max<uint32_t>(1, defaultH)), minW_(minW), minH_(minH),
+          onCfg_(std::move(onCfg)), onClosed_(std::move(onClosed)) {
+        setRenderContext(&rc);
+        setHoldFirstFrameForPendingContent(false);
+        setDebugName(appId_);
+    }
+
+    ~FloatingToplevelSurface() override {
+        if (wl_surface *s = wlSurface())
+            wayland_.unregisterSurface(s);
+        if (toplevel_) {
+            xdg_toplevel_destroy(toplevel_);
+            toplevel_ = nullptr;
+        }
+        if (xdgSurface_) {
+            xdg_surface_destroy(xdgSurface_);
+            xdgSurface_ = nullptr;
+        }
+    }
+
+    bool initialize() override {
+        xdg_wm_base *wmBase = wayland_.xdgWmBase();
+        if (!wmBase || !createWlSurface())
+            return false;
+        if (target_) {
+            wayland_.registerSurfaceOutput(wlSurface(), target_);
+            if (const auto *wo = wayland_.findOutputByWl(target_))
+                setConfiguredScaleNumerator(static_cast<uint32_t>(wo->configuredScaleNumerator));
+        }
+        xdgSurface_ = xdg_wm_base_get_xdg_surface(wmBase, wlSurface());
+        if (!xdgSurface_) {
+            wayland_.unregisterSurface(wlSurface());
+            return false;
+        }
+        static constexpr xdg_surface_listener kXdgSurfaceListener = {
+            .configure =
+                [](void *data, xdg_surface *xs, uint32_t serial) {
+                    auto *self = static_cast<FloatingToplevelSurface *>(data);
+                    xdg_surface_ack_configure(xs, serial);
+                    const uint32_t w = self->pendingW_ > 0 ? self->pendingW_ : self->defaultW_;
+                    const uint32_t h = self->pendingH_ > 0 ? self->pendingH_ : self->defaultH_;
+                    xdg_surface_set_window_geometry(xs, 0, 0, static_cast<int32_t>(w), static_cast<int32_t>(h));
+                    self->onConfigure(w, h);
+                    if (self->onCfg_)
+                        self->onCfg_(w, h);
+                },
+        };
+        xdg_surface_add_listener(xdgSurface_, &kXdgSurfaceListener, this);
+
+        toplevel_ = xdg_surface_get_toplevel(xdgSurface_);
+        if (!toplevel_) {
+            xdg_surface_destroy(xdgSurface_);
+            xdgSurface_ = nullptr;
+            wayland_.unregisterSurface(wlSurface());
+            return false;
+        }
+        static constexpr xdg_toplevel_listener kToplevelListener = {
+            .configure =
+                [](void *data, xdg_toplevel *, int32_t w, int32_t h, wl_array *) {
+                    auto *self = static_cast<FloatingToplevelSurface *>(data);
+                    self->pendingW_ = w > 0 ? static_cast<uint32_t>(w) : 0;
+                    self->pendingH_ = h > 0 ? static_cast<uint32_t>(h) : 0;
+                },
+            .close =
+                [](void *data, xdg_toplevel *) {
+                    auto *self = static_cast<FloatingToplevelSurface *>(data);
+                    if (self->onClosed_)
+                        self->onClosed_();
+                },
+            .configure_bounds = [](void *, xdg_toplevel *, int32_t, int32_t) {},
+            .wm_capabilities = [](void *, xdg_toplevel *, wl_array *) {},
+        };
+        xdg_toplevel_add_listener(toplevel_, &kToplevelListener, this);
+        if (!appId_.empty())
+            xdg_toplevel_set_app_id(toplevel_, appId_.c_str());
+        if (!title_.empty())
+            xdg_toplevel_set_title(toplevel_, title_.c_str());
+        if (minW_ > 0 || minH_ > 0)
+            xdg_toplevel_set_min_size(toplevel_, static_cast<int32_t>(minW_), static_cast<int32_t>(minH_));
+
+        setRunning(true);
+        wl_surface_commit(wlSurface());
+        wl_display_flush(wayland_.display());
+        return true;
+    }
+
+    void beginMove(uint32_t serial) {
+        if (toplevel_ && wayland_.seat() && serial != 0)
+            xdg_toplevel_move(toplevel_, wayland_.seat(), serial);
+    }
+
+    void beginResize(uint32_t serial, uint32_t edges) {
+        if (toplevel_ && wayland_.seat() && serial != 0 && edges != XDG_TOPLEVEL_RESIZE_EDGE_NONE)
+            xdg_toplevel_resize(toplevel_, wayland_.seat(), serial, edges);
+    }
+
+  private:
+    WaylandConnection &wayland_;
+    wl_output *target_ = nullptr;
+    string appId_;
+    string title_;
+    uint32_t defaultW_ = 540;
+    uint32_t defaultH_ = 450;
+    uint32_t minW_ = 380;
+    uint32_t minH_ = 320;
+    uint32_t pendingW_ = 0;
+    uint32_t pendingH_ = 0;
+    xdg_surface *xdgSurface_ = nullptr;
+    xdg_toplevel *toplevel_ = nullptr;
+    function<void(uint32_t, uint32_t)> onCfg_;
+    function<void()> onClosed_;
+};
+
 struct KeyCapSpec {
     const char *glyph = nullptr;
     const char *text = nullptr;
@@ -395,6 +518,11 @@ struct ScreenshotOverlay::Impl {
     Tween overlayReveal;
     Tween toolbarReveal;
     Tween commitFlash;
+    bool revealStarted = false;
+    bool cancelCircleExit = false;
+    double revealOriginGlobalX = 0.0;
+    double revealOriginGlobalY = 0.0;
+    bool revealOriginLockedFromEnter = false;
 
     AnnotTool activeTool = AnnotTool::Select;
     int colorIndex = 0;
@@ -448,6 +576,7 @@ struct ScreenshotOverlay::Impl {
         unique_ptr<Node> root;
         Image *backdrop = nullptr;
         bool backdropUploaded = false;
+        RectNode *circleMask = nullptr;
         Box *dimTop = nullptr;
         Box *dimBottom = nullptr;
         Box *dimLeft = nullptr;
@@ -600,13 +729,18 @@ struct ScreenshotOverlay::Impl {
             return;
         }
         closing = true;
+        cancelCircleExit = (action == OverlayAction::Cancel || action == OverlayAction::PickColor);
+        if (cancelCircleExit && hasCursor) {
+            revealOriginGlobalX = cursorGlobalX;
+            revealOriginGlobalY = cursorGlobalY;
+        }
         dragging = false;
         pressedPending = false;
         pressOnToolbar = false;
         dragMode = DragMode::None;
         hoveredBtn = 0;
         overlayReveal.target(0.f);
-        if (action != OverlayAction::Cancel && action != OverlayAction::PickColor) {
+        if (!cancelCircleExit) {
             commitFlash.jump(1.f);
             commitFlash.target(0.f);
         } else {
@@ -977,8 +1111,76 @@ struct ScreenshotOverlay::Impl {
             return;
 
         const float alpha = clamp(overlayReveal.current, 0.f, 1.f);
-        const Color scrim = rgba(0.f, 0.f, 0.f, clamp(cfg.dimOpacity, 0.f, 0.92f) * alpha);
+        const float dimTarget = clamp(cfg.dimOpacity, 0.f, 0.92f);
+
+        const int outLeft = wo->logicalX;
+        const int outTop = wo->logicalY;
+        const int outW = wo->effectiveLogicalWidth();
+        const int outH = wo->effectiveLogicalHeight();
+
+        // Fast cursor-origin circular mask wave on enter and cancel-exit.
+        const float ox = static_cast<float>(revealOriginGlobalX - outLeft);
+        const float oy = static_cast<float>(revealOriginGlobalY - outTop);
+        const float maxR = hypot(max(fabs(ox), fabs(sw - ox)), max(fabs(oy), fabs(sh - oy))) + 6.f;
+
+        float stripAlpha = dimTarget;
+        float uiAlpha = alpha;
+        if (inst.circleMask) {
+            if (!closing && alpha < 0.995f) {
+                const float radiusT = min(1.f, alpha / 0.85f);
+                const float handoff = clamp((alpha - 0.80f) / 0.20f, 0.f, 1.f);
+                const float R = max(1.f, maxR * radiusT);
+                const float circleFillAlpha = dimTarget * (1.f - handoff);
+                // Exact compensating alpha so outside-cutout scrim stays constant during handoff.
+                stripAlpha = (dimTarget - circleFillAlpha) / max(0.001f, 1.f - circleFillAlpha);
+                const float rimAlpha = 0.78f * (1.f - radiusT);
+                inst.circleMask->setStyle({
+                    .fill = rgba(0.f, 0.f, 0.f, circleFillAlpha),
+                    .border = withAlpha(look.accent, rimAlpha),
+                    .radius = R,
+                    .softness = 2.f,
+                    .borderWidth = rimAlpha > 0.02f ? 2.5f : 0.f,
+                });
+                place(*inst.circleMask, ox - R, oy - R, R * 2.f, R * 2.f);
+                inst.circleMask->setVisible(true);
+                uiAlpha = clamp((alpha - 0.18f) / 0.82f, 0.f, 1.f);
+            } else if (closing && cancelCircleExit) {
+                const float R = max(0.f, maxR * alpha);
+                const float rimAlpha = 0.55f * (1.f - alpha) * min(1.f, alpha * 4.f);
+                inst.circleMask->setStyle({
+                    .fill = rgba(0.f, 0.f, 0.f, dimTarget),
+                    .border = withAlpha(look.accent, rimAlpha),
+                    .radius = R,
+                    .softness = 2.f,
+                    .borderWidth = rimAlpha > 0.02f ? 2.f : 0.f,
+                });
+                place(*inst.circleMask, ox - R, oy - R, R * 2.f, R * 2.f);
+                inst.circleMask->setVisible(R > 0.5f);
+                stripAlpha = 0.f;
+                uiAlpha = alpha * alpha;
+            } else {
+                inst.circleMask->setVisible(false);
+                stripAlpha = closing ? dimTarget * alpha : dimTarget;
+                uiAlpha = alpha;
+            }
+        } else {
+            stripAlpha = dimTarget * alpha;
+            uiAlpha = alpha;
+        }
+
+        const Color scrim = rgba(0.f, 0.f, 0.f, clamp(stripAlpha, 0.f, 0.92f));
         const auto layoutDim = [&](float hx0, float hy0, float hx1, float hy1) {
+            if (stripAlpha <= 0.002f) {
+                inst.dimTop->setVisible(false);
+                inst.dimBottom->setVisible(false);
+                inst.dimLeft->setVisible(false);
+                inst.dimRight->setVisible(false);
+                return;
+            }
+            inst.dimTop->setVisible(true);
+            inst.dimBottom->setVisible(true);
+            inst.dimLeft->setVisible(true);
+            inst.dimRight->setVisible(true);
             hx0 = clamp(hx0, 0.f, sw);
             hx1 = clamp(hx1, 0.f, sw);
             hy0 = clamp(hy0, 0.f, sh);
@@ -1016,10 +1218,6 @@ struct ScreenshotOverlay::Impl {
             }
         }
 
-        const int outLeft = wo->logicalX;
-        const int outTop = wo->logicalY;
-        const int outW = wo->effectiveLogicalWidth();
-        const int outH = wo->effectiveLogicalHeight();
         RectF activeSelBounds{};
         RectF activeToolbarBounds{};
 
@@ -1059,13 +1257,13 @@ struct ScreenshotOverlay::Impl {
                 activeSelBounds = {hx0, hy0, hx1, hy1};
 
                 // Subtle outward settle on enter for crisp osu!lazer arrival.
-                const float settle = (!closing && !hasSelection) ? (1.f - alpha) * 4.f : 0.f;
+                const float settle = (!closing && !hasSelection) ? (1.f - uiAlpha) * 3.f : 0.f;
                 const float bw = cfg.borderWidth;
-                const Color borderCol = withAlpha(look.accent, (isHoverPreview ? 0.92f : 1.f) * alpha);
+                const Color borderCol = withAlpha(look.accent, (isHoverPreview ? 0.92f : 1.f) * uiAlpha);
                 inst.selectionBorder->setBorder(borderCol, bw);
-                place(*inst.selectionBorder, hx0 - bw - settle, hy0 - bw - settle,
-                      (hx1 - hx0) + (bw + settle) * 2.f, (hy1 - hy0) + (bw + settle) * 2.f);
-                inst.selectionBorder->setVisible(alpha > 0.01f);
+                place(*inst.selectionBorder, snap(hx0 - bw - settle), snap(hy0 - bw - settle),
+                      snap((hx1 - hx0) + (bw + settle) * 2.f), snap((hy1 - hy0) + (bw + settle) * 2.f));
+                inst.selectionBorder->setVisible(uiAlpha > 0.01f);
 
                 // Crisp confirmation shutter flash inside the captured box during commit exit.
                 if (inst.flashBox) {
@@ -1093,8 +1291,8 @@ struct ScreenshotOverlay::Impl {
                     if (showHandles) {
                         inst.handles[i]->setFill(look.ink);
                         inst.handles[i]->setBorder(look.accent, 1.5f);
-                        inst.handles[i]->setOpacity(alpha);
-                        place(*inst.handles[i], round(hpos[i].first - hs * 0.5f), round(hpos[i].second - hs * 0.5f), hs,
+                        inst.handles[i]->setOpacity(uiAlpha);
+                        place(*inst.handles[i], snap(hpos[i].first - hs * 0.5f), snap(hpos[i].second - hs * 0.5f), hs,
                               hs);
                     }
                 }
@@ -1125,10 +1323,10 @@ struct ScreenshotOverlay::Impl {
                     if (inst.toolbarLayer) {
                         const float tbT = clamp(toolbarReveal.current, 0.f, 1.f);
                         inst.toolbarLayer->setPosition(0.f, round((1.f - tbT) * 8.f));
-                        inst.toolbarLayer->setOpacity(alpha * tbT);
+                        inst.toolbarLayer->setOpacity(uiAlpha * tbT);
                     }
                 } else if (inst.toolbarLayer) {
-                    inst.toolbarLayer->setOpacity(alpha * clamp(toolbarReveal.current, 0.f, 1.f));
+                    inst.toolbarLayer->setOpacity(uiAlpha * clamp(toolbarReveal.current, 0.f, 1.f));
                     if (!closing)
                         inst.toolbarLayer->setVisible(false);
                 }
@@ -1137,7 +1335,7 @@ struct ScreenshotOverlay::Impl {
                 // Dimensions + target badge.
                 const bool badgeOwner = !cursorOutput || inst.output == cursorOutput ||
                                         (gx0 >= outLeft && gx0 < outLeft + outW);
-                if (cfg.showDimensions && badgeOwner && alpha > 0.01f) {
+                if (cfg.showDimensions && badgeOwner && uiAlpha > 0.01f) {
                     LogicalRect lr{static_cast<int>(floor(gx0)), static_cast<int>(floor(gy0)),
                                    static_cast<int>(ceil(gx1) - floor(gx0)), static_cast<int>(ceil(gy1) - floor(gy0))};
                     const auto pxSize = computeOutputPixelSize(lr);
@@ -1164,7 +1362,7 @@ struct ScreenshotOverlay::Impl {
                         placeBadge(sw, sh, hx0 - bw, hy0 - bw, hx1 + bw, hy1 + bw, badgeW, badgeH, toolbarBounds);
                     place(*inst.badgeBox, round(bx), round(by), round(badgeW), round(badgeH));
                     inst.badgeLabel->setPosition(8.f, 5.f);
-                    inst.badgeBox->setOpacity(alpha);
+                    inst.badgeBox->setOpacity(uiAlpha);
                     inst.badgeBox->setVisible(true);
                 } else {
                     inst.badgeBox->setVisible(false);
@@ -1173,7 +1371,7 @@ struct ScreenshotOverlay::Impl {
         }
 
         // Bottom keycap shortcut hint bar (structured keycap badges + icons, auto-hides if crowded in confirm mode).
-        const bool wantHint = cfg.showDimensions && (!cursorOutput || inst.output == cursorOutput) && alpha > 0.01f;
+        const bool wantHint = cfg.showDimensions && (!cursorOutput || inst.output == cursorOutput) && uiAlpha > 0.01f;
         if (inst.hintBox) {
             if (wantHint) {
                 const int key = (int(mode) << 4) | ((confirming ? 1 : 0) << 2) | ((smartDetectActive ? 1 : 0) << 1) |
@@ -1223,9 +1421,9 @@ struct ScreenshotOverlay::Impl {
                 if (overlapsConfirm) {
                     inst.hintBox->setVisible(false);
                 } else {
-                    const float slideY = (1.f - alpha) * 14.f;
+                    const float slideY = (1.f - uiAlpha) * 12.f;
                     place(*inst.hintBox, hx, round(hyBase + slideY), round(inst.hintW), round(inst.hintH));
-                    inst.hintBox->setOpacity(alpha);
+                    inst.hintBox->setOpacity(uiAlpha);
                     inst.hintBox->setVisible(true);
                 }
             } else {
@@ -1235,7 +1433,7 @@ struct ScreenshotOverlay::Impl {
 
         updateLoupe(inst, r, sw, sh);
         if (inst.loupeBox && inst.loupeBox->visible())
-            inst.loupeBox->setOpacity(alpha);
+            inst.loupeBox->setOpacity(uiAlpha);
     }
 
     void prepareInstanceFrame(Instance &inst) {
@@ -1266,6 +1464,8 @@ struct ScreenshotOverlay::Impl {
             }
 
             const Color scrim = rgba(0.f, 0.f, 0.f, clamp(cfg.dimOpacity, 0.f, 0.92f));
+            inst.circleMask = child<RectNode>(*inst.root);
+            inst.circleMask->setVisible(false);
             inst.dimTop = box(*inst.root, scrim, 0.f);
             inst.dimBottom = box(*inst.root, scrim, 0.f);
             inst.dimLeft = box(*inst.root, scrim, 0.f);
@@ -1318,6 +1518,15 @@ struct ScreenshotOverlay::Impl {
             inst.surface->setSceneRoot(inst.root.get());
         }
 
+        if (!revealStarted && !closing) {
+            revealStarted = true;
+            if (reducedMotion())
+                overlayReveal.jump(1.f);
+            else {
+                overlayReveal.jump(0.f);
+                overlayReveal.target(1.f);
+            }
+        }
         updateInstanceVisuals(inst, r);
     }
 
@@ -1524,6 +1733,11 @@ struct ScreenshotOverlay::Impl {
             cursorGlobalX = gx;
             cursorGlobalY = gy;
             hasCursor = true;
+            if (!revealOriginLockedFromEnter && !closing && (!revealStarted || elapsed(overlayReveal.start) < 120.f)) {
+                revealOriginGlobalX = gx;
+                revealOriginGlobalY = gy;
+                revealOriginLockedFromEnter = true;
+            }
             updateSamplePixel();
             updateHoverDetection(true);
             setCursorShape(WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_CROSSHAIR);
@@ -1987,7 +2201,8 @@ struct ScreenshotOverlay::Impl {
         const bool red = reducedMotion();
         bool moving = false;
         const float prevRev = overlayReveal.current;
-        moving |= overlayReveal.advance(closing ? 135.f : 185.f, red, closing ? Ease::OutCubic : Ease::OutQuint);
+        const float revMs = closing ? (cancelCircleExit ? 155.f : 135.f) : 220.f;
+        moving |= overlayReveal.advance(revMs, red, closing ? Ease::OutCubic : Ease::OutQuint);
         if (overlayReveal.current != prevRev)
             moving = true;
 
@@ -2074,12 +2289,13 @@ void ScreenshotOverlay::begin(OverlayMode mode, const OverlayConfig &config, vec
     d->annotOverlayCache = {};
     d->annotDirty = false;
     d->commitFlash.jump(0.f);
+    d->revealStarted = false;
     if (reducedMotion()) {
         d->overlayReveal.jump(1.f);
         d->toolbarReveal.jump(1.f);
+        d->revealStarted = true;
     } else {
         d->overlayReveal.jump(0.f);
-        d->overlayReveal.target(1.f);
         d->toolbarReveal.jump(0.f);
     }
 
@@ -2096,10 +2312,24 @@ void ScreenshotOverlay::begin(OverlayMode mode, const OverlayConfig &config, vec
             d->toolbarReveal.target(1.f);
     }
 
-    // Seed cursor from WaylandSeat's last known output so hints/loupe know which output is active.
+    // Seed cursor & circular reveal origin from WaylandSeat's last known pointer position (or screen center).
     d->cursorOutput = preferredOutput ? preferredOutput : d->wayland.lastPointerOutput();
     if (!d->cursorOutput && !d->wayland.outputs().empty())
         d->cursorOutput = d->wayland.outputs().front().output;
+    d->cancelCircleExit = false;
+    d->revealOriginLockedFromEnter = false;
+    if (d->wayland.hasPointerPosition()) {
+        if (const auto *pwo = d->wayland.findOutputByWl(d->wayland.lastPointerOutput())) {
+            d->revealOriginGlobalX = pwo->logicalX + d->wayland.lastPointerX();
+            d->revealOriginGlobalY = pwo->logicalY + d->wayland.lastPointerY();
+        } else if (const auto *wo = d->wayland.findOutputByWl(d->cursorOutput)) {
+            d->revealOriginGlobalX = wo->logicalX + wo->effectiveLogicalWidth() * 0.5;
+            d->revealOriginGlobalY = wo->logicalY + wo->effectiveLogicalHeight() * 0.5;
+        }
+    } else if (const auto *wo = d->wayland.findOutputByWl(d->cursorOutput)) {
+        d->revealOriginGlobalX = wo->logicalX + wo->effectiveLogicalWidth() * 0.5;
+        d->revealOriginGlobalY = wo->logicalY + wo->effectiveLogicalHeight() * 0.5;
+    }
 
     for (const auto &out : d->wayland.outputs()) {
         if (!out.output || out.effectiveLogicalWidth() <= 0 || out.effectiveLogicalHeight() <= 0)
@@ -2184,6 +2414,50 @@ enum OcrBtnId : int {
     OcrPsmLine = 12,
     OcrPsmSparse = 13,
 };
+
+uint32_t hitTestResizeEdges(float px, float py, float sw, float sh) {
+    constexpr float m = 6.f;
+    const bool l = px < m;
+    const bool r = px >= sw - m;
+    const bool t = py < m;
+    const bool b = py >= sh - m;
+    if (t && l)
+        return XDG_TOPLEVEL_RESIZE_EDGE_TOP_LEFT;
+    if (t && r)
+        return XDG_TOPLEVEL_RESIZE_EDGE_TOP_RIGHT;
+    if (b && l)
+        return XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_LEFT;
+    if (b && r)
+        return XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_RIGHT;
+    if (t)
+        return XDG_TOPLEVEL_RESIZE_EDGE_TOP;
+    if (b)
+        return XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM;
+    if (l)
+        return XDG_TOPLEVEL_RESIZE_EDGE_LEFT;
+    if (r)
+        return XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+    return XDG_TOPLEVEL_RESIZE_EDGE_NONE;
+}
+
+uint32_t cursorForResizeEdges(uint32_t edges) {
+    switch (edges) {
+    case XDG_TOPLEVEL_RESIZE_EDGE_TOP:
+    case XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM:
+        return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NS_RESIZE;
+    case XDG_TOPLEVEL_RESIZE_EDGE_LEFT:
+    case XDG_TOPLEVEL_RESIZE_EDGE_RIGHT:
+        return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_EW_RESIZE;
+    case XDG_TOPLEVEL_RESIZE_EDGE_TOP_LEFT:
+    case XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_RIGHT:
+        return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NWSE_RESIZE;
+    case XDG_TOPLEVEL_RESIZE_EDGE_TOP_RIGHT:
+    case XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_LEFT:
+        return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NESW_RESIZE;
+    default:
+        return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
+    }
+}
 } // namespace
 
 struct OcrResultOverlay::Impl {
@@ -2193,8 +2467,6 @@ struct OcrResultOverlay::Impl {
     Callbacks cb;
 
     bool active = false;
-    bool closing = false;
-    bool closeFireCallback = true;
     bool keyboardFocused = false;
     bool loading = false;
     bool autoCopied = false;
@@ -2210,24 +2482,16 @@ struct OcrResultOverlay::Impl {
     OcrResult result;
     optional<LogicalRect> anchorRegion;
 
-    // Floating position & header-drag state (persisted across retries & re-OCRs!).
-    bool hasCustomPos = false;
-    bool draggingCard = false;
-    float dragOffX = 0.f, dragOffY = 0.f;
     float scrollY = 0.f;
     float maxScrollY = 0.f;
-    float cardX = 0.f, cardY = 0.f, cardW = 540.f, cardH = 420.f;
+    float winW = 540.f, winH = 450.f;
     float headerH = 46.f;
     float textBoxX = 0.f, textBoxY = 0.f, textBoxW = 508.f, textBoxH = 220.f;
     int hoveredBtn = 0;
     bool hoveredHeader = false;
     vector<HitBtn> hits;
-    InputRect lastInputRect{};
-    bool inputRegionCleared = false;
 
-    Tween cardReveal;
-
-    unique_ptr<OverlayLayerSurface> surface;
+    unique_ptr<FloatingToplevelSurface> surface;
     unique_ptr<Node> root;
     Image *thumbImg = nullptr;
     bool thumbUploaded = false;
@@ -2249,47 +2513,22 @@ struct OcrResultOverlay::Impl {
         surface.reset();
         hits.clear();
         keyboardFocused = false;
-        draggingCard = false;
-        lastInputRect = {};
-        inputRegionCleared = false;
     }
 
-    void completeCloseNow() {
-        if (!active && !closing)
-            return;
-        const bool fireCb = closeFireCallback;
-        active = false;
-        closing = false;
-        keyboardFocused = false;
-        draggingCard = false;
-        wayland.stopKeyRepeat();
-        DeferredCall::callLater([this, fireCb] {
-            destroySurface();
-            if (fireCb && cb.onClose)
-                cb.onClose();
-        });
-    }
-
+    // Destroying the xdg_toplevel lets Niri play its native window-close animation immediately.
     void closeDeferred(bool fireCallback) {
-        if (!active || closing)
+        if (!active)
             return;
-        wayland.stopKeyRepeat();
-        closeFireCallback = fireCallback;
-        draggingCard = false;
+        active = false;
+        keyboardFocused = false;
         hoveredBtn = 0;
         hoveredHeader = false;
-        if (reducedMotion()) {
-            completeCloseNow();
-            return;
-        }
-        closing = true;
-        if (surface && !inputRegionCleared) {
-            surface->setInputRegion({});
-            inputRegionCleared = true;
-            lastInputRect = {};
-        }
-        cardReveal.target(0.f);
-        requestRedraw();
+        wayland.stopKeyRepeat();
+        DeferredCall::callLater([this, fireCallback] {
+            destroySurface();
+            if (fireCallback && cb.onClose)
+                cb.onClose();
+        });
     }
 
     void requestRedraw() {
@@ -2348,8 +2587,7 @@ struct OcrResultOverlay::Impl {
             break;
         case OcrRecapture: {
             auto fn = cb.onRecapture;
-            closeFireCallback = false;
-            completeCloseNow();
+            closeDeferred(false);
             if (fn)
                 DeferredCall::callLater([fn = std::move(fn)] { fn(); });
             break;
@@ -2375,64 +2613,6 @@ struct OcrResultOverlay::Impl {
         }
     }
 
-    void computeCardPosition(float sw, float sh) {
-        constexpr float marginX = 14.f, topMin = 54.f, marginB = 14.f;
-        const float maxX = max(marginX, sw - cardW - marginX);
-        const float maxY = max(topMin, sh - cardH - marginB);
-        if (hasCustomPos) {
-            cardX = round(clamp(cardX, marginX, maxX));
-            cardY = round(clamp(cardY, topMin, maxY));
-            return;
-        }
-        // Smart initial placement: beside the captured region when room allows, else centered cleanly.
-        if (anchorRegion && anchorRegion->valid()) {
-            const auto *wo = wayland.findOutputByWl(targetOutput);
-            const float ax0 = static_cast<float>(anchorRegion->x - (wo ? wo->logicalX : 0));
-            const float ay0 = static_cast<float>(anchorRegion->y - (wo ? wo->logicalY : 0));
-            const float ax1 = ax0 + static_cast<float>(anchorRegion->width);
-            const float ay1 = ay0 + static_cast<float>(anchorRegion->height);
-            constexpr float gap = 18.f;
-            if (ax1 + gap + cardW + marginX <= sw) {
-                cardX = round(ax1 + gap);
-                cardY = round(clamp(ay0, topMin, maxY));
-                return;
-            }
-            if (ax0 - gap - cardW >= marginX) {
-                cardX = round(ax0 - gap - cardW);
-                cardY = round(clamp(ay0, topMin, maxY));
-                return;
-            }
-            if (ay1 + gap + cardH + marginB <= sh) {
-                cardX = round(clamp(ax0, marginX, maxX));
-                cardY = round(ay1 + gap);
-                return;
-            }
-        }
-        cardX = round(clamp((sw - cardW) * 0.5f, marginX, maxX));
-        cardY = round(clamp((sh - cardH) * 0.5f, topMin, maxY));
-    }
-
-    void syncInputRegion() {
-        if (!surface)
-            return;
-        if (closing) {
-            if (!inputRegionCleared) {
-                surface->setInputRegion({});
-                inputRegionCleared = true;
-                lastInputRect = {};
-            }
-            return;
-        }
-        inputRegionCleared = false;
-        const InputRect next{static_cast<int>(floor(cardX)), static_cast<int>(floor(cardY)),
-                             static_cast<int>(ceil(cardW)), static_cast<int>(ceil(cardH))};
-        if (next.x != lastInputRect.x || next.y != lastInputRect.y || next.width != lastInputRect.width ||
-            next.height != lastInputRect.height) {
-            surface->setInputRegion({next});
-            lastInputRect = next;
-        }
-    }
-
     void renderScene() {
         if (!active || !surface)
             return;
@@ -2451,10 +2631,11 @@ struct OcrResultOverlay::Impl {
             thumbUploaded = false;
         }
         hits.clear();
+        winW = sw;
+        winH = sh;
         root = make_unique<Node>();
         place(*root, 0.f, 0.f, sw, sh);
 
-        cardW = min(560.f, max(360.f, sw - 40.f));
         const bool hasBanner = (!loading && !result.ok && !result.error.empty()) || (!loading && !result.hint.empty());
         headerH = 46.f;
         const float previewH = thumbnail.empty() ? 0.f : 60.f;
@@ -2462,40 +2643,20 @@ struct OcrResultOverlay::Impl {
         const float retryH = 36.f;
         const float footerH = 46.f;
         const float pad = 16.f;
-        textBoxW = cardW - pad * 2.f;
-        textBoxH = clamp(sh * 0.30f, 150.f, 280.f);
-        cardH = headerH + (previewH > 0 ? previewH + 10.f : 0.f) + (bannerH > 0 ? bannerH + 8.f : 0.f) + textBoxH +
-                retryH + footerH + pad * 2.f + 14.f;
-        cardH = min(cardH, sh - 72.f);
-        computeCardPosition(sw, sh);
-        syncInputRegion();
-
-        const float alpha = clamp(cardReveal.current, 0.f, 1.f);
-        const float slideY = (1.f - alpha) * (closing ? 10.f : 14.f);
-        const float drawX = cardX;
-        const float drawY = round(cardY + slideY);
-
-        // Elevation drop shadow without a fullscreen backdrop scrim — desktop stays live & clickable!
-        auto *shadow = child<RectNode>(*root);
-        shadow->setStyle({.fill = rgba(0.f, 0.f, 0.f, look.light ? 0.26f : 0.56f),
-                          .radius = 0.f,
-                          .softness = 20.f,
-                          .outerShadow = true});
-        place(*shadow, drawX, drawY, cardW, cardH);
-        shadow->setOpacity(alpha);
+        textBoxW = max(120.f, sw - pad * 2.f);
+        textBoxH = max(84.f, sh - headerH - (previewH > 0 ? previewH + 10.f : 0.f) -
+                                 (bannerH > 0 ? bannerH + 8.f : 0.f) - retryH - footerH - pad * 2.f - 14.f);
 
         auto *card = box(*root, look.surface, 0.f);
         const Color borderTone =
-            keyboardFocused ? withAlpha(look.accent, 0.80f) : withAlpha(look.ink, look.light ? 0.18f : 0.24f);
+            keyboardFocused ? withAlpha(look.accent, 0.65f) : withAlpha(look.ink, look.light ? 0.14f : 0.18f);
         card->setBorder(borderTone, 1.f);
-        place(*card, drawX, drawY, cardW, cardH);
-        card->setOpacity(alpha);
+        place(*card, 0.f, 0.f, sw, sh);
 
-        // Draggable floating window header bar (sharp osu!lazer style).
+        // Native-draggable floating window header bar (sharp osu!lazer style).
         auto *hdr = box(*card, look.headerFill, 0.f);
-        place(*hdr, 0.f, 0.f, cardW, headerH);
-        auto *grip = glyphIcon(*hdr, "grip-horizontal", 15.f,
-                               hoveredHeader || draggingCard ? look.accent : withAlpha(look.muted, 0.72f));
+        place(*hdr, 0.f, 0.f, sw, headerH);
+        auto *grip = glyphIcon(*hdr, "grip-horizontal", 15.f, hoveredHeader ? look.accent : withAlpha(look.muted, 0.72f));
         grip->measure(r);
         grip->setPosition(12.f, round((headerH - grip->height()) * 0.5f));
         auto *hIcon = glyphIcon(*hdr, "text-recognition", 17.f, look.accent);
@@ -2509,20 +2670,24 @@ struct OcrResultOverlay::Impl {
         auto *chipLbl = label(*hdr, chipText, 11.f, look.muted, FontWeight::Medium);
         chipLbl->measure(r);
         const float chipW = chipLbl->width() + 16.f;
-        const float chipX = cardW - 46.f - chipW;
-        auto *chipBox = box(*hdr, look.controlSurface, 4.f);
-        place(*chipBox, round(chipX), round((headerH - 24.f) * 0.5f), round(chipW), 24.f);
-        chipLbl->setPosition(round(chipX + 8.f), round((headerH - chipLbl->height()) * 0.5f));
-        chipLbl->setZIndex(2);
+        const float chipX = sw - 46.f - chipW;
+        if (chipX > 155.f) {
+            auto *chipBox = box(*hdr, look.controlSurface, 4.f);
+            place(*chipBox, round(chipX), round((headerH - 24.f) * 0.5f), round(chipW), 24.f);
+            chipLbl->setPosition(round(chipX + 8.f), round((headerH - chipLbl->height()) * 0.5f));
+            chipLbl->setZIndex(2);
+        } else {
+            chipLbl->setVisible(false);
+        }
 
         // Close button.
         const bool closeHov = hoveredBtn == OcrClose;
         auto *closeBtn = box(*hdr, closeHov ? actionHoverColor(look) : transparent, 4.f);
-        place(*closeBtn, cardW - 39.f, 7.f, 32.f, 32.f);
+        place(*closeBtn, sw - 39.f, 7.f, 32.f, 32.f);
         auto *closeG = glyphIcon(*closeBtn, "x", 16.f, look.ink);
         closeG->measure(r);
         closeG->setPosition(round((32.f - closeG->width()) * 0.5f), round((32.f - closeG->height()) * 0.5f));
-        hits.push_back({cardX + cardW - 39.f, cardY + 7.f, 32.f, 32.f, OcrClose});
+        hits.push_back({sw - 39.f, 7.f, 32.f, 32.f, OcrClose});
 
         float y = headerH + pad;
 
@@ -2547,6 +2712,7 @@ struct OcrResultOverlay::Impl {
             else
                 snprintf(meta, sizeof(meta), "区域 %d × %d  ·  识别未完成", srcW, srcH);
             auto *m1 = label(*strip, meta, 12.f, look.ink, FontWeight::Medium);
+            m1->setMaxWidth(max(80.f, textBoxW - 112.f));
             alignText(r, *m1, 104.f, 21.f);
 
             const bool showCopied = !loading && result.ok && !result.text.empty() && (autoCopied || copiedFlash);
@@ -2554,9 +2720,10 @@ struct OcrResultOverlay::Impl {
                 loading ? "正在预处理并调用引擎，请稍候"
                 : !result.ok ? "请检查引擎配置或切换识别模式"
                 : result.text.empty() ? "未在当前选区中检测到文字，可尝试切换 PSM 模式重试"
-                : (showCopied ? "已复制到剪贴板 · 可拖动标题栏悬浮对照" : "拖动标题栏可移动 · 聚焦后按 Ctrl+C 复制");
+                : (showCopied ? "已复制到剪贴板 · 独立悬浮窗可拖动与缩放" : "拖动标题栏移动 · 边缘缩放 · Ctrl+C 复制");
             const Color subCol = showCopied ? look.success : look.muted;
             auto *m2 = label(*strip, subTxt, 11.f, subCol);
+            m2->setMaxWidth(max(80.f, textBoxW - 112.f));
             alignText(r, *m2, 104.f, 41.f);
             y += previewH + 10.f;
         }
@@ -2575,8 +2742,8 @@ struct OcrResultOverlay::Impl {
         }
 
         // Scrollable recognized text well.
-        textBoxX = cardX + pad;
-        textBoxY = cardY + y;
+        textBoxX = pad;
+        textBoxY = y;
         auto *well = box(*card, inputWellSurface(look), cardRadius);
         well->setBorder(withAlpha(look.ink, look.light ? 0.12f : 0.14f), 1.f);
         well->setClipChildren(true);
@@ -2591,7 +2758,7 @@ struct OcrResultOverlay::Impl {
         bodyLbl->setFontSize(13.5f);
         bodyLbl->setColor(txtCol);
         bodyLbl->setMaxLines(0);
-        bodyLbl->setMaxWidth(textBoxW - 24.f);
+        bodyLbl->setMaxWidth(max(80.f, textBoxW - 24.f));
         bodyLbl->setText(displayText);
         bodyLbl->measure(r);
         maxScrollY = max(0.f, bodyLbl->height() + 24.f - textBoxH);
@@ -2627,7 +2794,7 @@ struct OcrResultOverlay::Impl {
             place(*pill, round(px), round(y + 2.f), pw, 26.f);
             auto *pl = label(*pill, ps.title, 11.5f, fg, activePill ? FontWeight::SemiBold : FontWeight::Normal);
             alignText(r, *pl, pw * 0.5f, 13.f, true);
-            hits.push_back({cardX + px, cardY + y + 2.f, pw, 26.f, ps.id});
+            hits.push_back({px, y + 2.f, pw, 26.f, ps.id});
             px += pw + 6.f;
         }
 
@@ -2636,19 +2803,25 @@ struct OcrResultOverlay::Impl {
         auto *langMeasure = label(*card, langTxt, 11.5f, look.ink);
         langMeasure->measure(r);
         const float lw = min(170.f, langMeasure->width() + 24.f);
-        const float lx = cardW - pad - lw;
-        const bool langHov = hoveredBtn == OcrLangCycle;
-        auto *langBtn = box(*card, langHov ? actionHoverColor(look) : look.controlSurface, 4.f);
-        place(*langBtn, round(lx), round(y + 2.f), round(lw), 26.f);
-        langMeasure->setPosition(round(lx + 12.f), round(y + 2.f + (26.f - langMeasure->height()) * 0.5f));
-        langMeasure->setZIndex(2);
-        hits.push_back({cardX + lx, cardY + y + 2.f, lw, 26.f, OcrLangCycle});
+        const float lx = sw - pad - lw;
+        if (lx >= px + 6.f) {
+            const bool langHov = hoveredBtn == OcrLangCycle;
+            auto *langBtn = box(*card, langHov ? actionHoverColor(look) : look.controlSurface, 4.f);
+            place(*langBtn, round(lx), round(y + 2.f), round(lw), 26.f);
+            langMeasure->setPosition(round(lx + 12.f), round(y + 2.f + (26.f - langMeasure->height()) * 0.5f));
+            langMeasure->setZIndex(2);
+            hits.push_back({lx, y + 2.f, lw, 26.f, OcrLangCycle});
+        } else {
+            langMeasure->setVisible(false);
+        }
 
         y += retryH + 6.f;
 
         // Footer actions.
         float fx = pad;
         auto addFooterBtn = [&](int id, const char *glyph, const char *text, bool primary, bool disabled, float w) {
+            if (fx + w > sw - pad + 2.f)
+                return;
             const bool hov = !disabled && hoveredBtn == id;
             Color bg = primary ? (hov ? blendColor(look.accent, hex("#FFFFFF"), 0.12f) : look.accent)
                                : (hov ? actionHoverColor(look) : actionSurface(look));
@@ -2665,7 +2838,7 @@ struct OcrResultOverlay::Impl {
             auto *tl = label(*b, text, 12.5f, fg, FontWeight::SemiBold);
             alignText(r, *tl, 32.f, 18.f);
             if (!disabled)
-                hits.push_back({cardX + fx, cardY + y, w, 36.f, id});
+                hits.push_back({fx, y, w, 36.f, id});
             fx += w + 8.f;
         };
 
@@ -2680,17 +2853,17 @@ struct OcrResultOverlay::Impl {
     }
 
     bool inHeaderDragArea(float px, float py) const {
-        return px >= cardX && px < cardX + cardW - 44.f && py >= cardY && py < cardY + headerH;
+        return px >= 6.f && px < winW - 44.f && py >= 6.f && py < headerH;
     }
 
     bool handlePointer(const PointerEvent &e) {
-        if (!active || closing || !surface || e.surface != surface->wlSurface())
+        if (!active || !surface || e.surface != surface->wlSurface())
             return false;
         const float px = static_cast<float>(e.sx);
         const float py = static_cast<float>(e.sy);
 
         if (e.type == PointerEvent::Type::Leave) {
-            if (!draggingCard && (hoveredBtn != 0 || hoveredHeader)) {
+            if (hoveredBtn != 0 || hoveredHeader) {
                 hoveredBtn = 0;
                 hoveredHeader = false;
                 requestRedraw();
@@ -2707,14 +2880,6 @@ struct OcrResultOverlay::Impl {
             return true;
         }
         if (e.type == PointerEvent::Type::Motion || e.type == PointerEvent::Type::Enter) {
-            if (draggingCard) {
-                cardX = px - dragOffX;
-                cardY = py - dragOffY;
-                hasCustomPos = true;
-                wayland.setCursorShape(0, WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRABBING);
-                requestRedraw();
-                return true;
-            }
             int hov = 0;
             for (const auto &hb : hits) {
                 if (hb.contains(px, py)) {
@@ -2722,10 +2887,13 @@ struct OcrResultOverlay::Impl {
                     break;
                 }
             }
-            const bool hdrHov = hov == 0 && inHeaderDragArea(px, py);
-            wayland.setCursorShape(0, hov != 0 ? WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER
-                                     : hdrHov  ? WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRAB
-                                               : WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
+            const uint32_t edges = hov == 0 ? hitTestResizeEdges(px, py, winW, winH) : XDG_TOPLEVEL_RESIZE_EDGE_NONE;
+            const bool hdrHov = hov == 0 && edges == XDG_TOPLEVEL_RESIZE_EDGE_NONE && inHeaderDragArea(px, py);
+            const uint32_t cursor = hov != 0 ? WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER
+                                  : edges != XDG_TOPLEVEL_RESIZE_EDGE_NONE ? cursorForResizeEdges(edges)
+                                  : hdrHov ? WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRAB
+                                           : WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
+            wayland.setCursorShape(0, cursor);
             if (hov != hoveredBtn || hdrHov != hoveredHeader) {
                 hoveredBtn = hov;
                 hoveredHeader = hdrHov;
@@ -2733,31 +2901,24 @@ struct OcrResultOverlay::Impl {
             }
             return true;
         }
-        if (e.type == PointerEvent::Type::Button && e.button == BTN_LEFT) {
-            if (e.pressed) {
-                for (const auto &hb : hits) {
-                    if (hb.contains(px, py)) {
-                        handleButton(hb.id);
-                        return true;
-                    }
+        if (e.type == PointerEvent::Type::Button && e.button == BTN_LEFT && e.pressed) {
+            for (const auto &hb : hits) {
+                if (hb.contains(px, py)) {
+                    handleButton(hb.id);
+                    return true;
                 }
-                if (inHeaderDragArea(px, py)) {
-                    draggingCard = true;
-                    dragOffX = px - cardX;
-                    dragOffY = py - cardY;
-                    wayland.setCursorShape(0, WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRABBING);
-                    requestRedraw();
-                }
-                return true;
-            } else {
-                if (draggingCard) {
-                    draggingCard = false;
-                    wayland.setCursorShape(0, inHeaderDragArea(px, py) ? WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRAB
-                                                                       : WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
-                    requestRedraw();
-                }
+            }
+            const uint32_t serial = e.serial != 0 ? e.serial : wayland.lastInputSerial();
+            const uint32_t edges = hitTestResizeEdges(px, py, winW, winH);
+            if (edges != XDG_TOPLEVEL_RESIZE_EDGE_NONE) {
+                surface->beginResize(serial, edges);
                 return true;
             }
+            if (inHeaderDragArea(px, py)) {
+                surface->beginMove(serial);
+                return true;
+            }
+            return true;
         }
         return true;
     }
@@ -2769,13 +2930,13 @@ struct OcrResultOverlay::Impl {
             keyboardFocused = entered;
             if (!entered)
                 wayland.stopKeyRepeat();
-            if (active && !closing)
+            if (active)
                 requestRedraw();
         }
     }
 
     bool handleKeyboard(const KeyboardEvent &e) {
-        if (!active || closing || !keyboardFocused)
+        if (!active || !keyboardFocused)
             return false;
         if (!e.pressed)
             return true;
@@ -2815,31 +2976,15 @@ struct OcrResultOverlay::Impl {
     void tick() {
         if (!active)
             return;
-        const bool red = reducedMotion();
-        bool dirty = false;
-        const float prevRev = cardReveal.current;
-        dirty |= cardReveal.advance(closing ? 130.f : 185.f, red, closing ? Ease::OutCubic : Ease::OutQuint);
-        if (cardReveal.current != prevRev)
-            dirty = true;
-        if (closing && cardReveal.current <= 0.01f) {
-            completeCloseNow();
-            return;
-        }
         if (copiedFlash && micros() >= copiedFlashUntil) {
             copiedFlash = false;
-            dirty = true;
-        }
-        if (dirty)
             requestRedraw();
+        }
     }
 
     int timeoutMs() const {
         if (!active)
             return -1;
-        if (closing)
-            return reducedMotion() ? 0 : 16;
-        if (!reducedMotion() && cardReveal.current != cardReveal.to)
-            return 16;
         if (copiedFlash) {
             const long long remain = copiedFlashUntil - micros();
             return remain <= 0 ? 0 : static_cast<int>((remain + 999) / 1000);
@@ -2870,15 +3015,13 @@ void OcrResultOverlay::openLoading(wl_output *targetOutput, PixelImage thumbnail
     if (!resolved)
         return;
 
-    const bool reuseSurface = d->active && !d->closing && d->surface && d->targetOutput == resolved;
+    const bool reuseSurface = d->active && d->surface;
     if (!reuseSurface) {
         d->destroySurface();
         d->targetOutput = resolved;
-        d->hasCustomPos = false;
     }
 
     d->active = true;
-    d->closing = false;
     d->loading = true;
     d->autoCopied = false;
     d->copiedFlash = false;
@@ -2893,23 +3036,11 @@ void OcrResultOverlay::openLoading(wl_output *targetOutput, PixelImage thumbnail
     d->scrollY = 0.f;
     d->hoveredBtn = 0;
     d->hoveredHeader = false;
-    d->draggingCard = false;
 
     if (!reuseSurface) {
-        if (reducedMotion()) {
-            d->cardReveal.jump(1.f);
-        } else {
-            d->cardReveal.jump(0.f);
-            d->cardReveal.target(1.f);
-        }
-        OverlayLayerOpts opts{
-            .layer = ZWLR_LAYER_SHELL_V1_LAYER_TOP,
-            .keyboard = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND,
-            .exclusiveZone = 0,
-        };
-        d->surface = make_unique<OverlayLayerSurface>(
-            d->wayland, d->rc, d->targetOutput, "afloat-native-ocr",
-            [this](uint32_t, uint32_t) { d->requestRedraw(); }, function<void()>{}, opts);
+        d->surface = make_unique<FloatingToplevelSurface>(
+            d->wayland, d->rc, d->targetOutput, "afloat-ocr", "OCR 悬浮窗", 540, 450, 380, 320,
+            [this](uint32_t, uint32_t) { d->requestRedraw(); }, [this]() { d->closeDeferred(true); });
         d->surface->setPrepareFrameCallback([this](bool, bool) { d->renderScene(); });
         if (!d->surface->initialize()) {
             d->active = false;
@@ -2921,7 +3052,7 @@ void OcrResultOverlay::openLoading(wl_output *targetOutput, PixelImage thumbnail
 }
 
 void OcrResultOverlay::applyResult(const OcrResult &result, bool autoCopied) {
-    if (!d->active || d->closing)
+    if (!d->active)
         return;
     d->loading = false;
     d->result = result;
@@ -2933,7 +3064,6 @@ void OcrResultOverlay::applyResult(const OcrResult &result, bool autoCopied) {
 void OcrResultOverlay::close() {
     d->wayland.stopKeyRepeat();
     d->active = false;
-    d->closing = false;
     d->destroySurface();
 }
 
@@ -2946,8 +3076,8 @@ bool OcrResultOverlay::onKeyboardEvent(const KeyboardEvent &event) { return d->h
 void OcrResultOverlay::onKeyboardFocus(wl_surface *surface, bool entered) { d->handleKeyboardFocus(surface, entered); }
 
 void OcrResultOverlay::onOutputRemoved(wl_output *output) {
-    if (d->active && d->targetOutput == output)
-        d->closeDeferred(true);
+    if (d->targetOutput == output)
+        d->targetOutput = nullptr;
 }
 
 void OcrResultOverlay::tick() { d->tick(); }
