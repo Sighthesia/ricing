@@ -168,13 +168,12 @@ struct SidebarShell::Impl {
     int bottomOrderCounter = 0;
 
     // Motion & scroll state.
-    Tween reveal{}, railW{}, scrollT{}, waveT{};
+    Tween reveal{}, railW{}, waveT{};
+    LazerScroll scrollT{};
     Tween vpBoxTopT{}, vpBoxBotT{}, vpBoxAlphaT{};
     vector<Tween> railSubT;
     launcher::Trail railTrail{};
     float maxScroll = 0.f;
-    float scrollDuration = scrollMs;
-    long long reboundAt = 0;
     float followBottom = 0.f;
     bool hasFollowBottom = false;
     float px = -1.f, py = -1.f;
@@ -553,7 +552,6 @@ struct SidebarShell::Impl {
         searchCacheDirty = true;
         crossHighlight = -1;
         collapsedSearchGroups.clear();
-        reboundAt = 0;
         scrollT.jump(0.f);
         if (foldedQ.empty() && hadQuery) {
             for (int i = 0; i < int(collapseStores.size()); ++i) {
@@ -578,7 +576,6 @@ struct SidebarShell::Impl {
             collapseStores[size_t(i)].clearSearchOverrides();
             syncSectionTweensFromCollapse(i);
         }
-        reboundAt = 0;
         scrollT.jump(0.f);
         delegate.onSearchQueryChanged("");
         if (keepFocus) {
@@ -1346,11 +1343,8 @@ struct SidebarShell::Impl {
             immediateBody->setVisible(true);
             const float totalLen = buildCrossPageResults(*immediateBody, r, viewH, topChromeH);
             maxScroll = max(0.f, totalLen - viewH);
-            if (!reboundAt && scrollT.to > maxScroll) {
-                scrollDuration = 260.f;
-                scrollT.target(maxScroll);
+            if (scrollT.current > maxScroll || scrollT.to > maxScroll || scrollT.current < 0.f || scrollT.to < 0.f)
                 moving = true;
-            }
             place(*immediateBody, 0.f, -round(scrollT.current), kContentW, max(viewH, totalLen));
         } else if (meta.retainedBody) {
             scrollClip->setClipChildren(true);
@@ -1361,11 +1355,8 @@ struct SidebarShell::Impl {
                 delegate.layoutRetainedPage(pageIdx, *retainedHost, r, viewH, scrollT.current, foldedQ, dummyMoving);
             moving |= dummyMoving;
             maxScroll = max(0.f, totalLen - viewH);
-            if (!reboundAt && scrollT.to > maxScroll) {
-                scrollDuration = 260.f;
-                scrollT.target(maxScroll);
+            if (scrollT.current > maxScroll || scrollT.to > maxScroll || scrollT.current < 0.f || scrollT.to < 0.f)
                 moving = true;
-            }
             place(*retainedHost, 0.f, -round(scrollT.current), kContentW, max(viewH, totalLen));
         } else {
             scrollClip->setClipChildren(!meta.allowUnclippedContent);
@@ -1376,11 +1367,8 @@ struct SidebarShell::Impl {
             followBottom = 0.f;
             const float totalLen = delegate.buildImmediatePage(pageIdx, *immediateBody, r, viewH, foldedQ);
             maxScroll = max(0.f, totalLen - viewH);
-            if (!reboundAt && scrollT.to > maxScroll) {
-                scrollDuration = 260.f;
-                scrollT.target(maxScroll);
+            if (scrollT.current > maxScroll || scrollT.to > maxScroll || scrollT.current < 0.f || scrollT.to < 0.f)
                 moving = true;
-            }
             if (hasFollowBottom) {
                 const float next = clamp(followBottom + 12.f - viewH, 0.f, maxScroll);
                 if (next > scrollT.current)
@@ -1587,17 +1575,8 @@ struct SidebarShell::Impl {
         }
         const bool crossModeNow = isCrossPageSearch(delegate.pageCount(), !foldedQ.empty(), scope);
         const bool isRetainedNow = !crossModeNow && delegate.pageMeta(pageIdx).retainedBody;
-        if (reboundAt) {
-            if (elapsed(reboundAt) >= 80.f) {
-                scrollT.target(clamp(scrollT.to, 0.f, maxScroll));
-                reboundAt = 0;
-                scrollDuration = 260.f;
-            } else {
-                moving = true;
-            }
-        }
-        if (scrollT.to != scrollT.current) {
-            moving |= scrollT.advance(scrollDuration, reduce, Ease::OutQuint);
+        if (scrollT.advance(maxScroll, reduce)) {
+            moving = true;
             if (!isRetainedNow)
                 dirty = true;
         }
@@ -1655,11 +1634,8 @@ struct SidebarShell::Impl {
             const float totalLen =
                 delegate.layoutRetainedPage(pageIdx, *retainedHost, renderer, viewH, scrollT.current, foldedQ, moving);
             maxScroll = max(0.f, totalLen - viewH);
-            if (!reboundAt && scrollT.to > maxScroll) {
-                scrollDuration = 260.f;
-                scrollT.target(maxScroll);
+            if (scrollT.current > maxScroll || scrollT.to > maxScroll || scrollT.current < 0.f || scrollT.to < 0.f)
                 moving = true;
-            }
             place(*retainedHost, 0.f, -round(scrollT.current), kContentW, max(viewH, totalLen));
             const bool showThumb = maxScroll > 0.5f;
             scrollThumb->setVisible(showThumb);
@@ -1777,19 +1753,11 @@ struct SidebarShell::Impl {
             return;
         }
 
-        // Unified rubber-band edge overscroll.
-        const float base = reboundAt ? scrollT.current : scrollT.to;
-        const bool edge = delta > 0.f ? (maxScroll - scrollT.current <= 80.f) : (scrollT.current <= 80.f);
-        reboundAt = 0;
-        scrollDuration = scrollMs;
-        if (edge && !col.reduce) {
-            const float stretch = fabsf(base - clamp(base, 0.f, maxScroll));
-            scrollT.target(clamp(base + delta * (1.f - unit(stretch / 88.f)), -88.f, maxScroll + 88.f));
-            scrollDuration = 80.f;
-            reboundAt = micros();
-        } else {
-            scrollT.target(clamp(base + delta, 0.f, maxScroll));
-        }
+        // osu!lazer (osu-framework ScrollContainer) two-stage exponential scroll & overscroll.
+        const bool isPrecise =
+            e.axisSource == WL_POINTER_AXIS_SOURCE_FINGER || e.axisSource == WL_POINTER_AXIS_SOURCE_CONTINUOUS;
+        const double decay = isPrecise ? LazerScroll::kDecayPrecise : LazerScroll::kDecayScroll;
+        scrollT.scrollTo(scrollT.to + delta, col.reduce, decay, maxScroll, true);
         self.requestUpdate();
     }
 
@@ -1876,7 +1844,6 @@ struct SidebarShell::Impl {
                             c.flash.restart(col.reduce);
                     if (chip < 0) {
                         scope.all = true;
-                        reboundAt = 0;
                         scrollT.jump(0.f);
                         dirty = true;
                     } else {
@@ -1884,7 +1851,6 @@ struct SidebarShell::Impl {
                         if (chip != pageIdx)
                             self.selectPageIndex(chip, false);
                         else {
-                            reboundAt = 0;
                             scrollT.jump(0.f);
                             dirty = true;
                         }
@@ -2235,7 +2201,6 @@ void SidebarShell::open(string_view pageKey) {
     d->pageIdx = pageIndexOf(pageKey);
     d->closing = d->finished = false;
     d->scrollT.jump(0.f);
-    d->reboundAt = 0;
     d->searchInput->setValue("");
     d->searchCaret.reset();
     d->rawQuery.clear();
@@ -2291,7 +2256,6 @@ void SidebarShell::selectPageIndex(int next, bool clearSearchFlag) {
         d->scope = defaultSearchScope(n, d->pageIdx);
     if (d->editorOwner != EditorOwner::TopSearch)
         d->releaseEditor();
-    d->reboundAt = 0;
     d->scrollT.jump(0.f);
     d->jumpedSectionKey.clear();
     d->jumpedSeen = false;
@@ -2379,13 +2343,11 @@ float SidebarShell::scrollTargetY() const { return d->scrollT.to; }
 float SidebarShell::maxScrollY() const { return d->maxScroll; }
 
 void SidebarShell::setScrollTarget(float y, bool instant) {
-    d->reboundAt = 0;
-    d->scrollDuration = scrollMs;
     const float clamped = clamp(y, 0.f, max(0.f, d->maxScroll));
     if (instant)
         d->scrollT.jump(clamped);
     else
-        d->scrollT.target(clamped);
+        d->scrollT.scrollTo(clamped, d->col.reduce, LazerScroll::kDecayJump, d->maxScroll, false);
     requestUpdate();
 }
 

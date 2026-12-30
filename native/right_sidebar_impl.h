@@ -340,7 +340,7 @@ struct RightSidebar::Impl : sidebar::SidebarDelegate, TextInputClient {
     SubDrawerKind drawerKind = SubDrawerKind::None;
     SubDrawerKind closingDrawerKind = SubDrawerKind::None;
     Tween drawerT{};
-    Tween drawerScrollT{};
+    lazer::LazerScroll drawerScrollT{};
     float drawerMaxScroll = 0.f;
     Audio::Kind routeStreamKind = Audio::Stream;
     uint32_t routeStreamId = 0;

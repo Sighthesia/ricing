@@ -1866,8 +1866,6 @@ void RightSidebar::Impl::buildSubDrawer(Node &contentNode, Renderer &r, float to
         totalH = buildBtDetailDrawer(*drawerScrollBody, r, w);
 
     drawerMaxScroll = max(0.f, totalH + 24.f - bodyH);
-    if (drawerScrollT.to > drawerMaxScroll || drawerScrollT.current > drawerMaxScroll)
-        drawerScrollT.jump(drawerMaxScroll);
     place(*drawerScrollBody, 12.f, 12.f - drawerScrollT.current, w, max(bodyH, totalH + 24.f));
 
     originX = savedOx;

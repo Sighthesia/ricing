@@ -302,4 +302,89 @@ struct Spring {
     }
 };
 
+// Matches ppy/osu-framework ScrollContainer<T> two-stage exponential scroll & overscroll physics.
+struct LazerScroll {
+    static constexpr float kClampExtension = 500.f;
+    static constexpr double kDecayClamp = 0.012;
+    static constexpr double kDecayScroll = 0.01;
+    static constexpr double kDecayPrecise = 0.05;
+    static constexpr double kDecayJump = 0.01;
+
+    float current = 0.f;
+    float to = 0.f;
+    double decay = kDecayScroll;
+    long long lastUs = 0;
+
+    static float clampRange(float value, float maxScroll, float extension = 0.f) {
+        const float upper = std::max(0.f, maxScroll);
+        return std::clamp(value, -extension, upper + extension);
+    }
+
+    void jump(float value) {
+        current = to = value;
+        lastUs = 0;
+    }
+
+    void scrollTo(float value, bool reduce = false, double distanceDecay = kDecayJump, float maxScroll = 0.f,
+                  bool allowOverscroll = true) {
+        const float ext = (allowOverscroll && !reduce) ? kClampExtension : 0.f;
+        to = clampRange(value, maxScroll, ext);
+        if (reduce) {
+            current = to;
+            lastUs = 0;
+            return;
+        }
+        if (lastUs == 0)
+            lastUs = micros();
+        decay = distanceDecay;
+    }
+
+    bool advance(float maxScroll, bool reduce) {
+        const float upper = std::max(0.f, maxScroll);
+        if (reduce) {
+            const float clamped = std::clamp(to, 0.f, upper);
+            const bool changed = clamped != current || clamped != to;
+            current = to = clamped;
+            lastUs = 0;
+            return changed;
+        }
+
+        const bool outCurrent = current < 0.f || current > upper;
+        const bool outTarget = to < -0.01f || to > upper + 0.01f;
+        if (current == to && !outCurrent && !outTarget) {
+            lastUs = 0;
+            return false;
+        }
+
+        const long long now = micros();
+        double dtMs = lastUs ? (now - lastUs) * 0.001 : 16.0;
+        lastUs = now;
+        if (dtMs <= 0.0)
+            return true;
+        dtMs = std::min(dtMs, 50.0);
+
+        double localDecay = decay;
+        if (outCurrent && outTarget) {
+            to = clampRange(to, upper, kClampExtension);
+            if ((current < to && to < 0.f) || (current > to && to > upper))
+                localDecay = kDecayClamp * 2.0;
+
+            const float clampedTo = clampRange(to, upper);
+            to = float(clampedTo + (to - clampedTo) * std::exp(-kDecayClamp * dtMs));
+            if (std::fabs(clampedTo - to) < 0.05f)
+                to = clampedTo;
+        }
+
+        current = float(to + (current - to) * std::exp(-localDecay * dtMs));
+        if (std::fabs(current - to) < 0.05f)
+            current = to;
+
+        const bool stillOut = (current < 0.f || current > upper) || (to < -0.01f || to > upper + 0.01f);
+        const bool active = current != to || stillOut;
+        if (!active)
+            lastUs = 0;
+        return active;
+    }
+};
+
 } // namespace lazer

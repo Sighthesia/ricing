@@ -803,8 +803,8 @@ void RightSidebar::Impl::onPrepareBegin(bool &movingOut, bool &needRebuild) {
             needRebuild = true;
         }
     }
-    if (drawerScrollT.to != drawerScrollT.current) {
-        movingOut |= drawerScrollT.advance(scrollMs, reduce, Ease::OutQuint);
+    if (drawerScrollT.advance(drawerMaxScroll, reduce)) {
+        movingOut = true;
         needRebuild = true;
     }
     if (drawerT.to != drawerT.current) {
@@ -1045,7 +1045,8 @@ bool RightSidebar::Impl::handleWheel(float delta, float sx, float sy, float cont
         }
     }
     if (drawerKind != SubDrawerKind::None && drawerT.current > 0.5f) {
-        drawerScrollT.target(clamp(drawerScrollT.to + (delta > 0.f ? 1.f : -1.f) * 80.f, 0.f, drawerMaxScroll));
+        drawerScrollT.scrollTo(drawerScrollT.to + (delta > 0.f ? 1.f : -1.f) * 80.f, reduce,
+                               LazerScroll::kDecayScroll, drawerMaxScroll, true);
         return true;
     }
     return false;
