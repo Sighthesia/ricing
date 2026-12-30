@@ -86,7 +86,6 @@ struct SidebarShell::Impl {
     Node *scrollClip = nullptr;
     Node *immediateBody = nullptr;
     Node *retainedHost = nullptr;
-    Box *scrollThumb = nullptr;
     Node *railNode = nullptr;
     Box *railBgBox = nullptr;
     Node *railDynamic = nullptr;
@@ -168,9 +167,8 @@ struct SidebarShell::Impl {
     int bottomOrderCounter = 0;
 
     // Motion & scroll state.
-    Tween reveal{}, railW{}, waveT{}, scrollThumbAlphaT{};
+    Tween reveal{}, railW{}, waveT{};
     LazerScroll scrollT{};
-    long long scrollThumbHoldAt = 0;
     Tween vpBoxTopT{}, vpBoxBotT{}, vpBoxAlphaT{};
     vector<Tween> railSubT;
     launcher::Trail railTrail{};
@@ -214,10 +212,6 @@ struct SidebarShell::Impl {
         immediateBody = child<Node>(*scrollClip);
         retainedHost = child<Node>(*scrollClip);
         retainedHost->setVisible(false);
-        scrollThumb = box(root, withAlpha(Look{}.muted, 0.f), scrollbarWidth * 0.5f);
-        scrollThumb->setHitTestVisible(false);
-        scrollThumb->setZIndex(6);
-        scrollThumb->setVisible(false);
 
         topChrome = child<Node>(*contentNode);
         topChrome->setZIndex(4);
@@ -669,22 +663,6 @@ struct SidebarShell::Impl {
             slot.order = bottomOrderCounter++;
             bottomSlots.emplace(slot.meta.id, std::move(slot));
         }
-    }
-
-    void updateScrollbarThumb(float contentX, float topChromeH, float viewH) {
-        if (!scrollThumb)
-            return;
-        const bool showThumb = maxScroll > 0.5f && scrollThumbAlphaT.current > 0.005f;
-        scrollThumb->setVisible(showThumb);
-        if (!showThumb)
-            return;
-        const float trackH = max(1.f, viewH - 2.f * scrollbarPad);
-        const float thumbH = min(trackH, max(scrollbarMinThumb, trackH * viewH / max(1.f, viewH + maxScroll)));
-        const float frac = maxScroll > 0.f ? unit(scrollT.current / maxScroll) : 0.f;
-        const float thumbX = cfg.edge == Edge::Right ? round(contentX + kContentW + 4.f) : round(contentX - 7.f);
-        scrollThumb->setRadii(scrollbarWidth * 0.5f);
-        scrollThumb->setFill(withAlpha(col.look.muted, 0.50f * unit(scrollThumbAlphaT.current)));
-        place(*scrollThumb, thumbX, topChromeH + scrollbarPad + (trackH - thumbH) * frac, scrollbarWidth, thumbH);
     }
 
     void recomputeViewportSections(float viewH) {
@@ -1395,9 +1373,6 @@ struct SidebarShell::Impl {
             delegate.buildOverlays(*contentNode, r, topChromeH, viewH);
         }
 
-        // Scrollbar thumb lives in the 12px gutter between content and rail, auto-hiding when idle.
-        updateScrollbarThumb(cfg.edge == Edge::Right ? (W - rw - kContentW) : rw, topChromeH, viewH);
-
         // Derive live viewport-based activeSubKeys & expandedSubKeys BEFORE painting the rail.
         recomputeViewportSections(viewH);
         syncAndAdvanceRailSubTweens(col.reduce, moving);
@@ -1592,21 +1567,6 @@ struct SidebarShell::Impl {
             if (!isRetainedNow)
                 dirty = true;
         }
-        if (fabsf(scrollT.to - scrollT.current) > 0.5f) {
-            scrollThumbHoldAt = micros();
-            if (scrollThumbAlphaT.to != 1.f)
-                scrollThumbAlphaT.target(1.f);
-        } else if (scrollThumbHoldAt && elapsed(scrollThumbHoldAt) >= 360.f) {
-            scrollThumbHoldAt = 0;
-            if (scrollThumbAlphaT.to != 0.f)
-                scrollThumbAlphaT.target(0.f);
-        } else if (scrollThumbHoldAt) {
-            moving = true;
-        }
-        if (scrollThumbAlphaT.to != scrollThumbAlphaT.current) {
-            const float thumbDur = scrollThumbAlphaT.to > scrollThumbAlphaT.current ? 160.f : 240.f;
-            moving |= scrollThumbAlphaT.advance(thumbDur, reduce, Ease::OutQuint);
-        }
 
         for (auto &t : railSubT) {
             if (t.to != t.current) {
@@ -1689,7 +1649,6 @@ struct SidebarShell::Impl {
 
         const float topChromeH = currentTopChromeH();
         const float viewH = max(1.f, H - topChromeH);
-        updateScrollbarThumb(round(rev.contentX), topChromeH, viewH);
         layoutTopChrome(renderer, topChromeH);
 
         // 600ms stagger wave on page switches.
