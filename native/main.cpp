@@ -1880,6 +1880,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             barHost->controls.keyboard(event);
     });
     wayland.setKeyboardFocusCallback([&](wl_surface *s, bool entered) {
+        if (screenshot)
+            screenshot->onKeyboardFocus(s, entered);
         if (panel && panel->wlSurface() == s)
             panel->focus(entered);
         if (barHost)

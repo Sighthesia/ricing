@@ -94,6 +94,7 @@ class ScreenshotService {
     void dispatch(const std::vector<pollfd> &fds);
     bool onPointerEvent(const PointerEvent &event);
     bool onKeyboardEvent(const KeyboardEvent &event);
+    void onKeyboardFocus(wl_surface *surface, bool entered);
     void onOutputRemoved(wl_output *output);
     void tick();
     int timeoutMs() const;

@@ -10,6 +10,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <csignal>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -36,7 +37,20 @@ using namespace std;
 namespace capture {
 namespace {
 
-constexpr int kHideSettleMs = 60;
+constexpr int kHideSettleMs = 50;
+
+void shotTrace(const char *event, const char *fmt = nullptr, ...) {
+    std::fprintf(stderr, "mono_us=%lld event=%s", micros(), event);
+    if (fmt && *fmt) {
+        std::fputc(' ', stderr);
+        va_list ap;
+        va_start(ap, fmt);
+        std::vfprintf(stderr, fmt, ap);
+        va_end(ap);
+    }
+    std::fputc('\n', stderr);
+    std::fflush(stderr);
+}
 
 string expandHome(string path) {
     if (path.empty())
@@ -372,7 +386,7 @@ struct ScreenshotService::Impl {
         };
         ocb.onOpenUrl = [](const string &url) { spawnDetached({"xdg-open", url}); };
         ocb.onRetry = [this](const string &psm, const string &lang) { retryOcr(psm, lang); };
-        ocb.onRecapture = [this] { startOcrRegionImpl(activeOcrOutput, false); };
+        ocb.onRecapture = [this] { startOcrRegionImpl(activeOcrOutput, true); };
         ocb.onClose = [this] { ocr.cancel(); };
         ocrOverlay.setCallbacks(std::move(ocb));
 
@@ -610,20 +624,24 @@ struct ScreenshotService::Impl {
     vector<OutputInsets> currentInsets() const { return insetsProvider ? insetsProvider() : vector<OutputInsets>{}; }
 
     void runAfterOptionalDelay(bool delay, function<void()> fn) {
-        if (beforeCaptureHook)
-            beforeCaptureHook();
+        wayland.stopKeyRepeat();
         if (!delay) {
+            if (beforeCaptureHook)
+                beforeCaptureHook();
             fn();
             return;
         }
+        // Mark pendingDelay before beforeCaptureHook so hintSuppressed() blocks re-opening popups.
         pendingDelay = true;
+        if (beforeCaptureHook)
+            beforeCaptureHook();
         delayTimer.start(chrono::milliseconds(kHideSettleMs), [this, fn = std::move(fn)]() mutable {
             pendingDelay = false;
             fn();
         });
     }
 
-    void beginOcrOnImage(PixelImage img, wl_output *targetOut) {
+    void beginOcrOnImage(PixelImage img, wl_output *targetOut, optional<LogicalRect> anchorRegion = nullopt) {
         if (!cfg.ocrEnabled) {
             notifyError("OCR 文字识别功能已在设置中关闭");
             return;
@@ -643,11 +661,13 @@ struct ScreenshotService::Impl {
         opts.psm = activeOcrPsm;
         opts.customCommand = cfg.ocrCommand;
         activeOcrReqId = ocr.submit(img, std::move(opts));
+        shotTrace("screenshot_ocr_submit", "w=%d h=%d psm=%s lang=%s", img.width, img.height, activeOcrPsm.c_str(),
+                  activeOcrLang.c_str());
 
         if (cfg.ocrShowResult) {
             auto caps = ocr.capabilities();
             ocrOverlay.openLoading(activeOcrOutput, makeThumbnailRgba(img, 180), img.width, img.height, activeOcrPsm,
-                                   activeOcrLang, caps.tesseractLangs);
+                                   activeOcrLang, caps.tesseractLangs, anchorRegion);
         }
     }
 
@@ -669,9 +689,12 @@ struct ScreenshotService::Impl {
             notifyError("当前合成器不支持 wlr-screencopy 截图协议");
             return;
         }
+        if (overlay.isClosing())
+            overlay.cancel();
         if (capturing || pendingDelay || overlay.isActive())
             return;
-        ocrOverlay.close();
+        shotTrace("screenshot_start", "mode=%d delay=%d freeze=%d", int(mode), delayAfterHide ? 1 : 0,
+                  cfg.freezeScreen ? 1 : 0);
 
         runAfterOptionalDelay(delayAfterHide, [this, mode, preferred] {
             if (!cfg.freezeScreen && mode != OverlayMode::ColorPick) {
@@ -700,6 +723,7 @@ struct ScreenshotService::Impl {
                 optional<LogicalRect> init =
                     (mode == OverlayMode::Region && cfg.rememberLastRegion) ? lastRegion : nullopt;
                 overlay.begin(mode, ocfg, {}, std::move(detected), init, resolveOutput(preferred));
+                shotTrace("screenshot_overlay_open", "frozen=0 outputs=%zu", stubs.size());
                 return;
             }
 
@@ -708,6 +732,7 @@ struct ScreenshotService::Impl {
             capture.captureAll(includeCursor, [this, mode, preferred](vector<FrozenOutput> frames, string err) {
                 capturing = false;
                 if (frames.empty()) {
+                    shotTrace("screenshot_capture_fail", "error=%s", err.c_str());
                     notifyError(err.empty() ? "屏幕画面捕获失败" : err);
                     return;
                 }
@@ -725,7 +750,10 @@ struct ScreenshotService::Impl {
                 };
                 optional<LogicalRect> init =
                     (mode == OverlayMode::Region && cfg.rememberLastRegion) ? lastRegion : nullopt;
+                const size_t nFrames = frames.size();
                 overlay.begin(mode, ocfg, std::move(frames), std::move(detected), init, resolveOutput(preferred));
+                shotTrace("screenshot_overlay_open", "frozen=1 outputs=%zu active=%d", nFrames,
+                          overlay.isActive() ? 1 : 0);
             });
         });
     }
@@ -741,6 +769,7 @@ struct ScreenshotService::Impl {
 
     void onOverlayComplete(OverlayCompletion comp) {
         auto frames = overlay.takeFrozenOutputs();
+        shotTrace("screenshot_overlay_done", "action=%d", int(comp.action));
 
         if (comp.action == OverlayAction::Cancel)
             return;
@@ -770,8 +799,8 @@ struct ScreenshotService::Impl {
                 return;
             }
             if (action == OverlayAction::RunOcr) {
-                // Run OCR on clean un-annotated cropped pixels.
-                beginOcrOnImage(std::move(cropped), resolveOutput(nullptr));
+                // Run OCR on clean un-annotated cropped pixels, anchoring the floating OCR card beside the region.
+                beginOcrOnImage(std::move(cropped), resolveOutput(nullptr), region);
                 return;
             }
             if (hadAnnotations)
@@ -931,18 +960,18 @@ void ScreenshotService::setOnOcrCapabilitiesChanged(function<void()> hook) { d->
 bool ScreenshotService::available() const noexcept { return d->capture.available(); }
 
 bool ScreenshotService::busy() const noexcept {
-    return d->capturing || d->pendingDelay || d->overlay.isActive() || d->ocrOverlay.isActive();
+    return d->capturing || d->pendingDelay || (d->overlay.isActive() && !d->overlay.isClosing());
 }
 
-bool ScreenshotService::overlayActive() const noexcept { return d->overlay.isActive() || d->ocrOverlay.isActive(); }
+bool ScreenshotService::overlayActive() const noexcept { return d->overlay.isActive(); }
 
 string ScreenshotService::statusString() const {
-    if (d->overlay.isActive())
+    if (d->overlay.isActive() && !d->overlay.isClosing())
         return "region";
-    if (d->ocrOverlay.isActive())
-        return "ocr";
     if (d->capturing || d->pendingDelay)
         return "capturing";
+    if (d->ocrOverlay.isActive())
+        return "ocr";
     return "idle";
 }
 
@@ -958,9 +987,10 @@ bool ScreenshotService::startRegion(wl_output *preferred, bool delayAfterHide) {
 }
 
 bool ScreenshotService::startFullscreen(wl_output *target, bool delayAfterHide) {
-    if (!available() || d->capturing || d->pendingDelay || d->overlay.isActive())
+    if (!available() || busy())
         return false;
-    d->ocrOverlay.close();
+    if (d->overlay.isClosing())
+        d->overlay.cancel();
     wl_output *out = d->resolveOutput(target);
     if (!out)
         return false;
@@ -979,9 +1009,10 @@ bool ScreenshotService::startFullscreen(wl_output *target, bool delayAfterHide) 
 }
 
 bool ScreenshotService::startAllOutputs(bool delayAfterHide) {
-    if (!available() || d->capturing || d->pendingDelay || d->overlay.isActive())
+    if (!available() || busy())
         return false;
-    d->ocrOverlay.close();
+    if (d->overlay.isClosing())
+        d->overlay.cancel();
     d->runAfterOptionalDelay(delayAfterHide, [this] {
         d->capturing = true;
         d->capture.captureAll(d->cfg.showCursor, [this](vector<FrozenOutput> frames, string err) {
@@ -998,9 +1029,10 @@ bool ScreenshotService::startAllOutputs(bool delayAfterHide) {
 }
 
 bool ScreenshotService::startWindow(wl_output *preferred, bool delayAfterHide) {
-    if (!available() || d->capturing || d->pendingDelay || d->overlay.isActive())
+    if (!available() || busy())
         return false;
-    d->ocrOverlay.close();
+    if (d->overlay.isClosing())
+        d->overlay.cancel();
     d->runAfterOptionalDelay(delayAfterHide, [this, preferred] {
         d->capturing = true;
         d->capture.captureAll(d->cfg.showCursor, [this, preferred](vector<FrozenOutput> frames, string err) {
@@ -1034,7 +1066,7 @@ bool ScreenshotService::startWindow(wl_output *preferred, bool delayAfterHide) {
 }
 
 bool ScreenshotService::startOcrRegion(wl_output *preferred, bool delayAfterHide) {
-    if (!available() || d->capturing || d->pendingDelay || d->overlay.isActive())
+    if (!available() || busy())
         return false;
     return d->startOcrRegionImpl(preferred, delayAfterHide);
 }
@@ -1044,9 +1076,10 @@ bool ScreenshotService::startOcrFullscreen(wl_output *target, bool delayAfterHid
         d->notifyError("OCR 文字识别功能已在设置中关闭");
         return false;
     }
-    if (!available() || d->capturing || d->pendingDelay || d->overlay.isActive())
+    if (!available() || busy())
         return false;
-    d->ocrOverlay.close();
+    if (d->overlay.isClosing())
+        d->overlay.cancel();
     wl_output *out = d->resolveOutput(target);
     if (!out)
         return false;
@@ -1170,14 +1203,22 @@ bool ScreenshotService::onPointerEvent(const PointerEvent &event) {
 bool ScreenshotService::onKeyboardEvent(const KeyboardEvent &event) {
     if (d->overlay.isActive())
         return d->overlay.onKeyboardEvent(event);
-    if (d->ocrOverlay.isActive())
-        return d->ocrOverlay.onKeyboardEvent(event);
+    if (d->ocrOverlay.isActive() && d->ocrOverlay.onKeyboardEvent(event))
+        return true;
     if (d->capturing || d->pendingDelay) {
-        if (event.pressed && event.sym == XKB_KEY_Escape)
+        // Ignore stale synthetic repeats (e.g. Esc held during prior overlay teardown).
+        if (!event.repeat && event.pressed && event.sym == XKB_KEY_Escape) {
+            shotTrace("screenshot_cancel_pending", "capturing=%d delay=%d", d->capturing ? 1 : 0,
+                      d->pendingDelay ? 1 : 0);
             cancel();
+        }
         return true;
     }
     return false;
+}
+
+void ScreenshotService::onKeyboardFocus(wl_surface *surface, bool entered) {
+    d->ocrOverlay.onKeyboardFocus(surface, entered);
 }
 
 void ScreenshotService::onOutputRemoved(wl_output *output) {

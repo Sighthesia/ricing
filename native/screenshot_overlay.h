@@ -74,6 +74,7 @@ class ScreenshotOverlay {
                wl_output *preferredOutput = nullptr);
     void cancel();
     bool isActive() const noexcept;
+    bool isClosing() const noexcept;
 
     // Transfers frozen output buffers back to the service on completion so
     // cropping happens without extra copies.
@@ -114,13 +115,15 @@ class OcrResultOverlay {
 
     void openLoading(wl_output *targetOutput, PixelImage thumbnail, int srcW, int srcH,
                      const std::string &activePsm, const std::string &activeLang,
-                     std::vector<std::string> availableLangs);
+                     std::vector<std::string> availableLangs,
+                     std::optional<LogicalRect> anchorRegion = std::nullopt);
     void applyResult(const OcrResult &result, bool autoCopied);
     void close();
     bool isActive() const noexcept;
 
     bool onPointerEvent(const PointerEvent &event);
     bool onKeyboardEvent(const KeyboardEvent &event);
+    void onKeyboardFocus(wl_surface *surface, bool entered);
     void onOutputRemoved(wl_output *output);
     void tick();
     int timeoutMs() const;
