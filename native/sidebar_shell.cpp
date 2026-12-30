@@ -169,6 +169,7 @@ struct SidebarShell::Impl {
 
     // Motion & scroll state.
     Tween reveal{}, railW{}, scrollT{}, waveT{};
+    Tween vpBoxTopT{}, vpBoxBotT{}, vpBoxAlphaT{};
     vector<Tween> railSubT;
     launcher::Trail railTrail{};
     float maxScroll = 0.f;
@@ -716,9 +717,17 @@ struct SidebarShell::Impl {
         const bool snap = railSubSnap;
         if (!subKeys.empty() && (!sectionMetrics.empty() || delegate.isFilterSubMenu(pageIdx) || crossMode))
             railSubSnap = false;
-        for (const auto &sk : subKeys) {
+        int firstActIdx = -1, lastActIdx = -1;
+        for (size_t si = 0; si < subKeys.size(); ++si) {
+            const string &sk = subKeys[si];
             const bool isSubDrag = reorder.dragging && reorder.fromRail && reorder.page == pageIdx && reorder.key == sk;
-            const float tgtAct = (!crossMode && (activeSubKeys.contains(sk) || isSubDrag)) ? 1.f : 0.f;
+            const bool isAct = !crossMode && (activeSubKeys.contains(sk) || isSubDrag);
+            if (isAct) {
+                if (firstActIdx < 0)
+                    firstActIdx = int(si);
+                lastActIdx = int(si);
+            }
+            const float tgtAct = isAct ? 1.f : 0.f;
             const float tgtExp = (!crossMode && expandedSubKeys.contains(sk)) ? 1.f : 0.f;
             auto &st = sectionStates[size_t(pageIdx)][sk];
             if (snap) {
@@ -743,6 +752,51 @@ struct SidebarShell::Impl {
                     if (anim || fabsf(st.railExpandedT.current - prev) > 0.0005f)
                         railChanged = true;
                 }
+            }
+        }
+
+        const bool hasSpan = !crossMode && firstActIdx >= 0 && lastActIdx >= firstActIdx;
+        const float tgtTop = hasSpan ? (6.f + float(firstActIdx) * kRailSubRowH + 2.f) : vpBoxTopT.current;
+        const float tgtBot = hasSpan ? (6.f + float(lastActIdx) * kRailSubRowH + kRailSubRowH - 2.f) : vpBoxBotT.current;
+        const float tgtAlpha = hasSpan ? 1.f : 0.f;
+        if (snap) {
+            if (hasSpan) {
+                vpBoxTopT.jump(tgtTop);
+                vpBoxBotT.jump(tgtBot);
+            }
+            if (fabsf(vpBoxAlphaT.current - tgtAlpha) > 0.0005f)
+                railChanged = true;
+            vpBoxAlphaT.jump(tgtAlpha);
+        } else {
+            if (hasSpan && vpBoxAlphaT.current <= 0.01f) {
+                vpBoxTopT.jump(tgtTop);
+                vpBoxBotT.jump(tgtBot);
+                railChanged = true;
+            } else if (hasSpan) {
+                vpBoxTopT.target(tgtTop);
+                vpBoxBotT.target(tgtBot);
+            }
+            vpBoxAlphaT.target(tgtAlpha);
+            if (vpBoxTopT.to != vpBoxTopT.current) {
+                const float prev = vpBoxTopT.current;
+                const bool anim = vpBoxTopT.advance(260.f, reduce, Ease::OutQuint);
+                movingOut |= anim;
+                if (anim || fabsf(vpBoxTopT.current - prev) > 0.0005f)
+                    railChanged = true;
+            }
+            if (vpBoxBotT.to != vpBoxBotT.current) {
+                const float prev = vpBoxBotT.current;
+                const bool anim = vpBoxBotT.advance(260.f, reduce, Ease::OutQuint);
+                movingOut |= anim;
+                if (anim || fabsf(vpBoxBotT.current - prev) > 0.0005f)
+                    railChanged = true;
+            }
+            if (vpBoxAlphaT.to != vpBoxAlphaT.current) {
+                const float prev = vpBoxAlphaT.current;
+                const bool anim = vpBoxAlphaT.advance(220.f, reduce, Ease::OutQuint);
+                movingOut |= anim;
+                if (anim || fabsf(vpBoxAlphaT.current - prev) > 0.0005f)
+                    railChanged = true;
             }
         }
         return railChanged;
@@ -1096,6 +1150,30 @@ struct SidebarShell::Impl {
                 cardBg->setOpacity(min(1.f, subH / 32.f));
                 place(*cardBg, 0.f, 0.f, cardW, subH);
 
+                const float rowInset = lerp(4.f, 6.f, expProg);
+                const float rowW = max(1.f, cardW - rowInset * 2.f);
+                const float rowH = kRailSubRowH - 4.f;
+                const float markX = lerp(4.f, 13.f, expProg);
+                const float markW = lerp(3.f, 4.f, expProg);
+                const float subIconSize = 15.f;
+                const float subIconX = round(lerp((cardW - subIconSize) * 0.5f, 28.f, expProg));
+
+                // Unified continuous viewport-range highlight box spanning [firstActIdx .. lastActIdx].
+                // Decoupled from individual section collapse states: any collapsed item between two
+                // visible expanded sections stays visually dimmed with its 4px dot inside the range.
+                if (sel && vpBoxAlphaT.current > 0.01f) {
+                    const float vpTop = vpBoxTopT.current;
+                    const float vpH = max(0.f, vpBoxBotT.current - vpTop);
+                    if (vpH > 1.f) {
+                        place(*box(*drawer,
+                                   withAlpha(col.selectedFill,
+                                             col.selectedFill.a * 0.62f * clamp(vpBoxAlphaT.current, 0.f, 1.f) *
+                                                 drawerAlpha),
+                                   6.f),
+                              rowInset, vpTop, rowW, vpH);
+                    }
+                }
+
                 if (subKeys.size() > 1 && expProg > 0.05f) {
                     auto *guide = box(*drawer, col.dividerCol, 1.f);
                     guide->setOpacity(0.45f * expProg * drawerAlpha);
@@ -1112,14 +1190,6 @@ struct SidebarShell::Impl {
                     return {string(k), string(k), ""};
                 };
 
-                const float rowInset = lerp(4.f, 6.f, expProg);
-                const float rowW = max(1.f, cardW - rowInset * 2.f);
-                const float rowH = kRailSubRowH - 4.f;
-                const float markX = lerp(4.f, 13.f, expProg);
-                const float markW = lerp(3.f, 4.f, expProg);
-                const float subIconSize = 15.f;
-                const float subIconX = round(lerp((cardW - subIconSize) * 0.5f, 28.f, expProg));
-
                 for (size_t si = 0; si < subKeys.size(); ++si) {
                     const string &sk = subKeys[si];
                     const auto def = findDef(sk);
@@ -1135,13 +1205,8 @@ struct SidebarShell::Impl {
                     if (isSubDrag)
                         act = 1.f;
 
-                    if (isSubDrag) {
+                    if (isSubDrag)
                         place(*box(*drawer, col.selectedFill, 6.f), rowInset, sy + 2.f, rowW, rowH);
-                    } else if (act > 0.01f) {
-                        place(*box(*drawer, withAlpha(col.selectedFill, col.selectedFill.a * 0.62f * act * drawerAlpha),
-                                   6.f),
-                              rowInset, sy + 2.f, rowW, rowH);
-                    }
                     addShellAction(*drawer, {rowInset, sy + 2.f, rowW, rowH},
                                    {ShellAction::RailSubItem, i, int(si), sk}, 6.f, ShellRegion::Rail, 12.f,
                                    drawerTopY);
