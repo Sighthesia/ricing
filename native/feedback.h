@@ -295,18 +295,25 @@ struct SliderTick {
 
 // Unified minimal pill scrollbar across Flyout, RightSidebar, and Preferences.
 constexpr float scrollbarWidth = 3.f, scrollbarInset = 2.f, scrollbarPad = 6.f, scrollbarMinThumb = 28.f;
+inline Color scrollbarThumbColor(const Look &look, float activeT) {
+    return withAlpha(look.muted, lerp(0.26f, 0.50f, unit(activeT)));
+}
 inline Color scrollbarThumbColor(const Look &look, bool active = false) {
-    return withAlpha(look.muted, active ? 0.50f : 0.26f);
+    return scrollbarThumbColor(look, active ? 1.f : 0.f);
 }
 inline void layoutScrollbarThumb(Box &thumb, float containerW, float viewH, float contentLen, float scrollPos,
-                                 float maxScroll, const Look &look, bool active = false) {
+                                 float maxScroll, const Look &look, float activeT) {
     const float trackH = std::max(1.f, viewH - 2.f * scrollbarPad);
     const float thumbH = std::min(trackH, std::max(scrollbarMinThumb, trackH * viewH / std::max(1.f, contentLen)));
     const float frac = maxScroll > 0.f ? unit(scrollPos / maxScroll) : 0.f;
     thumb.setRadii(scrollbarWidth * 0.5f);
-    thumb.setFill(scrollbarThumbColor(look, active));
+    thumb.setFill(scrollbarThumbColor(look, activeT));
     place(thumb, containerW - scrollbarInset - scrollbarWidth, scrollbarPad + (trackH - thumbH) * frac,
           scrollbarWidth, thumbH);
+}
+inline void layoutScrollbarThumb(Box &thumb, float containerW, float viewH, float contentLen, float scrollPos,
+                                 float maxScroll, const Look &look, bool active = false) {
+    layoutScrollbarThumb(thumb, containerW, viewH, contentLen, scrollPos, maxScroll, look, active ? 1.f : 0.f);
 }
 inline Box *mountScrollbar(Node &clip, float containerW, float viewH, float contentLen, float scrollPos,
                            float maxScroll, const Look &look, bool active = false) {
