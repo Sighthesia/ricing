@@ -47,6 +47,7 @@ Afloat Native 采用 osu!lazer "sharp" 视觉语言：**主体锐利、细节圆
 - **常用时长**（`native/style.h` / `feedback.h`）：`instant=70`、`fast=100`、`medium=160`、`slowMs=240`、`scrollMs=300`、`page=320`、`settingsSlide=600`、`clickFlashDuration=800`、`entryFlashDuration=2000`；主缓动 `Ease::OutQuint`。位移/缩放/闪烁响应 `lazer::reducedMotion()`（`look.reduce`）。
 - **Hover 与焦点环**：Hover 在 `surface ↔ hoverFill` 间做 `fast`（`100ms`）填充提亮；`1.5px` accent 焦点环仅在键盘导航态（`keyboardMode` / `focusVisible`）显示（特例：开关 hover 显示 accent 边、命名色块 hover 叠 `0.35` 白边）。
 - **透明色插值**：`rgba(0,0,0,0)`（`lazer::transparent`）在浅色底上线性插值会产生发灰暗段（实测亮度掉 `0.285`）；透明起点使用目标色 `withAlpha(target, 0.f)`。
+- **透明度动画边界**：面板、弹窗、OSD、侧栏及控件主体的出入场与展开/收起**禁止**使用透明度淡入淡出，一律采用完整视口边缘位移动画、尺寸伸缩与 `clipChildren(true)` 纯几何裁切（参照锁屏密码框 `authControl` 与 `OsdOverlay`）。透明度渐变仅限用于**卡片坠落/抛飞退场**（如通知卡 fling、密码点下落）和**列表项/组内切换**（如列表过滤行折叠、组内子项/光标切换）等局部场景。
 - **派生 rail 色**：从真实落座表面派生，不跨层借色——面板侧栏 `settingsRail` 压暗 `surface`（`1.15f`），卡片内通知图标条 `notifRailBg` 压暗卡片底色 `cardBg`（`~0.71f`，亮度差 `5.8%`）。
 
 ## 闪烁与外发光三档（`lazer::Pulse`）
