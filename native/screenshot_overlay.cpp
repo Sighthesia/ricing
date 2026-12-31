@@ -1442,11 +1442,11 @@ struct ScreenshotOverlay::Impl {
                 } else {
                     inst.hintPill.show(inst.hintW, inst.hintH, reducedMotion(), true);
                 }
-                inst.hintPill.advanceAndLayout(sw * 0.5f, hyBase, reducedMotion());
+                inst.hintPill.advanceAndLayout(sw * 0.5f, hyBase, reducedMotion(), sh);
             } else {
                 const float hyBase = round(max(12.f, sh - max(38.f, inst.hintH) - 22.f));
                 inst.hintPill.hide(reducedMotion());
-                inst.hintPill.advanceAndLayout(sw * 0.5f, hyBase, reducedMotion());
+                inst.hintPill.advanceAndLayout(sw * 0.5f, hyBase, reducedMotion(), sh);
             }
         }
 

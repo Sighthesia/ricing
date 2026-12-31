@@ -327,12 +327,21 @@ inline Box *mountScrollbar(Node &clip, float containerW, float viewH, float cont
 }
 
 // Unified bottom-floating pill shell shared by OsdOverlay and ScreenshotOverlay's hint bar:
-// combines lockscreen password-box center-anchored width morph + outer glow pulse with
-// Niri window-open springPop bottom-up rise.
+// Lock-screen password-box style bottom pill:
+//   Enter: rise from below the viewport bottom edge as a 68px pill -> expand symmetrically to full width.
+//   Exit:  collapse symmetrically back to the 68px pill -> accelerate down past the viewport bottom edge.
+// Pure geometric clip + translation (no opacity fade on container or content).
 struct FloatingPill {
+    enum class Phase : uint8_t { Done, Rising, Expanding, Active, Collapsing, Falling };
+
     static constexpr float kCollapsedW = 68.f;
-    static constexpr float kRisePx = 18.f;
-    static constexpr float kExitMs = 175.f;
+    static constexpr float kRiseMs = 240.f;
+    static constexpr float kExpandDelayMs = 80.f;
+    static constexpr float kExpandMs = 180.f;
+    static constexpr float kWidthSwitchMs = 160.f;
+    static constexpr float kCollapseMs = 160.f;
+    static constexpr float kFallDelayMs = 110.f;
+    static constexpr float kFallMs = 210.f;
     static constexpr float kGlowMs = 620.f;
 
     Node *host = nullptr;
@@ -343,9 +352,11 @@ struct FloatingPill {
     Node *content = nullptr;
     Pulse glow;
 
-    Spring revealSpring;
-    Spring widthSpring;
-    Tween exitTween;
+    Phase phase = Phase::Done;
+    long long phaseStartUs = 0;
+    Tween riseTween;
+    Tween expandTween;
+    Tween widthTween;
     float targetW = 0.f;
     float targetH = 0.f;
     bool open = false;
@@ -398,6 +409,10 @@ struct FloatingPill {
         accentBar = nullptr;
         content = nullptr;
         glow = {};
+        phase = Phase::Done;
+        open = false;
+        closing = false;
+        hasShown = false;
     }
 
     void restyle(const Look &look, Color accentTone) {
@@ -419,27 +434,49 @@ struct FloatingPill {
     }
 
     void show(float w, float h, bool reduce, bool triggerPulse = true) {
-        const bool wasVisible = hasShown && open && !closing;
-        const bool sizeChanged = std::fabs(w - targetW) > 1.f || std::fabs(h - targetH) > 1.f;
-        targetW = std::max(kCollapsedW, w);
-        targetH = std::max(24.f, h);
+        const float nextW = std::max(kCollapsedW, w);
+        const float nextH = std::max(24.f, h);
+        const bool sizeChanged = std::fabs(nextW - targetW) > 1.f || std::fabs(nextH - targetH) > 1.f;
+        targetW = nextW;
+        targetH = nextH;
         open = true;
         closing = false;
-        exitTween.jump(1.f);
+        const long long now = micros();
 
         if (reduce) {
-            revealSpring.jump(1.f);
-            widthSpring.jump(targetW);
+            riseTween.jump(1.f);
+            expandTween.jump(1.f);
+            widthTween.jump(targetW);
+            phase = Phase::Active;
+            phaseStartUs = now;
             glow.cancel();
-        } else if (!wasVisible) {
-            revealSpring.jump(0.f);
-            revealSpring.target(1.f, springPop);
-            widthSpring.jump(std::min(kCollapsedW, targetW));
-            widthSpring.target(targetW, springPop);
+        } else if (!hasShown || phase == Phase::Done) {
+            riseTween.jump(0.f);
+            riseTween.target(1.f);
+            expandTween.jump(0.f);
+            widthTween.jump(targetW);
+            phase = Phase::Rising;
+            phaseStartUs = now;
+            if (triggerPulse)
+                glow.restart(false);
+        } else if (phase == Phase::Falling) {
+            riseTween.target(1.f);
+            expandTween.jump(expandTween.current);
+            widthTween.jump(targetW);
+            phase = Phase::Rising;
+            phaseStartUs = now;
+            if (triggerPulse)
+                glow.restart(false);
+        } else if (phase == Phase::Collapsing) {
+            riseTween.target(1.f);
+            expandTween.target(1.f);
+            widthTween.target(targetW);
+            phase = Phase::Expanding;
+            phaseStartUs = now;
             if (triggerPulse)
                 glow.restart(false);
         } else if (sizeChanged) {
-            widthSpring.target(targetW, springPop);
+            widthTween.target(targetW);
             if (triggerPulse)
                 glow.restart(false);
         }
@@ -447,80 +484,133 @@ struct FloatingPill {
     }
 
     void hide(bool reduce) {
-        if (!open)
+        if (!open || phase == Phase::Done)
             return;
         if (reduce) {
             open = false;
             closing = false;
-            revealSpring.jump(0.f);
-            exitTween.jump(0.f);
+            phase = Phase::Done;
+            riseTween.jump(0.f);
+            expandTween.jump(0.f);
             glow.cancel();
             if (host)
                 host->setVisible(false);
             return;
         }
-        if (!closing) {
+        if (phase != Phase::Collapsing && phase != Phase::Falling) {
             closing = true;
-            exitTween.jump(std::clamp(revealSpring.clamped(), 0.f, 1.f));
-            exitTween.target(0.f);
-            widthSpring.target(std::max(kCollapsedW, targetW * 0.88f), springPop);
+            phaseStartUs = micros();
+            if (expandTween.current > 0.05f) {
+                expandTween.target(0.f);
+                phase = Phase::Collapsing;
+            } else {
+                expandTween.jump(0.f);
+                riseTween.target(0.f);
+                phase = Phase::Falling;
+            }
         }
     }
 
     bool isAnimating() const {
-        if (!open)
+        if (!open || phase == Phase::Done)
             return false;
-        if (closing)
-            return exitTween.current > 0.002f;
-        return revealSpring.active || widthSpring.active || glow.start != 0;
+        if (phase != Phase::Active)
+            return true;
+        return widthTween.current != widthTween.to || glow.start != 0;
     }
 
-    bool advanceAndLayout(float centerX, float restY, bool reduce, float extraOpacity = 1.f) {
-        if (!host || !open)
+    bool advanceAndLayout(float centerX, float restY, bool reduce, float viewportBottom = -1.f) {
+        if (!host || !open || phase == Phase::Done)
             return false;
         bool moving = false;
-        float posT = 1.f;
-        float op = 1.f;
-        if (closing) {
-            moving |= exitTween.advance(kExitMs, reduce, Ease::InQuad);
-            moving |= widthSpring.advance(reduce);
-            op = unit(exitTween.current);
-            posT = op;
-            if (op <= 0.002f && !moving) {
+        const long long now = micros();
+        const float phaseAgeMs = float(now - phaseStartUs) * 0.001f;
+
+        switch (phase) {
+        case Phase::Rising:
+            moving |= riseTween.advance(kRiseMs, reduce, Ease::OutQuint);
+            if (reduce || phaseAgeMs >= kExpandDelayMs || !moving) {
+                expandTween.target(1.f);
+                phase = Phase::Expanding;
+                phaseStartUs = now;
+                moving = true;
+            }
+            break;
+
+        case Phase::Expanding:
+            moving |= riseTween.advance(kRiseMs, reduce, Ease::OutQuint);
+            moving |= expandTween.advance(kExpandMs, reduce, Ease::OutQuint);
+            moving |= widthTween.advance(kWidthSwitchMs, reduce, Ease::OutQuint);
+            if (!moving) {
+                phase = Phase::Active;
+                phaseStartUs = now;
+            }
+            break;
+
+        case Phase::Active:
+            moving |= widthTween.advance(kWidthSwitchMs, reduce, Ease::OutQuint);
+            break;
+
+        case Phase::Collapsing:
+            moving |= expandTween.advance(kCollapseMs, reduce, Ease::OutQuint);
+            if (reduce || phaseAgeMs >= kFallDelayMs || !moving) {
+                riseTween.target(0.f);
+                phase = Phase::Falling;
+                phaseStartUs = now;
+                moving = true;
+            }
+            break;
+
+        case Phase::Falling:
+            moving |= expandTween.advance(kCollapseMs, reduce, Ease::OutQuint);
+            moving |= riseTween.advance(kFallMs, reduce, Ease::InQuad);
+            if (!moving && riseTween.current <= 0.001f) {
+                phase = Phase::Done;
                 open = false;
                 closing = false;
+                glow.cancel();
                 host->setVisible(false);
                 return false;
             }
-        } else {
-            moving |= revealSpring.advance(reduce);
-            moving |= widthSpring.advance(reduce);
-            posT = revealSpring.current;
-            op = unit(revealSpring.clamped());
+            break;
+
+        case Phase::Done:
+            return false;
         }
 
-        const float curW = std::max(24.f, widthSpring.current);
+        const float riseP = unit(riseTween.current);
+        const float expandP = unit(expandTween.current);
+        const float fullW = widthTween.current > 0.f ? widthTween.current : targetW;
+        const float curW = std::round(std::lerp(kCollapsedW, fullW, expandP));
         const float curH = std::max(24.f, targetH);
-        const float dy = reduce ? 0.f : (closing ? (1.f - posT) * 10.f : (1.f - posT) * kRisePx);
-        const float x = std::round(centerX - curW * 0.5f);
-        const float y = std::round(restY + dy);
+        const float bottomEdge = viewportBottom > 0.f ? viewportBottom : (restY + curH + 48.f);
+        const float hiddenY = bottomEdge + 16.f;
+        const float curY = reduce ? restY : std::round(std::lerp(hiddenY, restY, riseP));
+        const float curX = std::round(centerX - curW * 0.5f);
 
-        host->setVisible(op * extraOpacity > 0.005f);
-        place(*host, x, y, curW, curH);
-        host->setOpacity(op * extraOpacity);
+        host->setVisible(true);
+        place(*host, curX, curY, curW, curH);
+        host->setOpacity(1.f);
 
         if (shadow)
             place(*shadow, 0.f, 2.f, curW, curH);
         if (bg)
             place(*bg, 0.f, 0.f, curW, curH);
-        if (clip)
+        if (clip) {
             place(*clip, 0.f, 0.f, curW, curH);
+            clip->setOpacity(1.f);
+        }
         if (accentBar) {
             const float barH = std::clamp(curH - 16.f, 14.f, 24.f);
             place(*accentBar, 6.f, std::round((curH - barH) * 0.5f), 3.f, barH);
+            accentBar->setOpacity(1.f);
+            accentBar->setVisible(curW > kCollapsedW + 6.f);
         }
-        if (content)
+        if (content) {
             place(*content, std::round((curW - targetW) * 0.5f), 0.f, targetW, curH);
+            content->setOpacity(1.f);
+            content->setVisible(curW > kCollapsedW + 4.f);
+        }
 
         if (!closing && !reduce)
             moving |= glow.drawCustom(0.f, 0.f, curW, curH, kGlowMs, Ease::OutQuint, 0.14f, 0.52f);
