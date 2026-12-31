@@ -177,10 +177,23 @@ struct SpringSpec {
 
 // Harmonic spring presets matching Niri's unified spring physics (v0=0 curved
 // launch with immediate acceleration, velvety overshoot, 0.1px harmonic settle).
-constexpr SpringSpec springPop{0.77f, 250.f, 0.0005f};   // floating popups & overlays (~243ms arrival, +2.3%)
-constexpr SpringSpec springToast{0.77f, 280.f, 0.0005f}; // notification card entry (~230ms arrival, +2.3%)
-constexpr SpringSpec springCrisp{0.78f, 340.f, 0.0005f}; // launcher selection & toast stack reflow (~210ms, +2.0%)
-constexpr SpringSpec springDrag{0.72f, 260.f, 0.0005f};  // interactive drag release spring-back
+constexpr SpringSpec springPop{0.77f, 250.f, 0.0005f};        // floating popups & overlays (~243ms arrival, +2.3%)
+constexpr SpringSpec springWindowOpen{0.73f, 215.f, 0.0001f}; // Niri window-open Squash & Stretch (+3.5% breathing)
+constexpr SpringSpec springToast{0.77f, 280.f, 0.0005f};      // notification card entry (~230ms arrival, +2.3%)
+constexpr SpringSpec springCrisp{0.78f, 340.f, 0.0005f};      // launcher selection & toast stack reflow (~210ms, +2.0%)
+constexpr SpringSpec springDrag{0.72f, 260.f, 0.0005f};       // interactive drag release spring-back
+
+// Niri afloat-lazer window-open Option B: out-of-phase X/Y squash & stretch
+// around bottom-biased pivot (0.5, 0.80).
+inline std::pair<float, float> windowOpenScale(float geo, float cp, float scale0 = 0.36f) {
+    const float clamped = unit(cp);
+    const float base = std::max(0.01f, std::lerp(scale0, 1.f, geo));
+    const float mid = std::sin(clamped * 3.14159265f);
+    const float over = std::max(0.f, geo - 1.f);
+    const float sx = std::max(0.01f, base * (1.f - 0.11f * mid + 0.55f * over));
+    const float sy = std::max(0.01f, base * (1.f + 0.09f * mid - 0.45f * over));
+    return {sx, sy};
+}
 
 // Closed-form damped harmonic oscillator (framerate-independent, C1 velocity-preserving
 // on mid-flight retargeting). `current` carries elastic overshoot for geometry/scale;

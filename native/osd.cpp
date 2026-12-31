@@ -62,8 +62,6 @@ OsdOverlay::~OsdOverlay() {
 }
 
 int OsdOverlay::computeBottomMargin() const {
-    // Anchor flush to the bottom edge (or right above a bottom bar / bottom-center toast)
-    // so the card can travel completely out of view below the surface edge without clipping mid-air.
     const int barClear = host.config.bottom ? (host.config.height + host.config.margin) : 0;
     const int toastAvoid = (host.toasts && host.config.noticePosition == "bottom-center") ? 116 : 0;
     return std::max(0, barClear + toastAvoid);
@@ -92,7 +90,7 @@ bool OsdOverlay::initialize() {
             zwlr_layer_surface_v1_ack_configure(s, serial);
             static_cast<OsdOverlay *>(p)->onConfigure(w, h);
         },
-        [](void *p, zwlr_layer_surface_v1 *) { static_cast<OsdOverlay *>(p)->phase = Phase::Done; }};
+        [](void *p, zwlr_layer_surface_v1 *) { static_cast<OsdOverlay *>(p)->finished = true; }};
     zwlr_layer_surface_v1_add_listener(role, &listener, this);
     zwlr_layer_surface_v1_set_size(role, uint32_t(kSurfW), uint32_t(kSurfH));
     zwlr_layer_surface_v1_set_anchor(role, ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM);
@@ -110,42 +108,53 @@ void OsdOverlay::show(const OsdContent &next) {
     if (!role)
         return;
     const bool sameKind = hasShown && content.kind == next.kind && content.showProgress == next.showProgress;
-    content = next;
+    const string nextIcon = next.icon.empty() ? (next.showProgress ? "volume" : "info-circle") : next.icon;
+    const bool iconChanged = hasShown && !finished && !currentIconName.empty() && currentIconName != nextIcon;
     reduce = host.hostLook ? host.hostLook->reduce : reducedMotion();
+
+    if (iconChanged && !reduce) {
+        const Look curLook =
+            host.hostLook.value_or(fallbackLook(host.light, host.config.flashGlow && !host.suppressEffects));
+        prevIconName = currentIconName;
+        prevIconColor = content.inactive ? curLook.inactive : (content.overLimit ? curLook.warning : curLook.ink);
+        prevIconSize = content.showProgress ? 20.f : 19.f;
+        prevIconActive = true;
+        iconFadeTween.jump(0.f);
+        iconFadeTween.target(1.f);
+    } else if (!iconChanged && !prevIconActive) {
+        iconFadeTween.jump(1.f);
+    } else if (reduce) {
+        prevIconActive = false;
+        iconFadeTween.jump(1.f);
+    }
+
+    content = next;
+    currentIconName = nextIcon;
+
     const float clampedProgress = unit(content.progress);
     if (!hasShown || !sameKind || reduce)
         progressTween.jump(clampedProgress);
     else
         progressTween.target(clampedProgress);
 
-    const long long now = micros();
     if (reduce) {
-        riseTween.jump(1.f);
-        expandTween.jump(1.f);
-        phase = Phase::Active;
-        phaseStartUs = now;
-    } else if (!hasShown || phase == Phase::Done) {
-        riseTween.jump(0.f);
-        riseTween.target(1.f);
-        expandTween.jump(0.f);
-        phase = Phase::Rising;
-        phaseStartUs = now;
-    } else if (phase == Phase::Falling) {
-        // Reverse mid-fall smoothly back up, then expand.
-        riseTween.target(1.f);
-        expandTween.jump(expandTween.current);
-        phase = Phase::Rising;
-        phaseStartUs = now;
-    } else if (phase == Phase::Collapsing) {
-        // Reverse mid-collapse smoothly back to full width.
-        riseTween.target(1.f);
-        expandTween.target(1.f);
-        phase = Phase::Expanding;
-        phaseStartUs = now;
+        openSpring.jump(1.f);
+        closeTween.jump(1.f);
+    } else if (!hasShown || finished) {
+        openSpring.jump(0.f);
+        openSpring.target(1.f, springWindowOpen);
+        closeTween.jump(1.f);
+    } else if (closing) {
+        // Reverse smoothly from current exit position back up with window-open spring.
+        openSpring.jump(closeTween.current);
+        openSpring.target(1.f, springWindowOpen);
+        closeTween.jump(1.f);
     }
 
     hasShown = true;
-    hideAtUs = now + kHoldUs;
+    closing = false;
+    finished = false;
+    hideAtUs = micros() + kHoldUs;
     applyBottomMargin();
     dirty = true;
     trace("osd_show", "kind=%s icon=%s value=%s progress=%.2f bar=%d over=%d inactive=%d", kindName(content.kind),
@@ -155,27 +164,24 @@ void OsdOverlay::show(const OsdContent &next) {
 }
 
 void OsdOverlay::hide(bool immediate) {
-    if (phase == Phase::Done)
+    if (finished)
         return;
     hideAtUs = 0;
     reduce = host.hostLook ? host.hostLook->reduce : reducedMotion();
     if (immediate || reduce) {
-        riseTween.jump(0.f);
-        expandTween.jump(0.f);
-        phase = Phase::Done;
+        closing = true;
+        finished = true;
+        openSpring.jump(0.f);
+        closeTween.jump(0.f);
         trace("osd_hide", "immediate=1");
         return;
     }
-    if (phase != Phase::Collapsing && phase != Phase::Falling) {
-        phaseStartUs = micros();
-        if (expandTween.current > 0.05f) {
-            expandTween.target(0.f);
-            phase = Phase::Collapsing;
-        } else {
-            expandTween.jump(0.f);
-            riseTween.target(0.f);
-            phase = Phase::Falling;
-        }
+    if (!closing) {
+        closing = true;
+        const float startP = unit(openSpring.clamped());
+        openSpring.jump(startP);
+        closeTween.jump(startP);
+        closeTween.target(0.f);
         trace("osd_hide", "immediate=0");
         requestUpdate();
     }
@@ -187,10 +193,10 @@ void OsdOverlay::refresh() {
 }
 
 void OsdOverlay::tick() {
-    if (phase == Phase::Done)
+    if (finished)
         return;
     applyBottomMargin();
-    if (phase == Phase::Active && hideAtUs && micros() >= hideAtUs)
+    if (!closing && hideAtUs && micros() >= hideAtUs)
         hide(false);
 }
 
@@ -203,6 +209,7 @@ void OsdOverlay::rebuild(Renderer &r) {
     bg = nullptr;
     accentBar = nullptr;
     iconNode = nullptr;
+    prevIconNode = nullptr;
     contentClip = nullptr;
     track = nullptr;
     fill = nullptr;
@@ -242,7 +249,7 @@ void OsdOverlay::rebuild(Renderer &r) {
     accentBar->setZIndex(1);
 
     auto *icon = child<Glyph>(*card);
-    icon->setGlyph(content.icon.empty() ? (content.showProgress ? "volume" : "info-circle") : content.icon);
+    icon->setGlyph(currentIconName.empty() ? (content.showProgress ? "volume" : "info-circle") : currentIconName);
     icon->setGlyphSize(content.showProgress ? 20.f : 19.f);
     icon->setColor(iconTone);
     icon->measure(r);
@@ -251,14 +258,26 @@ void OsdOverlay::rebuild(Renderer &r) {
     iconH = icon->height();
     iconNode->setZIndex(2);
 
+    if (prevIconActive && !prevIconName.empty()) {
+        auto *prevIcon = child<Glyph>(*card);
+        prevIcon->setGlyph(prevIconName);
+        prevIcon->setGlyphSize(prevIconSize);
+        prevIcon->setColor(prevIconColor);
+        prevIcon->measure(r);
+        prevIconNode = prevIcon;
+        prevIconW = prevIcon->width();
+        prevIconH = prevIcon->height();
+        prevIconNode->setZIndex(2);
+    }
+
     contentClip = child<Node>(*card);
     contentClip->setClipChildren(true);
     contentClip->setHitTestVisible(false);
     contentClip->setZIndex(2);
 
     if (content.showProgress) {
-        expandedW = kValueCardW;
-        expandedIconCenterX = 29.f;
+        targetW = kValueCardW;
+        iconCenterX = 29.f;
 
         const float barY = round((cardH - kBarH) * 0.5f);
         track = box(*contentClip, look.track, kBarH * 0.5f);
@@ -273,7 +292,7 @@ void OsdOverlay::rebuild(Renderer &r) {
         val->setMaxWidth(kValueColW);
         val->setEllipsize(TextEllipsize::End);
         val->measure(r);
-        const float rightEdge = expandedW - kRightPad;
+        const float rightEdge = targetW - kRightPad;
         val->setPosition(round(rightEdge - val->width()), round(cardH * 0.5f - val->height() * 0.5f));
     } else {
         auto *val = label(*contentClip, statusText, 13.5f, textTone, FontWeight::Medium);
@@ -281,33 +300,50 @@ void OsdOverlay::rebuild(Renderer &r) {
         val->setEllipsize(TextEllipsize::End);
         val->measure(r);
 
-        expandedW = clamp(round(46.f + val->width() + 20.f), kStatusMinW, kStatusMaxW);
-        expandedIconCenterX = 28.f;
+        targetW = clamp(round(46.f + val->width() + 20.f), kStatusMinW, kStatusMaxW);
+        iconCenterX = 28.f;
         val->setPosition(46.f, round(cardH * 0.5f - val->height() * 0.5f));
     }
 
-    if (reduce || widthTween.to <= 0.f || phase == Phase::Rising)
-        widthTween.jump(expandedW);
+    if (reduce || widthTween.to <= 0.f || openSpring.clamped() < 0.05f)
+        widthTween.jump(targetW);
     else
-        widthTween.target(expandedW);
+        widthTween.target(targetW);
 }
 
 void OsdOverlay::applyGeometry() {
     if (!card)
         return;
 
-    const float riseP = unit(riseTween.current);
-    const float expandP = unit(expandTween.current);
-    const float targetFullW = widthTween.current > 0.f ? widthTween.current : expandedW;
-    const float curW = round(lerp(kCollapsedW, targetFullW, expandP));
-
+    const float curW = round(widthTween.current > 0.f ? widthTween.current : targetW);
     const float restY = round(kSurfH - kBottomGap - cardH);
-    const float hiddenY = kSurfH + 16.f; // clears card + outer shadow completely below bottom edge
-    const float curY = reduce ? restY : round(lerp(hiddenY, restY, riseP));
-    const float curX = round((kSurfW - curW) * 0.5f);
+    const float hiddenY = kSurfH + 16.f;
+    const float travelPx = hiddenY - restY;
 
+    float sx = 1.f, sy = 1.f;
+    float curY = restY;
+    if (!reduce) {
+        if (closing) {
+            const float p = unit(closeTween.current);
+            const float s = max(0.01f, lerp(kScale0, 1.f, p));
+            sx = s;
+            sy = s;
+            curY = round(restY + travelPx * (1.f - p));
+        } else {
+            const float geo = openSpring.current;
+            const float cp = openSpring.clamped();
+            auto [wsx, wsy] = windowOpenScale(geo, cp, kScale0);
+            sx = wsx;
+            sy = wsy;
+            curY = round(restY + travelPx * (1.f - geo));
+        }
+    }
+
+    const float curX = round((kSurfW - curW) * 0.5f);
     place(*card, curX, curY, curW, cardH);
-    card->setOpacity(reduce ? (riseP > 0.01f ? 1.f : 0.f) : 1.f);
+    card->setTransformOrigin(curW * 0.5f, cardH * 0.80f);
+    card->setScale(sx, sy);
+    card->setOpacity(1.f);
 
     if (shadow)
         place(*shadow, 0.f, 2.f, curW, cardH);
@@ -318,21 +354,24 @@ void OsdOverlay::applyGeometry() {
         const float barH = content.showProgress ? 22.f : 20.f;
         place(*accentBar, 6.f, round((cardH - barH) * 0.5f), 3.f, barH);
         accentBar->setOpacity(1.f);
-        accentBar->setVisible(curW > kCollapsedW + 6.f);
+        accentBar->setVisible(true);
     }
 
+    const float iconAlpha = prevIconActive ? unit(iconFadeTween.current) : 1.f;
     if (iconNode) {
-        const float collapsedCenterX = curW * 0.5f;
-        const float iconCenterX = lerp(collapsedCenterX, expandedIconCenterX, expandP);
         iconNode->setPosition(round(iconCenterX - iconW * 0.5f), round((cardH - iconH) * 0.5f));
+        iconNode->setOpacity(iconAlpha);
+    }
+    if (prevIconNode) {
+        prevIconNode->setPosition(round(iconCenterX - prevIconW * 0.5f), round((cardH - prevIconH) * 0.5f));
+        prevIconNode->setOpacity(1.f - iconAlpha);
+        prevIconNode->setVisible(prevIconActive && (1.f - iconAlpha) > 0.01f);
     }
 
     if (contentClip) {
-        // Pure geometric clip matching the lock-screen password control (no opacity fade).
-        const float clipW = max(0.f, curW - 14.f);
-        place(*contentClip, 0.f, 0.f, clipW, cardH);
+        place(*contentClip, 0.f, 0.f, curW, cardH);
         contentClip->setOpacity(1.f);
-        contentClip->setVisible(curW > kCollapsedW + 4.f && clipW > 48.f);
+        contentClip->setVisible(true);
     }
 }
 
@@ -342,55 +381,20 @@ void OsdOverlay::prepare() {
         rebuild(renderTarget().renderer());
 
     moving = false;
-    const long long now = micros();
-    const float phaseAgeMs = float(now - phaseStartUs) * 0.001f;
-
-    switch (phase) {
-    case Phase::Rising:
-        moving |= riseTween.advance(kRiseMs, reduce, Ease::OutQuint);
-        if (reduce || phaseAgeMs >= kExpandDelayMs || !moving) {
-            expandTween.target(1.f);
-            phase = Phase::Expanding;
-            phaseStartUs = now;
-            moving = true;
-        }
-        break;
-
-    case Phase::Expanding:
-        moving |= riseTween.advance(kRiseMs, reduce, Ease::OutQuint);
-        moving |= expandTween.advance(kExpandMs, reduce, Ease::OutQuint);
+    if (closing) {
+        moving |= closeTween.advance(kExitMs, reduce, Ease::InQuad);
+        if (!moving && closeTween.current <= 0.001f)
+            finished = true;
+    } else {
+        moving |= openSpring.advance(reduce);
         moving |= widthTween.advance(kWidthSwitchMs, reduce, Ease::OutQuint);
-        if (!moving) {
-            phase = Phase::Active;
-            phaseStartUs = now;
-            hideAtUs = max(hideAtUs, now + kHoldUs - static_cast<long long>((kExpandDelayMs + kExpandMs) * 1000.f));
-        }
-        break;
+    }
 
-    case Phase::Active:
-        moving |= widthTween.advance(kWidthSwitchMs, reduce, Ease::OutQuint);
-        break;
-
-    case Phase::Collapsing:
-        moving |= expandTween.advance(kCollapseMs, reduce, Ease::OutQuint);
-        if (reduce || phaseAgeMs >= kFallDelayMs || !moving) {
-            riseTween.target(0.f);
-            phase = Phase::Falling;
-            phaseStartUs = now;
-            moving = true;
-        }
-        break;
-
-    case Phase::Falling:
-        moving |= expandTween.advance(kCollapseMs, reduce, Ease::OutQuint);
-        moving |= riseTween.advance(kFallMs, reduce, Ease::InQuad);
-        if (!moving && riseTween.current <= 0.001f) {
-            phase = Phase::Done;
-        }
-        break;
-
-    case Phase::Done:
-        break;
+    if (prevIconActive) {
+        const bool iconMoving = iconFadeTween.advance(kIconCrossfadeMs, reduce, Ease::OutQuint);
+        moving |= iconMoving;
+        if (!iconMoving && iconFadeTween.current >= 0.999f)
+            prevIconActive = false;
     }
 
     if (content.showProgress) {

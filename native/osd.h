@@ -36,12 +36,10 @@ struct OsdContent {
 };
 
 // Lightweight click-through Overlay OSD managed by Controls.
-// Choreography mirrors the lock-screen password control:
-//   Enter: rise from below the screen edge as a 68px icon pill -> expand symmetrically to full card.
-//   Exit:  collapse symmetrically back to the 68px icon pill -> accelerate down past the screen edge.
+// Motion reuses Niri's window-open Squash & Stretch harmonic spring (bottom-up rise +
+// scale from 0.36 -> 1.0 around bottom-biased pivot, mirrored scale-down + drop on exit,
+// zero container opacity fade; local icon swap uses subtle crossfade).
 class OsdOverlay final : public Surface {
-    enum class Phase : uint8_t { Rising, Expanding, Active, Collapsing, Falling, Done };
-
     Controls &host;
     zwlr_layer_surface_v1 *role = nullptr;
     wl_output *output = nullptr;
@@ -51,35 +49,44 @@ class OsdOverlay final : public Surface {
     Box *bg = nullptr;
     Box *accentBar = nullptr;
     Node *iconNode = nullptr;
+    Node *prevIconNode = nullptr;
     Node *contentClip = nullptr;
     Box *track = nullptr;
     Box *fill = nullptr;
 
     OsdContent content;
     lazer::Look look;
-    Phase phase = Phase::Done;
-    long long phaseStartUs = 0;
-    long long hideAtUs = 0;
-    lazer::Tween riseTween;     // 0 = below screen edge, 1 = seated
-    lazer::Tween expandTween;   // 0 = 68px icon pill, 1 = full width
-    lazer::Tween widthTween;    // smooth width transitions between value/status cards while expanded
-    lazer::Tween progressTween; // smooth progress bar fill
+    lazer::Spring openSpring{.spec = lazer::springWindowOpen};
+    lazer::Tween closeTween;
+    lazer::Tween widthTween;
+    lazer::Tween progressTween;
+    lazer::Tween iconFadeTween;
 
-    float expandedW = 268.f;
+    std::string currentIconName;
+    std::string prevIconName;
+    Color prevIconColor{};
+    float prevIconSize = 20.f;
+    bool prevIconActive = false;
+
+    long long hideAtUs = 0;
+    float targetW = 268.f;
     float cardH = 52.f;
     float iconW = 20.f;
     float iconH = 20.f;
-    float expandedIconCenterX = 29.f;
+    float prevIconW = 20.f;
+    float prevIconH = 20.f;
+    float iconCenterX = 29.f;
     int appliedBottomMargin = -1;
+    bool closing = false;
+    bool finished = false;
     bool dirty = true;
     bool moving = false;
     bool reduce = false;
     bool hasShown = false;
 
-    static constexpr float kSurfW = 360.f;
+    static constexpr float kSurfW = 380.f;
     static constexpr float kBottomGap = 48.f;
-    static constexpr float kTopPad = 24.f;
-    static constexpr float kCollapsedW = 68.f;
+    static constexpr float kTopPad = 28.f;
     static constexpr float kValueCardW = 268.f;
     static constexpr float kValueCardH = 52.f;
     static constexpr float kStatusCardH = 48.f;
@@ -93,15 +100,11 @@ class OsdOverlay final : public Surface {
     static constexpr float kBarW = kValueCardW - kBarX - kValueColW - kRightPad - kBarGap;
     static constexpr float kBarH = 6.f;
 
-    // Lock-control inspired two-stage timing (ms).
-    static constexpr float kRiseMs = 240.f;          // rise from below bottom edge (OutQuint)
-    static constexpr float kExpandDelayMs = 80.f;    // overlap: start expanding once pill clears edge
-    static constexpr float kExpandMs = 180.f;        // pill 68px -> full width (OutQuint)
-    static constexpr float kWidthSwitchMs = 160.f;   // in-place width change between kinds (OutQuint)
-    static constexpr float kCollapseMs = 160.f;      // full width -> 68px pill (OutQuint)
-    static constexpr float kFallDelayMs = 110.f;     // start falling right as pill finishes closing
-    static constexpr float kFallMs = 210.f;          // fall past bottom edge (InQuad)
-    static constexpr float kProgressMs = 110.f;      // progress fill glide (OutCubic)
+    static constexpr float kScale0 = 0.36f;
+    static constexpr float kExitMs = 200.f;
+    static constexpr float kWidthSwitchMs = 160.f;
+    static constexpr float kProgressMs = 110.f;
+    static constexpr float kIconCrossfadeMs = 140.f;
     static constexpr long long kHoldUs = 1'500'000;
 
     int computeBottomMargin() const;
@@ -116,9 +119,9 @@ class OsdOverlay final : public Surface {
     ~OsdOverlay() override;
 
     wl_output *targetOutput() const { return output; }
-    bool isClosing() const { return phase == Phase::Collapsing || phase == Phase::Falling || phase == Phase::Done; }
-    bool isFinished() const { return phase == Phase::Done; }
-    bool isVisible() const { return !isClosing(); }
+    bool isClosing() const { return closing; }
+    bool isFinished() const { return finished; }
+    bool isVisible() const { return !closing && !finished; }
     long long due() const { return isVisible() ? hideAtUs : 0; }
 
     bool initialize() override;
