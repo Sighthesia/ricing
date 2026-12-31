@@ -1,6 +1,7 @@
 #pragma once
 #include "audio.h"
 #include "calendar_store.h"
+#include "clock_easter.h"
 #include "device_state.h"
 #include "devices.h"
 #include "feedback.h"
@@ -180,6 +181,9 @@ class Controls {
     bool remoteDnd = false, remoteUnread = false, remoteNotices = false;
     bool musicShuffle = false;
     bool suppressed = false;
+    clock_easter::Event clockRollover;
+    std::function<void(clock_easter::Tier)> onClockRollover;
+    void triggerClockRollover(clock_easter::Tier tier);
     // A flyout action can open the launcher or settings panel, which dismisses
     // the popup. Reset it only after its own event handler has returned.
     bool flyoutDispatching = false;

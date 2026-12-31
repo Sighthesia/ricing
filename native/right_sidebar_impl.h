@@ -383,9 +383,28 @@ struct RightSidebar::Impl : sidebar::SidebarDelegate, TextInputClient {
     string ticktickNewUrl;
     long long clockDue = 0;
     gint64 lastClockSec = 0;
-    RollDigit clockDigits[6]{};
+    clock_easter::RollStrip clockDigits[6]{};
+    clock_easter::RollStrip calHeaderDigits[6]{};
+    struct CalCellAnim {
+        Node *wrap = nullptr;
+        Box *bg = nullptr;
+        Label *dayLbl = nullptr;
+        float baseX = 0.f, baseY = 0.f;
+        int row = 0, col = 0;
+        bool isToday = false, inMonth = true;
+    };
+    vector<CalCellAnim> calCellAnims;
+    Label *calDateLbl = nullptr;
+    Box *calYearBadge = nullptr;
+    Label *calYearBadgeLbl = nullptr;
+    clock_easter::Tier calEasterTier = clock_easter::Tier::None;
+    long long calEasterStart = 0;
+    long long calEasterUntil = 0;
+    uint64_t calEasterSeenSeq = 0;
     string clockDateKey;
     bool clockInit = false;
+    bool calEasterActive(long long nowUs = -1) const;
+    void triggerClockRollover(clock_easter::Tier tier);
 
     // Legacy TextInputClient state.
     TextField editingField = TextField::None;

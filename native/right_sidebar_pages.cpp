@@ -1146,6 +1146,12 @@ float RightSidebar::Impl::buildCalendar(Node &body, Renderer &r, float viewH, st
                                 : selectedDate;
     clockDateKey = todayKey;
 
+    const long long nowUs = micros();
+    if (host.clockRollover.seq != calEasterSeenSeq && host.clockRollover.withinCatchup(nowUs))
+        triggerClockRollover(host.clockRollover.tier);
+    const bool celebrating = calEasterActive(nowUs);
+    const bool yearCeleb = celebrating && calEasterTier == clock_easter::Tier::Year;
+
     const float innerW = kSectionW - 20.f;
     float y = 0.f;
 
@@ -1174,10 +1180,62 @@ float RightSidebar::Impl::buildCalendar(Node &body, Renderer &r, float viewH, st
             svg(*sb.body, r, "chevron-right.svg", 14.f, secondary)->setPosition(innerW - 29.f, cy + 15.f);
             addAction(*sb.body, {innerW - 84.f, cy + 8.f, 44.f, 28.f}, {SAction::CalToday}, 6.f);
             alignText(r, *label(*sb.body, "今天", 12.f, accent, FontWeight::Bold), innerW - 62.f, cy + 22.f, true);
-            auto *monLbl = label(*sb.body, to_string(viewYear) + "年" + to_string(viewMonth) + "月", 13.f, inkColor,
-                                 FontWeight::Bold);
-            monLbl->setFontFamily(host.config.monoFontFamily.empty() ? "monospace" : host.config.monoFontFamily);
-            alignText(r, *monLbl, innerW / 2.f, cy + 22.f, true);
+            // Rolling YYYY年MM月 header digits (multi-lap flip on Month/Year rollover)
+            {
+                const string mfam = host.config.monoFontFamily.empty() ? "monospace" : host.config.monoFontFamily;
+                const float hSize = 13.f, hCellH = 20.f;
+                auto *hp = label(*sb.body, "8", hSize, inkColor, FontWeight::Bold);
+                hp->setFontFamily(mfam);
+                hp->measure(r);
+                const float hCellW = max(8.f, ceil(hp->width()));
+                const float hLblH = hp->height();
+                sb.body->removeChild(hp);
+                auto *yrUnit = label(*sb.body, "年", hSize, inkColor, FontWeight::Bold);
+                yrUnit->measure(r);
+                auto *moUnit = label(*sb.body, "月", hSize, inkColor, FontWeight::Bold);
+                moUnit->measure(r);
+                const bool twoMonthDigits = viewMonth >= 10 || calHeaderDigits[4].active;
+                const float totalW =
+                    4.f * hCellW + yrUnit->width() + (twoMonthDigits ? 2.f : 1.f) * hCellW + moUnit->width();
+                float hx = round(innerW / 2.f - totalW / 2.f);
+                const float hy = round(cy + 22.f - hCellH / 2.f);
+                const int hvals[6] = {(viewYear / 1000) % 10, (viewYear / 100) % 10, (viewYear / 10) % 10,
+                                      viewYear % 10,          viewMonth / 10,        viewMonth % 10};
+                auto buildHdrDigit = [&](int idx) {
+                    auto *win = child<Node>(*sb.body);
+                    place(*win, hx, hy, hCellW, hCellH);
+                    win->setClipChildren(true);
+                    auto &hd = calHeaderDigits[idx];
+                    hd.clearNodes();
+                    hd.cellW = hCellW;
+                    hd.cellH = hCellH;
+                    hd.labelH = hLblH;
+                    for (int n = 0; n < 10; ++n) {
+                        auto *dl = label(*win, to_string(n), hSize, inkColor, FontWeight::Bold);
+                        dl->setFontFamily(mfam);
+                        dl->measure(r);
+                        hd.labels[n] = dl;
+                        hd.labelW[n] = dl->width();
+                    }
+                    if (!hd.active)
+                        hd.snapTo(hvals[idx]);
+                    else
+                        hd.applyPositions();
+                    hx += hCellW;
+                };
+                for (int i = 0; i < 4; ++i)
+                    buildHdrDigit(i);
+                yrUnit->setPosition(round(hx), round(cy + 22.f - yrUnit->height() / 2.f));
+                hx += yrUnit->width();
+                if (twoMonthDigits)
+                    buildHdrDigit(4);
+                else {
+                    calHeaderDigits[4].clearNodes();
+                    calHeaderDigits[4].snapTo(hvals[4]);
+                }
+                buildHdrDigit(5);
+                moUnit->setPosition(round(hx), round(cy + 22.f - moUnit->height() / 2.f));
+            }
 
             const float gx0 = floor((innerW - (cellW * 7.f + cellGap * 6.f)) / 2.f);
             static constexpr const char *wds[7] = {"一", "二", "三", "四", "五", "六", "日"};
@@ -1188,23 +1246,31 @@ float RightSidebar::Impl::buildCalendar(Node &body, Renderer &r, float viewH, st
 
             // 6x7 Lunar + Holiday Month Grid (SystemSidebarCalendar.qml)
             const lunar::MonthCell *selCell = nullptr;
+            calCellAnims.clear();
+            calCellAnims.reserve(42);
             for (int idx = 0; idx < 42 && idx < int(cells.size()); ++idx) {
                 const auto &cell = cells[idx];
                 const int col = idx % 7, row = idx / 7;
                 const float x0 = gx0 + float(col) * (cellW + cellGap);
                 const float y0 = cy + 62.f + float(row) * (cellH + cellGap);
-                const float cx = x0 + cellW / 2.f;
                 const bool isSel = (cell.dateKey == selectedDate);
                 if (isSel)
                     selCell = &cell;
                 const bool hasEv = hasEventsOnDate(cell.dateKey);
 
+                auto *wrap = child<Node>(*sb.body);
+                place(*wrap, x0, y0, cellW, cellH);
+                Box *cellBg = nullptr;
                 if (cell.isToday) {
-                    auto *bg = box(*sb.body, isSel ? selectedFill : look.track, 4.f);
-                    bg->setBorder(accent, 1.f);
-                    place(*bg, x0, y0, cellW, cellH);
+                    cellBg = box(*wrap, isSel ? selectedFill : look.track, 4.f);
+                    cellBg->setBorder(accent, 1.f);
+                    place(*cellBg, 0.f, 0.f, cellW, cellH);
                 } else if (isSel) {
-                    place(*box(*sb.body, selectedFill, 4.f), x0, y0, cellW, cellH);
+                    cellBg = box(*wrap, selectedFill, 4.f);
+                    place(*cellBg, 0.f, 0.f, cellW, cellH);
+                } else if (celebrating) {
+                    cellBg = box(*wrap, withAlpha(accent, 0.f), 4.f);
+                    place(*cellBg, 0.f, 0.f, cellW, cellH);
                 }
                 addAction(*sb.body, {x0, y0, cellW, cellH},
                           {SAction::CalSelectDay, cell.inMonth ? 0 : (cell.year * 100 + cell.month), Audio::Output, 0,
@@ -1213,19 +1279,21 @@ float RightSidebar::Impl::buildCalendar(Node &body, Renderer &r, float viewH, st
 
                 const float alpha = cell.inMonth ? 1.f : 0.38f;
                 const Color dayBase = isSel ? inkColor : (cell.isToday ? accent : inkColor);
-                alignText(r, *label(*sb.body, to_string(cell.day), 11.f, withAlpha(dayBase, alpha),
-                                    (cell.isToday || isSel) ? FontWeight::Bold : FontWeight::Normal),
-                          cx, y0 + 13.f, true);
+                auto *dayL = label(*wrap, to_string(cell.day), 11.f, withAlpha(dayBase, alpha),
+                                   (cell.isToday || isSel) ? FontWeight::Bold : FontWeight::Normal);
+                alignText(r, *dayL, cellW / 2.f, 13.f, true);
 
                 const string subTxt = !cell.holidayName.empty() ? cell.holidayName : cell.lunarShort;
                 const Color subBase = cell.isStatutory ? accent : (!cell.holidayName.empty() ? amberCol : secondary);
-                auto *subL = label(*sb.body, subTxt, 8.f, withAlpha(subBase, alpha),
+                auto *subL = label(*wrap, subTxt, 8.f, withAlpha(subBase, alpha),
                                    cell.isStatutory ? FontWeight::Bold : FontWeight::Normal);
                 subL->setMaxWidth(max(1.f, cellW - 4.f));
-                alignText(r, *subL, cx, y0 + 27.f, true);
+                alignText(r, *subL, cellW / 2.f, 27.f, true);
 
                 if (hasEv)
-                    place(*box(*sb.body, greenCol, 2.f), x0 + cellW - 7.f, y0 + 3.f, 4.f, 4.f);
+                    place(*box(*wrap, greenCol, 2.f), cellW - 7.f, 3.f, 4.f, 4.f);
+
+                calCellAnims.push_back({wrap, cellBg, dayL, x0, y0, row, col, cell.isToday, cell.inMonth});
             }
             cy += gridCardH + 6.f;
 
@@ -1384,6 +1452,7 @@ float RightSidebar::Impl::buildCalendar(Node &body, Renderer &r, float viewH, st
             probe->setFontFamily(host.config.monoFontFamily.empty() ? "monospace" : host.config.monoFontFamily);
             probe->measure(r);
             const float dW = max(12.f, ceil(probe->width()));
+            const float dLblH = probe->height();
             sb.body->removeChild(probe);
             float dx = 12.f;
             for (int i = 0; i < 6; ++i) {
@@ -1396,15 +1465,18 @@ float RightSidebar::Impl::buildCalendar(Node &body, Renderer &r, float viewH, st
                 auto *win = child<Node>(*sb.body);
                 place(*win, dx, cy + 7.f, dW, dH);
                 win->setClipChildren(true);
-                auto *strip = child<Node>(*win);
-                place(*strip, 0.f, 0.f, dW, dH * 10.f);
+                auto &cd = clockDigits[i];
+                cd.clearNodes();
+                cd.cellW = dW;
+                cd.cellH = dH;
+                cd.labelH = dLblH;
                 for (int n = 0; n < 10; ++n) {
-                    auto *dl = label(*strip, to_string(n), dSize, inkColor, FontWeight::Bold);
+                    auto *dl = label(*win, to_string(n), dSize, inkColor, FontWeight::Bold);
                     dl->setFontFamily(host.config.monoFontFamily.empty() ? "monospace" : host.config.monoFontFamily);
-                    alignText(r, *dl, dW / 2.f, float(n) * dH + dH / 2.f, true);
+                    dl->measure(r);
+                    cd.labels[n] = dl;
+                    cd.labelW[n] = dl->width();
                 }
-                clockDigits[i].strip = strip;
-                clockDigits[i].digitH = dH;
                 dx += dW;
             }
             syncClockDigits(!clockInit);
@@ -1420,8 +1492,20 @@ float RightSidebar::Impl::buildCalendar(Node &body, Renderer &r, float viewH, st
                 static constexpr const char *wkNames[] = {"星期一", "星期二", "星期三", "星期四", "星期五", "星期六",
                                                           "星期日"};
                 int dow = clamp(g_date_time_get_day_of_week(now) - 1, 0, 6);
-                line(*sb.body, r, todayKey + "  " + wkNames[dow], 12.f, cy + 49.f, innerW - 24.f, 11.f,
-                     FontWeight::Normal, true);
+                calDateLbl = line(*sb.body, r, todayKey + "  " + wkNames[dow], 12.f, cy + 49.f,
+                                  innerW - (yearCeleb ? 96.f : 24.f), 11.f, FontWeight::Normal, true);
+                if (yearCeleb) {
+                    const Color badgeCol = clock_easter::goldAccent(host.light);
+                    calYearBadge = box(*sb.body, withAlpha(badgeCol, host.light ? 0.16f : 0.22f), 4.f);
+                    calYearBadge->setBorder(badgeCol, 1.f);
+                    calYearBadgeLbl = label(*sb.body, "新年快乐", 10.f, badgeCol, FontWeight::Bold);
+                    calYearBadgeLbl->measure(r);
+                    const float bw = calYearBadgeLbl->width() + 12.f;
+                    const float bx = round(innerW - 12.f - bw);
+                    const float by = round(cy + 40.f);
+                    place(*calYearBadge, bx, by, bw, 18.f);
+                    calYearBadgeLbl->setPosition(round(bx + 6.f), round(by + (18.f - calYearBadgeLbl->height()) / 2.f));
+                }
             }
             cy += 72.f;
             }

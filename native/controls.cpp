@@ -250,15 +250,24 @@ class Flyout final : public Surface {
     string flyoutPowerError;
     string wifiPromptSsid, wifiPassword;
     bool leafDismissPending = false;
-    struct PopClockDigit {
-        Node *strip = nullptr;
-        float digitH = 28.f;
-        int target = 0;
-        float current = 0.f, from = 0.f;
-        long long start = 0;
-        bool active = false;
+    clock_easter::RollStrip popClockDigits[6]{};
+    clock_easter::RollStrip calHeaderDigits[6]{};
+    struct CalCellAnim {
+        Node *wrap = nullptr;
+        Box *bg = nullptr;
+        Label *dayLbl = nullptr;
+        float baseX = 0.f, baseY = 0.f;
+        int row = 0, col = 0;
+        bool isToday = false, inMonth = true;
     };
-    PopClockDigit popClockDigits[6]{};
+    vector<CalCellAnim> calCellAnims;
+    Label *calDateLbl = nullptr;
+    Box *calYearBadge = nullptr;
+    Label *calYearBadgeLbl = nullptr;
+    clock_easter::Tier calEasterTier = clock_easter::Tier::None;
+    long long calEasterStart = 0;
+    long long calEasterUntil = 0;
+    uint64_t calEasterSeenSeq = 0;
     string popClockDateKey;
     bool popClockInit = false;
     Color paper, inkColor, secondary;
@@ -2763,6 +2772,55 @@ class Flyout final : public Surface {
             curY += 2.f;
         }
     }
+    bool calEasterActive(long long nowUs = -1) const {
+        if (calEasterTier == clock_easter::Tier::None || calEasterUntil <= 0)
+            return false;
+        if (nowUs < 0)
+            nowUs = micros();
+        return nowUs < calEasterUntil;
+    }
+
+    void triggerCalendarRollover(clock_easter::Tier tier) {
+        if (tier == clock_easter::Tier::None)
+            return;
+        const long long nowUs = micros();
+        const auto spec = clock_easter::specFor(tier);
+        calEasterTier = tier;
+        calEasterStart = nowUs;
+        calEasterUntil = nowUs + static_cast<long long>(spec.celebrationMs) * 1000LL;
+        calEasterSeenSeq = host.clockRollover.seq;
+
+        g_autoptr(GDateTime) now = g_date_time_new_now_local();
+        const int h = g_date_time_get_hour(now);
+        const int mi = g_date_time_get_minute(now);
+        const int s = g_date_time_get_second(now);
+        const int cvals[6] = {h / 10, h % 10, mi / 10, mi % 10, s / 10, s % 10};
+        for (int i = 0; i < 6; ++i) {
+            popClockDigits[i].startSpin(cvals[i], spec.clockLaps[i],
+                                        nowUs + static_cast<long long>(i * spec.clockStaggerMs) * 1000LL,
+                                        spec.clockDurMs[i], reduce);
+        }
+        popClockInit = true;
+
+        g_autoptr(GDateTime) month = g_date_time_add_months(now, monthOffset);
+        const int yr = g_date_time_get_year(month);
+        const int mo = g_date_time_get_month(month);
+        const int hvals[6] = {(yr / 1000) % 10, (yr / 100) % 10, (yr / 10) % 10, yr % 10, mo / 10, mo % 10};
+        for (int i = 0; i < 6; ++i) {
+            if (spec.calHeaderLaps[i] > 0) {
+                calHeaderDigits[i].startSpin(hvals[i], spec.calHeaderLaps[i],
+                                             nowUs + static_cast<long long>(i * spec.calHeaderStaggerMs) * 1000LL,
+                                             spec.calHeaderDurMs[i], reduce);
+            } else {
+                calHeaderDigits[i].snapTo(hvals[i]);
+            }
+        }
+        if (owner.type == Control::Calendar) {
+            dirty = true;
+            requestUpdate();
+        }
+    }
+
     void syncPopClock(bool snap = false) {
         g_autoptr(GDateTime) now = g_date_time_new_now_local();
         const int h = g_date_time_get_hour(now);
@@ -2773,17 +2831,19 @@ class Flyout final : public Surface {
         for (int i = 0; i < 6; ++i) {
             auto &d = popClockDigits[i];
             if (snap || !popClockInit || reduce) {
-                d.target = vals[i];
-                d.from = d.current = float(vals[i]);
-                d.active = false;
+                d.snapTo(vals[i]);
+            } else if (d.active && d.easter) {
+                if (d.target != vals[i]) {
+                    int delta = vals[i] - d.target;
+                    if (delta < 0)
+                        delta += 10;
+                    d.target = vals[i];
+                    d.to += float(delta);
+                }
             } else if (d.target != vals[i]) {
-                d.from = d.current;
-                d.target = vals[i];
-                d.start = tnow;
-                d.active = true;
+                d.startNormal(vals[i], tnow, 180, reduce);
             }
-            if (d.strip)
-                d.strip->setPosition(0.f, round(-d.current * d.digitH));
+            d.applyPositions();
         }
         popClockInit = true;
     }
@@ -2801,6 +2861,14 @@ class Flyout final : public Surface {
         popClockDateKey = todayKey;
         if (selectedDate.empty())
             selectedDate = todayKey;
+
+        // Catch up if a rollover happened within the last 60s before opening the calendar.
+        const long long nowUs = micros();
+        if (host.clockRollover.seq != calEasterSeenSeq && host.clockRollover.withinCatchup(nowUs)) {
+            triggerCalendarRollover(host.clockRollover.tier);
+        }
+        const bool celebrating = calEasterActive(nowUs);
+        const bool yearCeleb = celebrating && calEasterTier == clock_easter::Tier::Year;
 
         g_autoptr(GDateTime) month = g_date_time_add_months(now, monthOffset);
         int year = g_date_time_get_year(month), m = g_date_time_get_month(month);
@@ -2831,6 +2899,7 @@ class Flyout final : public Surface {
         probe->setFontFamily("monospace");
         probe->measure(r);
         const float dW = max(10.f, ceil(probe->width()));
+        const float dLblH = probe->height();
         body.removeChild(probe);
         float dx = 18.f;
         for (int i = 0; i < 6; ++i) {
@@ -2843,15 +2912,18 @@ class Flyout final : public Surface {
             auto *win = child<Node>(body);
             place(*win, dx, y + 8.f, dW, dH);
             win->setClipChildren(true);
-            auto *strip = child<Node>(*win);
-            place(*strip, 0.f, 0.f, dW, dH * 10.f);
+            auto &pd = popClockDigits[i];
+            pd.clearNodes();
+            pd.cellW = dW;
+            pd.cellH = dH;
+            pd.labelH = dLblH;
             for (int n = 0; n < 10; ++n) {
-                auto *dl = label(*strip, to_string(n), dSize, inkColor, FontWeight::Bold);
+                auto *dl = label(*win, to_string(n), dSize, inkColor, FontWeight::Bold);
                 dl->setFontFamily("monospace");
-                alignText(r, *dl, dW / 2.f, float(n) * dH + dH / 2.f, true);
+                dl->measure(r);
+                pd.labels[n] = dl;
+                pd.labelW[n] = dl->width();
             }
-            popClockDigits[i].strip = strip;
-            popClockDigits[i].digitH = dH;
             dx += dW;
         }
         syncPopClock(!popClockInit);
@@ -2867,7 +2939,20 @@ class Flyout final : public Surface {
         utcLbl->setPosition(round(w - 18.f - utcLbl->width()), round(y + 22.f - utcLbl->height() / 2.f));
         static constexpr const char *wkNames[] = {"星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"};
         int dow = clamp(g_date_time_get_day_of_week(now) - 1, 0, 6);
-        line(body, r, todayKey + " " + wkNames[dow], 18.f, y + 48.f, innerW - 20.f, 11.f, FontWeight::Normal, true);
+        calDateLbl = line(body, r, todayKey + " " + wkNames[dow], 18.f, y + 48.f, innerW - (yearCeleb ? 90.f : 20.f),
+                          11.f, FontWeight::Normal, true);
+        if (yearCeleb) {
+            const Color badgeCol = clock_easter::goldAccent(host.light);
+            calYearBadge = box(body, withAlpha(badgeCol, host.light ? 0.16f : 0.22f), 4.f);
+            calYearBadge->setBorder(badgeCol, 1.f);
+            calYearBadgeLbl = label(body, "新年快乐", 9.5f, badgeCol, FontWeight::Bold);
+            calYearBadgeLbl->measure(r);
+            const float bw = calYearBadgeLbl->width() + 10.f;
+            const float bx = round(w - 18.f - bw);
+            const float by = round(y + 40.f);
+            place(*calYearBadge, bx, by, bw, 17.f);
+            calYearBadgeLbl->setPosition(round(bx + 5.f), round(by + (17.f - calYearBadgeLbl->height()) / 2.f));
+        }
         y += clockCardH + 10.f;
 
         // Card 2: Month grid (ClockPopupContent.qml) with lunar/holiday sublabels and bordered today cell
@@ -2879,9 +2964,59 @@ class Flyout final : public Surface {
         glyph(body, r, "chevron-left", 27.f, y + 21.f, 13.f, secondary);
         glyph(body, r, "chevron-right", w - 27.f, y + 21.f, 13.f, secondary);
         alignText(r, *label(body, "今天", 11.f, accent, FontWeight::Bold), w - 64.f, y + 21.f, true);
-        auto *monLbl = label(body, to_string(year) + "年" + to_string(m) + "月", 12.f, inkColor, FontWeight::Bold);
-        monLbl->setFontFamily("monospace");
-        alignText(r, *monLbl, w / 2.f - 10.f, y + 21.f, true);
+        // Rolling YYYY年MM月 header digits (snapped normally; rapid multi-lap flip on Month/Year rollover).
+        {
+            const float hSize = 12.f, hCellH = 18.f;
+            auto *hp = label(body, "8", hSize, inkColor, FontWeight::Bold);
+            hp->setFontFamily("monospace");
+            hp->measure(r);
+            const float hCellW = max(7.f, ceil(hp->width()));
+            const float hLblH = hp->height();
+            body.removeChild(hp);
+            auto *yrUnit = label(body, "年", hSize, inkColor, FontWeight::Bold);
+            yrUnit->measure(r);
+            auto *moUnit = label(body, "月", hSize, inkColor, FontWeight::Bold);
+            moUnit->measure(r);
+            const bool twoMonthDigits = m >= 10 || calHeaderDigits[4].active;
+            const float totalW = 4.f * hCellW + yrUnit->width() + (twoMonthDigits ? 2.f : 1.f) * hCellW + moUnit->width();
+            float hx = round(w / 2.f - 10.f - totalW / 2.f);
+            const float hy = round(y + 21.f - hCellH / 2.f);
+            const int hvals[6] = {(year / 1000) % 10, (year / 100) % 10, (year / 10) % 10, year % 10, m / 10, m % 10};
+            auto buildHdrDigit = [&](int idx) {
+                auto *win = child<Node>(body);
+                place(*win, hx, hy, hCellW, hCellH);
+                win->setClipChildren(true);
+                auto &hd = calHeaderDigits[idx];
+                hd.clearNodes();
+                hd.cellW = hCellW;
+                hd.cellH = hCellH;
+                hd.labelH = hLblH;
+                for (int n = 0; n < 10; ++n) {
+                    auto *dl = label(*win, to_string(n), hSize, inkColor, FontWeight::Bold);
+                    dl->setFontFamily("monospace");
+                    dl->measure(r);
+                    hd.labels[n] = dl;
+                    hd.labelW[n] = dl->width();
+                }
+                if (!hd.active)
+                    hd.snapTo(hvals[idx]);
+                else
+                    hd.applyPositions();
+                hx += hCellW;
+            };
+            for (int i = 0; i < 4; ++i)
+                buildHdrDigit(i);
+            yrUnit->setPosition(round(hx), round(y + 21.f - yrUnit->height() / 2.f));
+            hx += yrUnit->width();
+            if (twoMonthDigits)
+                buildHdrDigit(4);
+            else {
+                calHeaderDigits[4].clearNodes();
+                calHeaderDigits[4].snapTo(hvals[4]);
+            }
+            buildHdrDigit(5);
+            moUnit->setPosition(round(hx), round(y + 21.f - moUnit->height() / 2.f));
+        }
         int wki = 0;
         for (auto day : {"一", "二", "三", "四", "五", "六", "日"}) {
             const float wx = gx0 + float(wki) * (cellW + cellGap) + cellW / 2.f;
@@ -2890,38 +3025,47 @@ class Flyout final : public Surface {
             ++wki;
         }
         const float gridY0 = y + 62.f;
+        calCellAnims.clear();
+        calCellAnims.reserve(42);
         for (int idx = 0; idx < 42 && idx < int(cells.size()); ++idx) {
             const auto &cell = cells[idx];
             const int col = idx % 7, row = idx / 7;
             const float x0 = gx0 + float(col) * (cellW + cellGap);
             const float y0 = gridY0 + float(row) * (cellH + cellGap);
-            const float cx = x0 + cellW / 2.f;
             const bool isSel = cell.dateKey == selectedDate;
             const bool hasEv = ranges::any_of(cal.events, [&](const auto &e) { return e.date == cell.dateKey; });
+            auto *wrap = child<Node>(body);
+            place(*wrap, x0, y0, cellW, cellH);
+            Box *cellBg = nullptr;
             if (cell.isToday) {
-                auto *bg = box(body, selectedFill, 4.f);
-                bg->setBorder(accent, 1.f);
-                place(*bg, x0, y0, cellW, cellH);
+                cellBg = box(*wrap, selectedFill, 4.f);
+                cellBg->setBorder(accent, 1.f);
+                place(*cellBg, 0.f, 0.f, cellW, cellH);
             } else if (isSel) {
-                place(*box(body, withAlpha(accent, .18f), 4.f), x0, y0, cellW, cellH);
+                cellBg = box(*wrap, withAlpha(accent, .18f), 4.f);
+                place(*cellBg, 0.f, 0.f, cellW, cellH);
+            } else if (celebrating) {
+                cellBg = box(*wrap, withAlpha(accent, 0.f), 4.f);
+                place(*cellBg, 0.f, 0.f, cellW, cellH);
             }
             action(body, {x0, y0, cellW, cellH}, {Action::SelectDay, 0, Audio::Output, 0, cell.dateKey}, 4.f);
 
             const float alpha = cell.inMonth ? 1.f : 0.38f;
-            alignText(r,
-                      *label(body, to_string(cell.day), 11.f, withAlpha(inkColor, alpha),
-                             cell.isToday ? FontWeight::Bold : FontWeight::Normal),
-                      cx, y0 + 13.f, true);
+            auto *dayL = label(*wrap, to_string(cell.day), 11.f, withAlpha(inkColor, alpha),
+                               cell.isToday ? FontWeight::Bold : FontWeight::Normal);
+            alignText(r, *dayL, cellW / 2.f, 13.f, true);
 
             const string subTxt = !cell.holidayName.empty() ? cell.holidayName : cell.lunarShort;
             const Color subBase = cell.isStatutory ? accent : (!cell.holidayName.empty() ? look.warning : secondary);
-            auto *subL = label(body, subTxt, 8.f, withAlpha(subBase, alpha),
+            auto *subL = label(*wrap, subTxt, 8.f, withAlpha(subBase, alpha),
                                cell.isStatutory ? FontWeight::Bold : FontWeight::Normal);
             subL->setMaxWidth(max(1.f, cellW - 4.f));
-            alignText(r, *subL, cx, y0 + 27.f, true);
+            alignText(r, *subL, cellW / 2.f, 27.f, true);
 
             if (hasEv)
-                place(*box(body, look.success, 2.f), x0 + cellW - 7.f, y0 + 3.f, 4.f, 4.f);
+                place(*box(*wrap, look.success, 2.f), cellW - 7.f, 3.f, 4.f, 4.f);
+
+            calCellAnims.push_back({wrap, cellBg, dayL, x0, y0, row, col, cell.isToday, cell.inMonth});
         }
     }
 
@@ -3110,7 +3254,13 @@ class Flyout final : public Surface {
         hintTitleLbl = hintOutTitleLbl = hintSummaryLbl = nullptr;
         hintRailPulse = {};
         for (auto &d : popClockDigits)
-            d.strip = nullptr;
+            d.clearNodes();
+        for (auto &d : calHeaderDigits)
+            d.clearNodes();
+        calCellAnims.clear();
+        calDateLbl = nullptr;
+        calYearBadge = nullptr;
+        calYearBadgeLbl = nullptr;
         mainRect = subRect = subEnvRect = bridgeRect = {};
         drawerHeaderNode = drawerPageClip = drawerListNode = drawerMenuNode = nullptr;
         root.setSize(width(), height());
@@ -3292,19 +3442,80 @@ class Flyout final : public Surface {
             moving = true;
         }
         if (owner.type == Control::Calendar) {
+            const long long nowUs = micros();
+            const bool celebrating = calEasterActive(nowUs);
+            const float celebMs = celebrating ? float(nowUs - calEasterStart) / 1000.f : 0.f;
+            const auto spec = celebrating ? clock_easter::specFor(calEasterTier) : clock_easter::Spec{};
+            const Color celebCol =
+                celebrating ? clock_easter::celebrationColor(calEasterTier, accent, host.light, celebMs) : accent;
             for (auto &d : popClockDigits) {
-                if (!d.active)
-                    continue;
-                const float t = reduce ? 1.f : unit(elapsed(d.start) / 180.f);
-                d.current = lerp(d.from, float(d.target), easeInOutQuad(t));
-                if (d.strip)
-                    d.strip->setPosition(0.f, round(-d.current * d.digitH));
-                if (t >= 1.f) {
-                    d.current = float(d.target);
-                    d.active = false;
+                moving |= d.advance(nowUs, reduce);
+                if (celebrating) {
+                    const bool spinning = d.active && d.easter;
+                    d.setColor(spinning ? celebCol : blendColor(inkColor, celebCol, calEasterTier == clock_easter::Tier::Year ? 0.55f : 0.25f),
+                               secondary, spinning);
                 } else {
-                    moving = true;
+                    d.setColor(inkColor, inkColor, true);
                 }
+            }
+            for (auto &hd : calHeaderDigits) {
+                moving |= hd.advance(nowUs, reduce);
+                if (celebrating) {
+                    const bool spinning = hd.active && hd.easter;
+                    hd.setColor(spinning ? celebCol : blendColor(inkColor, celebCol, calEasterTier == clock_easter::Tier::Year ? 0.6f : 0.25f),
+                                secondary, spinning);
+                } else {
+                    hd.setColor(inkColor, inkColor, true);
+                }
+            }
+            if (celebrating) {
+                moving = true;
+                if (calDateLbl)
+                    calDateLbl->setColor(blendColor(secondary, celebCol, calEasterTier == clock_easter::Tier::Year ? 0.9f : 0.65f));
+                if (calYearBadge && calYearBadgeLbl) {
+                    calYearBadge->setBorder(celebCol, 1.f);
+                    calYearBadge->setFill(withAlpha(celebCol, host.light ? 0.16f : 0.22f));
+                    calYearBadgeLbl->setColor(celebCol);
+                }
+                if (!reduce) {
+                    for (const auto &c : calCellAnims) {
+                        if (!c.wrap)
+                            continue;
+                        float delayMs = 0.f;
+                        if (calEasterTier == clock_easter::Tier::Year)
+                            delayMs = float(c.row + c.col) * float(spec.calCellStaggerMs);
+                        else if (calEasterTier == clock_easter::Tier::Month)
+                            delayMs = float(c.row) * 70.f + float(c.col) * 14.f;
+                        else
+                            delayMs = c.isToday ? 0.f : float(c.row * 7 + c.col) * 8.f;
+                        const float localMs = celebMs - delayMs;
+                        float lift = 0.f;
+                        float glow = 0.f;
+                        if (localMs > 0.f && localMs < 520.f) {
+                            const float p = unit(localMs / 520.f);
+                            const float pulse = sinf(p * 3.14159265f);
+                            const float amp = (calEasterTier == clock_easter::Tier::Day && !c.isToday)
+                                                  ? 0.f
+                                                  : spec.calCellLiftPx * (c.isToday ? 1.35f : 1.f);
+                            lift = -amp * pulse;
+                            glow = pulse * (c.isToday ? 1.f : (calEasterTier == clock_easter::Tier::Year ? 0.55f : 0.3f));
+                        }
+                        c.wrap->setPosition(c.baseX, round(c.baseY + lift));
+                        if (c.bg && !c.isToday && calEasterTier != clock_easter::Tier::Day) {
+                            c.bg->setFill(withAlpha(celebCol, glow * (host.light ? 0.28f : 0.24f)));
+                        } else if (c.bg && c.isToday) {
+                            const float tail = 1.f - unit(celebMs / float(max(1, spec.celebrationMs)));
+                            c.bg->setBorder(blendColor(accent, celebCol, tail), 1.f + tail * 0.8f);
+                        }
+                        if (c.dayLbl && (glow > 0.02f || c.isToday)) {
+                            const float alpha = c.inMonth ? 1.f : 0.38f;
+                            c.dayLbl->setColor(withAlpha(blendColor(inkColor, celebCol, glow), alpha));
+                        }
+                    }
+                }
+            } else if (calEasterTier != clock_easter::Tier::None) {
+                calEasterTier = clock_easter::Tier::None;
+                dirty = true;
             }
         }
         if (owner.type == Control::Drawer && drawerHeaderNode && drawerPageClip && drawerSwapActive) {
@@ -4488,6 +4699,10 @@ class Flyout final : public Surface {
         dirty = true;
         requestUpdate();
     }
+    void notifyClockRollover(clock_easter::Tier tier) {
+        if (!closing && owner.type == Control::Calendar)
+            triggerCalendarRollover(tier);
+    }
     bool keepsContextOpen() const {
         return !closing && owner.type == Control::Context && (ctxPage == "add-widget" || ctxPage == "move");
     }
@@ -4535,7 +4750,11 @@ class Flyout final : public Surface {
                 snprintf(buf, sizeof(buf), "%04d-%02d-%02d", g_date_time_get_year(now), g_date_time_get_month(now),
                          g_date_time_get_day_of_month(now));
                 if (popClockDateKey != buf) {
-                    refresh();
+                    const auto tier = clock_easter::detectRolloverKey(popClockDateKey, buf);
+                    if (tier != clock_easter::Tier::None && micros() - host.clockRollover.startedUs > 2000000LL)
+                        host.triggerClockRollover(tier);
+                    else
+                        refresh();
                 } else {
                     syncPopClock(false);
                     requestUpdate();
@@ -6552,6 +6771,18 @@ bool Controls::tick() {
         flyout->tick();
     return changed;
 }
+void Controls::triggerClockRollover(clock_easter::Tier tier) {
+    if (tier == clock_easter::Tier::None)
+        return;
+    clockRollover.trigger(tier, micros());
+    if (flyout)
+        flyout->notifyClockRollover(tier);
+    if (sidebar && !sidebar->isClosing())
+        sidebar->triggerClockRollover(tier);
+    if (onClockRollover)
+        onClockRollover(tier);
+}
+
 int Controls::timeoutMs() const {
     auto next = deadline;
     if (flyout && flyout->due() && (!next || flyout->due() < next))

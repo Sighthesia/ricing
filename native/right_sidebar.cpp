@@ -393,6 +393,54 @@ void RightSidebar::Impl::kvRow(Node &parent, Renderer &r, float x, float y, floa
     }
 }
 
+bool RightSidebar::Impl::calEasterActive(long long nowUs) const {
+    if (calEasterTier == clock_easter::Tier::None || calEasterUntil <= 0)
+        return false;
+    if (nowUs < 0)
+        nowUs = micros();
+    return nowUs < calEasterUntil;
+}
+
+void RightSidebar::Impl::triggerClockRollover(clock_easter::Tier tier) {
+    if (tier == clock_easter::Tier::None)
+        return;
+    const long long nowUs = micros();
+    const auto spec = clock_easter::specFor(tier);
+    calEasterTier = tier;
+    calEasterStart = nowUs;
+    calEasterUntil = nowUs + static_cast<long long>(spec.celebrationMs) * 1000LL;
+    calEasterSeenSeq = host.clockRollover.seq;
+
+    g_autoptr(GDateTime) now = g_date_time_new_now_local();
+    if (now) {
+        const int h = g_date_time_get_hour(now);
+        const int mi = g_date_time_get_minute(now);
+        const int s = g_date_time_get_second(now);
+        const int vals[6] = {h / 10, h % 10, mi / 10, mi % 10, s / 10, s % 10};
+        for (int i = 0; i < 6; ++i) {
+            clockDigits[i].startSpin(vals[i], spec.clockLaps[i],
+                                     nowUs + static_cast<long long>(i * spec.clockStaggerMs) * 1000LL,
+                                     spec.clockDurMs[i], reduce);
+        }
+        clockInit = true;
+    }
+    ensureCalendarNow();
+    const int hvals[6] = {(viewYear / 1000) % 10, (viewYear / 100) % 10, (viewYear / 10) % 10,
+                          viewYear % 10,          viewMonth / 10,        viewMonth % 10};
+    for (int i = 0; i < 6; ++i) {
+        if (spec.calHeaderLaps[i] > 0) {
+            calHeaderDigits[i].startSpin(hvals[i], spec.calHeaderLaps[i],
+                                         nowUs + static_cast<long long>(i * spec.calHeaderStaggerMs) * 1000LL,
+                                         spec.calHeaderDurMs[i], reduce);
+        } else {
+            calHeaderDigits[i].snapTo(hvals[i]);
+        }
+    }
+    if (shell->activePageIndex() == 5) {
+        shell->refresh();
+    }
+}
+
 void RightSidebar::Impl::syncClockDigits(bool snap) {
     g_autoptr(GDateTime) now = g_date_time_new_now_local();
     if (!now)
@@ -405,17 +453,19 @@ void RightSidebar::Impl::syncClockDigits(bool snap) {
     for (int i = 0; i < 6; ++i) {
         auto &cd = clockDigits[i];
         if (snap || !clockInit || reduce) {
-            cd.target = vals[i];
-            cd.from = cd.current = float(vals[i]);
-            cd.active = false;
+            cd.snapTo(vals[i]);
+        } else if (cd.active && cd.easter) {
+            if (cd.target != vals[i]) {
+                int delta = vals[i] - cd.target;
+                if (delta < 0)
+                    delta += 10;
+                cd.target = vals[i];
+                cd.to += float(delta);
+            }
         } else if (cd.target != vals[i]) {
-            cd.from = cd.current;
-            cd.target = vals[i];
-            cd.start = tnow;
-            cd.active = true;
+            cd.startNormal(vals[i], tnow, 180, reduce);
         }
-        if (cd.strip)
-            cd.strip->setPosition(0.f, round(-cd.current * cd.digitH));
+        cd.applyPositions();
     }
     clockInit = true;
 }
@@ -631,7 +681,13 @@ void RightSidebar::Impl::clearOverlayNodes() {
     previousRegions = std::move(regions);
     regions.clear();
     for (auto &cd : clockDigits)
-        cd.strip = nullptr;
+        cd.clearNodes();
+    for (auto &hd : calHeaderDigits)
+        hd.clearNodes();
+    calCellAnims.clear();
+    calDateLbl = nullptr;
+    calYearBadge = nullptr;
+    calYearBadgeLbl = nullptr;
     if (auto *cn = shell->contentNode()) {
         if (waitLayer) cn->removeChild(waitLayer);
         if (flingLayer) cn->removeChild(flingLayer);
@@ -902,19 +958,80 @@ void RightSidebar::Impl::updateOverlays(float topChromeH, float /*viewH*/, bool 
     }
 
     if (shell->activePageIndex() == 5) {
+        const long long nowUs = micros();
+        const bool celebrating = calEasterActive(nowUs);
+        const float celebMs = celebrating ? float(nowUs - calEasterStart) / 1000.f : 0.f;
+        const auto spec = celebrating ? clock_easter::specFor(calEasterTier) : clock_easter::Spec{};
+        const Color celebCol =
+            celebrating ? clock_easter::celebrationColor(calEasterTier, accent, host.light, celebMs) : accent;
         for (auto &cd : clockDigits) {
-            if (!cd.active)
-                continue;
-            const float t = reduce ? 1.f : unit(elapsed(cd.start) / 180.f);
-            cd.current = lerp(cd.from, float(cd.target), easeInOutQuad(t));
-            if (cd.strip)
-                cd.strip->setPosition(0.f, round(-cd.current * cd.digitH));
-            if (t >= 1.f) {
-                cd.current = float(cd.target);
-                cd.active = false;
+            movingOut |= cd.advance(nowUs, reduce);
+            if (celebrating) {
+                const bool spinning = cd.active && cd.easter;
+                cd.setColor(spinning ? celebCol : blendColor(inkColor, celebCol, calEasterTier == clock_easter::Tier::Year ? 0.55f : 0.25f),
+                            secondary, spinning);
             } else {
-                movingOut = true;
+                cd.setColor(inkColor, inkColor, true);
             }
+        }
+        for (auto &hd : calHeaderDigits) {
+            movingOut |= hd.advance(nowUs, reduce);
+            if (celebrating) {
+                const bool spinning = hd.active && hd.easter;
+                hd.setColor(spinning ? celebCol : blendColor(inkColor, celebCol, calEasterTier == clock_easter::Tier::Year ? 0.6f : 0.25f),
+                            secondary, spinning);
+            } else {
+                hd.setColor(inkColor, inkColor, true);
+            }
+        }
+        if (celebrating) {
+            movingOut = true;
+            if (calDateLbl)
+                calDateLbl->setColor(blendColor(secondary, celebCol, calEasterTier == clock_easter::Tier::Year ? 0.9f : 0.65f));
+            if (calYearBadge && calYearBadgeLbl) {
+                calYearBadge->setBorder(celebCol, 1.f);
+                calYearBadge->setFill(withAlpha(celebCol, host.light ? 0.16f : 0.22f));
+                calYearBadgeLbl->setColor(celebCol);
+            }
+            if (!reduce) {
+                for (const auto &c : calCellAnims) {
+                    if (!c.wrap)
+                        continue;
+                    float delayMs = 0.f;
+                    if (calEasterTier == clock_easter::Tier::Year)
+                        delayMs = float(c.row + c.col) * float(spec.calCellStaggerMs);
+                    else if (calEasterTier == clock_easter::Tier::Month)
+                        delayMs = float(c.row) * 70.f + float(c.col) * 14.f;
+                    else
+                        delayMs = c.isToday ? 0.f : float(c.row * 7 + c.col) * 8.f;
+                    const float localMs = celebMs - delayMs;
+                    float lift = 0.f;
+                    float glow = 0.f;
+                    if (localMs > 0.f && localMs < 520.f) {
+                        const float p = unit(localMs / 520.f);
+                        const float pulse = sinf(p * 3.14159265f);
+                        const float amp = (calEasterTier == clock_easter::Tier::Day && !c.isToday)
+                                              ? 0.f
+                                              : spec.calCellLiftPx * (c.isToday ? 1.35f : 1.f);
+                        lift = -amp * pulse;
+                        glow = pulse * (c.isToday ? 1.f : (calEasterTier == clock_easter::Tier::Year ? 0.55f : 0.3f));
+                    }
+                    c.wrap->setPosition(c.baseX, round(c.baseY + lift));
+                    if (c.bg && !c.isToday && calEasterTier != clock_easter::Tier::Day) {
+                        c.bg->setFill(withAlpha(celebCol, glow * (host.light ? 0.28f : 0.24f)));
+                    } else if (c.bg && c.isToday) {
+                        const float tail = 1.f - unit(celebMs / float(max(1, spec.celebrationMs)));
+                        c.bg->setBorder(blendColor(accent, celebCol, tail), 1.f + tail * 0.8f);
+                    }
+                    if (c.dayLbl && (glow > 0.02f || c.isToday)) {
+                        const float alpha = c.inMonth ? 1.f : 0.38f;
+                        c.dayLbl->setColor(withAlpha(blendColor(c.isToday ? accent : inkColor, celebCol, glow), alpha));
+                    }
+                }
+            }
+        } else if (calEasterTier != clock_easter::Tier::None) {
+            calEasterTier = clock_easter::Tier::None;
+            shell->markDirty();
         }
     }
 
@@ -1904,7 +2021,11 @@ void RightSidebar::Impl::extraTick() {
                 const string today = lunar::dateKeyFor(g_date_time_get_year(now), g_date_time_get_month(now),
                                                        g_date_time_get_day_of_month(now));
                 if (clockDateKey != today) {
-                    shell->refresh();
+                    const auto tier = clock_easter::detectRolloverKey(clockDateKey, today);
+                    if (tier != clock_easter::Tier::None && micros() - host.clockRollover.startedUs > 2000000LL)
+                        host.triggerClockRollover(tier);
+                    else
+                        shell->refresh();
                 } else {
                     syncClockDigits(false);
                     shell->requestUpdate();
@@ -1933,6 +2054,7 @@ void RightSidebar::open(string_view page) { d->shell->open(page); }
 void RightSidebar::selectPage(string_view page) { d->shell->selectPage(page); }
 void RightSidebar::hide() { d->shell->hide(); }
 void RightSidebar::refresh() { d->shell->refresh(); }
+void RightSidebar::triggerClockRollover(clock_easter::Tier tier) { d->triggerClockRollover(tier); }
 void RightSidebar::setInsets(int top, int bottom) { d->shell->setInsets(top, bottom); }
 void RightSidebar::setKeyboardFocused(bool focused) { d->shell->setKeyboardFocused(focused); }
 void RightSidebar::yieldEditor() { d->shell->releaseEditor(); }

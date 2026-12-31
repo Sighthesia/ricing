@@ -1,4 +1,5 @@
 #include "bar.h"
+#include "clock_easter.h"
 #include "ripple.h"
 #include "widget_settings.h"
 #include "launcher_motion.h"
@@ -263,9 +264,10 @@ class BarScene {
     };
     struct ClockDigitAnim {
         int target = 0;
-        float from = 0, display = 0;
+        float from = 0, to = 0, display = 0;
         long long start = 0, dur = 0;
         bool animating = false;
+        bool easter = false;
     };
     struct WsCellState {
         uint64_t id = 0;
@@ -431,13 +433,23 @@ class BarScene {
     vector<ClockDigit> clockDigits;
     array<ClockDigitAnim, 6> clockAnim{};
     Box *clockDialHand = nullptr;
+    Box *clockDialRing = nullptr;
+    Box *clockDialDot = nullptr;
+    Label *clockDateLabel = nullptr;
     float clockDialFrom = 0, clockDialCurrent = 0, clockDialTarget = 0;
     long long clockDialStart = 0;
+    int clockDialDurMs = 300;
     int clockHandSecond = 0;
     bool clockDialAnimating = false;
+    int clockYear = 0, clockMonth = 0, clockDay = 0;
     int clockHour = 0, clockMinute = 0, clockSecond = 0;
     bool clockShowSeconds = false;
     Color clockLastText{}, clockLastMuted{};
+    clock_easter::Tier clockEasterTier = clock_easter::Tier::None;
+    long long clockEasterStart = 0;
+    long long clockEasterUntil = 0;
+    bool clockEasterFinaleFired = false;
+    bool clockEasterWasActive = false;
 
     Target hit() const {
         for (auto &h : hits)
@@ -1001,12 +1013,84 @@ class BarScene {
                              clockMinute % 10, clockSecond / 10, clockSecond % 10};
         for (int i = 0; i < 6; ++i) {
             clockAnim[i].target = vals[i];
-            clockAnim[i].from = clockAnim[i].display = float(vals[i]);
+            clockAnim[i].from = clockAnim[i].to = clockAnim[i].display = float(vals[i]);
             clockAnim[i].animating = false;
+            clockAnim[i].easter = false;
         }
         clockDialCurrent = clockDialTarget = clockDialFrom = float(clockSecond) * 6.f;
+        clockDialDurMs = 300;
         clockHandSecond = clockSecond;
         clockDialAnimating = false;
+    }
+
+    bool clockEasterActive(long long nowUs = -1) const {
+        if (clockEasterTier == clock_easter::Tier::None || clockEasterUntil <= 0)
+            return false;
+        if (nowUs < 0)
+            nowUs = micros();
+        return nowUs < clockEasterUntil;
+    }
+
+    void fireClockWidgetPulse() {
+        for (auto &h : hits) {
+            if (h.target.kind == Target::Popup && h.target.control.type == Control::Calendar)
+                h.pulse.restart(reduce);
+        }
+    }
+
+    void triggerClockRollover(clock_easter::Tier tier) {
+        if (tier == clock_easter::Tier::None)
+            return;
+        const long long nowUs = micros();
+        const auto spec = clock_easter::specFor(tier);
+        clockEasterTier = tier;
+        clockEasterStart = nowUs;
+        clockEasterUntil = nowUs + static_cast<long long>(spec.celebrationMs) * 1000LL;
+        clockEasterFinaleFired = false;
+        clockEasterWasActive = true;
+
+        const int vals[6] = {clockHour / 10,   clockHour % 10,   clockMinute / 10,
+                             clockMinute % 10, clockSecond / 10, clockSecond % 10};
+        for (size_t i = 0; i < clockAnim.size(); ++i) {
+            auto &a = clockAnim[i];
+            a.target = vals[i];
+            if (reduce) {
+                a.from = a.to = a.display = float(vals[i]);
+                a.animating = false;
+                a.easter = false;
+            } else {
+                a.from = clock_easter::mod10(a.display);
+                a.display = a.from;
+                a.to = clock_easter::forwardTarget(a.from, vals[i], spec.clockLaps[i]);
+                a.start = nowUs + static_cast<long long>(int(i) * spec.clockStaggerMs) * 1000LL;
+                a.dur = spec.clockDurMs[i];
+                a.animating = true;
+                a.easter = true;
+            }
+        }
+        if (!reduce && spec.dialExtraTurns > 0.f) {
+            clockDialFrom = clockDialCurrent;
+            clockDialTarget = clockDialCurrent + spec.dialExtraTurns * 360.f;
+            clockDialStart = nowUs;
+            clockDialDurMs = spec.dialDurMs;
+            clockDialAnimating = true;
+        }
+        fireClockWidgetPulse();
+        if (!reduce && (tier == clock_easter::Tier::Year || tier == clock_easter::Tier::Month)) {
+            const float cx = widgetCenterX("clock");
+            if (cx >= 0.f) {
+                auto [sw, sh] = bar.outputExtent();
+                const float ox = float(config.margin) + cx;
+                const float oy = (config.bottom ? float(sh - config.margin - bar.barHeight()) : float(config.margin)) +
+                                 float(bar.barHeight()) * 0.5f;
+                host.controls.ripple.trigger(bar.outputName(), ox, oy);
+            }
+        }
+        if (!clockShowSeconds && config.clockRolling) {
+            clockShowSeconds = true;
+            dirty = true;
+        }
+        bar.requestUpdate();
     }
 
     // Quick Clock.qml second-hand dial: subtitle-toned ring, accent hand and centre dot.
@@ -1015,6 +1099,7 @@ class BarScene {
         place(*ring, round(dialX), round(dialY), dialSize, dialSize);
         ring->setRadius(dialSize / 2.f);
         ring->setBorder(sub, 1.f);
+        clockDialRing = ring;
         const float handH = max(2.f, dialSize / 2.f - 1.f);
         auto hand = box(*content, accentColor);
         place(*hand, round(dialX + (dialSize - 1.f) / 2.f), round(dialY + dialSize / 2.f - handH), 1.f, handH);
@@ -1024,6 +1109,7 @@ class BarScene {
         auto dot = box(*content, accentColor);
         dot->setRadius(1.25f);
         place(*dot, round(dialX + (dialSize - 2.5f) / 2.f), round(dialY + (dialSize - 2.5f) / 2.f), 2.5f, 2.5f);
+        clockDialDot = dot;
     }
 
     void syncClockTargets() {
@@ -1037,11 +1123,23 @@ class BarScene {
             const int target = vals[i];
             if (a.target == target)
                 continue;
-            a.from = a.display;
+            if (a.animating && a.easter) {
+                const int oldTarget = a.target;
+                a.target = target;
+                int delta = target - oldTarget;
+                if (delta < 0)
+                    delta += 10;
+                a.to += float(delta);
+                continue;
+            }
+            a.from = clock_easter::mod10(a.display);
+            a.display = a.from;
             a.target = target;
+            a.to = float(target);
             a.start = micros();
             a.dur = i < 2 ? 2400 : (i < 4 ? 1200 : 300);
             a.animating = !reduce;
+            a.easter = false;
             if (reduce)
                 a.display = float(target);
         }
@@ -1054,61 +1152,126 @@ class BarScene {
             const int delta = (clockSecond - clockHandSecond + 60) % 60;
             clockHandSecond = clockSecond;
             if (delta != 0) {
-                clockDialFrom = clockDialCurrent;
-                clockDialTarget += float(delta) * 6.f;
-                clockDialStart = micros();
-                clockDialAnimating = !reduce;
-                if (reduce)
-                    clockDialCurrent = clockDialTarget;
-                if (clockDialHand)
-                    clockDialHand->setRotation(clockDialCurrent * kPi / 180.f);
+                if (clockDialAnimating && clockDialDurMs > 300) {
+                    clockDialTarget += float(delta) * 6.f;
+                } else {
+                    clockDialFrom = clockDialCurrent;
+                    clockDialTarget += float(delta) * 6.f;
+                    clockDialStart = micros();
+                    clockDialDurMs = 300;
+                    clockDialAnimating = !reduce;
+                    if (reduce)
+                        clockDialCurrent = clockDialTarget;
+                    if (clockDialHand)
+                        clockDialHand->setRotation(clockDialCurrent * kPi / 180.f);
+                }
             }
         }
     }
 
-    // MotionTokens clock flip pacing: OutCubic over 2400/1200/300 ms per row.
+    // MotionTokens clock flip pacing: OutCubic over 2400/1200/300 ms per row;
+    // rollover Easter egg uses multi-lap OutQuint cascade + modular strip wrap.
     bool advanceClock() {
         bool moving = false;
+        const long long nowUs = micros();
         const Color mutedColor = clockMuted();
         const bool paletteChanged = clockLastText != text || clockLastMuted != mutedColor;
         if (paletteChanged) {
             clockLastText = text;
             clockLastMuted = mutedColor;
         }
+        const bool celebrating = clockEasterActive(nowUs);
+        const float celebMs = celebrating ? float(nowUs - clockEasterStart) / 1000.f : 0.f;
+        const auto celebSpec = celebrating ? clock_easter::specFor(clockEasterTier) : clock_easter::Spec{};
+        if (celebrating && celebSpec.finaleAtMs > 0 && !clockEasterFinaleFired && celebMs >= float(celebSpec.finaleAtMs)) {
+            clockEasterFinaleFired = true;
+            fireClockWidgetPulse();
+        }
+        if (!celebrating && clockEasterWasActive) {
+            clockEasterWasActive = false;
+            clockEasterTier = clock_easter::Tier::None;
+            if (clockDateLabel)
+                clockDateLabel->setColor(sub);
+            if (clockDialHand)
+                clockDialHand->setFill(accentColor);
+            if (clockDialDot)
+                clockDialDot->setFill(accentColor);
+            if (clockDialRing)
+                clockDialRing->setBorder(sub, 1.f);
+            for (size_t i = 0; i < clockDigits.size() && i < clockAnim.size(); ++i)
+                for (int k = 0; k < 10; ++k)
+                    clockDigits[i].strips[k]->setColor(k == clockAnim[i].target ? text : mutedColor);
+        }
+        const Color celebCol =
+            celebrating ? clock_easter::celebrationColor(clockEasterTier, accentColor, light, celebMs) : accentColor;
+        if (celebrating) {
+            moving = true;
+            const float fadeOut =
+                1.f - unit((celebMs - float(celebSpec.celebrationMs) * 0.72f) /
+                           max(1.f, float(celebSpec.celebrationMs) * 0.28f));
+            const Color dateCol = blendColor(sub, celebCol, fadeOut * (clockEasterTier == clock_easter::Tier::Year ? 1.f : 0.75f));
+            if (clockDateLabel)
+                clockDateLabel->setColor(dateCol);
+            if (clockDialHand)
+                clockDialHand->setFill(celebCol);
+            if (clockDialDot)
+                clockDialDot->setFill(celebCol);
+            if (clockDialRing)
+                clockDialRing->setBorder(blendColor(sub, celebCol, fadeOut * 0.85f), 1.f);
+        }
         for (size_t i = 0; i < clockAnim.size(); ++i) {
             auto &a = clockAnim[i];
             if (a.animating) {
-                const float t = reduce ? 1.f : unit(elapsed(a.start) / float(a.dur));
-                const float u = 1.f - t;
-                a.display = a.from + (float(a.target) - a.from) * (1.f - u * u * u);
-                if (t >= 1.f) {
-                    a.display = float(a.target);
-                    a.animating = false;
-                } else {
+                if (nowUs < a.start) {
                     moving = true;
+                } else {
+                    const float t = reduce ? 1.f : unit(float(nowUs - a.start) / (float(max(1LL, a.dur)) * 1000.f));
+                    const float u = 1.f - t;
+                    const float eased = a.easter ? clock_easter::easeOutQuint(t) : (1.f - u * u * u);
+                    a.display = a.from + (a.to - a.from) * eased;
+                    if (t >= 1.f) {
+                        a.display = float(a.target);
+                        a.from = a.to = a.display;
+                        a.animating = false;
+                        a.easter = false;
+                    } else {
+                        moving = true;
+                    }
                 }
             }
             if (i < clockDigits.size()) {
                 auto &d = clockDigits[i];
-                if (paletteChanged || d.colorTarget != a.target) {
+                if (celebrating) {
+                    const bool spinning = a.animating && a.easter;
+                    const Color hi = spinning ? celebCol : blendColor(text, celebCol, clockEasterTier == clock_easter::Tier::Year ? 0.65f : 0.35f);
+                    const Color lo = spinning ? blendColor(mutedColor, celebCol, 0.45f) : mutedColor;
+                    for (int k = 0; k < 10; ++k)
+                        d.strips[k]->setColor((spinning || k == a.target) ? hi : lo);
+                    d.colorTarget = -1;
+                } else if (paletteChanged || d.colorTarget != a.target) {
                     for (int k = 0; k < 10; ++k)
                         d.strips[k]->setColor(k == a.target ? text : mutedColor);
                     d.colorTarget = a.target;
                 }
                 if (d.applied != a.display) {
-                    for (int k = 0; k < 10; ++k)
+                    const float phase = clock_easter::mod10(a.display);
+                    for (int k = 0; k < 10; ++k) {
+                        const float diff = clock_easter::wrapDiff(k, phase);
                         d.strips[k]->setPosition(round((d.cellW - d.stripW[k]) / 2.f),
-                                                 (d.cellH - d.labelH) / 2.f + k * d.cellH - a.display * d.cellH);
+                                                 (d.cellH - d.labelH) / 2.f + diff * d.cellH);
+                    }
                     d.applied = a.display;
                 }
             }
         }
         if (clockDialAnimating) {
-            const float t = reduce ? 1.f : unit(elapsed(clockDialStart) / 300.f);
+            const float t = reduce ? 1.f : unit(elapsed(clockDialStart) / float(max(1, clockDialDurMs)));
             const float u = 1.f - t;
-            clockDialCurrent = clockDialFrom + (clockDialTarget - clockDialFrom) * (1.f - u * u * u);
+            const float eased = clockDialDurMs > 300 ? clock_easter::easeOutQuint(t) : (1.f - u * u * u);
+            clockDialCurrent = clockDialFrom + (clockDialTarget - clockDialFrom) * eased;
             if (t >= 1.f) {
                 clockDialCurrent = clockDialTarget;
+                clockDialDurMs = 300;
                 clockDialAnimating = false;
             } else {
                 moving = true;
@@ -2531,6 +2694,7 @@ class BarScene {
                 float dateW = 0, dateH = 0, dateRowH = 0;
                 if (config.showDate) {
                     dateLabel = label(*content, date, dateSize, sub, kMonoSubtitleWeight);
+                    clockDateLabel = dateLabel;
                     dateLabel->setFontFamily(family);
                     applySubtitleStyle(dateLabel);
                     dateLabel->setMaxWidth(max(1.f, right - (x + 5.f)));
@@ -2544,6 +2708,7 @@ class BarScene {
                     dateLabel ? 3.f + (widgetH - cellH - dateRowH) / 2.f : 3.f + (widgetH - cellH) / 2.f;
                 const float dateRowTop =
                     dateLabel ? 3.f + (widgetH - (2.f * dateRowH + 1.f)) / 2.f + dateRowH + 1.f : 3.f;
+                const float clipH = dateLabel ? min(cellH, max(12.f, floor(dateRowTop - timeRowTop))) : cellH;
                 const float rowW = 4.f * cellW + sepW + (showSec ? sepW + 2.f * cellW : 0.f);
                 const float rowX = round(right - rowW);
                 float cellX[6];
@@ -2565,9 +2730,9 @@ class BarScene {
                     d.colorTarget = a.target;
                     d.applied = a.display;
                     d.cellW = cellW;
-                    d.cellH = cellH;
+                    d.cellH = clipH;
                     d.clip = child<Node>(*content);
-                    place(*d.clip, cellX[i], timeRowTop, cellW, cellH);
+                    place(*d.clip, cellX[i], timeRowTop, cellW, clipH);
                     d.clip->setClipChildren(true);
                     d.clip->setHitTestVisible(false);
                     for (int k = 0; k < 10; ++k) {
@@ -2579,9 +2744,12 @@ class BarScene {
                         d.stripW[k] = strip->width();
                     }
                     d.labelH = d.strips[0]->height();
-                    for (int k = 0; k < 10; ++k)
+                    const float phase = clock_easter::mod10(a.display);
+                    for (int k = 0; k < 10; ++k) {
+                        const float diff = clock_easter::wrapDiff(k, phase);
                         d.strips[k]->setPosition(round((cellW - d.stripW[k]) / 2.f),
-                                                 (cellH - d.labelH) / 2.f + k * cellH - a.display * cellH);
+                                                 (clipH - d.labelH) / 2.f + diff * clipH);
+                    }
                     clockDigits.push_back(std::move(d));
                 }
                 auto addColon = [&](float colonX) {
@@ -2589,7 +2757,7 @@ class BarScene {
                     colon->setFontFamily(family);
                     colon->measure(r);
                     colon->setPosition(round(colonX + (sepW - colon->width()) / 2.f),
-                                       round(timeRowTop + (cellH - colon->height()) / 2.f));
+                                       round(timeRowTop + (clipH - colon->height()) / 2.f));
                 };
                 addColon(cellX[1] + cellW);
                 if (showSec)
@@ -2878,6 +3046,9 @@ class BarScene {
         updates.clear();
         clockDigits.clear();
         clockDialHand = nullptr;
+        clockDialRing = nullptr;
+        clockDialDot = nullptr;
+        clockDateLabel = nullptr;
         spaces.clear();
         activeFill = underline = nullptr;
         markerTargetWinId = markerTargetWsId = 0;
@@ -3320,6 +3491,9 @@ class BarScene {
         // Seed the clock so even the first layout (before the first sample tick)
         // has valid time/date geometry.
         g_autoptr(GDateTime) dt = g_date_time_new_now_local();
+        clockYear = g_date_time_get_year(dt);
+        clockMonth = g_date_time_get_month(dt);
+        clockDay = g_date_time_get_day_of_month(dt);
         clockHour = g_date_time_get_hour(dt);
         clockMinute = g_date_time_get_minute(dt);
         clockSecond = g_date_time_get_second(dt);
@@ -3342,6 +3516,8 @@ class BarScene {
             next = volumeReadoutUntil;
         return next ? int(max(0LL, (next - nowUs + 999) / 1000)) : -1;
     }
+
+    void onClockRollover(clock_easter::Tier tier) { triggerClockRollover(tier); }
 
     void forgetTargets() {
         hits.clear();
@@ -3426,12 +3602,16 @@ class BarScene {
     void sample(Status next) {
         auto now = g_get_real_time() / G_USEC_PER_SEC;
         g_autoptr(GDateTime) dt = g_date_time_new_from_unix_local(now);
+        const int year = g_date_time_get_year(dt);
+        const int month = g_date_time_get_month(dt);
+        const int dayOfMonth = g_date_time_get_day_of_month(dt);
         const int hour = g_date_time_get_hour(dt);
         const int minute = g_date_time_get_minute(dt);
         const int second = g_date_time_get_second(dt);
         // Top-of-hour window: Quick lends the seconds pair during minutes 0/59
         // for rolling HH:mm formats; a format naming seconds always shows them.
-        const bool showSeconds = config.clockHasSeconds || (config.clockRolling && (minute == 0 || minute == 59));
+        const bool showSeconds =
+            config.clockHasSeconds || (config.clockRolling && (minute == 0 || minute == 59)) || clockEasterActive();
         auto stamp = showSeconds ? now : now / 60;
         const long long nowMicros = micros();
         {
@@ -3653,6 +3833,10 @@ class BarScene {
             accentColor = fb.accent;
             inactiveColor = fb.inactive;
         }
+        const auto rolloverTier = clock_easter::detectRollover(clockYear, clockMonth, clockDay, year, month, dayOfMonth);
+        clockYear = year;
+        clockMonth = month;
+        clockDay = dayOfMonth;
         const bool digitsChanged = clockHour != hour || clockMinute != minute || clockSecond != second;
         clockTime = time;
         if (date != day)
@@ -3663,8 +3847,16 @@ class BarScene {
         clockSecond = second;
         // Rolling animation state lives in clockAnim/clockDial* across layout rebuilds,
         // so telemetry/status dirty rebuilds never swallow a second tick.
-        if (digitsChanged)
+        if (rolloverTier != clock_easter::Tier::None) {
+            if (nowMicros - host.controls.clockRollover.startedUs > 2000000LL) {
+                clock_easter::recordTodayRolloverDate();
+                host.controls.triggerClockRollover(rolloverTier);
+                if (!host.controls.onClockRollover)
+                    triggerClockRollover(rolloverTier);
+            }
+        } else if (digitsChanged) {
             syncClockTargets();
+        }
         dirty |= (status.battery < 0) != (next.battery < 0) || (status.brightness < 0) != (next.brightness < 0) ||
                  status.network != next.network || (status.charging != next.charging);
         status = std::move(next);
@@ -4680,6 +4872,10 @@ void Bar::invalidate() {
     requestUpdate();
 }
 void Bar::wakeRipple() { requestUpdate(); }
+void Bar::triggerClockRollover(clock_easter::Tier tier) {
+    if (scene)
+        scene->onClockRollover(tier);
+}
 Bar::Bar(WaylandConnection &w, RenderContext &r, Niri &state, AppIndex &apps, BarHost &shared, wl_output *targetOutput,
          string outputName)
     : Surface(w), host(shared), targetOutput_(targetOutput), output_(std::move(outputName)),

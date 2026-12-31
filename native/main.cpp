@@ -838,7 +838,14 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             for (auto &b : bars)
                 b->requestUpdate();
         };
+        barHost->controls.onClockRollover = [&](clock_easter::Tier tier) {
+            for (auto &b : bars)
+                b->triggerClockRollover(tier);
+        };
     }
+    clock_easter::Tier startupRolloverTier =
+        (!managed && barHost) ? clock_easter::checkAndRecordStartupRollover() : clock_easter::Tier::None;
+    long long startupRolloverDueUs = 0;
     if (shell && barHost) {
         palettes = make_unique<PaletteService>();
         if (!managed) {
@@ -1969,6 +1976,18 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             }
             return "error unsupported";
         }
+        if (request.target == "clock") {
+            if (managed || !barHost)
+                return "error unavailable";
+            if (request.method == "rollover") {
+                clock_easter::Tier tier = clock_easter::Tier::None;
+                if (!clock_easter::parseTier(request.argument, tier))
+                    return "error invalid-argument";
+                barHost->controls.triggerClockRollover(tier);
+                return "ok";
+            }
+            return "error unsupported";
+        }
         if (request.target == "switcher") {
             if (managed || !windowSwitcher)
                 return "error unavailable";
@@ -2151,6 +2170,19 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 syncPanelPin();
                 for (auto &b : bars)
                     b->tick();
+                if (startupRolloverTier != clock_easter::Tier::None && allBarsPresented() &&
+                    !(lockClient && lockClient->active())) {
+                    const long long nowUs = micros();
+                    if (startupRolloverDueUs == 0) {
+                        startupRolloverDueUs = nowUs + 900000LL;
+                    } else if (nowUs >= startupRolloverDueUs) {
+                        const auto tier = startupRolloverTier;
+                        startupRolloverTier = clock_easter::Tier::None;
+                        startupRolloverDueUs = 0;
+                        barHost->controls.triggerClockRollover(tier);
+                        trace("clock_rollover_startup", "tier=%s", clock_easter::tierName(tier));
+                    }
+                }
             }
         }
         Surface::drainPendingFrameWork();
@@ -2280,6 +2312,12 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         }
         if (standbyClearPending && (timeout < 0 || timeout > 16))
             timeout = 16;
+        if (startupRolloverTier != clock_easter::Tier::None) {
+            const int limit =
+                startupRolloverDueUs > 0 ? static_cast<int>(std::max<long long>(0, (startupRolloverDueUs - micros() + 999) / 1000)) : 200;
+            if (timeout < 0 || limit < timeout)
+                timeout = limit;
+        }
         int repeat = wayland.repeatPollTimeoutMs();
         if (repeat >= 0 && (timeout < 0 || repeat < timeout))
             timeout = repeat;

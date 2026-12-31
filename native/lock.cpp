@@ -1,4 +1,5 @@
 #include "lock.h"
+#include "clock_easter.h"
 #include "clock_placement.h"
 #include "confirmation.h"
 #include "lock_theme.h"
@@ -443,12 +444,18 @@ class LockSurface final : public Surface {
         array<float, 10> stripW{};
         float cellW = 0.f, cellH = 0.f, labelH = 0.f;
         int target = 0;
-        float from = 0.f, display = 0.f;
+        float from = 0.f, to = 0.f, display = 0.f;
         long long start = 0;
         float durationMs = 300.f;
+        float baseDurationMs = 300.f;
         bool animating = false;
+        bool easter = false;
         bool initialized = false;
     };
+    clock_easter::Tier lockEasterTier = clock_easter::Tier::None;
+    long long lockEasterStart = 0;
+    long long lockEasterUntil = 0;
+    string lockLastRolloverDate;
 
     struct DotSlot {
         RectNode *glow = nullptr;
@@ -751,8 +758,9 @@ class LockSurface final : public Surface {
             d.cellW = digitW;
             d.cellH = digitH;
             d.durationMs = durs[i];
+            d.baseDurationMs = durs[i];
             d.target = initDigits[i];
-            d.from = d.display = float(d.target);
+            d.from = d.to = d.display = float(d.target);
             d.initialized = true;
             Node &parent = i < 4 ? *timeRow : *secondsClip;
             d.clip = lazer::child<Node>(parent);
@@ -773,6 +781,7 @@ class LockSurface final : public Surface {
         dateLabel->setFontFamily(mono);
         dateLabel->measure(r);
         lastDateText = view.date;
+        lockLastRolloverDate = view.date;
 
         const bool showSec = (view.minute == 0 || view.minute == 59);
         lastShowSeconds = showSec;
@@ -784,21 +793,67 @@ class LockSurface final : public Surface {
             return;
         const int vals[6] = {view.hour / 10,   view.hour % 10,   view.minute / 10,
                              view.minute % 10, view.second / 10, view.second % 10};
+        if (!lockLastRolloverDate.empty() && lockLastRolloverDate != view.date) {
+            int py = 0, pm = 0, pd = 0, cy = 0, cm = 0, cd = 0;
+            if (sscanf(lockLastRolloverDate.c_str(), "%d.%d.%d", &py, &pm, &pd) == 3 &&
+                sscanf(view.date.c_str(), "%d.%d.%d", &cy, &cm, &cd) == 3) {
+                const auto tier = clock_easter::detectRollover(py, pm, pd, cy, cm, cd);
+                if (tier != clock_easter::Tier::None) {
+                    const long long nowUs = micros();
+                    const auto spec = clock_easter::specFor(tier);
+                    lockEasterTier = tier;
+                    lockEasterStart = nowUs;
+                    lockEasterUntil = nowUs + static_cast<long long>(spec.celebrationMs) * 1000LL;
+                    for (int i = 0; i < 6; ++i) {
+                        RollingDigit &d = clockDigits[size_t(i)];
+                        d.target = vals[i];
+                        if (reduce) {
+                            d.from = d.to = d.display = float(d.target);
+                            d.animating = false;
+                            d.easter = false;
+                        } else {
+                            d.from = clock_easter::mod10(d.display);
+                            d.display = d.from;
+                            d.to = clock_easter::forwardTarget(d.from, d.target, spec.clockLaps[i]);
+                            d.start = nowUs + static_cast<long long>(i * spec.clockStaggerMs) * 1000LL;
+                            d.durationMs = float(spec.clockDurMs[i]);
+                            d.animating = true;
+                            d.easter = true;
+                        }
+                    }
+                }
+            }
+            lockLastRolloverDate = view.date;
+        }
         for (int i = 0; i < 6; ++i) {
             RollingDigit &d = clockDigits[size_t(i)];
             if (d.target != vals[i]) {
-                d.target = vals[i];
-                if (reduce || !d.initialized) {
-                    d.from = d.display = float(d.target);
-                    d.animating = false;
+                if (d.animating && d.easter) {
+                    int delta = vals[i] - d.target;
+                    if (delta < 0)
+                        delta += 10;
+                    d.target = vals[i];
+                    d.to += float(delta);
                 } else {
-                    d.from = d.display;
-                    d.start = micros();
-                    d.animating = true;
+                    d.target = vals[i];
+                    if (reduce || !d.initialized) {
+                        d.from = d.to = d.display = float(d.target);
+                        d.animating = false;
+                        d.easter = false;
+                    } else {
+                        d.from = clock_easter::mod10(d.display);
+                        d.display = d.from;
+                        d.to = float(d.target);
+                        d.start = micros();
+                        d.durationMs = d.baseDurationMs;
+                        d.animating = true;
+                        d.easter = false;
+                    }
                 }
             }
         }
-        const bool showSec = (view.minute == 0 || view.minute == 59);
+        const bool showSec = (view.minute == 0 || view.minute == 59) ||
+                             (lockEasterTier != clock_easter::Tier::None && micros() < lockEasterUntil);
         if (showSec != lastShowSeconds) {
             lastShowSeconds = showSec;
             if (reduce)
@@ -825,28 +880,48 @@ class LockSurface final : public Surface {
         moving |= clockCenterX.advance(kMediumMs, reduce, lazer::Ease::OutQuint);
         moving |= clockCenterY.advance(kMediumMs, reduce, lazer::Ease::OutQuint);
 
-        // Rolling digits (OutCubic).
+        // Rolling digits (OutCubic normally; multi-lap OutQuint cascade on rollover).
+        const long long nowUs = micros();
+        const bool celebrating = lockEasterTier != clock_easter::Tier::None && nowUs < lockEasterUntil;
+        if (!celebrating && lockEasterTier != clock_easter::Tier::None)
+            lockEasterTier = clock_easter::Tier::None;
+        const float celebMs = celebrating ? float(nowUs - lockEasterStart) / 1000.f : 0.f;
+        const Color celebCol =
+            celebrating ? clock_easter::celebrationColor(lockEasterTier, col, false, celebMs) : col;
+        if (celebrating)
+            moving = true;
         for (int i = 0; i < 6; ++i) {
             RollingDigit &d = clockDigits[size_t(i)];
             if (d.animating) {
-                const float t = reduce ? 1.f : lazer::unit(lazer::elapsed(d.start) / d.durationMs);
-                d.display = lerp(d.from, float(d.target), lazer::easeOutCubic(t));
-                if (t >= 1.f) {
-                    d.display = float(d.target);
-                    d.animating = false;
-                } else {
+                if (nowUs < d.start) {
                     moving = true;
+                } else {
+                    const float t = reduce ? 1.f : lazer::unit(float(nowUs - d.start) / (max(1.f, d.durationMs) * 1000.f));
+                    const float eased = d.easter ? clock_easter::easeOutQuint(t) : lazer::easeOutCubic(t);
+                    d.display = lerp(d.from, d.to, eased);
+                    if (t >= 1.f) {
+                        d.display = float(d.target);
+                        d.from = d.to = d.display;
+                        d.durationMs = d.baseDurationMs;
+                        d.animating = false;
+                        d.easter = false;
+                    } else {
+                        moving = true;
+                    }
                 }
             }
+            const Color dCol = (celebrating && (d.easter || lockEasterTier == clock_easter::Tier::Year)) ? celebCol : col;
+            const float phase = clock_easter::mod10(d.display);
             for (int k = 0; k < 10; ++k) {
                 Label *lbl = d.strips[size_t(k)];
-                lbl->setColor(fixedColorSpec(col));
+                lbl->setColor(fixedColorSpec(dCol));
+                const float diff = clock_easter::wrapDiff(k, phase);
                 lbl->setPosition(roundf((d.cellW - d.stripW[size_t(k)]) * 0.5f),
-                                 (d.cellH - d.labelH) * 0.5f + float(k) * d.cellH - d.display * d.cellH);
+                                 (d.cellH - d.labelH) * 0.5f + diff * d.cellH);
             }
         }
-        colon1->setColor(fixedColorSpec(col));
-        colon2->setColor(fixedColorSpec(col));
+        colon1->setColor(fixedColorSpec(celebrating ? celebCol : col));
+        colon2->setColor(fixedColorSpec(celebrating ? celebCol : col));
 
         // Layout timeRow + secondsClip.
         const float hmW = 4.f * digitW + colonW;

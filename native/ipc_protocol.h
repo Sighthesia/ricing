@@ -37,7 +37,7 @@ struct Route {
 
 // The original eight launcher/island routes come first so the capabilities
 // tokens stay stable. Newer standalone control routes are appended.
-inline constexpr std::array<Route, 50> routes = {{
+inline constexpr std::array<Route, 51> routes = {{
     {"launcher", "toggle", false, true},
     {"launcher", "openClipboard", false, true},
     {"launcher", "openShortcuts", false, true},
@@ -88,6 +88,7 @@ inline constexpr std::array<Route, 50> routes = {{
     {"switcher", "next", false, false, true},
     {"switcher", "prev", false, false, true},
     {"switcher", "toggle", false, false, true},
+    {"clock", "rollover", true, false},
 }};
 
 struct Request {

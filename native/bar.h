@@ -84,6 +84,7 @@ class Bar final : public Surface {
     bool revealed() const { return reveal.revealed; }
     void invalidate();
     void wakeRipple();
+    void triggerClockRollover(clock_easter::Tier tier);
     ~Bar() override;
     bool initialize() override;
     void pointer(const PointerEvent &);

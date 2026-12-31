@@ -28,6 +28,7 @@ class RightSidebar final {
     void selectPage(std::string_view page);
     void hide();
     void refresh();
+    void triggerClockRollover(clock_easter::Tier tier);
     void setInsets(int top, int bottom);
     void setKeyboardFocused(bool focused);
     void yieldEditor();
