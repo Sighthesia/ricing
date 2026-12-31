@@ -2002,6 +2002,9 @@ class Flyout final : public Surface {
         rootRows.push_back({"wallpaper", "壁纸切换", "lazer:wallpaper.svg", "", 2, true, false,
                             {Action::ContextAction, owner.section, Audio::Output, uint32_t(max(0, owner.index)),
                              "wallpaper-switcher"}});
+        rootRows.push_back({"system", "系统管理", "lazer:control-center.svg", "", 2, true, false,
+                            {Action::ContextAction, owner.section, Audio::Output, uint32_t(max(0, owner.index)),
+                             "system-control"}});
 
         int secIdx = owner.section, slotIdx = owner.index;
         if (hasWidget && !host.config.managed) {
@@ -4151,6 +4154,11 @@ class Flyout final : public Surface {
                     host.openLeftSidebar("wallpaper", -1, output);
                     break;
                 }
+                if (a.key == "system-control") {
+                    hide();
+                    host.openLeftSidebar("system", -1, output);
+                    break;
+                }
                 if (a.key == "remove") {
                     const string ik = owner.instanceKey;
                     host.dismissPopups();
@@ -5504,6 +5512,10 @@ void Controls::preferencesChanged() {
 void Controls::wallpaperCatalogChanged() {
     if (leftSidebar && !leftSidebar->isClosing() && !leftSidebar->isFinished())
         leftSidebar->wallpaperCatalogChanged();
+}
+void Controls::systemControlChanged() {
+    if (leftSidebar && !leftSidebar->isClosing() && !leftSidebar->isFinished())
+        leftSidebar->systemControlChanged();
 }
 bool Controls::updateDevices(string_view body) {
     if (standalone)

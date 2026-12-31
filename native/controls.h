@@ -50,6 +50,7 @@ class RightSidebar;
 class LeftSidebar;
 class ToastStack;
 class WallpaperCatalog;
+class SystemControlService;
 
 // Shared lifecycle for non-grabbing previews and click-pinned system panels.
 class Controls {
@@ -148,6 +149,7 @@ class Controls {
     std::function<void(const std::string &)> onGeocodeCity;
     std::function<void()> onStandaloneConfigChanged;
     WallpaperCatalog *wallpaperCatalog = nullptr;
+    SystemControlService *systemControl = nullptr;
     bool wallpaperFilePickerBusy = false;
     bool wallpaperDirPickerBusy = false;
     bool screenshotDirPickerBusy = false;
@@ -232,6 +234,7 @@ class Controls {
     void yieldOtherSidebarEditor(wl_surface *claimingSurface);
     void preferencesChanged();
     void wallpaperCatalogChanged();
+    void systemControlChanged();
     void wheel(Control, const PointerEvent &);
     void dismissPopups(bool immediate = false);
     void dismiss(bool immediate = false);

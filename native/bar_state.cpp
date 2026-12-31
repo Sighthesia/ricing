@@ -540,6 +540,22 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
     out.screenshot.ocrShowResult = value(shot, "ocrShowResult", true);
     out.screenshot.ocrCommand = value(shot, "ocrCommand", ""s);
 
+    const auto sw = value(settings, "switcher", Json::object());
+    {
+        auto st = value(sw, "style", "grid"s);
+        if (st == "grid" || st == "carousel" || st == "compact" || st == "icons")
+            out.switcher.style = std::move(st);
+    }
+    out.switcher.showThumbnails = value(sw, "showThumbnails", true);
+    {
+        auto sc = value(sw, "defaultScope", "all"s);
+        if (sc == "all" || sc == "workspace" || sc == "output" || sc == "app")
+            out.switcher.defaultScope = std::move(sc);
+    }
+    out.switcher.backdropOpacity = clamp(float(value(sw, "backdropOpacity", 0.28)), 0.f, 0.70f);
+    out.switcher.cardScale = clamp(value(sw, "cardScale", 100), 80, 130);
+    out.switcher.showHints = value(sw, "showHints", true);
+
     // A missing model uses Quick's shipped default. An explicitly empty
     // widgets array is a valid empty bar, not a request to seed defaults.
     const auto &layout = snapshot.layout.data;

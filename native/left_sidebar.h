@@ -30,6 +30,7 @@ class LeftSidebar final {
     void refresh();
     void preferencesChanged();
     void wallpaperCatalogChanged();
+    void systemControlChanged();
     void setInsets(int top, int bottom);
     void setKeyboardFocused(bool focused);
     void yieldEditor();

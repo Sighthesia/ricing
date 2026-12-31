@@ -4,10 +4,14 @@
 #include "core/input/key_modifiers.h"
 #include "core/input/key_symbols.h"
 #include "panel.h"
+#include "render/core/image_resize.h"
+#include "render/core/texture_manager.h"
 #include "render/render_context.h"
 #include "render/scene/node.h"
 #include "render/scene/rect_node.h"
+#include "screencopy.h"
 #include "style.h"
+#include "toplevel_capture.h"
 #include "ui/controls/box.h"
 #include "ui/controls/image.h"
 #include "ui/controls/label.h"
@@ -16,8 +20,10 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <deque>
 #include <linux/input-event-codes.h>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include <xkbcommon/xkbcommon-keysyms.h>
 
@@ -26,9 +32,6 @@ using namespace lazer;
 
 namespace {
 
-// Mirrors Noctalia's WindowSwitcherShortcutState so ultra-fast Alt+Tab taps
-// where Alt is released before the overlay receives keyboard focus still
-// activate the selected window and close immediately with zero residue.
 class ShortcutState {
   public:
     static constexpr uint32_t kModifierMask = KeyMod::Ctrl | KeyMod::Alt | KeyMod::Super;
@@ -136,12 +139,16 @@ struct Entry {
     bool focused = false;
     bool floating = false;
     bool crossOutput = false;
+    ext_foreign_toplevel_handle_v1 *captureHandle = nullptr;
 };
 
 struct CardView {
     Node *root = nullptr;
     Box *face = nullptr;
     Box *hoverVeil = nullptr;
+    Box *thumbWell = nullptr;
+    Image *thumbImg = nullptr;
+    Box *badgeBg = nullptr;
     Box *fallbackBadge = nullptr;
     Label *fallbackText = nullptr;
     Image *iconImg = nullptr;
@@ -149,21 +156,25 @@ struct CardView {
     Label *titleLabel = nullptr;
     Label *subLabel = nullptr;
     Tween hoverTween;
+    Tween thumbFade;
     float x = 0.f, y = 0.f, w = 0.f, h = 0.f;
     uint64_t boundId = 0;
-    string boundIcon;
+    uint64_t uploadedThumbRev = 0;
 };
 
-constexpr float kCardW = 168.f;
-constexpr float kCardH = 118.f;
-constexpr float kCardGap = 8.f;
+struct CachedThumb {
+    CapturedThumbnail image;
+    uint64_t rev = 0;
+};
+
 constexpr float kPadX = 12.f;
 constexpr float kPadY = 12.f;
 constexpr float kHeaderH = 34.f;
+constexpr float kFooterH = 40.f;
 constexpr float kAccentBarH = 2.f;
-constexpr float kIconSize = 44.f;
 constexpr float kOpenDurationMs = 120.f;
 constexpr float kSelSlideMs = 140.f;
+constexpr float kThumbFadeMs = 160.f;
 
 } // namespace
 
@@ -209,8 +220,7 @@ struct WindowSwitcher::Impl {
                     static_cast<OverlaySurface *>(data)->onConfigure(w, h);
                 },
                 [](void *data, zwlr_layer_surface_v1 *) {
-                    auto *self = static_cast<OverlaySurface *>(data);
-                    self->owner_.closeFromCompositor();
+                    static_cast<OverlaySurface *>(data)->owner_.closeFromCompositor();
                 }};
             zwlr_layer_surface_v1_add_listener(role_, &listener, this);
             zwlr_layer_surface_v1_set_size(role_, 0, 0);
@@ -247,6 +257,12 @@ struct WindowSwitcher::Impl {
     Niri &niri;
     const AppIndex &index;
     lazer::Look look;
+    Config config;
+
+    ForeignToplevelExtension &toplevelExt;
+    ToplevelThumbnailCapturer capturer;
+    capture::MultiOutputCapture screenCapture;
+    int topInset = 0;
 
     unique_ptr<OverlaySurface> surface;
     wl_output *output = nullptr;
@@ -271,12 +287,21 @@ struct WindowSwitcher::Impl {
 
     float surfaceW = 0.f, surfaceH = 0.f;
     float panelX = 0.f, panelY = 0.f, panelW = 0.f, panelH = 0.f;
-    float viewportH = 0.f, contentH = 0.f;
-    LazerScroll scroll;
+    float viewportW = 0.f, viewportH = 0.f, contentW = 0.f, contentH = 0.f;
+    LazerScroll scrollV;
+    LazerScroll scrollH;
 
     Tween openTween;
     Tween selX, selY, selW, selH;
     bool selInitialized = false;
+
+    // Thumbnail state (cleared immediately on close).
+    unordered_map<uint64_t, CachedThumb> thumbnails;
+    unordered_set<uint64_t> attemptedCapture;
+    deque<uint64_t> captureQueue;
+    uint64_t thumbRevCounter = 0;
+    int captureMaxW = 320;
+    int captureMaxH = 200;
 
     // Scene nodes owned by surface->root().
     Box *backdrop = nullptr;
@@ -292,6 +317,9 @@ struct WindowSwitcher::Impl {
     Label *headerTitle = nullptr;
     Label *headerCount = nullptr;
     Label *headerHint = nullptr;
+    Box *footerBg = nullptr;
+    Label *footerTitle = nullptr;
+    Label *footerSub = nullptr;
     Node *gridClip = nullptr;
     Node *gridContent = nullptr;
     RectNode *selGlow = nullptr;
@@ -307,9 +335,17 @@ struct WindowSwitcher::Impl {
     uint64_t sessionGeneration = 0;
 
     Impl(WaylandConnection &w, RenderContext &rc, Niri &n, const AppIndex &idx)
-        : wayland(w), renderContext(rc), niri(n), index(idx) {}
+        : wayland(w), renderContext(rc), niri(n), index(idx),
+          toplevelExt(w.extension<ForeignToplevelExtension>()), capturer(w), screenCapture(w) {}
 
     ~Impl() { close(); }
+
+    bool thumbnailsEnabled() const noexcept {
+        return config.showThumbnails && config.style != Style::Icons &&
+               (capturer.available() || screenCapture.available());
+    }
+
+    float scaleFactor() const noexcept { return clamp(float(config.cardScale) / 100.f, 0.8f, 1.3f); }
 
     void clearScenePointers() {
         backdrop = nullptr;
@@ -325,6 +361,9 @@ struct WindowSwitcher::Impl {
         headerTitle = nullptr;
         headerCount = nullptr;
         headerHint = nullptr;
+        footerBg = nullptr;
+        footerTitle = nullptr;
+        footerSub = nullptr;
         gridClip = nullptr;
         gridContent = nullptr;
         selGlow = nullptr;
@@ -498,6 +537,7 @@ struct WindowSwitcher::Impl {
             return a->id < b->id;
         });
 
+        unordered_set<ext_foreign_toplevel_handle_v1 *> usedHandles;
         vector<Entry> out;
         out.reserve(filtered.size());
         for (const Niri::Window *w : filtered) {
@@ -527,9 +567,266 @@ struct WindowSwitcher::Impl {
                 e.subTag += " · " + e.outputName;
             if (e.floating)
                 e.subTag += " · 浮动";
+
+            if (toplevelExt.hasCaptureSupport()) {
+                if (auto *h = toplevelExt.findHandle(w->appId, w->title, usedHandles)) {
+                    e.captureHandle = h;
+                    usedHandles.insert(h);
+                }
+            }
             out.push_back(std::move(e));
         }
         return out;
+    }
+
+    void resetThumbnails(bool clearCache = true) {
+        capturer.cancel();
+        screenCapture.cancel();
+        attemptedCapture.clear();
+        captureQueue.clear();
+        if (clearCache)
+            thumbnails.clear();
+    }
+
+    void pruneClosedThumbnails() {
+        if (thumbnails.empty())
+            return;
+        for (auto it = thumbnails.begin(); it != thumbnails.end();) {
+            if (ranges::find(niri.windows, it->first, &Niri::Window::id) == niri.windows.end())
+                it = thumbnails.erase(it);
+            else
+                ++it;
+        }
+    }
+
+    void startScreencopyCapture() {
+        if (!screenCapture.available())
+            return;
+        const uint64_t gen = sessionGeneration;
+        const float dpr = surface ? max(1.f, surface->effectiveBufferScale()) : 1.f;
+        const int reqW = max(96, int(ceil(float(captureMaxW) * dpr)));
+        const int reqH = max(64, int(ceil(float(captureMaxH) * dpr)));
+        screenCapture.captureAll(false, [this, gen, reqW, reqH](vector<capture::FrozenOutput> frozen, string err) {
+            if (gen != sessionGeneration || !open)
+                return;
+            if (frozen.empty()) {
+                trace("switcher_screencopy_fail", "err=%s", err.c_str());
+                return;
+            }
+            bool anyUpdated = false;
+            for (const auto &fo : frozen) {
+                if (fo.image.empty() || fo.logicalWidth <= 0 || fo.logicalHeight <= 0)
+                    continue;
+                uint64_t activeWsId = 0;
+                for (const auto &ws : niri.workspaces) {
+                    if (ws.active && (ws.output == fo.connectorName || (frozen.size() == 1 && ws.output.empty()))) {
+                        activeWsId = ws.id;
+                        break;
+                    }
+                }
+                if (activeWsId == 0)
+                    continue;
+                auto storeCrop = [&](uint64_t winId, int x0, int y0, int x1, int y1) {
+                    x0 = clamp(x0, 0, fo.logicalWidth);
+                    y0 = clamp(y0, 0, fo.logicalHeight);
+                    x1 = clamp(x1, 0, fo.logicalWidth);
+                    y1 = clamp(y1, 0, fo.logicalHeight);
+                    if (x1 - x0 < 32 || y1 - y0 < 32)
+                        return;
+                    auto cropped = capture::cropOutputImage(fo.image, fo.logicalWidth, fo.logicalHeight,
+                                                            capture::LogicalRect{x0, y0, x1 - x0, y1 - y0});
+                    if (!cropped || cropped->empty())
+                        return;
+                    const ImageExtent fit = fitImageWithin(cropped->width, cropped->height, reqW, reqH);
+                    auto scaled = resizeToRgba(cropped->rgba.data(), cropped->width, cropped->height,
+                                               ResizeSourceLayout::Rgba, fit.width, fit.height);
+                    if (scaled.empty())
+                        return;
+                    CachedThumb ct;
+                    ct.image.width = fit.width;
+                    ct.image.height = fit.height;
+                    ct.image.rgba = std::move(scaled);
+                    ct.rev = ++thumbRevCounter;
+                    thumbnails[winId] = std::move(ct);
+                    anyUpdated = true;
+                    trace("switcher_thumb_ready", "id=%llu w=%d h=%d src=screencopy",
+                          static_cast<unsigned long long>(winId), fit.width, fit.height);
+                };
+
+                // 1. Floating windows have exact workspace-view coordinates from Niri.
+                vector<const Niri::Window *> tiled;
+                for (const auto &w : niri.windows) {
+                    if (w.workspace != activeWsId)
+                        continue;
+                    const double ww = w.windowWidth > 0 ? w.windowWidth : w.tileWidth;
+                    const double wh = w.windowHeight > 0 ? w.windowHeight : w.tileHeight;
+                    if (ww < 32.0 || wh < 32.0)
+                        continue;
+                    if (w.floating && w.hasViewPos) {
+                        const int x0 = int(lround(w.viewX + w.offsetInTileX));
+                        const int y0 = int(lround(w.viewY + w.offsetInTileY)) + topInset;
+                        storeCrop(w.id, x0, y0, x0 + int(lround(ww)), y0 + int(lround(wh)));
+                    } else if (!w.floating && w.position.first != ~0u && w.position.second != ~0u) {
+                        tiled.push_back(&w);
+                    }
+                }
+
+                // 2. Tiled windows in Niri scrolling layout (tile_pos_in_workspace_view is null).
+                if (!tiled.empty()) {
+                    ranges::sort(tiled, [](const Niri::Window *a, const Niri::Window *b) {
+                        return a->position < b->position;
+                    });
+                    // Group by column index and compute column widths and row heights.
+                    struct ColGroup {
+                        unsigned col = 0;
+                        double width = 0.0;
+                        double x = 0.0;
+                        vector<const Niri::Window *> wins;
+                    };
+                    vector<ColGroup> colGroups;
+                    for (const Niri::Window *w : tiled) {
+                        if (colGroups.empty() || colGroups.back().col != w->position.first)
+                            colGroups.push_back({w->position.first, 0.0, 0.0, {}});
+                        auto &g = colGroups.back();
+                        g.width = max(g.width, w->tileWidth > 0 ? w->tileWidth : w->windowWidth);
+                        g.wins.push_back(w);
+                    }
+                    // Infer outer/inner gap from work area height vs first single-row column height.
+                    const double workH = max(1.0, double(fo.logicalHeight - topInset));
+                    double gap = 12.0;
+                    for (const auto &g : colGroups) {
+                        if (g.wins.size() == 1) {
+                            const double th = g.wins[0]->tileHeight > 0 ? g.wins[0]->tileHeight : g.wins[0]->windowHeight;
+                            if (th > 0.0 && workH - th >= 0.0 && workH - th <= 64.0) {
+                                gap = (workH - th) * 0.5;
+                                break;
+                            }
+                        }
+                    }
+                    double curX = gap;
+                    int activeColIdx = -1;
+                    for (int ci = 0; ci < int(colGroups.size()); ++ci) {
+                        colGroups[ci].x = curX;
+                        curX += colGroups[ci].width + gap;
+                        for (const Niri::Window *w : colGroups[ci].wins) {
+                            if (w->focused || (anchorFocusedId != 0 && w->id == anchorFocusedId))
+                                activeColIdx = ci;
+                        }
+                    }
+                    double scrollX = 0.0;
+                    if (curX > double(fo.logicalWidth) && activeColIdx >= 0) {
+                        const auto &ag = colGroups[activeColIdx];
+                        if (ag.x + ag.width + gap > double(fo.logicalWidth))
+                            scrollX = ag.x + ag.width + gap - double(fo.logicalWidth);
+                    }
+                    for (const auto &g : colGroups) {
+                        const double screenX = g.x - scrollX;
+                        if (screenX + g.width < 32.0 || screenX > double(fo.logicalWidth) - 32.0)
+                            continue;
+                        double curY = double(topInset) + gap;
+                        for (const Niri::Window *w : g.wins) {
+                            const double tw = w->tileWidth > 0 ? w->tileWidth : w->windowWidth;
+                            const double th = w->tileHeight > 0 ? w->tileHeight : w->windowHeight;
+                            const double ww = w->windowWidth > 0 ? w->windowWidth : tw;
+                            const double wh = w->windowHeight > 0 ? w->windowHeight : th;
+                            const int x0 = int(lround(screenX + w->offsetInTileX));
+                            const int y0 = int(lround(curY + w->offsetInTileY));
+                            const int x1 = x0 + int(lround(ww));
+                            const int y1 = y0 + int(lround(wh));
+                            const int visW = min(x1, fo.logicalWidth) - max(x0, 0);
+                            if (visW >= int(lround(ww * 0.45)))
+                                storeCrop(w->id, x0, y0, x1, y1);
+                            curY += th + gap;
+                        }
+                    }
+                }
+            }
+            if (anyUpdated && surface)
+                surface->requestUpdate();
+        });
+    }
+
+    void rebuildCaptureQueue() {
+        captureQueue.clear();
+        if (!open || !thumbnailsEnabled() || !capturer.available() || items.empty())
+            return;
+        const int n = int(items.size());
+        auto enqueueIdx = [&](int idx) {
+            if (idx < 0 || idx >= n)
+                return;
+            const auto &e = items[idx];
+            if (!e.captureHandle || attemptedCapture.contains(e.id) || thumbnails.contains(e.id))
+                return;
+            if (ranges::find(captureQueue, e.id) == captureQueue.end())
+                captureQueue.push_back(e.id);
+        };
+        // Prioritize selected item first, then expand outward to neighbors.
+        enqueueIdx(selectedIndex);
+        for (int dist = 1; dist < n; ++dist) {
+            enqueueIdx((selectedIndex + dist) % n);
+            enqueueIdx(((selectedIndex - dist) % n + n) % n);
+        }
+        pumpCaptureQueue();
+    }
+
+    void promoteSelectedInQueue() {
+        if (!open || !thumbnailsEnabled() || selectedIndex < 0 || selectedIndex >= int(items.size()))
+            return;
+        const auto &e = items[selectedIndex];
+        if (!e.captureHandle || attemptedCapture.contains(e.id) || thumbnails.contains(e.id))
+            return;
+        auto it = ranges::find(captureQueue, e.id);
+        if (it != captureQueue.end())
+            captureQueue.erase(it);
+        captureQueue.push_front(e.id);
+        pumpCaptureQueue();
+    }
+
+    void pumpCaptureQueue() {
+        if (!open || !thumbnailsEnabled() || capturer.busy())
+            return;
+        while (!captureQueue.empty()) {
+            const uint64_t winId = captureQueue.front();
+            captureQueue.pop_front();
+            if (attemptedCapture.contains(winId) || thumbnails.contains(winId))
+                continue;
+            const Entry *target = nullptr;
+            for (const auto &e : items) {
+                if (e.id == winId) {
+                    target = &e;
+                    break;
+                }
+            }
+            if (!target || !target->captureHandle || !toplevelExt.isHandleLive(target->captureHandle))
+                continue;
+
+            attemptedCapture.insert(winId);
+            const uint64_t gen = sessionGeneration;
+            const float dpr = surface ? max(1.f, surface->effectiveBufferScale()) : 1.f;
+            const int reqW = max(64, int(ceil(float(captureMaxW) * dpr)));
+            const int reqH = max(48, int(ceil(float(captureMaxH) * dpr)));
+            capturer.capture(target->captureHandle, reqW, reqH,
+                             [this, gen, winId](optional<CapturedThumbnail> img, string err) {
+                                 if (gen != sessionGeneration || !open)
+                                     return;
+                                 if (img && img->valid()) {
+                                     CachedThumb ct;
+                                     ct.image = std::move(*img);
+                                     ct.rev = ++thumbRevCounter;
+                                     thumbnails[winId] = std::move(ct);
+                                     trace("switcher_thumb_ready", "id=%llu w=%d h=%d",
+                                           static_cast<unsigned long long>(winId), thumbnails[winId].image.width,
+                                           thumbnails[winId].image.height);
+                                     if (surface)
+                                         surface->requestUpdate();
+                                 } else {
+                                     trace("switcher_thumb_fail", "id=%llu err=%s",
+                                           static_cast<unsigned long long>(winId), err.c_str());
+                                 }
+                                 pumpCaptureQueue();
+                             });
+            return;
+        }
     }
 
     void cancelReleaseCheck() {
@@ -584,6 +881,8 @@ struct WindowSwitcher::Impl {
     }
 
     bool openSession(Scope activeScope, wl_output *targetOut, int initialStep, bool fromShortcut) {
+        resetThumbnails(false);
+        pruneClosedThumbnails();
         resolveAnchors(targetOut);
         scope = activeScope;
         items = collectEntries(scope);
@@ -613,7 +912,8 @@ struct WindowSwitcher::Impl {
         output = targetOut;
         surfaceW = 0.f;
         surfaceH = 0.f;
-        scroll.jump(0.f);
+        scrollV.jump(0.f);
+        scrollH.jump(0.f);
         selInitialized = false;
 
         const bool reduce = look.reduce || lazer::reducedMotion();
@@ -622,9 +922,17 @@ struct WindowSwitcher::Impl {
             openTween.target(1.f);
 
         clearScenePointers();
+        const bool useScreencopyFallback = thumbnailsEnabled() && !capturer.available() && screenCapture.available();
+        if (useScreencopyFallback) {
+            // Issue screencopy BEFORE creating & committing our overlay surface so the
+            // captured desktop frame is clean without the switcher drawn on top.
+            open = true;
+            startScreencopyCapture();
+        }
         surface = make_unique<OverlaySurface>(*this, wayland, renderContext, output);
         if (!surface->initialize()) {
             surface.reset();
+            screenCapture.cancel();
             open = false;
             return false;
         }
@@ -632,8 +940,11 @@ struct WindowSwitcher::Impl {
         open = true;
         sceneDirty = true;
         layoutDirty = true;
-        trace("switcher_open", "scope=%s count=%zu selected=%d shortcut=%d", WindowSwitcher::scopeName(scope),
+        trace("switcher_open", "scope=%s style=%s thumbs=%d count=%zu selected=%d shortcut=%d",
+              WindowSwitcher::scopeName(scope), WindowSwitcher::styleName(config.style), thumbnailsEnabled() ? 1 : 0,
               items.size(), selectedIndex, shortcutSession ? 1 : 0);
+        if (capturer.available())
+            rebuildCaptureQueue();
         surface->requestUpdate();
         return true;
     }
@@ -643,6 +954,7 @@ struct WindowSwitcher::Impl {
             return;
         ++sessionGeneration;
         cancelReleaseCheck();
+        resetThumbnails(false);
         shortcutState.reset();
         open = false;
         shortcutSession = false;
@@ -690,7 +1002,7 @@ struct WindowSwitcher::Impl {
             return;
         const int n = int(items.size());
         selectedIndex = ((selectedIndex + delta) % n + n) % n;
-        ensureSelectedVisible();
+        promoteSelectedInQueue();
         layoutDirty = true;
         if (surface)
             surface->requestUpdate();
@@ -700,23 +1012,27 @@ struct WindowSwitcher::Impl {
         if (!open || items.empty())
             return;
         const int n = int(items.size());
-        if (rows <= 1) {
+        if (config.style == Style::Compact) {
+            step(dRow != 0 ? dRow : dCol);
+            return;
+        }
+        if (config.style == Style::Carousel || config.style == Style::Icons || rows <= 1) {
             step(dCol != 0 ? dCol : dRow);
             return;
         }
-        int r = selectedIndex / cols;
-        int c = selectedIndex % cols;
         if (dCol != 0) {
             step(dCol);
             return;
         }
         if (dRow != 0) {
+            int r = selectedIndex / cols;
+            int c = selectedIndex % cols;
             r = ((r + dRow) % rows + rows) % rows;
             int next = r * cols + c;
             if (next >= n)
                 next = n - 1;
             selectedIndex = next;
-            ensureSelectedVisible();
+            promoteSelectedInQueue();
             layoutDirty = true;
             if (surface)
                 surface->requestUpdate();
@@ -724,18 +1040,32 @@ struct WindowSwitcher::Impl {
     }
 
     void ensureSelectedVisible() {
-        if (viewportH <= 0.f || contentH <= viewportH || items.empty())
+        if (items.empty() || selectedIndex < 0 || selectedIndex >= int(cards.size()))
             return;
-        const int r = selectedIndex / max(1, cols);
-        const float itemTop = kPadY + r * (kCardH + kCardGap);
-        const float itemBottom = itemTop + kCardH;
-        const float maxScroll = max(0.f, contentH - viewportH);
         const bool reduce = look.reduce || lazer::reducedMotion();
-        if (itemTop - kPadY < scroll.to)
-            scroll.scrollTo(max(0.f, itemTop - kPadY), reduce, LazerScroll::kDecayJump, maxScroll, false);
-        else if (itemBottom + kPadY > scroll.to + viewportH)
-            scroll.scrollTo(min(maxScroll, itemBottom + kPadY - viewportH), reduce, LazerScroll::kDecayJump, maxScroll,
-                            false);
+        const auto &sc = cards[selectedIndex];
+        if (config.style == Style::Carousel || config.style == Style::Icons) {
+            const float maxScrollX = max(0.f, contentW - viewportW);
+            if (maxScrollX > 0.f) {
+                const float targetX = clamp(sc.x + sc.w * 0.5f - viewportW * 0.5f, 0.f, maxScrollX);
+                scrollH.scrollTo(targetX, reduce, LazerScroll::kDecayJump, maxScrollX, false);
+            } else {
+                scrollH.jump(0.f);
+            }
+            scrollV.jump(0.f);
+            return;
+        }
+        scrollH.jump(0.f);
+        const float maxScrollY = max(0.f, contentH - viewportH);
+        if (maxScrollY <= 0.f) {
+            scrollV.jump(0.f);
+            return;
+        }
+        if (sc.y - kPadY < scrollV.to)
+            scrollV.scrollTo(max(0.f, sc.y - kPadY), reduce, LazerScroll::kDecayJump, maxScrollY, false);
+        else if (sc.y + sc.h + kPadY > scrollV.to + viewportH)
+            scrollV.scrollTo(min(maxScrollY, sc.y + sc.h + kPadY - viewportH), reduce, LazerScroll::kDecayJump,
+                             maxScrollY, false);
     }
 
     void onSurfaceConfigured(uint32_t w, uint32_t h) {
@@ -753,6 +1083,7 @@ struct WindowSwitcher::Impl {
     }
 
     void onNiriChanged() {
+        pruneClosedThumbnails();
         if (!open)
             return;
         const uint64_t anchorId =
@@ -765,8 +1096,6 @@ struct WindowSwitcher::Impl {
             return;
         }
 
-        // Preserve existing visual order for still-alive windows so cards don't
-        // jump around while browsing; append newly opened windows at the end.
         unordered_map<uint64_t, Entry> freshById;
         freshById.reserve(fresh.size());
         for (auto &e : fresh)
@@ -801,6 +1130,7 @@ struct WindowSwitcher::Impl {
 
         sceneDirty = true;
         layoutDirty = true;
+        rebuildCaptureQueue();
         if (surface)
             surface->requestUpdate();
     }
@@ -824,7 +1154,8 @@ struct WindowSwitcher::Impl {
         while (!root.children().empty())
             root.removeChild(root.children().back().get());
 
-        const Color veilColor = look.light ? rgba(0.f, 0.f, 0.f, 0.16f) : rgba(0.f, 0.f, 0.f, 0.28f);
+        const float veilAlpha = clamp(config.backdropOpacity, 0.f, 0.70f);
+        const Color veilColor = rgba(0.f, 0.f, 0.f, look.light ? veilAlpha * 0.65f : veilAlpha);
         backdrop = box(root, veilColor, 0.f);
         backdrop->setHitTestVisible(false);
 
@@ -859,15 +1190,18 @@ struct WindowSwitcher::Impl {
         headerCount->setFontFamily("monospace");
         headerHint = label(*panelNode, "Tab 切换 · Enter 确认 · Del 关闭 · Esc 取消", 10.5f, look.inactive);
 
+        footerBg = box(*panelNode, look.headerFill, 0.f);
+        footerBg->setHitTestVisible(false);
+        footerTitle = label(*panelNode, "", 12.5f, look.ink, FontWeight::SemiBold);
+        footerSub = label(*panelNode, "", 10.5f, look.muted, FontWeight::Normal);
+
         gridClip = child<Node>(*panelNode);
         gridClip->setClipChildren(true);
         gridContent = child<Node>(*gridClip);
 
-        // Sliding selection highlight sits behind cards' text/icon or as an overlay border.
-        // We place selGlow + selHighlight above cards (zIndex=3) with translucent fill & crisp accent border.
         selGlow = child<RectNode>(*gridContent);
-        const Color glowCol = look.halo.a > 0.001f ? glowColor(look.accent, look.surface, look.light, true)
-                                                   : transparent;
+        const Color glowCol =
+            look.halo.a > 0.001f ? glowColor(look.accent, look.surface, look.light, true) : transparent;
         selGlow->setStyle({.fill = withAlpha(glowCol, glowCol.a * flashGlowEdge(look.light) * 0.65f),
                            .radius = Radii(cardRadius),
                            .softness = kClickGlowSpread,
@@ -876,7 +1210,7 @@ struct WindowSwitcher::Impl {
         selGlow->setHitTestVisible(false);
         selGlow->setZIndex(2);
 
-        selHighlight = box(*gridContent, withAlpha(look.accent, look.light ? 0.14f : 0.22f), cardRadius);
+        selHighlight = box(*gridContent, withAlpha(look.accent, look.light ? 0.14f : 0.20f), cardRadius);
         selHighlight->setBorder(look.accent, 1.5f);
         selHighlight->setHitTestVisible(false);
         selHighlight->setZIndex(3);
@@ -885,12 +1219,15 @@ struct WindowSwitcher::Impl {
         selAccentBar->setHitTestVisible(false);
         selAccentBar->setZIndex(4);
 
+        const bool useThumbs = thumbnailsEnabled();
+        const float s = scaleFactor();
+        const int iconTarget = int(ceil(48.f * s));
+
         cards.reserve(items.size());
         for (size_t i = 0; i < items.size(); ++i) {
             const auto &e = items[i];
             CardView cv;
             cv.boundId = e.id;
-            cv.boundIcon = e.iconPath;
             cv.root = child<Node>(*gridContent);
             cv.root->setZIndex(1);
 
@@ -901,15 +1238,29 @@ struct WindowSwitcher::Impl {
             cv.hoverVeil->setOpacity(0.f);
             cv.hoverVeil->setHitTestVisible(false);
 
+            cv.thumbWell = box(*cv.root, inputWellSurface(look), 4.f);
+            cv.thumbWell->setHitTestVisible(false);
+            cv.thumbWell->setVisible(useThumbs);
+
+            cv.thumbImg = child<Image>(*cv.root);
+            cv.thumbImg->setFit(ImageFit::Contain);
+            cv.thumbImg->setRadius(4.f);
+            cv.thumbImg->setHitTestVisible(false);
+            cv.thumbImg->setVisible(false);
+            cv.thumbFade.jump(0.f);
+
+            cv.badgeBg = box(*cv.root, withAlpha(look.headerFill, 0.85f), 4.f);
+            cv.badgeBg->setHitTestVisible(false);
+            cv.badgeBg->setVisible(false);
+
             cv.fallbackBadge = box(*cv.root, blendColor(look.face, look.accent, 0.24f), 8.f);
             cv.fallbackBadge->setHitTestVisible(false);
-            cv.fallbackText = label(*cv.root, initialGlyph(e.appId, e.title), 18.f, look.ink, FontWeight::Bold);
+            cv.fallbackText = label(*cv.root, initialGlyph(e.appId, e.title), 16.f, look.ink, FontWeight::Bold);
 
             cv.iconImg = child<Image>(*cv.root);
-            cv.iconImg->setSize(kIconSize, kIconSize);
             cv.iconImg->setHitTestVisible(false);
             if (!e.iconPath.empty()) {
-                cv.iconImg->setSourceFile(r, e.iconPath, {.targetSize = int(std::ceil(kIconSize))});
+                cv.iconImg->setSourceFile(r, e.iconPath, {.targetSize = iconTarget});
                 cv.iconImg->setVisible(true);
                 cv.fallbackBadge->setVisible(false);
                 cv.fallbackText->setVisible(false);
@@ -938,27 +1289,344 @@ struct WindowSwitcher::Impl {
         layoutDirty = true;
     }
 
+    void syncCardThumbnails(Renderer &r, bool reduce, bool &moving) {
+        const bool useThumbs = thumbnailsEnabled();
+        for (int i = 0; i < int(cards.size()) && i < int(items.size()); ++i) {
+            auto &cv = cards[i];
+            const auto &e = items[i];
+            auto it = thumbnails.find(e.id);
+            const bool hasThumb = useThumbs && it != thumbnails.end() && it->second.image.valid();
+            if (hasThumb && cv.uploadedThumbRev != it->second.rev) {
+                const auto &img = it->second.image;
+                cv.thumbImg->setSourceRaw(r, img.rgba.data(), img.rgba.size(), img.width, img.height, img.width * 4,
+                                          PixmapFormat::RGBA, false);
+                cv.uploadedThumbRev = it->second.rev;
+                if (reduce)
+                    cv.thumbFade.jump(1.f);
+                else
+                    cv.thumbFade.target(1.f);
+                layoutDirty = true;
+            }
+            if (hasThumb && cv.thumbImg->hasImage()) {
+                if (cv.thumbFade.advance(kThumbFadeMs, reduce, Ease::OutQuint))
+                    moving = true;
+                cv.thumbImg->setVisible(true);
+                cv.thumbImg->setOpacity(cv.thumbFade.current);
+            } else {
+                cv.thumbImg->setVisible(false);
+            }
+        }
+    }
+
     void layoutScene(Renderer &r) {
         if (!surface || surfaceW <= 0.f || surfaceH <= 0.f || !panelNode)
             return;
 
         place(*backdrop, 0.f, 0.f, surfaceW, surfaceH);
 
-        const float maxPanelW = min(surfaceW * 0.86f, 1120.f);
-        const int maxCols = max(1, int(floor((maxPanelW - 2.f * kPadX + kCardGap) / (kCardW + kCardGap))));
+        const float s = scaleFactor();
+        const bool useThumbs = thumbnailsEnabled();
         const int n = max(1, int(items.size()));
-        cols = min(n, maxCols);
-        rows = (n + cols - 1) / cols;
+        const float maxPanelW = min(surfaceW * 0.88f, 1240.f);
+        const bool showFooter = (config.style == Style::Icons);
+        const float footerH = showFooter ? kFooterH : 0.f;
 
-        const float gridW = cols * kCardW + max(0, cols - 1) * kCardGap;
-        const float minHeaderW = 360.f;
-        panelW = min(maxPanelW, max(minHeaderW, gridW + 2.f * kPadX));
-        contentH = 2.f * kPadY + rows * kCardH + max(0, rows - 1) * kCardGap;
+        if (config.style == Style::Compact) {
+            const float rowW = min(maxPanelW - 2.f * kPadX, round(500.f * s));
+            const float rowH = round((useThumbs ? 54.f : 44.f) * s);
+            const float gap = 6.f;
+            cols = 1;
+            rows = n;
+            panelW = max(360.f, rowW + 2.f * kPadX);
+            viewportW = panelW;
+            contentW = panelW;
+            contentH = 2.f * kPadY + n * rowH + max(0, n - 1) * gap;
+            const float maxViewportH = max(rowH + 2.f * kPadY, surfaceH * 0.78f - kHeaderH);
+            viewportH = min(contentH, maxViewportH);
+            captureMaxW = int(ceil(72.f * s));
+            captureMaxH = int(ceil(44.f * s));
 
-        const float maxViewportH = max(kCardH + 2.f * kPadY, surfaceH * 0.78f - kHeaderH);
-        viewportH = min(contentH, maxViewportH);
-        panelH = kHeaderH + viewportH;
+            for (int i = 0; i < int(cards.size()); ++i) {
+                auto &cv = cards[i];
+                const bool hasThumb = useThumbs && cv.thumbImg->hasImage();
+                cv.x = kPadX;
+                cv.y = kPadY + i * (rowH + gap);
+                cv.w = rowW;
+                cv.h = rowH;
 
+                place(*cv.root, cv.x, cv.y, cv.w, cv.h);
+                cv.root->setOpacity(1.f);
+                place(*cv.face, 0.f, 0.f, cv.w, cv.h);
+                place(*cv.hoverVeil, 0.f, 0.f, cv.w, cv.h);
+
+                float textLeft = 12.f;
+                if (useThumbs) {
+                    const float tw = round(62.f * s);
+                    const float th = round(rowH - 12.f);
+                    place(*cv.thumbWell, 8.f, 6.f, tw, th);
+                    cv.thumbWell->setVisible(true);
+                    place(*cv.thumbImg, 8.f, 6.f, tw, th);
+                    const float iconS = hasThumb ? round(16.f * s) : round(24.f * s);
+                    const float ix = hasThumb ? (8.f + tw - iconS - 2.f) : (8.f + round((tw - iconS) * 0.5f));
+                    const float iy = hasThumb ? (6.f + th - iconS - 2.f) : (6.f + round((th - iconS) * 0.5f));
+                    cv.badgeBg->setVisible(hasThumb);
+                    if (hasThumb)
+                        place(*cv.badgeBg, ix - 2.f, iy - 2.f, iconS + 4.f, iconS + 4.f);
+                    place(*cv.iconImg, ix, iy, iconS, iconS);
+                    place(*cv.fallbackBadge, ix, iy, iconS, iconS);
+                    if (cv.fallbackText->visible())
+                        alignText(r, *cv.fallbackText, ix + iconS * 0.5f, iy + iconS * 0.5f, true);
+                    textLeft = 8.f + tw + 12.f;
+                } else {
+                    cv.thumbWell->setVisible(false);
+                    cv.badgeBg->setVisible(false);
+                    const float iconS = round(26.f * s);
+                    const float iy = round((rowH - iconS) * 0.5f);
+                    place(*cv.iconImg, 12.f, iy, iconS, iconS);
+                    place(*cv.fallbackBadge, 12.f, iy, iconS, iconS);
+                    if (cv.fallbackText->visible())
+                        alignText(r, *cv.fallbackText, 12.f + iconS * 0.5f, iy + iconS * 0.5f, true);
+                    textLeft = 12.f + iconS + 10.f;
+                }
+
+                cv.subLabel->setVisible(true);
+                cv.subLabel->setMaxWidth(140.f);
+                cv.subLabel->measure(r);
+                const float subX = cv.w - 14.f - cv.subLabel->width();
+                cv.subLabel->setPosition(round(subX), round((rowH - cv.subLabel->height()) * 0.5f));
+
+                cv.titleLabel->setVisible(true);
+                cv.titleLabel->setMaxWidth(max(40.f, subX - textLeft - 12.f));
+                cv.titleLabel->measure(r);
+                cv.titleLabel->setPosition(round(textLeft), round((rowH - cv.titleLabel->height()) * 0.5f));
+
+                place(*cv.focusedDot, cv.w - 9.f, 7.f, 5.f, 5.f);
+            }
+        } else if (config.style == Style::Icons) {
+            const float tileS = round(76.f * s);
+            const float gap = 8.f;
+            cols = n;
+            rows = 1;
+            const float stripW = n * tileS + max(0, n - 1) * gap;
+            panelW = min(maxPanelW, max(360.f, stripW + 2.f * kPadX));
+            viewportW = panelW;
+            contentW = max(panelW, stripW + 2.f * kPadX);
+            contentH = tileS + 2.f * kPadY;
+            viewportH = contentH;
+
+            const float startX = contentW > panelW ? kPadX : round((panelW - stripW) * 0.5f);
+            const float iconS = round(44.f * s);
+            for (int i = 0; i < int(cards.size()); ++i) {
+                auto &cv = cards[i];
+                cv.x = startX + i * (tileS + gap);
+                cv.y = kPadY;
+                cv.w = tileS;
+                cv.h = tileS;
+                place(*cv.root, cv.x, cv.y, cv.w, cv.h);
+                cv.root->setOpacity(1.f);
+                place(*cv.face, 0.f, 0.f, cv.w, cv.h);
+                place(*cv.hoverVeil, 0.f, 0.f, cv.w, cv.h);
+                cv.thumbWell->setVisible(false);
+                cv.badgeBg->setVisible(false);
+                cv.titleLabel->setVisible(false);
+                cv.subLabel->setVisible(false);
+
+                const float ix = round((tileS - iconS) * 0.5f);
+                const float iy = round((tileS - iconS) * 0.5f);
+                place(*cv.iconImg, ix, iy, iconS, iconS);
+                place(*cv.fallbackBadge, ix, iy, iconS, iconS);
+                if (cv.fallbackText->visible())
+                    alignText(r, *cv.fallbackText, tileS * 0.5f, tileS * 0.5f, true);
+                place(*cv.focusedDot, cv.w - 11.f, 7.f, 5.f, 5.f);
+            }
+        } else if (config.style == Style::Carousel) {
+            const float activeW = round((useThumbs ? 320.f : 220.f) * s);
+            const float activeH = round((useThumbs ? 232.f : 146.f) * s);
+            const float sideW = round((useThumbs ? 216.f : 168.f) * s);
+            const float sideH = round((useThumbs ? 168.f : 118.f) * s);
+            const float gap = 12.f;
+            cols = n;
+            rows = 1;
+
+            float totalW = 0.f;
+            for (int i = 0; i < n; ++i)
+                totalW += (i == selectedIndex ? activeW : sideW) + (i > 0 ? gap : 0.f);
+
+            panelW = min(maxPanelW, max(420.f, totalW + 2.f * kPadX));
+            viewportW = panelW;
+            contentW = max(panelW, totalW + 2.f * kPadX);
+            contentH = activeH + 2.f * kPadY;
+            viewportH = contentH;
+            captureMaxW = int(ceil(activeW - 16.f));
+            captureMaxH = int(ceil(activeH - 64.f));
+
+            float cursorX = contentW > panelW ? kPadX : round((panelW - totalW) * 0.5f);
+            for (int i = 0; i < int(cards.size()); ++i) {
+                auto &cv = cards[i];
+                const bool isSel = (i == selectedIndex);
+                const bool hasThumb = useThumbs && cv.thumbImg->hasImage();
+                cv.w = isSel ? activeW : sideW;
+                cv.h = isSel ? activeH : sideH;
+                cv.x = cursorX;
+                cv.y = kPadY + round((activeH - cv.h) * 0.5f);
+                cursorX += cv.w + gap;
+
+                place(*cv.root, cv.x, cv.y, cv.w, cv.h);
+                cv.root->setOpacity(isSel ? 1.f : 0.78f);
+                place(*cv.face, 0.f, 0.f, cv.w, cv.h);
+                place(*cv.hoverVeil, 0.f, 0.f, cv.w, cv.h);
+
+                if (useThumbs) {
+                    const float thumbPad = 8.f;
+                    const float thumbW = cv.w - 2.f * thumbPad;
+                    const float thumbH = cv.h - 56.f;
+                    place(*cv.thumbWell, thumbPad, thumbPad, thumbW, thumbH);
+                    cv.thumbWell->setVisible(true);
+                    place(*cv.thumbImg, thumbPad, thumbPad, thumbW, thumbH);
+
+                    const float iconS = hasThumb ? round(22.f * s) : round((isSel ? 48.f : 38.f) * s);
+                    const float ix = hasThumb ? (thumbPad + thumbW - iconS - 6.f)
+                                              : round((cv.w - iconS) * 0.5f);
+                    const float iy = hasThumb ? (thumbPad + thumbH - iconS - 6.f)
+                                              : (thumbPad + round((thumbH - iconS) * 0.5f));
+                    cv.badgeBg->setVisible(hasThumb);
+                    if (hasThumb)
+                        place(*cv.badgeBg, ix - 3.f, iy - 3.f, iconS + 6.f, iconS + 6.f);
+                    place(*cv.iconImg, ix, iy, iconS, iconS);
+                    place(*cv.fallbackBadge, ix, iy, iconS, iconS);
+                    if (cv.fallbackText->visible())
+                        alignText(r, *cv.fallbackText, ix + iconS * 0.5f, iy + iconS * 0.5f, true);
+
+                    cv.titleLabel->setVisible(true);
+                    cv.titleLabel->setMaxWidth(cv.w - 20.f);
+                    cv.titleLabel->measure(r);
+                    cv.titleLabel->setPosition(round((cv.w - cv.titleLabel->width()) * 0.5f),
+                                               thumbPad + thumbH + 7.f);
+
+                    cv.subLabel->setVisible(true);
+                    cv.subLabel->setMaxWidth(cv.w - 20.f);
+                    cv.subLabel->measure(r);
+                    cv.subLabel->setPosition(round((cv.w - cv.subLabel->width()) * 0.5f),
+                                             thumbPad + thumbH + 28.f);
+                } else {
+                    cv.thumbWell->setVisible(false);
+                    cv.badgeBg->setVisible(false);
+                    const float iconS = round((isSel ? 52.f : 40.f) * s);
+                    const float ix = round((cv.w - iconS) * 0.5f);
+                    const float iy = 16.f;
+                    place(*cv.iconImg, ix, iy, iconS, iconS);
+                    place(*cv.fallbackBadge, ix, iy, iconS, iconS);
+                    if (cv.fallbackText->visible())
+                        alignText(r, *cv.fallbackText, cv.w * 0.5f, iy + iconS * 0.5f, true);
+
+                    cv.titleLabel->setVisible(true);
+                    cv.titleLabel->setMaxWidth(cv.w - 20.f);
+                    cv.titleLabel->measure(r);
+                    cv.titleLabel->setPosition(round((cv.w - cv.titleLabel->width()) * 0.5f), iy + iconS + 12.f);
+
+                    cv.subLabel->setVisible(true);
+                    cv.subLabel->setMaxWidth(cv.w - 20.f);
+                    cv.subLabel->measure(r);
+                    cv.subLabel->setPosition(round((cv.w - cv.subLabel->width()) * 0.5f), iy + iconS + 34.f);
+                }
+                place(*cv.focusedDot, cv.w - 13.f, 9.f, 5.f, 5.f);
+            }
+        } else {
+            // Style::Grid
+            const float cardW = round((useThumbs ? 228.f : 168.f) * s);
+            const float cardH = round((useThumbs ? 168.f : 118.f) * s);
+            const float gap = useThumbs ? 10.f : 8.f;
+            const int maxCols = max(1, int(floor((maxPanelW - 2.f * kPadX + gap) / (cardW + gap))));
+            cols = min(n, maxCols);
+            rows = (n + cols - 1) / cols;
+
+            const float gridW = cols * cardW + max(0, cols - 1) * gap;
+            panelW = min(maxPanelW, max(360.f, gridW + 2.f * kPadX));
+            viewportW = panelW;
+            contentW = panelW;
+            contentH = 2.f * kPadY + rows * cardH + max(0, rows - 1) * gap;
+            const float maxViewportH = max(cardH + 2.f * kPadY, surfaceH * 0.78f - kHeaderH);
+            viewportH = min(contentH, maxViewportH);
+            captureMaxW = int(ceil(cardW - 16.f));
+            captureMaxH = int(ceil(cardH - 60.f));
+
+            const float startX = round((panelW - gridW) * 0.5f);
+            for (int i = 0; i < int(cards.size()); ++i) {
+                auto &cv = cards[i];
+                const bool hasThumb = useThumbs && cv.thumbImg->hasImage();
+                const int row = i / cols;
+                const int col = i % cols;
+                const int itemsInRow = (row == rows - 1) ? (n - row * cols) : cols;
+                const float rowW = itemsInRow * cardW + max(0, itemsInRow - 1) * gap;
+                const float rowStartX = (itemsInRow < cols) ? round((panelW - rowW) * 0.5f) : startX;
+
+                cv.x = rowStartX + col * (cardW + gap);
+                cv.y = kPadY + row * (cardH + gap);
+                cv.w = cardW;
+                cv.h = cardH;
+
+                place(*cv.root, cv.x, cv.y, cv.w, cv.h);
+                cv.root->setOpacity(1.f);
+                place(*cv.face, 0.f, 0.f, cv.w, cv.h);
+                place(*cv.hoverVeil, 0.f, 0.f, cv.w, cv.h);
+
+                if (useThumbs) {
+                    const float thumbPad = 8.f;
+                    const float thumbW = cv.w - 2.f * thumbPad;
+                    const float thumbH = cv.h - 56.f;
+                    place(*cv.thumbWell, thumbPad, thumbPad, thumbW, thumbH);
+                    cv.thumbWell->setVisible(true);
+                    place(*cv.thumbImg, thumbPad, thumbPad, thumbW, thumbH);
+
+                    const float iconS = hasThumb ? round(20.f * s) : round(42.f * s);
+                    const float ix = hasThumb ? (thumbPad + thumbW - iconS - 5.f) : round((cv.w - iconS) * 0.5f);
+                    const float iy = hasThumb ? (thumbPad + thumbH - iconS - 5.f)
+                                              : (thumbPad + round((thumbH - iconS) * 0.5f));
+                    cv.badgeBg->setVisible(hasThumb);
+                    if (hasThumb)
+                        place(*cv.badgeBg, ix - 3.f, iy - 3.f, iconS + 6.f, iconS + 6.f);
+                    place(*cv.iconImg, ix, iy, iconS, iconS);
+                    place(*cv.fallbackBadge, ix, iy, iconS, iconS);
+                    if (cv.fallbackText->visible())
+                        alignText(r, *cv.fallbackText, ix + iconS * 0.5f, iy + iconS * 0.5f, true);
+
+                    cv.titleLabel->setVisible(true);
+                    cv.titleLabel->setMaxWidth(cv.w - 20.f);
+                    cv.titleLabel->measure(r);
+                    cv.titleLabel->setPosition(round((cv.w - cv.titleLabel->width()) * 0.5f),
+                                               thumbPad + thumbH + 7.f);
+
+                    cv.subLabel->setVisible(true);
+                    cv.subLabel->setMaxWidth(cv.w - 20.f);
+                    cv.subLabel->measure(r);
+                    cv.subLabel->setPosition(round((cv.w - cv.subLabel->width()) * 0.5f),
+                                             thumbPad + thumbH + 28.f);
+                } else {
+                    cv.thumbWell->setVisible(false);
+                    cv.badgeBg->setVisible(false);
+                    const float iconS = round(44.f * s);
+                    const float ix = round((cv.w - iconS) * 0.5f);
+                    const float iy = 14.f;
+                    place(*cv.iconImg, ix, iy, iconS, iconS);
+                    place(*cv.fallbackBadge, ix, iy, iconS, iconS);
+                    if (cv.fallbackText->visible())
+                        alignText(r, *cv.fallbackText, cv.w * 0.5f, iy + iconS * 0.5f, true);
+
+                    cv.titleLabel->setVisible(true);
+                    cv.titleLabel->setMaxWidth(cv.w - 20.f);
+                    cv.titleLabel->measure(r);
+                    cv.titleLabel->setPosition(round((cv.w - cv.titleLabel->width()) * 0.5f), iy + iconS + 10.f);
+
+                    cv.subLabel->setVisible(true);
+                    cv.subLabel->setMaxWidth(cv.w - 20.f);
+                    cv.subLabel->measure(r);
+                    cv.subLabel->setPosition(round((cv.w - cv.subLabel->width()) * 0.5f), iy + iconS + 32.f);
+                }
+                place(*cv.focusedDot, cv.w - 13.f, 9.f, 5.f, 5.f);
+            }
+        }
+
+        panelH = kHeaderH + viewportH + footerH;
         panelX = round((surfaceW - panelW) * 0.5f);
         panelY = round((surfaceH - panelH) * 0.5f);
 
@@ -985,49 +1653,30 @@ struct WindowSwitcher::Impl {
 
         headerHint->measure(r);
         const float hintX = panelW - kPadX - headerHint->width();
-        headerHint->setVisible(hintX > headerCount->x() + headerCount->width() + 16.f);
-        if (headerHint->visible())
+        const bool showHintNow = config.showHints && hintX > headerCount->x() + headerCount->width() + 16.f;
+        headerHint->setVisible(showHintNow);
+        if (showHintNow)
             headerHint->setPosition(round(hintX), round((kHeaderH - headerHint->height()) * 0.5f) + 1.f);
 
         place(*gridClip, 0.f, kHeaderH, panelW, viewportH);
 
-        const float startX = round((panelW - gridW) * 0.5f);
-        for (int i = 0; i < int(cards.size()); ++i) {
-            auto &cv = cards[i];
-            const int row = i / cols;
-            const int col = i % cols;
-            // Center last row if incomplete.
-            const int itemsInRow = (row == rows - 1) ? (n - row * cols) : cols;
-            const float rowW = itemsInRow * kCardW + max(0, itemsInRow - 1) * kCardGap;
-            const float rowStartX = (itemsInRow < cols) ? round((panelW - rowW) * 0.5f) : startX;
-
-            cv.x = rowStartX + col * (kCardW + kCardGap);
-            cv.y = kPadY + row * (kCardH + kCardGap);
-            cv.w = kCardW;
-            cv.h = kCardH;
-
-            place(*cv.root, cv.x, cv.y, cv.w, cv.h);
-            place(*cv.face, 0.f, 0.f, cv.w, cv.h);
-            place(*cv.hoverVeil, 0.f, 0.f, cv.w, cv.h);
-
-            const float iconX = round((cv.w - kIconSize) * 0.5f);
-            const float iconY = 14.f;
-            place(*cv.iconImg, iconX, iconY, kIconSize, kIconSize);
-            place(*cv.fallbackBadge, iconX, iconY, kIconSize, kIconSize);
-            if (cv.fallbackText->visible())
-                alignText(r, *cv.fallbackText, cv.w * 0.5f, iconY + kIconSize * 0.5f, true);
-
-            place(*cv.focusedDot, cv.w - 13.f, 9.f, 5.f, 5.f);
-
-            cv.titleLabel->setMaxWidth(cv.w - 20.f);
-            cv.titleLabel->measure(r);
-            const float titleX = round((cv.w - cv.titleLabel->width()) * 0.5f);
-            cv.titleLabel->setPosition(titleX, 68.f);
-
-            cv.subLabel->setMaxWidth(cv.w - 20.f);
-            cv.subLabel->measure(r);
-            const float subX = round((cv.w - cv.subLabel->width()) * 0.5f);
-            cv.subLabel->setPosition(subX, 91.f);
+        footerBg->setVisible(showFooter);
+        footerTitle->setVisible(showFooter);
+        footerSub->setVisible(showFooter);
+        if (showFooter && selectedIndex >= 0 && selectedIndex < int(items.size())) {
+            const auto &se = items[selectedIndex];
+            const float fy = kHeaderH + viewportH;
+            place(*footerBg, 1.f, fy, panelW - 2.f, footerH - 1.f);
+            footerTitle->setText(se.title);
+            footerTitle->setMaxWidth(panelW - 2.f * kPadX - 110.f);
+            footerTitle->measure(r);
+            footerSub->setText(se.subTag);
+            footerSub->setMaxWidth(100.f);
+            footerSub->measure(r);
+            const float combinedW = footerTitle->width() + 10.f + footerSub->width();
+            const float fx = round((panelW - combinedW) * 0.5f);
+            footerTitle->setPosition(fx, fy + round((footerH - footerTitle->height()) * 0.5f));
+            footerSub->setPosition(fx + footerTitle->width() + 10.f, fy + round((footerH - footerSub->height()) * 0.5f));
         }
 
         if (selectedIndex >= 0 && selectedIndex < int(cards.size())) {
@@ -1055,15 +1704,16 @@ struct WindowSwitcher::Impl {
         if (!open || !surface)
             return;
         auto &r = surface->renderTarget().renderer();
+        const bool reduce = look.reduce || lazer::reducedMotion();
+        bool moving = false;
+
         if (sceneDirty)
             rebuildScene(r);
+        syncCardThumbnails(r, reduce, moving);
         if (layoutDirty)
             layoutScene(r);
         if (!panelNode)
             return;
-
-        const bool reduce = look.reduce || lazer::reducedMotion();
-        bool moving = false;
 
         if (openTween.advance(kOpenDurationMs, reduce, Ease::OutQuint))
             moving = true;
@@ -1085,9 +1735,14 @@ struct WindowSwitcher::Impl {
         if (selInitialized) {
             place(*selGlow, selX.current, selY.current, selW.current, selH.current);
             place(*selHighlight, selX.current, selY.current, selW.current, selH.current);
-            const float barW = max(24.f, selW.current * 0.42f);
-            place(*selAccentBar, selX.current + (selW.current - barW) * 0.5f, selY.current + selH.current - 3.f, barW,
-                  3.f);
+            if (config.style == Style::Compact) {
+                const float barH = max(18.f, selH.current * 0.52f);
+                place(*selAccentBar, selX.current, selY.current + (selH.current - barH) * 0.5f, 3.f, barH);
+            } else {
+                const float barW = max(24.f, selW.current * 0.42f);
+                place(*selAccentBar, selX.current + (selW.current - barW) * 0.5f, selY.current + selH.current - 3.f,
+                      barW, 3.f);
+            }
         }
 
         for (int i = 0; i < int(cards.size()); ++i) {
@@ -1098,14 +1753,17 @@ struct WindowSwitcher::Impl {
             cv.hoverVeil->setOpacity(cv.hoverTween.current);
         }
 
-        const float maxScroll = max(0.f, contentH - viewportH);
-        if (scroll.advance(maxScroll, reduce))
+        const float maxScrollY = max(0.f, contentH - viewportH);
+        const float maxScrollX = max(0.f, contentW - viewportW);
+        if (scrollV.advance(maxScrollY, reduce))
             moving = true;
-        place(*gridContent, 0.f, -round(scroll.current), panelW, contentH);
+        if (scrollH.advance(maxScrollX, reduce))
+            moving = true;
+        place(*gridContent, -round(scrollH.current), -round(scrollV.current), contentW, contentH);
 
-        if (maxScroll > 0.f) {
+        if (maxScrollY > 0.f) {
             scrollThumb->setVisible(true);
-            layoutScrollbarThumb(*scrollThumb, panelW, viewportH, contentH, scroll.current, maxScroll, look, false);
+            layoutScrollbarThumb(*scrollThumb, panelW, viewportH, contentH, scrollV.current, maxScrollY, look, false);
         } else {
             scrollThumb->setVisible(false);
         }
@@ -1114,10 +1772,10 @@ struct WindowSwitcher::Impl {
     }
 
     int hitTestCard(float sx, float sy) const {
-        if (sx < panelX || sx > panelX + panelW || sy < panelY + kHeaderH || sy > panelY + panelH)
+        if (sx < panelX || sx > panelX + panelW || sy < panelY + kHeaderH || sy > panelY + kHeaderH + viewportH)
             return -1;
-        const float gx = sx - panelX;
-        const float gy = sy - (panelY + kHeaderH) + scroll.current;
+        const float gx = sx - panelX + scrollH.current;
+        const float gy = sy - (panelY + kHeaderH) + scrollV.current;
         for (int i = 0; i < int(cards.size()); ++i) {
             const auto &cv = cards[i];
             if (gx >= cv.x && gx <= cv.x + cv.w && gy >= cv.y && gy <= cv.y + cv.h)
@@ -1146,36 +1804,63 @@ void WindowSwitcher::setLook(const lazer::Look &look) {
     }
 }
 
+void WindowSwitcher::setConfig(const Config &config) {
+    const bool thumbToggled = d->config.showThumbnails != config.showThumbnails;
+    d->config = config;
+    if (!config.showThumbnails)
+        d->resetThumbnails(true);
+    if (d->open) {
+        d->selInitialized = false;
+        d->sceneDirty = true;
+        d->layoutDirty = true;
+        if (thumbToggled && d->thumbnailsEnabled()) {
+            if (d->capturer.available())
+                d->rebuildCaptureQueue();
+            else if (d->screenCapture.available())
+                d->startScreencopyCapture();
+        }
+        if (d->surface)
+            d->surface->requestUpdate();
+    }
+}
+
+void WindowSwitcher::setTopInset(int topInset) { d->topInset = max(0, topInset); }
+
+const WindowSwitcher::Config &WindowSwitcher::config() const noexcept { return d->config; }
+
 bool WindowSwitcher::isOpen() const noexcept { return d->open; }
 
 wl_output *WindowSwitcher::targetOutput() const noexcept { return d->open ? d->output : nullptr; }
 
-bool WindowSwitcher::next(Scope scope, wl_output *output) {
+bool WindowSwitcher::next(optional<Scope> scopeOpt, wl_output *output) {
+    const Scope targetScope = scopeOpt.value_or(d->config.defaultScope);
     if (d->open) {
-        if (d->scope != scope)
-            return d->openSession(scope, output, +1, true);
+        if (d->scope != targetScope)
+            return d->openSession(targetScope, output, +1, true);
         d->step(+1);
         return true;
     }
-    return d->openSession(scope, output, +1, true);
+    return d->openSession(targetScope, output, +1, true);
 }
 
-bool WindowSwitcher::prev(Scope scope, wl_output *output) {
+bool WindowSwitcher::prev(optional<Scope> scopeOpt, wl_output *output) {
+    const Scope targetScope = scopeOpt.value_or(d->config.defaultScope);
     if (d->open) {
-        if (d->scope != scope)
-            return d->openSession(scope, output, -1, true);
+        if (d->scope != targetScope)
+            return d->openSession(targetScope, output, -1, true);
         d->step(-1);
         return true;
     }
-    return d->openSession(scope, output, -1, true);
+    return d->openSession(targetScope, output, -1, true);
 }
 
-bool WindowSwitcher::toggle(Scope scope, wl_output *output) {
+bool WindowSwitcher::toggle(optional<Scope> scopeOpt, wl_output *output) {
+    const Scope targetScope = scopeOpt.value_or(d->config.defaultScope);
     if (d->open) {
         d->close();
         return true;
     }
-    return d->openSession(scope, output, 0, false);
+    return d->openSession(targetScope, output, 0, false);
 }
 
 void WindowSwitcher::close() { d->close(); }
@@ -1236,7 +1921,7 @@ bool WindowSwitcher::onKeyboardEvent(const KeyboardEvent &event) {
     if (KeySymbol::isHome(event.sym)) {
         if (!d->items.empty()) {
             d->selectedIndex = 0;
-            d->ensureSelectedVisible();
+            d->promoteSelectedInQueue();
             d->layoutDirty = true;
             if (d->surface)
                 d->surface->requestUpdate();
@@ -1246,7 +1931,7 @@ bool WindowSwitcher::onKeyboardEvent(const KeyboardEvent &event) {
     if (KeySymbol::isEnd(event.sym)) {
         if (!d->items.empty()) {
             d->selectedIndex = int(d->items.size()) - 1;
-            d->ensureSelectedVisible();
+            d->promoteSelectedInQueue();
             d->layoutDirty = true;
             if (d->surface)
                 d->surface->requestUpdate();
@@ -1385,4 +2070,34 @@ const char *WindowSwitcher::scopeName(Scope scope) noexcept {
     case Scope::App: return "app";
     }
     return "all";
+}
+
+bool WindowSwitcher::parseStyle(string_view text, Style &out) noexcept {
+    if (text.empty() || text == "grid") {
+        out = Style::Grid;
+        return true;
+    }
+    if (text == "carousel") {
+        out = Style::Carousel;
+        return true;
+    }
+    if (text == "compact") {
+        out = Style::Compact;
+        return true;
+    }
+    if (text == "icons") {
+        out = Style::Icons;
+        return true;
+    }
+    return false;
+}
+
+const char *WindowSwitcher::styleName(Style style) noexcept {
+    switch (style) {
+    case Style::Grid: return "grid";
+    case Style::Carousel: return "carousel";
+    case Style::Compact: return "compact";
+    case Style::Icons: return "icons";
+    }
+    return "grid";
 }

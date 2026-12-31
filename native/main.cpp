@@ -20,6 +20,7 @@
 #include "style.h"
 #include "wallpaper.h"
 #include "wallpaper_catalog.h"
+#include "system_control.h"
 #include "window_hint_service.h"
 #include "window_switcher.h"
 #include "feedback.h"
@@ -229,6 +230,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     PresetCatalog presetCatalog;
     LocationGeocoder geocoder;
     WallpaperCatalog wallpaperCatalog;
+    SystemControlService systemControl;
     FilePicker filePicker;
     long long lastWallpaperCycleUs = micros();
     SystemColorScheme systemScheme;
@@ -248,6 +250,16 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     unique_ptr<WindowHintService> windowHint;
     unique_ptr<WindowSwitcher> windowSwitcher;
     unique_ptr<capture::ScreenshotService> screenshot;
+    auto toSwitcherConfig = [](const SwitcherConfig &c) {
+        WindowSwitcher::Config s;
+        WindowSwitcher::parseStyle(c.style, s.style);
+        s.showThumbnails = c.showThumbnails;
+        WindowSwitcher::parseScope(c.defaultScope, s.defaultScope);
+        s.backdropOpacity = c.backdropOpacity;
+        s.cardScale = c.cardScale;
+        s.showHints = c.showHints;
+        return s;
+    };
     auto toScreenshotSettings = [](const ScreenshotConfig &c) {
         capture::ScreenshotSettings s;
         s.freezeScreen = c.freezeScreen;
@@ -670,6 +682,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     if (shell) {
         barHost = make_unique<BarHost>(wayland, renderer, index, managed);
         barHost->controls.wallpaperCatalog = &wallpaperCatalog;
+        barHost->controls.systemControl = &systemControl;
         barHost->controls.ripple.setEnabled(barHost->settings.ripplePulse);
         barHost->controls.ripple.setStartupMuted(true);
         barHost->controls.ripple.onChanged = [&] {
@@ -974,6 +987,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         windowSwitcher = make_unique<WindowSwitcher>(wayland, renderer, niri, index);
         screenshot = make_unique<capture::ScreenshotService>(wayland, renderer, niri);
         if (barHost) {
+            windowSwitcher->setConfig(toSwitcherConfig(barHost->settings.switcher));
+            windowSwitcher->setTopInset(barHost->topInset());
             screenshot->setSettings(toScreenshotSettings(barHost->settings.screenshot));
             screenshot->setNotices(barHost->controls.notices.get());
             if (barHost->controls.notices) {
@@ -1635,6 +1650,11 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             screenshot->setSettings(toScreenshotSettings(barHost->settings.screenshot));
             screenshot->setLook(look);
         }
+        if (windowSwitcher) {
+            windowSwitcher->setConfig(toSwitcherConfig(barHost->settings.switcher));
+            windowSwitcher->setTopInset(barHost->topInset());
+            windowSwitcher->setLook(look);
+        }
         refreshPrefs();
         barHost->controls.wallpaperCatalogChanged();
         if (panel) {
@@ -1847,6 +1867,24 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 return wallpaperConfig.path.empty() ? "ok" : ("ok " + wallpaperConfig.path);
             return "error unsupported";
         }
+        if (request.target == "system") {
+            if (managed || !barHost)
+                return "error unavailable";
+            if (request.method == "toggle") {
+                if (!index.preferences.revision)
+                    refreshPrefs();
+                barHost->controls.openLeftSidebar("system", -1, resolveTargetOutput());
+                return "ok";
+            }
+            if (request.method == "open") {
+                if (!index.preferences.revision)
+                    refreshPrefs();
+                if (!barHost->controls.isLeftSidebarOpenPage("system"))
+                    barHost->controls.openLeftSidebar("system", -1, resolveTargetOutput());
+                return "ok";
+            }
+            return "error unsupported";
+        }
         if (request.target == "screenshot") {
             if (managed || !screenshot)
                 return "error unavailable";
@@ -1935,9 +1973,13 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 return "error unavailable";
             if (screenshot && screenshot->busy())
                 return "error busy";
-            WindowSwitcher::Scope scope = WindowSwitcher::Scope::All;
-            if (!WindowSwitcher::parseScope(request.argument, scope))
-                return "error invalid-argument";
+            optional<WindowSwitcher::Scope> scopeOpt;
+            if (!request.argument.empty()) {
+                WindowSwitcher::Scope parsed = WindowSwitcher::Scope::All;
+                if (!WindowSwitcher::parseScope(request.argument, parsed))
+                    return "error invalid-argument";
+                scopeOpt = parsed;
+            }
             if (!windowSwitcher->isOpen()) {
                 if (panel && panel->open) {
                     panel->setOpen(false);
@@ -1955,15 +1997,15 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             }
             wl_output *out = resolveTargetOutput();
             if (request.method == "next") {
-                windowSwitcher->next(scope, out);
+                windowSwitcher->next(scopeOpt, out);
                 return "ok";
             }
             if (request.method == "prev") {
-                windowSwitcher->prev(scope, out);
+                windowSwitcher->prev(scopeOpt, out);
                 return "ok";
             }
             if (request.method == "toggle") {
-                windowSwitcher->toggle(scope, out);
+                windowSwitcher->toggle(scopeOpt, out);
                 return "ok";
             }
             return "error unsupported";
@@ -2201,6 +2243,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             fds.push_back({geocoder.fd(), POLLIN, 0});
         if (wallpaperCatalog.fd() >= 0)
             fds.push_back({wallpaperCatalog.fd(), POLLIN, 0});
+        if (systemControl.fd() >= 0)
+            fds.push_back({systemControl.fd(), POLLIN, 0});
         if (filePicker.fd() >= 0)
             fds.push_back({filePicker.fd(), POLLIN, 0});
         if (clockPlacement && clockPlacement->fd() >= 0)
@@ -2225,6 +2269,12 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         if (lockClient) {
             const int limit = lockClient->timeoutMs();
             if (limit >= 0 && (timeout < 0 || limit < timeout))
+                timeout = limit;
+        }
+        if (const long long sysDue = systemControl.due(); sysDue > 0) {
+            const long long nowMs = micros() / 1000;
+            const int limit = static_cast<int>(std::max<long long>(0, sysDue - nowMs));
+            if (timeout < 0 || limit < timeout)
                 timeout = limit;
         }
         if (standbyClearPending && (timeout < 0 || timeout > 16))
@@ -2622,6 +2672,14 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 if (panel)
                     panel->preferencesChanged();
             }
+        }
+        if (polled(systemControl.fd()) && systemControl.drain()) {
+            if (!managed && barHost)
+                barHost->controls.systemControlChanged();
+        }
+        if (systemControl.tick()) {
+            if (!managed && barHost)
+                barHost->controls.systemControlChanged();
         }
         if (polled(filePicker.fd())) {
             if (auto picked = filePicker.drain(); picked && !managed && barHost) {

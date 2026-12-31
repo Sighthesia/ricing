@@ -1,6 +1,7 @@
 #include "left_sidebar.h"
 #include "settings_page.h"
 #include "sidebar_shell.h"
+#include "system_page.h"
 #include "wallpaper_page.h"
 
 using namespace std;
@@ -15,6 +16,7 @@ struct LeftSidebar::Impl : SidebarDelegate {
     unique_ptr<SidebarShell> shell;
     unique_ptr<SettingsPage> settingsPage;
     unique_ptr<WallpaperPage> wallpaperPage;
+    unique_ptr<SystemPage> systemPage;
 
     Impl(Controls &h, WaylandConnection &wayland, RenderContext &context, wl_output *target) : host(h) {
         ShellConfig cfg{
@@ -29,17 +31,19 @@ struct LeftSidebar::Impl : SidebarDelegate {
         shell = make_unique<SidebarShell>(host, wayland, context, std::move(cfg), *this, target);
         settingsPage = make_unique<SettingsPage>(*shell, host, host.index, 0);
         wallpaperPage = make_unique<WallpaperPage>(*shell, host, 1);
+        systemPage = make_unique<SystemPage>(*shell, host, 2);
         shell->reloadLayoutSettings();
     }
 
     ~Impl() override {
+        systemPage.reset();
         wallpaperPage.reset();
         settingsPage.reset();
         shell.reset();
     }
 
     // --- SidebarDelegate ---
-    int pageCount() const override { return 2; }
+    int pageCount() const override { return 3; }
 
     PageMeta pageMeta(int pageIdx) const override {
         if (pageIdx == 1) {
@@ -51,6 +55,17 @@ struct LeftSidebar::Impl : SidebarDelegate {
                 .retainedBody = true,
                 .bodyInsetX = 16.f,
                 .bodyW = kContentW - 32.f,
+            };
+        }
+        if (pageIdx == 2) {
+            return {
+                .key = "system",
+                .title = "系统",
+                .iconPath = "icons/control-center.svg",
+                .allowUnclippedContent = false,
+                .retainedBody = false,
+                .bodyInsetX = kDefaultBodyInsetX,
+                .bodyW = kDefaultBodyW,
             };
         }
         return {
@@ -67,12 +82,16 @@ struct LeftSidebar::Impl : SidebarDelegate {
     std::string pageBadge(int pageIdx) const override {
         if (pageIdx == 1 && wallpaperPage)
             return wallpaperPage->badge();
+        if (pageIdx == 2 && systemPage)
+            return systemPage->badge();
         return {};
     }
 
     std::vector<BottomAction> bottomActions(int pageIdx) const override {
         if (pageIdx == 1 && wallpaperPage)
             return wallpaperPage->bottomActions();
+        if (pageIdx == 2 && systemPage)
+            return systemPage->bottomActions();
         return {};
     }
 
@@ -81,7 +100,15 @@ struct LeftSidebar::Impl : SidebarDelegate {
             return settingsPage->defaultSubSections();
         if (pageIdx == 1 && wallpaperPage)
             return wallpaperPage->defaultSubSections();
+        if (pageIdx == 2 && systemPage)
+            return systemPage->defaultSubSections();
         return {};
+    }
+
+    float buildImmediatePage(int pageIdx, Node &body, Renderer &r, float viewH, string_view foldedQuery) override {
+        if (pageIdx == 2 && systemPage)
+            return systemPage->build(body, r, viewH, foldedQuery);
+        return 0.f;
     }
 
     float layoutRetainedPage(int pageIdx, Node &retainedHost, Renderer &r, float viewH, float scrollY,
@@ -111,6 +138,8 @@ struct LeftSidebar::Impl : SidebarDelegate {
             return settingsPage->searchHits(foldedQuery);
         if (pageIdx == 1 && wallpaperPage)
             return wallpaperPage->searchHits(foldedQuery);
+        if (pageIdx == 2 && systemPage)
+            return systemPage->searchHits(foldedQuery);
         return {};
     }
 
@@ -119,6 +148,8 @@ struct LeftSidebar::Impl : SidebarDelegate {
             settingsPage->focusRow(hit.rowIndex);
         else if (hit.pageIdx == 1 && wallpaperPage && hit.sectionKey == "library" && !hit.itemKey.empty())
             wallpaperPage->focusWallpaperPath(hit.itemKey);
+        else if (hit.pageIdx == 2 && systemPage && !hit.sectionKey.empty())
+            systemPage->focusSection(hit.sectionKey);
     }
 
     void onPageSwitched(int oldPage, int newPage) override {
@@ -126,10 +157,14 @@ struct LeftSidebar::Impl : SidebarDelegate {
             settingsPage->hide();
         if (oldPage == 1 && wallpaperPage)
             wallpaperPage->hide();
+        if (oldPage == 2 && systemPage)
+            systemPage->onClose();
         if (newPage == 0 && settingsPage)
             settingsPage->onOpen(-1);
         if (newPage == 1 && wallpaperPage)
             wallpaperPage->onOpen();
+        if (newPage == 2 && systemPage)
+            systemPage->onOpen();
     }
 
     void onSectionCollapsed(int pageIdx, string_view secKey) override {
@@ -147,6 +182,12 @@ struct LeftSidebar::Impl : SidebarDelegate {
             if (settingsPage)
                 settingsPage->hide();
             wallpaperPage->onOpen();
+        } else if (pageIdx == 2 && systemPage) {
+            if (settingsPage)
+                settingsPage->hide();
+            if (wallpaperPage)
+                wallpaperPage->hide();
+            systemPage->onOpen();
         }
     }
 
@@ -155,6 +196,8 @@ struct LeftSidebar::Impl : SidebarDelegate {
             settingsPage->onClose();
         if (wallpaperPage)
             wallpaperPage->onClose();
+        if (systemPage)
+            systemPage->onClose();
     }
 
     void onLookChanged(const SidebarColors &colors) override {
@@ -162,6 +205,8 @@ struct LeftSidebar::Impl : SidebarDelegate {
             settingsPage->onLookChanged(colors);
         if (wallpaperPage)
             wallpaperPage->onLookChanged(colors);
+        if (systemPage)
+            systemPage->onLookChanged(colors);
     }
 
     bool handlePointer(const PointerEvent &e, float contentX, float topChromeH, float viewH) override {
@@ -169,6 +214,8 @@ struct LeftSidebar::Impl : SidebarDelegate {
             return settingsPage->handlePointer(e, contentX, topChromeH, viewH);
         if (shell->activePageIndex() == 1 && wallpaperPage)
             return wallpaperPage->handlePointer(e, contentX, topChromeH, viewH);
+        if (shell->activePageIndex() == 2 && systemPage)
+            return systemPage->handlePointer(e, contentX, topChromeH, viewH);
         return false;
     }
 
@@ -183,6 +230,8 @@ struct LeftSidebar::Impl : SidebarDelegate {
             return settingsPage->handleKey(e);
         if (shell->activePageIndex() == 1 && wallpaperPage)
             return wallpaperPage->handleKey(e);
+        if (shell->activePageIndex() == 2 && systemPage)
+            return systemPage->handleKey(e);
         return false;
     }
 
@@ -191,6 +240,8 @@ struct LeftSidebar::Impl : SidebarDelegate {
             settingsPage->onPointerLeave();
         if (wallpaperPage)
             wallpaperPage->onPointerLeave();
+        if (systemPage)
+            systemPage->onPointerLeave();
     }
 
     bool hasInlineEditor() const override {
@@ -253,6 +304,12 @@ void LeftSidebar::preferencesChanged() {
 void LeftSidebar::wallpaperCatalogChanged() {
     if (d->wallpaperPage)
         d->wallpaperPage->refresh();
+    d->shell->refresh();
+}
+
+void LeftSidebar::systemControlChanged() {
+    if (d->systemPage)
+        d->systemPage->onDataChanged();
     d->shell->refresh();
 }
 

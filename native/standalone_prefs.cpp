@@ -644,6 +644,24 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look,
     slider(3, "volumeStep", "音量步长", "controls.volumeStep", 1, 20, 1, 100.0, "%", 0.05);
     slider(3, "brightnessStep", "亮度步长", "controls.brightnessStep", 1, 20, 1, 100.0, "%", 0.05);
 
+    const string swStyle = stringValue("switcher.style", "grid");
+    choice(3, "switcher.style", "Alt+Tab 切换器样式", "switcher.style", {"grid", "carousel", "compact", "icons"},
+           {"卡片网格", "轮播预览", "紧凑列表", "纯图标条"}, "grid", true, "",
+           "alt tab switcher style grid carousel compact icons 窗口 切换 样式 布局");
+    toggle(3, "switcher.showThumbnails", "显示窗口实时缩略图", "switcher.showThumbnails", true, swStyle != "icons",
+           swStyle == "icons" ? "纯图标条模式下不显示缩略图"
+                              : "通过 Wayland 异步抓取窗口画面，保持瞬开手感",
+           "alt tab switcher thumbnail preview 缩略图 实时 预览");
+    choice(3, "switcher.defaultScope", "默认切换范围", "switcher.defaultScope", {"all", "workspace", "output", "app"},
+           {"全部窗口", "当前工作区", "当前显示器", "同应用窗口"}, "all", true,
+           "快捷键未显式指定作用域时生效", "alt tab switcher scope workspace output app 范围 作用域");
+    slider(3, "switcher.cardScale", "切换器卡片缩放", "switcher.cardScale", 80, 130, 10, 1.0, "%", 100, true, "",
+           "alt tab switcher scale size 卡片 大小 缩放");
+    slider(3, "switcher.backdropOpacity", "切换器背景遮罩", "switcher.backdropOpacity", 0, 70, 5, 100.0, "%", 0.28,
+           true, "", "alt tab switcher backdrop dim opacity 遮罩 暗化 透明度");
+    toggle(3, "switcher.showHints", "显示快捷键提示", "switcher.showHints", true, true, "",
+           "alt tab switcher hints 提示 快捷键");
+
     // 4 · 电源
     toggle(4, "lidScreenOff", "合盖保持运行", "power.lidScreenOff", true, true, "合盖仅关闭屏幕，不进入休眠",
            "合盖 熄屏 不休眠 lid");

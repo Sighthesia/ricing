@@ -42,9 +42,21 @@ struct ScreenshotConfig {
     bool operator==(const ScreenshotConfig &) const = default;
 };
 
+struct SwitcherConfig {
+    std::string style = "grid";       // "grid" | "carousel" | "compact" | "icons"
+    bool showThumbnails = true;       // async ext-image-copy-capture-v1 live previews
+    std::string defaultScope = "all"; // "all" | "workspace" | "output" | "app"
+    float backdropOpacity = 0.28f;    // 0.0 .. 0.70
+    int cardScale = 100;              // 80 .. 130 (%)
+    bool showHints = true;            // header shortcut hint text
+
+    bool operator==(const SwitcherConfig &) const = default;
+};
+
 struct BarSettings {
     Notices::Config notifications;
     ScreenshotConfig screenshot;
+    SwitcherConfig switcher;
     std::string noticePosition = "top-right";
     int height = 48, margin = 0, volumeStep = 5, brightnessStep = 5, cornerRadius = 16, activeMaxWidth = 240;
     float opacity = 1;
