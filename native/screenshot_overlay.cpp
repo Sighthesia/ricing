@@ -1520,6 +1520,7 @@ struct ScreenshotOverlay::Impl {
 
             inst.hintPill = {};
             inst.hintPill.mount(*inst.root, look, look.accent);
+            inst.hintPill.setCollapsedIcon(r, "screenshot.svg", look.ink, 20.f);
             inst.hintKey = -1;
 
             inst.loupeBox = box(*inst.root, withAlpha(look.surface, 0.96f), 6.f);

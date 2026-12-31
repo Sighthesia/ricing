@@ -350,6 +350,8 @@ struct FloatingPill {
     Node *clip = nullptr;
     Box *accentBar = nullptr;
     Node *content = nullptr;
+    Image *collapsedIcon = nullptr;
+    float collapsedIconSize = 20.f;
     Pulse glow;
 
     Phase phase = Phase::Done;
@@ -408,11 +410,28 @@ struct FloatingPill {
         clip = nullptr;
         accentBar = nullptr;
         content = nullptr;
+        collapsedIcon = nullptr;
         glow = {};
         phase = Phase::Done;
         open = false;
         closing = false;
         hasShown = false;
+    }
+
+    void setCollapsedIcon(Renderer &r, std::string svgName, Color tint, float size = 20.f) {
+        if (!host)
+            return;
+        collapsedIconSize = size;
+        if (!collapsedIcon) {
+            collapsedIcon = svg(*host, r, std::move(svgName), size, tint);
+            collapsedIcon->setHitTestVisible(false);
+            collapsedIcon->setZIndex(2);
+            collapsedIcon->setVisible(false);
+        } else {
+            collapsedIcon->setSize(size, size);
+            collapsedIcon->setForegroundTint(fixedColorSpec(tint));
+            collapsedIcon->setSourceFile(r, iconRoot() + "/" + svgName, {.targetSize = int(std::ceil(size))});
+        }
     }
 
     void restyle(const Look &look, Color accentTone) {
@@ -429,6 +448,8 @@ struct FloatingPill {
         }
         if (accentBar)
             accentBar->setFill(accentTone);
+        if (collapsedIcon)
+            collapsedIcon->setForegroundTint(fixedColorSpec(look.ink));
         const Color haloCol = glowColor(accentTone, look.surface, look.light, true);
         glow.recolorCustom(accentTone, haloCol, cardRadius, kClickGlowSpread, look.light);
     }
@@ -600,16 +621,23 @@ struct FloatingPill {
             place(*clip, 0.f, 0.f, curW, curH);
             clip->setOpacity(1.f);
         }
+        const bool showExpanded = curW > kCollapsedW + 10.f;
         if (accentBar) {
             const float barH = std::clamp(curH - 16.f, 14.f, 24.f);
             place(*accentBar, 6.f, std::round((curH - barH) * 0.5f), 3.f, barH);
             accentBar->setOpacity(1.f);
-            accentBar->setVisible(curW > kCollapsedW + 6.f);
+            accentBar->setVisible(showExpanded);
         }
         if (content) {
             place(*content, std::round((curW - targetW) * 0.5f), 0.f, targetW, curH);
             content->setOpacity(1.f);
-            content->setVisible(curW > kCollapsedW + 4.f);
+            content->setVisible(showExpanded);
+        }
+        if (collapsedIcon) {
+            place(*collapsedIcon, std::round((curW - collapsedIconSize) * 0.5f),
+                  std::round((curH - collapsedIconSize) * 0.5f), collapsedIconSize, collapsedIconSize);
+            collapsedIcon->setOpacity(1.f);
+            collapsedIcon->setVisible(!showExpanded);
         }
 
         if (!closing && !reduce)
