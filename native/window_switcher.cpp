@@ -156,6 +156,7 @@ struct CardView {
     Label *titleLabel = nullptr;
     Label *subLabel = nullptr;
     Tween hoverTween;
+    Tween pressTween;
     Tween thumbFade;
     float x = 0.f, y = 0.f, w = 0.f, h = 0.f;
     uint64_t boundId = 0;
@@ -169,12 +170,10 @@ struct CachedThumb {
 
 constexpr float kPadX = 12.f;
 constexpr float kPadY = 12.f;
-constexpr float kHeaderH = 34.f;
-constexpr float kFooterH = 40.f;
-constexpr float kAccentBarH = 2.f;
-constexpr float kOpenDurationMs = 120.f;
-constexpr float kSelSlideMs = 140.f;
-constexpr float kThumbFadeMs = 160.f;
+constexpr float kHeaderH = 44.f;
+constexpr float kFooterH = 38.f;
+constexpr float kSelSlideMs = lazer::medium;
+constexpr float kThumbFadeMs = lazer::medium;
 
 } // namespace
 
@@ -282,6 +281,7 @@ struct WindowSwitcher::Impl {
     vector<Entry> items;
     int selectedIndex = 0;
     int hoveredIndex = -1;
+    int pressedIndex = -1;
     int cols = 1;
     int rows = 1;
 
@@ -291,7 +291,7 @@ struct WindowSwitcher::Impl {
     LazerScroll scrollV;
     LazerScroll scrollH;
 
-    Tween openTween;
+    Spring openSpring{.spec = springPop};
     Tween selX, selY, selW, selH;
     bool selInitialized = false;
 
@@ -306,14 +306,9 @@ struct WindowSwitcher::Impl {
     // Scene nodes owned by surface->root().
     Box *backdrop = nullptr;
     Node *panelNode = nullptr;
-    RectNode *panelShadow = nullptr;
     Box *panelBg = nullptr;
-    Box *panelAccentTop = nullptr;
-    Box *panelBorderTop = nullptr;
-    Box *panelBorderBottom = nullptr;
-    Box *panelBorderLeft = nullptr;
-    Box *panelBorderRight = nullptr;
     Box *headerBg = nullptr;
+    Image *headerIcon = nullptr;
     Label *headerTitle = nullptr;
     Label *headerCount = nullptr;
     Label *headerHint = nullptr;
@@ -322,7 +317,7 @@ struct WindowSwitcher::Impl {
     Label *footerSub = nullptr;
     Node *gridClip = nullptr;
     Node *gridContent = nullptr;
-    RectNode *selGlow = nullptr;
+    Pulse selPulse;
     Box *selHighlight = nullptr;
     Box *selAccentBar = nullptr;
     Box *scrollThumb = nullptr;
@@ -350,14 +345,9 @@ struct WindowSwitcher::Impl {
     void clearScenePointers() {
         backdrop = nullptr;
         panelNode = nullptr;
-        panelShadow = nullptr;
         panelBg = nullptr;
-        panelAccentTop = nullptr;
-        panelBorderTop = nullptr;
-        panelBorderBottom = nullptr;
-        panelBorderLeft = nullptr;
-        panelBorderRight = nullptr;
         headerBg = nullptr;
+        headerIcon = nullptr;
         headerTitle = nullptr;
         headerCount = nullptr;
         headerHint = nullptr;
@@ -366,7 +356,7 @@ struct WindowSwitcher::Impl {
         footerSub = nullptr;
         gridClip = nullptr;
         gridContent = nullptr;
-        selGlow = nullptr;
+        selPulse = {};
         selHighlight = nullptr;
         selAccentBar = nullptr;
         scrollThumb = nullptr;
@@ -917,9 +907,10 @@ struct WindowSwitcher::Impl {
         selInitialized = false;
 
         const bool reduce = look.reduce || lazer::reducedMotion();
-        openTween.jump(reduce ? 1.f : 0.f);
+        openSpring.jump(reduce ? 1.f : 0.f);
         if (!reduce)
-            openTween.target(1.f);
+            openSpring.target(1.f, springPop);
+        pressedIndex = -1;
 
         clearScenePointers();
         const bool useScreencopyFallback = thumbnailsEnabled() && !capturer.available() && screenCapture.available();
@@ -961,6 +952,7 @@ struct WindowSwitcher::Impl {
         hasKeyboardFocus = false;
         animating = false;
         hoveredIndex = -1;
+        pressedIndex = -1;
         wayland.stopKeyRepeat();
         clearScenePointers();
         surface.reset();
@@ -1002,6 +994,8 @@ struct WindowSwitcher::Impl {
             return;
         const int n = int(items.size());
         selectedIndex = ((selectedIndex + delta) % n + n) % n;
+        const bool reduce = look.reduce || lazer::reducedMotion();
+        selPulse.restart(reduce);
         promoteSelectedInQueue();
         layoutDirty = true;
         if (surface)
@@ -1032,6 +1026,8 @@ struct WindowSwitcher::Impl {
             if (next >= n)
                 next = n - 1;
             selectedIndex = next;
+            const bool reduce = look.reduce || lazer::reducedMotion();
+            selPulse.restart(reduce);
             promoteSelectedInQueue();
             layoutDirty = true;
             if (surface)
@@ -1160,64 +1156,49 @@ struct WindowSwitcher::Impl {
         backdrop->setHitTestVisible(false);
 
         panelNode = child<Node>(root);
-        panelShadow = child<RectNode>(*panelNode);
-        panelShadow->setStyle({.fill = rgba(0.f, 0.f, 0.f, look.light ? 0.22f : 0.50f),
-                               .radius = Radii(0.f),
-                               .softness = 18.f,
-                               .outerShadow = true,
-                               .linearGlow = false});
-        panelShadow->setHitTestVisible(false);
-
-        panelBg = box(*panelNode, look.surface, 0.f);
+        panelBg = box(*panelNode, panelSurface(look), 0.f);
         panelBg->setHitTestVisible(false);
 
-        headerBg = box(*panelNode, look.headerFill, 0.f);
+        headerBg = box(*panelNode, look.railInk, 0.f);
         headerBg->setHitTestVisible(false);
+        headerIcon = svg(*panelNode, r, "window.svg", 16.f, look.accent);
+        headerIcon->setHitTestVisible(false);
 
-        panelAccentTop = box(*panelNode, look.accent, 0.f);
-        panelAccentTop->setHitTestVisible(false);
-
-        const Color borderCol = withAlpha(look.ink, look.light ? 0.12f : 0.10f);
-        panelBorderTop = box(*panelNode, borderCol, 0.f);
-        panelBorderBottom = box(*panelNode, borderCol, 0.f);
-        panelBorderLeft = box(*panelNode, borderCol, 0.f);
-        panelBorderRight = box(*panelNode, borderCol, 0.f);
-        for (auto *b : {panelBorderTop, panelBorderBottom, panelBorderLeft, panelBorderRight})
-            b->setHitTestVisible(false);
-
-        headerTitle = label(*panelNode, scopeDisplayLabel(scope), 12.f, look.ink, FontWeight::SemiBold);
+        headerTitle = label(*panelNode, scopeDisplayLabel(scope), 13.f, look.ink, FontWeight::Bold);
         headerCount = label(*panelNode, "", 11.f, look.accent, FontWeight::Bold);
         headerCount->setFontFamily("monospace");
-        headerHint = label(*panelNode, "Tab 切换 · Enter 确认 · Del 关闭 · Esc 取消", 10.5f, look.inactive);
+        headerHint = label(*panelNode, "Tab 切换 · Enter 确认 · Del 关闭 · Esc 取消", 11.f, look.inactive);
 
-        footerBg = box(*panelNode, look.headerFill, 0.f);
+        footerBg = box(*panelNode, look.railInk, 0.f);
         footerBg->setHitTestVisible(false);
-        footerTitle = label(*panelNode, "", 12.5f, look.ink, FontWeight::SemiBold);
-        footerSub = label(*panelNode, "", 10.5f, look.muted, FontWeight::Normal);
+        footerTitle = label(*panelNode, "", 12.f, look.ink, FontWeight::SemiBold);
+        footerSub = label(*panelNode, "", 11.f, look.muted, FontWeight::Normal);
 
         gridClip = child<Node>(*panelNode);
         gridClip->setClipChildren(true);
         gridContent = child<Node>(*gridClip);
 
-        selGlow = child<RectNode>(*gridContent);
-        const Color glowCol =
-            look.halo.a > 0.001f ? glowColor(look.accent, look.surface, look.light, true) : transparent;
-        selGlow->setStyle({.fill = withAlpha(glowCol, glowCol.a * flashGlowEdge(look.light) * 0.65f),
-                           .radius = Radii(cardRadius),
-                           .softness = kClickGlowSpread,
-                           .outerShadow = true,
-                           .linearGlow = true});
-        selGlow->setHitTestVisible(false);
-        selGlow->setZIndex(2);
+        selPulse.mount(*gridContent, look, cardRadius);
+        const Color pulseGlow =
+            look.halo.a > 0.001f ? glowColor(look.accent, panelSurface(look), look.light, true) : transparent;
+        selPulse.recolorCustom(look.accent, pulseGlow, cardRadius, kClickGlowSpread, look.light);
+        if (selPulse.bleed) {
+            selPulse.bleed->setZIndex(2);
+            selPulse.bleed->setHitTestVisible(false);
+        }
+        if (selPulse.wash) {
+            selPulse.wash->setZIndex(4);
+            selPulse.wash->setHitTestVisible(false);
+        }
 
-        selHighlight = box(*gridContent, withAlpha(look.accent, look.light ? 0.14f : 0.20f), cardRadius);
+        selHighlight = box(*gridContent, look.selectedFill, cardRadius);
         selHighlight->setBorder(look.accent, 1.5f);
         selHighlight->setHitTestVisible(false);
         selHighlight->setZIndex(3);
 
         selAccentBar = box(*gridContent, look.accent, 1.5f);
         selAccentBar->setHitTestVisible(false);
-        selAccentBar->setZIndex(4);
+        selAccentBar->setZIndex(5);
 
         const bool useThumbs = thumbnailsEnabled();
         const float s = scaleFactor();
@@ -1275,7 +1256,8 @@ struct WindowSwitcher::Impl {
             cv.focusedDot->setHitTestVisible(false);
 
             cv.titleLabel = label(*cv.root, e.title, 12.f, look.ink, FontWeight::SemiBold);
-            cv.subLabel = label(*cv.root, e.subTag, 10.5f, look.muted, FontWeight::Normal);
+            cv.subLabel = label(*cv.root, e.subTag, 11.f, look.muted, FontWeight::Normal);
+            cv.pressTween.jump(0.f);
 
             cards.push_back(std::move(cv));
         }
@@ -1632,31 +1614,27 @@ struct WindowSwitcher::Impl {
 
         place(*panelNode, panelX, panelY, panelW, panelH);
         panelNode->setTransformOrigin(panelW * 0.5f, panelH * 0.5f);
-        place(*panelShadow, 0.f, 0.f, panelW, panelH);
         place(*panelBg, 0.f, 0.f, panelW, panelH);
         place(*headerBg, 0.f, 0.f, panelW, kHeaderH);
-        place(*panelAccentTop, 0.f, 0.f, panelW, kAccentBarH);
-
-        place(*panelBorderTop, 0.f, kAccentBarH, panelW, 1.f);
-        place(*panelBorderBottom, 0.f, panelH - 1.f, panelW, 1.f);
-        place(*panelBorderLeft, 0.f, 0.f, 1.f, panelH);
-        place(*panelBorderRight, panelW - 1.f, 0.f, 1.f, panelH);
+        if (headerIcon)
+            headerIcon->setPosition(kPadX, round((kHeaderH - 16.f) * 0.5f));
 
         headerTitle->setText(scopeDisplayLabel(scope));
         headerTitle->measure(r);
-        headerTitle->setPosition(kPadX, round((kHeaderH - headerTitle->height()) * 0.5f) + 1.f);
+        const float titleX = kPadX + 24.f;
+        headerTitle->setPosition(titleX, round((kHeaderH - headerTitle->height()) * 0.5f));
 
         headerCount->setText(to_string(selectedIndex + 1) + " / " + to_string(items.size()));
         headerCount->measure(r);
-        headerCount->setPosition(kPadX + headerTitle->width() + 10.f,
-                                 round((kHeaderH - headerCount->height()) * 0.5f) + 1.f);
+        headerCount->setPosition(titleX + headerTitle->width() + 10.f,
+                                 round((kHeaderH - headerCount->height()) * 0.5f));
 
         headerHint->measure(r);
         const float hintX = panelW - kPadX - headerHint->width();
         const bool showHintNow = config.showHints && hintX > headerCount->x() + headerCount->width() + 16.f;
         headerHint->setVisible(showHintNow);
         if (showHintNow)
-            headerHint->setPosition(round(hintX), round((kHeaderH - headerHint->height()) * 0.5f) + 1.f);
+            headerHint->setPosition(round(hintX), round((kHeaderH - headerHint->height()) * 0.5f));
 
         place(*gridClip, 0.f, kHeaderH, panelW, viewportH);
 
@@ -1666,7 +1644,7 @@ struct WindowSwitcher::Impl {
         if (showFooter && selectedIndex >= 0 && selectedIndex < int(items.size())) {
             const auto &se = items[selectedIndex];
             const float fy = kHeaderH + viewportH;
-            place(*footerBg, 1.f, fy, panelW - 2.f, footerH - 1.f);
+            place(*footerBg, 0.f, fy, panelW, footerH);
             footerTitle->setText(se.title);
             footerTitle->setMaxWidth(panelW - 2.f * kPadX - 110.f);
             footerTitle->measure(r);
@@ -1715,13 +1693,14 @@ struct WindowSwitcher::Impl {
         if (!panelNode)
             return;
 
-        if (openTween.advance(kOpenDurationMs, reduce, Ease::OutQuint))
+        if (openSpring.advance(reduce))
             moving = true;
 
-        const float openT = unit(openTween.current);
-        backdrop->setOpacity(openT);
-        panelNode->setOpacity(openT);
-        panelNode->setScale(reduce ? 1.f : lerp(0.96f, 1.f, openT));
+        const float openGeo = reduce ? 1.f : openSpring.current;
+        const float openClamped = reduce ? 1.f : unit(openSpring.clamped());
+        backdrop->setOpacity(openClamped);
+        panelNode->setOpacity(1.f);
+        panelNode->setScale(reduce ? 1.f : max(0.01f, lerp(0.92f, 1.f, openGeo)));
 
         if (selX.advance(kSelSlideMs, reduce, Ease::OutQuint))
             moving = true;
@@ -1733,8 +1712,12 @@ struct WindowSwitcher::Impl {
             moving = true;
 
         if (selInitialized) {
-            place(*selGlow, selX.current, selY.current, selW.current, selH.current);
             place(*selHighlight, selX.current, selY.current, selW.current, selH.current);
+            if (!reduce)
+                moving |= selPulse.drawCustom(selX.current, selY.current, selW.current, selH.current,
+                                              clickFlashDuration, Ease::OutQuint, 0.30f, 0.55f);
+            else
+                selPulse.cancel();
             if (config.style == Style::Compact) {
                 const float barH = max(18.f, selH.current * 0.52f);
                 place(*selAccentBar, selX.current, selY.current + (selH.current - barH) * 0.5f, 3.f, barH);
@@ -1751,11 +1734,17 @@ struct WindowSwitcher::Impl {
             if (cv.hoverTween.advance(lazer::fast, reduce, Ease::OutQuint))
                 moving = true;
             cv.hoverVeil->setOpacity(cv.hoverTween.current);
+            cv.pressTween.target(i == pressedIndex ? 1.f : 0.f);
+            if (cv.pressTween.advance(lazer::fast, reduce, Ease::OutQuint))
+                moving = true;
+            cv.root->setTransformOrigin(cv.w * 0.5f, cv.h * 0.5f);
+            cv.root->setScale(1.f - 0.015f * cv.pressTween.current);
         }
 
         const float maxScrollY = max(0.f, contentH - viewportH);
         const float maxScrollX = max(0.f, contentW - viewportW);
-        if (scrollV.advance(maxScrollY, reduce))
+        const bool vScrolling = scrollV.advance(maxScrollY, reduce);
+        if (vScrolling)
             moving = true;
         if (scrollH.advance(maxScrollX, reduce))
             moving = true;
@@ -1763,7 +1752,8 @@ struct WindowSwitcher::Impl {
 
         if (maxScrollY > 0.f) {
             scrollThumb->setVisible(true);
-            layoutScrollbarThumb(*scrollThumb, panelW, viewportH, contentH, scrollV.current, maxScrollY, look, false);
+            layoutScrollbarThumb(*scrollThumb, panelW, viewportH, contentH, scrollV.current, maxScrollY, look,
+                                 vScrolling);
         } else {
             scrollThumb->setVisible(false);
         }
@@ -1990,24 +1980,35 @@ bool WindowSwitcher::onPointerEvent(const PointerEvent &event) {
         return true;
     }
     case PointerEvent::Type::Leave:
-        if (d->hoveredIndex != -1) {
+        if (d->hoveredIndex != -1 || d->pressedIndex != -1) {
             d->hoveredIndex = -1;
+            d->pressedIndex = -1;
             d->surface->requestUpdate();
         }
         return true;
     case PointerEvent::Type::Button:
-        if (!event.pressed)
-            return true;
         if (event.button == BTN_LEFT) {
             const int hit = d->hitTestCard(sx, sy);
-            if (hit >= 0) {
-                d->selectedIndex = hit;
-                d->confirmAndClose();
-            } else if (!d->pointInPanel(sx, sy)) {
-                d->close();
+            if (event.pressed) {
+                if (hit >= 0) {
+                    d->pressedIndex = hit;
+                    d->surface->requestUpdate();
+                } else if (!d->pointInPanel(sx, sy)) {
+                    d->close();
+                }
+            } else {
+                const int downIdx = exchange(d->pressedIndex, -1);
+                if (hit >= 0 && hit == downIdx) {
+                    d->selectedIndex = hit;
+                    d->confirmAndClose();
+                } else if (downIdx >= 0 && d->surface) {
+                    d->surface->requestUpdate();
+                }
             }
             return true;
         }
+        if (!event.pressed)
+            return true;
         if (event.button == BTN_MIDDLE) {
             const int hit = d->hitTestCard(sx, sy);
             if (hit >= 0)

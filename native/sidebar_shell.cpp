@@ -1080,10 +1080,13 @@ struct SidebarShell::Impl {
         const int n = delegate.pageCount();
         const bool crossMode = isCrossPageSearch(n, !foldedQ.empty(), scope);
         float curY = kRailContentTop;
+        float activeNavY = kRailContentTop + float(pageIdx) * kRailNavPitch;
 
         for (int i = 0; i < n; ++i) {
             const auto meta = delegate.pageMeta(i);
             const bool sel = (i == pageIdx);
+            if (sel)
+                activeNavY = curY;
             const auto &subKeys = sectionOrders[size_t(i)];
             const float fullDrawerH = subKeys.empty() ? 0.f : (float(subKeys.size()) * kRailSubRowH + 12.f);
             const float subH = round(fullDrawerH * clamp(railSubT[size_t(i)].current, 0.f, 1.f));
@@ -1110,7 +1113,11 @@ struct SidebarShell::Impl {
             const string badge = delegate.pageBadge(i);
             float badgeW = 0.f;
             if (!badge.empty() && badgeProg > 0.02f) {
-                auto *bl = label(*railDynamic, badge, 11.f, sel ? col.inkColor : col.secondary, FontWeight::SemiBold);
+                const Color badgeCol = badge == "!"                       ? col.errorCol
+                                       : (!badge.empty() && badge.back() == 's') ? col.amberCol
+                                                                                 : (sel ? col.inkColor : col.secondary);
+                auto *bl = label(*railDynamic, badge, 11.f, badgeCol, FontWeight::SemiBold);
+                bl->setFontFamily(host.config.monoFontFamily.empty() ? "monospace" : host.config.monoFontFamily);
                 bl->setOpacity(badgeProg);
                 bl->measure(r);
                 badgeW = bl->width() + 6.f;
@@ -1232,7 +1239,7 @@ struct SidebarShell::Impl {
 
         // Left-edge 4px TrailIndicator at x = 4 (both rails keep LTR alignment).
         railTrail.pulse.mount(*railDynamic, col.look, 2.f, true);
-        const float markTargetY = kRailContentTop + float(pageIdx) * kRailNavPitch + 11.f;
+        const float markTargetY = activeNavY + 11.f;
         railTrail.target(pageIdx, markTargetY, col.reduce);
         railMark = box(*railDynamic, col.accent, 2.f);
         railTrail.paint(*railMark, 4.f, 24.f, 4.f, true, col.look.light);
@@ -1543,6 +1550,7 @@ struct SidebarShell::Impl {
         UiPhaseScope phaseScope(UiPhase::Layout);
         const bool reduce = host.hostLook ? host.hostLook->reduce : reducedMotion();
         col.reduce = reduce;
+        col.look.reduce = reduce;
         const float revDur = max(1.f, settingsSlide * fabsf(reveal.to - reveal.from));
         moving = closing ? reveal.advance(revDur, reduce, Ease::InQuad)
                          : reveal.advance(revDur, reduce, Ease::OutQuint);
@@ -2645,7 +2653,7 @@ void SidebarShell::mountRetainedSectionHeader(Node &secNode, Renderer &r, string
 void SidebarShell::syncRetainedSectionHeader(Renderer &r, RetainedHeaderHandles &h, string_view title,
                                              string_view summary, optional<Color> summaryCol, float openFrac,
                                              bool dragging, float hoverFrac, float chevronFrac, long long &flashStart,
-                                             float totalSectionH, bool &moving) {
+                                             float totalSectionH, bool &moving, bool summaryMono) {
     h.surface->setFill(d->col.sectionBg);
     h.surface->setBorder(d->col.accent, dragging ? 1.f : 0.f);
     place(*h.surface, 0.f, 0.f, kSectionSurfaceW, totalSectionH);
@@ -2682,6 +2690,10 @@ void SidebarShell::syncRetainedSectionHeader(Renderer &r, RetainedHeaderHandles 
 
     if (!summary.empty()) {
         h.summary->setVisible(true);
+        h.summary->setFontFamily(summaryMono
+                                     ? (d->host.config.monoFontFamily.empty() ? "monospace"
+                                                                              : d->host.config.monoFontFamily)
+                                     : d->host.config.uiFontFamily);
         h.summary->setText(summary);
         h.summary->setColor(summaryCol.value_or(d->col.secondary));
         h.summary->setMaxWidth(136.f);

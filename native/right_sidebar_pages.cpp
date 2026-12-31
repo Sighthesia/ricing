@@ -147,8 +147,12 @@ float RightSidebar::Impl::buildAudio(Node &body, Renderer &r, float viewH, strin
                  nullopt, true);
         const float slY = d->mediaName.empty() ? (cy + 32.f) : (cy + 46.f);
         addAction(parent, {6.f, slY - 4.f, 30.f, 34.f}, {SAction::Mute, 0, d->kind, d->id}, 4.f);
-        glyph(parent, r, isCapture ? (d->muted ? "microphone-off" : "microphone") : volGlyph(d->muted, d->volume),
-              21.f, slY + 13.f, 15.f, d->muted ? secondary : inkColor);
+        if (isCapture)
+            glyph(parent, r, d->muted ? "microphone-off" : "microphone", 21.f, slY + 13.f, 15.f,
+                  d->muted ? secondary : inkColor);
+        else
+            barSvg(parent, r, d->muted ? "volume-muted.svg" : "volume.svg", 16.f, d->muted ? secondary : inkColor)
+                ->setPosition(13.f, round(slY + 5.f));
         const float slW = max(1.f, innerW - 50.f);
         const float fillW = 8.f + clamp(d->volume / 150.f, 0.f, 1.f) * max(0.f, slW - 16.f);
         if (d->volumeWritable)

@@ -28,6 +28,13 @@ class SystemPage {
     std::vector<BottomAction> bottomActions() const;
 
     float build(Node &body, Renderer &r, float viewH, std::string_view foldedQuery);
+    void clearOverlayNodes();
+    void onAfterRebuild();
+    void updateOverlays(float topChromeH, float viewH, bool &moving);
+    void onSectionCollapsed(std::string_view secKey);
+    bool hasDropdownOpen() const;
+    void dismissDropdown();
+
     void onOpen();
     void onClose();
     void onLookChanged(const SidebarColors &colors);

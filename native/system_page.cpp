@@ -38,21 +38,10 @@ string transformLabel(string_view t) {
     return string(t);
 }
 
-string centerModeLabel(string_view m) {
-    if (m == "always") return "始终居中";
-    if (m == "on-overflow") return "溢出居中";
-    return "从不居中";
-}
-
 bool matchFolded(string_view q, string_view text) {
     if (q.empty())
         return true;
     return fold(string(text)).contains(q);
-}
-
-Color contrastOn(Color bg) {
-    const float lum = 0.2126f * bg.r + 0.7152f * bg.g + 0.0722f * bg.b;
-    return lum > 0.55f ? rgba(0.08f, 0.08f, 0.10f, 1.f) : rgba(1.f, 1.f, 1.f, 1.f);
 }
 
 struct HitAction {
@@ -100,8 +89,15 @@ struct HitRegion {
     SRect rect{};
     HitAction action{};
     Box *hover = nullptr;
-    Color baseColor{};
-    Color hoverColor{};
+    Node *overlay = nullptr;
+    float radius = 0.f;
+    Tween level{};
+    Pulse pulse{};
+    Node *pressNode = nullptr;
+    Tween pressT{};
+    ui_controls::SwitchHandles toggleSw{};
+    float toggleX = 0.f, toggleY = 0.f;
+    bool toggleChecked = false;
 };
 
 } // namespace
@@ -119,12 +115,18 @@ struct SystemPage::Impl {
     bool cursorPickerOpen = false;
     bool conflictsOnly = false;
     bool showAllShortcuts = false;
+    string pendingFocusSection;
 
-    vector<HitRegion> hits;
-    optional<HitAction> hoveredAction;
-    optional<HitAction> pressedAction;
+    // Animated immediate-mode regions (mirrors RightSidebar::Impl::SRegion)
+    vector<HitRegion> regions;
+    vector<HitRegion> previousRegions;
+    optional<HitAction> pressed;
+    optional<HitAction> flash;
+    long long flashStart = 0;
+    float px = -1.f, py = -1.f;
     float originX = 0.f;
     float originY = 0.f;
+    float buildOriginY = 0.f;
 
     Impl(SidebarShell &s, Controls &c, int idx) : shell(s), controls(c), pageIdx(idx) {
         col = shell.colors();
@@ -132,98 +134,186 @@ struct SystemPage::Impl {
 
     SystemControlService *svc() const { return controls.systemControl; }
 
-    void addHit(SRect localRect, HitAction action, Box *hoverBox = nullptr, Color baseC = {}, Color hoverC = {}) {
-        hits.push_back({{originX + localRect.x, originY + localRect.y, localRect.w, localRect.h},
-                        std::move(action),
-                        hoverBox,
-                        baseC,
-                        hoverC});
+    string monoFamily() const {
+        return controls.config.monoFontFamily.empty() ? string("monospace") : controls.config.monoFontFamily;
     }
 
-    void drawCardButton(Node &parent, Renderer &r, float x, float y, float w, float h, string_view text,
-                        HitAction action, bool primary = false, bool enabled = true, optional<Color> customBg = nullopt) {
-        const Color base = !enabled ? withAlpha(col.actionBg, 0.45f)
-                                    : (customBg ? *customBg : (primary ? col.accent : col.actionBg));
-        const Color hov = !enabled ? base : (primary ? col.primaryHover : col.actionHover);
-        const bool isHov = enabled && hoveredAction && *hoveredAction == action;
-        auto *bg = box(parent, isHov ? hov : base, 6.f);
-        place(*bg, x, y, w, h);
-        const Color fg = !enabled ? col.secondary : (primary ? contrastOn(base) : col.inkColor);
-        auto *lbl = label(parent, string(text), 11.5f, fg, primary ? FontWeight::SemiBold : FontWeight::Normal);
-        lbl->setMaxWidth(max(12.f, w - 12.f));
-        alignText(r, *lbl, x + w * 0.5f, y + h * 0.5f, true);
-        if (enabled)
-            addHit({x, y, w, h}, std::move(action), bg, base, hov);
+    void addAction(Node &n, SRect localRect, HitAction action, float radius, optional<Color> hoverColor = nullopt,
+                   Node *pressTarget = nullptr) {
+        auto *hover = box(n, hoverColor.value_or(col.actionHover), radius);
+        place(*hover, localRect.x, localRect.y, localRect.w, localRect.h);
+        hover->setOpacity(0.f);
+        hover->setZIndex(4);
+        hover->setHitTestVisible(false);
+        SRect world{originX + localRect.x, originY + localRect.y, localRect.w, localRect.h};
+        HitRegion reg{world, std::move(action), hover, &n, radius};
+        reg.pressNode = pressTarget;
+        reg.pressT.jump(1.f);
+        regions.push_back(std::move(reg));
     }
 
-    void drawChip(Node &parent, Renderer &r, float x, float y, float w, float h, string_view text, bool active,
-                  HitAction action) {
-        const Color base = active ? col.selectedFill : col.actionBg;
-        const Color hov = active ? blendColor(col.selectedFill, col.accent, 0.14f) : col.actionHover;
-        const bool isHov = hoveredAction && *hoveredAction == action;
-        auto *bg = box(parent, isHov ? hov : base, 5.f);
-        place(*bg, x, y, w, h);
-        if (active) {
-            auto *bar = box(parent, col.accent, 1.5f);
-            place(*bar, x + 6.f, y + h - 3.f, max(6.f, w - 12.f), 2.5f);
+    void drawActionBtn(Node &parent, Renderer &r, float x, float y, float w, string_view text, string_view icon,
+                       HitAction action, bool primary = false, bool enabled = true, bool busy = false,
+                       bool danger = false, bool selected = false) {
+        auto built = ui_controls::buildActionButton(parent, r, x, y, w, text, icon, col.look, primary, enabled, busy,
+                                                    danger, selected, true);
+        if (built.spinner)
+            shell.registerSpinner(built.spinner);
+        if (enabled && !busy) {
+            const float sx = originX, sy = originY;
+            originX += x;
+            originY += y;
+            addAction(*built.row, {0.f, 0.f, w, built.height}, std::move(action), built.radius, built.hoverColor,
+                      built.row);
+            originX = sx;
+            originY = sy;
         }
-        auto *lbl = label(parent, string(text), 11.f, active ? col.inkColor : col.secondary,
-                          active ? FontWeight::SemiBold : FontWeight::Normal);
-        lbl->setMaxWidth(max(10.f, w - 8.f));
-        alignText(r, *lbl, x + w * 0.5f, y + h * 0.5f - (active ? 1.f : 0.f), true);
-        addHit({x, y, w, h}, std::move(action), bg, base, hov);
+    }
+
+    void drawCompactBtn(Node &parent, Renderer &r, float x, float y, float w, float h, string_view text,
+                        HitAction action, bool primary = false, bool enabled = true, bool mono = false) {
+        const Color base = primary ? col.accent : inlineActionSurface(col.look);
+        const Color fg = primary ? col.look.onPrimary : (enabled ? col.inkColor : col.secondary);
+        auto *row = child<Node>(parent);
+        place(*row, x, y, w, h);
+        row->setTransformOrigin(w * 0.5f, h * 0.5f);
+        if (!enabled)
+            row->setOpacity(kDisabledButtonOpacity);
+        place(*box(*row, base, choiceRadius), 0.f, 0.f, w, h);
+        auto *lbl = label(*row, text, 11.f, fg, FontWeight::Bold);
+        if (mono)
+            lbl->setFontFamily(monoFamily());
+        lbl->setMaxWidth(max(8.f, w - 8.f));
+        alignText(r, *lbl, w * 0.5f, h * 0.5f, true);
+        if (enabled) {
+            const float sx = originX, sy = originY;
+            originX += x;
+            originY += y;
+            addAction(*row, {0.f, 0.f, w, h}, std::move(action), choiceRadius,
+                      primary ? col.primaryHover : col.actionHover, row);
+            originX = sx;
+            originY = sy;
+        }
+    }
+
+    void drawPillChoice(Node &parent, Renderer &r, float x, float y, float w, float h, string_view text, bool active,
+                        HitAction action, bool mono = false) {
+        const Color base = active ? col.accent : col.actionBg;
+        const Color fg = active ? col.look.onPrimary : col.inkColor;
+        auto *row = child<Node>(parent);
+        place(*row, x, y, w, h);
+        row->setTransformOrigin(w * 0.5f, h * 0.5f);
+        place(*box(*row, base, choiceRadius), 0.f, 0.f, w, h);
+        auto *lbl = label(*row, text, 11.f, fg, active ? FontWeight::Bold : FontWeight::SemiBold);
+        if (mono)
+            lbl->setFontFamily(monoFamily());
+        lbl->setMaxWidth(max(8.f, w - 8.f));
+        alignText(r, *lbl, w * 0.5f, h * 0.5f, true);
+        const float sx = originX, sy = originY;
+        originX += x;
+        originY += y;
+        addAction(*row, {0.f, 0.f, w, h}, std::move(action), choiceRadius,
+                  active ? col.primaryHover : col.actionHover, row);
+        originX = sx;
+        originY = sy;
     }
 
     float drawToggleRow(Node &parent, Renderer &r, float y, float w, string_view title, string_view subtitle,
                         bool checked, HitAction action, bool enabled = true) {
-        const float h = subtitle.empty() ? 40.f : 48.f;
-        const Color base = col.cardBg;
-        const Color hov = enabled ? col.actionHover : base;
-        const bool isHov = enabled && hoveredAction && *hoveredAction == action;
-        auto *card = box(parent, isHov ? hov : base, 6.f);
-        place(*card, 0.f, y, w, h);
-
-        if (subtitle.empty()) {
-            shell.drawLine(parent, r, title, 12.f, y + h * 0.5f, w - 68.f, 12.5f, FontWeight::Normal, !enabled);
-        } else {
-            shell.drawLine(parent, r, title, 12.f, y + 16.f, w - 68.f, 12.5f, FontWeight::Normal, !enabled);
-            shell.drawLine(parent, r, subtitle, 12.f, y + 34.f, w - 68.f, 10.5f, FontWeight::Normal, true);
+        auto built =
+            ui_controls::buildToggleCard(parent, r, 0.f, y, w, title, subtitle, checked, col.look, enabled, false);
+        if (enabled) {
+            const float sy = originY;
+            originY += y;
+            addAction(*built.row, {0.f, 0.f, w, built.height}, std::move(action), built.radius, col.actionHover,
+                      built.row);
+            originY = sy;
+            auto &reg = regions.back();
+            reg.toggleSw = built.sw;
+            reg.toggleX = w - 12.f - ui_controls::kSwitchTrackW;
+            reg.toggleY = round((built.height - ui_controls::kSwitchTrackH) * 0.5f);
+            reg.toggleChecked = checked;
         }
+        return y + built.height + 6.f;
+    }
 
-        // Lazer toggle pill
-        const float swW = 36.f, swH = 20.f;
-        const float swX = w - swW - 12.f;
-        const float swY = y + (h - swH) * 0.5f;
-        const Color trackC = checked ? col.accent : col.actionBg;
-        auto *track = box(parent, enabled ? trackC : withAlpha(trackC, 0.45f), 5.f);
-        place(*track, swX, swY, swW, swH);
-        const float thumbW = 14.f, thumbH = 14.f;
-        const float thumbX = checked ? (swX + swW - thumbW - 3.f) : (swX + 3.f);
-        auto *thumb = box(parent, checked ? contrastOn(col.accent) : col.inkColor, 4.f);
-        place(*thumb, thumbX, swY + 3.f, thumbW, thumbH);
-
-        if (enabled)
-            addHit({0.f, y, w, h}, std::move(action), card, base, hov);
-        return y + h + 6.f;
+    float drawSelectableRow(Node &parent, Renderer &r, float y, float w, string_view labelTxt, string_view stateTxt,
+                            bool selected, HitAction action, bool mono = false) {
+        auto built = ui_controls::buildSelectableRow(parent, r, 0.f, y, w, labelTxt, stateTxt, selected, col.look,
+                                                     nullopt, false);
+        if (mono) {
+            for (const auto &ch : built.row->children()) {
+                if (auto *lbl = dynamic_cast<Label *>(ch.get()))
+                    lbl->setFontFamily(monoFamily());
+            }
+        }
+        const float sy = originY;
+        originY += y;
+        addAction(*built.row, {0.f, 0.f, w, built.height}, std::move(action), built.radius, col.actionHover, built.row);
+        originY = sy;
+        return y + built.height + 4.f;
     }
 
     float drawStepperRow(Node &parent, Renderer &r, float y, float w, string_view title, string_view valueText,
                          HitAction minusAct, HitAction plusAct) {
-        const float h = 40.f;
-        auto *card = box(parent, col.cardBg, 6.f);
-        place(*card, 0.f, y, w, h);
-        shell.drawLine(parent, r, title, 12.f, y + h * 0.5f, w - 150.f, 12.5f, FontWeight::Normal, false);
+        constexpr float h = 44.f;
+        place(*box(parent, col.cardBg, cardRadius), 0.f, y, w, h);
+        shell.drawLine(parent, r, title, 12.f, y + h * 0.5f, w - 156.f, 13.f, FontWeight::Normal, false);
 
-        const float btnW = 26.f, btnH = 26.f;
-        const float btnY = y + (h - btnH) * 0.5f;
+        constexpr float btnW = 28.f, btnH = 28.f;
+        const float btnY = y + round((h - btnH) * 0.5f);
         const float plusX = w - btnW - 10.f;
-        const float minusX = plusX - btnW - 62.f;
+        const float minusX = plusX - btnW - 64.f;
 
-        drawCardButton(parent, r, minusX, btnY, btnW, btnH, "−", std::move(minusAct));
-        auto *valLbl = label(parent, string(valueText), 11.5f, col.inkColor, FontWeight::SemiBold);
-        valLbl->setMaxWidth(54.f);
-        alignText(r, *valLbl, minusX + btnW + 31.f, y + h * 0.5f, true);
-        drawCardButton(parent, r, plusX, btnY, btnW, btnH, "+", std::move(plusAct));
+        drawCompactBtn(parent, r, minusX, btnY, btnW, btnH, "−", std::move(minusAct));
+        auto *valLbl = label(parent, valueText, 12.f, col.inkColor, FontWeight::SemiBold);
+        valLbl->setFontFamily(monoFamily());
+        valLbl->setMaxWidth(58.f);
+        alignText(r, *valLbl, minusX + btnW + 32.f, y + h * 0.5f, true);
+        drawCompactBtn(parent, r, plusX, btnY, btnW, btnH, "+", std::move(plusAct));
+        return y + h + 6.f;
+    }
+
+    float drawDisclosureCard(Node &parent, Renderer &r, float y, float w, string_view title, string_view subtitle,
+                             string_view badgeTxt, bool expanded, HitAction action, bool subtitleMono = true) {
+        constexpr float h = 48.f;
+        auto *row = child<Node>(parent);
+        place(*row, 0.f, y, w, h);
+        row->setTransformOrigin(w * 0.5f, h * 0.5f);
+        place(*box(*row, col.cardBg, cardRadius), 0.f, 0.f, w, h);
+
+        float rightEdge = w - 12.f;
+        auto *arrow = child<Node>(*row);
+        place(*arrow, rightEdge - 14.f, round((h - 14.f) * 0.5f), 14.f, 14.f);
+        arrow->setTransformOrigin(7.f, 7.f);
+        arrow->setRotation(expanded ? 0.f : -1.5707963f);
+        svg(*arrow, r, "chevron-down.svg", 14.f, expanded ? col.accent : col.secondary)->setPosition(0.f, 0.f);
+        rightEdge -= 22.f;
+
+        if (!badgeTxt.empty()) {
+            auto *pl = label(*row, badgeTxt, 11.f, expanded ? col.inkColor : col.secondary, FontWeight::SemiBold);
+            pl->setMaxWidth(104.f);
+            pl->measure(r);
+            const float pillW = clamp(pl->width() + 16.f, 52.f, 116.f);
+            const float pillX = rightEdge - pillW;
+            auto *pill = box(*row, expanded ? col.selectedFill : col.look.track, choiceRadius);
+            place(*pill, pillX, round((h - 24.f) * 0.5f), pillW, 24.f);
+            pl->setPosition(round(pillX + (pillW - pl->width()) * 0.5f), round((h - pl->height()) * 0.5f));
+            pl->setZIndex(2);
+            rightEdge = pillX - 8.f;
+        }
+
+        const float textMaxW = max(24.f, rightEdge - 12.f);
+        shell.drawLine(*row, r, title, 12.f, 16.f, textMaxW, 13.f, FontWeight::Normal, false);
+        if (subtitleMono)
+            shell.drawMonoLine(*row, r, subtitle, 12.f, 33.f, textMaxW, 10.f, FontWeight::Normal, true);
+        else
+            shell.drawLine(*row, r, subtitle, 12.f, 33.f, textMaxW, 10.f, FontWeight::Normal, true);
+
+        const float sy = originY;
+        originY += y;
+        addAction(*row, {0.f, 0.f, w, h}, std::move(action), cardRadius, col.actionHover, row);
+        originY = sy;
         return y + h + 6.f;
     }
 
@@ -246,18 +336,20 @@ struct SystemPage::Impl {
                 }
             }
         }
-        shell.setSectionSearchMatched(pageIdx, "portals", anyMatch);
+        if (filtering)
+            shell.setSectionSearchMatched(pageIdx, "portals", anyMatch);
         if (filtering && !anyMatch)
             return y;
 
         string summary = to_string(snap.portalBackends.size()) + " 后端";
         auto sb = shell.beginSection(parent, r, y, "portals", "Portal 与服务", "icons/globe.svg", summary, nullopt,
-                                     false, true, originX, originY);
+                                     true, true, originX, originY);
         const float w = kSectionW - 20.f;
         float cy = 0.f;
 
         if (!snap.loaded) {
-            shell.drawLine(*sb.body, r, "正在读取 Portal 与服务状态…", 8.f, 16.f, w - 16.f, 12.f, FontWeight::Normal,
+            shell.addSpinner(*sb.body, 8.f, 9.f, 14.f);
+            shell.drawLine(*sb.body, r, "正在读取 Portal 与服务状态…", 30.f, 16.f, w - 38.f, 12.f, FontWeight::Normal,
                            true);
             cy = 34.f;
         } else {
@@ -270,54 +362,38 @@ struct SystemPage::Impl {
                     !matchFolded(foldedQ, rt.interfaceKey) && !matchFolded(foldedQ, rt.currentChain))
                     continue;
                 const bool expanded = (expandedPortalIface == rt.interfaceKey);
-                const float rowH = 42.f;
-                const HitAction expandAct{HitAction::PortalExpand, rt.interfaceKey};
-                const bool isHov = hoveredAction && *hoveredAction == expandAct;
-                auto *card = box(*sb.body, isHov ? col.actionHover : col.cardBg, 6.f);
-                place(*card, 0.f, cy, w, rowH);
-
-                shell.drawLine(*sb.body, r, rt.label, 12.f, cy + 14.f, w - 120.f, 12.5f, FontWeight::Normal, false);
-                shell.drawMonoLine(*sb.body, r, rt.interfaceKey == "default" ? "[preferred] default" : rt.interfaceKey,
-                                   12.f, cy + 30.f, w - 120.f, 9.5f, FontWeight::Normal, true);
-
                 const string val = rt.currentChain.empty() ? "跟随默认" : rt.currentChain;
-                const float pillW = 88.f;
-                auto *pill = box(*sb.body, expanded ? col.selectedFill : col.actionBg, 5.f);
-                place(*pill, w - pillW - 10.f, cy + 8.f, pillW, 26.f);
-                auto *pl = label(*sb.body, val, 11.f, expanded ? col.inkColor : col.secondary, FontWeight::SemiBold);
-                pl->setMaxWidth(pillW - 10.f);
-                alignText(r, *pl, w - pillW * 0.5f - 10.f, cy + 21.f, true);
-
-                addHit({0.f, cy, w, rowH}, expandAct, card, col.cardBg, col.actionHover);
-                cy += rowH + 4.f;
+                const string iface = rt.interfaceKey == "default" ? "[preferred] default" : rt.interfaceKey;
+                cy = drawDisclosureCard(*sb.body, r, cy, w, rt.label, iface, val, expanded,
+                                        {HitAction::PortalExpand, rt.interfaceKey});
 
                 if (expanded) {
                     const float chipGap = 6.f;
                     const int cols = 3;
                     const float chipW = (w - chipGap * float(cols - 1)) / float(cols);
-                    const float chipH = 28.f;
+                    const float chipH = 30.f;
                     int idx = 0;
                     for (const auto &cand : rt.candidates) {
                         const int colIdx = idx % cols;
                         const int rowIdx = idx / cols;
                         const float cx = float(colIdx) * (chipW + chipGap);
-                        const float ccy = cy + float(rowIdx) * (chipH + 5.f);
+                        const float ccy = cy + float(rowIdx) * (chipH + 6.f);
                         const string labelTxt = cand.empty() ? "跟随默认" : cand;
                         const bool active = (cand == rt.currentChain);
-                        drawChip(*sb.body, r, cx, ccy, chipW, chipH, labelTxt, active,
-                                 {HitAction::PortalSelect, rt.interfaceKey, cand});
+                        drawPillChoice(*sb.body, r, cx, ccy, chipW, chipH, labelTxt, active,
+                                       {HitAction::PortalSelect, rt.interfaceKey, cand});
                         ++idx;
                     }
                     const int rows = (idx + cols - 1) / cols;
-                    cy += float(rows) * (chipH + 5.f) + 4.f;
+                    cy += float(rows) * (chipH + 6.f) + 2.f;
                 }
             }
 
             if (snap.portalBackupExists) {
                 cy += 2.f;
-                drawCardButton(*sb.body, r, 0.f, cy, w, 32.f, "恢复 Portal 上次备份并重启",
-                               {HitAction::PortalRestoreBackup});
-                cy += 38.f;
+                drawActionBtn(*sb.body, r, 0.f, cy, w, "恢复 Portal 上次备份并重启", "icons/undo.svg",
+                              {HitAction::PortalRestoreBackup}, false, !snap.busy, snap.busy);
+                cy += 42.f;
             }
 
             cy += 4.f;
@@ -335,35 +411,33 @@ struct SystemPage::Impl {
                 if (filtering && !matchFolded(foldedQ, "portal 服务 polkit") && !matchFolded(foldedQ, u.label) &&
                     !matchFolded(foldedQ, u.unit))
                     continue;
-                const float rowH = 44.f;
-                auto *card = box(*sb.body, col.cardBg, 6.f);
-                place(*card, 0.f, cy, w, rowH);
+                constexpr float rowH = 48.f;
+                place(*box(*sb.body, col.cardBg, cardRadius), 0.f, cy, w, rowH);
 
                 const bool running = (u.activeState == "active");
                 const Color dotC = u.masked ? col.amberCol : (running ? col.greenCol : col.secondary);
-                auto *dot = box(*sb.body, dotC, 4.f);
-                place(*dot, 12.f, cy + 18.f, 8.f, 8.f);
+                place(*box(*sb.body, dotC, 4.f), 12.f, cy + 20.f, 8.f, 8.f);
 
-                shell.drawLine(*sb.body, r, u.label, 28.f, cy + 15.f, w - 110.f, 12.5f, FontWeight::Normal, false);
-                string sub = u.masked ? "已屏蔽 (masked)" : (running ? "运行中" : u.activeState);
-                shell.drawMonoLine(*sb.body, r, sub + " · " + u.unit, 28.f, cy + 31.f, w - 110.f, 9.5f,
+                shell.drawLine(*sb.body, r, u.label, 28.f, cy + 16.f, w - 112.f, 13.f, FontWeight::Normal, false);
+                const string sub = u.masked ? "已屏蔽 (masked)" : (running ? "运行中" : u.activeState);
+                shell.drawMonoLine(*sb.body, r, sub + " · " + u.unit, 28.f, cy + 33.f, w - 112.f, 10.f,
                                    FontWeight::Normal, true);
 
                 if (u.masked) {
-                    drawCardButton(*sb.body, r, w - 76.f, cy + 9.f, 66.f, 26.f, "解除屏蔽",
-                                   {HitAction::ServiceUnmask, u.unit});
+                    drawCompactBtn(*sb.body, r, w - 76.f, cy + 10.f, 66.f, 28.f, "解除屏蔽",
+                                   {HitAction::ServiceUnmask, u.unit}, false, !snap.busy);
                 } else {
-                    drawCardButton(*sb.body, r, w - 64.f, cy + 9.f, 54.f, 26.f, "重启",
-                                   {HitAction::ServiceRestart, u.unit});
+                    drawCompactBtn(*sb.body, r, w - 64.f, cy + 10.f, 54.f, 28.f, "重启",
+                                   {HitAction::ServiceRestart, u.unit}, false, !snap.busy);
                 }
                 cy += rowH + 6.f;
             }
         }
 
         auto prune = [&](float cutY) {
-            erase_if(hits, [&](const HitRegion &hr) { return hr.rect.y >= originY && hr.rect.y >= cutY; });
+            erase_if(regions, [&](const HitRegion &hr) { return hr.rect.y >= originY && hr.rect.y >= cutY; });
         };
-        return shell.finishSection(sb, cy > 0.f ? cy - 2.f : 0.f, viewH, prune, originX, originY);
+        return shell.finishSection(sb, cy > 0.f ? max(0.f, cy - 6.f) : 0.f, viewH, prune, originX, originY);
     }
 
     float buildDisplaysSection(Node &parent, Renderer &r, float y, float viewH, string_view foldedQ,
@@ -378,33 +452,36 @@ struct SystemPage::Impl {
                 }
             }
         }
-        shell.setSectionSearchMatched(pageIdx, "displays", anyMatch);
+        if (filtering)
+            shell.setSectionSearchMatched(pageIdx, "displays", anyMatch);
         if (filtering && !anyMatch)
             return y;
 
-        string summary = snap.outputs.empty() ? "未检测到" : (to_string(snap.outputs.size()) + " 台");
-        auto sb = shell.beginSection(parent, r, y, "displays", "显示器", "icons/desktop.svg", summary, nullopt, false,
+        const string summary = snap.outputs.empty() ? "未检测到" : (to_string(snap.outputs.size()) + " 台");
+        auto sb = shell.beginSection(parent, r, y, "displays", "显示器", "icons/desktop.svg", summary, nullopt, true,
                                      true, originX, originY);
         const float w = kSectionW - 20.f;
         float cy = 0.f;
 
         // 10-second anti-blackscreen confirmation banner
         if (snap.pendingDisplayConfirm) {
-            const float bh = 74.f;
-            auto *banner = box(*sb.body, withAlpha(col.amberCol, 0.16f), 6.f);
+            constexpr float bh = 86.f;
+            const Color banBg = blendColor(col.cardBg, col.amberCol, 0.14f);
+            auto *banner = box(*sb.body, banBg, cardRadius);
             place(*banner, 0.f, cy, w, bh);
-            auto *stripe = box(*sb.body, col.amberCol, 2.f);
-            place(*stripe, 0.f, cy, 4.f, bh);
+            place(*box(*sb.body, col.amberCol, 1.f), 0.f, cy + 8.f, 3.f, bh - 16.f);
 
             shell.drawLine(*sb.body, r,
                            "临时显示已生效（" + to_string(snap.pendingSecondsLeft) + " 秒后自动恢复）", 12.f,
                            cy + 16.f, w - 20.f, 12.f, FontWeight::SemiBold, false, col.amberCol);
-            shell.drawLine(*sb.body, r, snap.pendingSummary, 12.f, cy + 33.f, w - 20.f, 10.5f, FontWeight::Normal,
-                           true);
+            shell.drawMonoLine(*sb.body, r, snap.pendingSummary, 12.f, cy + 33.f, w - 20.f, 10.f, FontWeight::Normal,
+                               true);
 
-            const float bw = (w - 28.f) * 0.5f;
-            drawCardButton(*sb.body, r, 12.f, cy + 43.f, bw, 24.f, "保留更改", {HitAction::DisplayConfirm}, true);
-            drawCardButton(*sb.body, r, 16.f + bw, cy + 43.f, bw, 24.f, "立即恢复", {HitAction::DisplayRevert}, false);
+            const float bw = (w - 30.f) * 0.5f;
+            drawActionBtn(*sb.body, r, 12.f, cy + 44.f, bw, "保留更改", "icons/check.svg", {HitAction::DisplayConfirm},
+                          true);
+            drawActionBtn(*sb.body, r, 18.f + bw, cy + 44.f, bw, "立即恢复", "icons/undo.svg",
+                          {HitAction::DisplayRevert}, false);
             cy += bh + 8.f;
         }
 
@@ -413,7 +490,6 @@ struct SystemPage::Impl {
                            true);
             cy += 34.f;
         } else {
-            // Ensure selectedOutput is valid
             const NiriOutputInfo *cur = &snap.outputs.front();
             for (const auto &o : snap.outputs) {
                 if (o.name == selectedOutput) {
@@ -423,32 +499,30 @@ struct SystemPage::Impl {
             }
             selectedOutput = cur->name;
 
-            // Output selector tabs if > 1 output
             if (snap.outputs.size() > 1) {
                 const float gap = 6.f;
                 const float cw = (w - gap * float(snap.outputs.size() - 1)) / float(snap.outputs.size());
                 for (size_t i = 0; i < snap.outputs.size(); ++i) {
                     const auto &o = snap.outputs[i];
-                    drawChip(*sb.body, r, float(i) * (cw + gap), cy, cw, 28.f, o.name, o.name == selectedOutput,
-                             {HitAction::OutputSelect, o.name});
+                    drawPillChoice(*sb.body, r, float(i) * (cw + gap), cy, cw, 30.f, o.name, o.name == selectedOutput,
+                                   {HitAction::OutputSelect, o.name}, true);
                 }
-                cy += 34.f;
+                cy += 36.f;
             }
 
             // Output summary card
             {
-                auto *hdr = box(*sb.body, col.cardBg, 6.f);
-                place(*hdr, 0.f, cy, w, 46.f);
+                place(*box(*sb.body, col.cardBg, cardRadius), 0.f, cy, w, 48.f);
                 string title = cur->name;
                 if (!cur->make.empty() || !cur->model.empty())
                     title += " · " + cur->make + (cur->model.empty() ? "" : " " + cur->model);
-                shell.drawLine(*sb.body, r, title, 12.f, cy + 15.f, w - 24.f, 12.f, FontWeight::SemiBold, false);
-                string meta = cur->enabled ? ("逻辑 " + to_string(cur->logicalW) + "×" + to_string(cur->logicalH) +
-                                              " · 位置 (" + to_string(cur->logicalX) + ", " + to_string(cur->logicalY) +
-                                              ") · " + fmtDouble(cur->scale) + "x")
-                                           : "已关闭";
-                shell.drawMonoLine(*sb.body, r, meta, 12.f, cy + 32.f, w - 24.f, 10.f, FontWeight::Normal, true);
-                cy += 52.f;
+                shell.drawLine(*sb.body, r, title, 12.f, cy + 16.f, w - 24.f, 13.f, FontWeight::SemiBold, false);
+                const string meta = cur->enabled ? ("逻辑 " + to_string(cur->logicalW) + "×" + to_string(cur->logicalH) +
+                                                    " · 位置 (" + to_string(cur->logicalX) + ", " +
+                                                    to_string(cur->logicalY) + ") · " + fmtDouble(cur->scale) + "x")
+                                                 : "已关闭";
+                shell.drawMonoLine(*sb.body, r, meta, 12.f, cy + 33.f, w - 24.f, 10.f, FontWeight::Normal, true);
+                cy += 54.f;
             }
 
             // Resolution & Refresh picker
@@ -457,25 +531,16 @@ struct SystemPage::Impl {
                     (cur->currentMode >= 0 && cur->currentMode < int(cur->modes.size()))
                         ? cur->modes[size_t(cur->currentMode)].label()
                         : "自动";
-                const HitAction toggleMode{HitAction::OutputModeToggle, cur->name};
-                const bool isHov = hoveredAction && *hoveredAction == toggleMode;
-                auto *card = box(*sb.body, isHov ? col.actionHover : col.cardBg, 6.f);
-                place(*card, 0.f, cy, w, 42.f);
-                shell.drawLine(*sb.body, r, "分辨率与刷新率", 12.f, cy + 14.f, w - 110.f, 12.f, FontWeight::Normal,
-                               false);
-                shell.drawMonoLine(*sb.body, r, curModeStr, 12.f, cy + 30.f, w - 50.f, 10.f, FontWeight::Normal, true);
-                shell.drawLine(*sb.body, r, modePickerOpen ? "收起" : "切换", w - 42.f, cy + 21.f, 36.f, 11.f,
-                               FontWeight::SemiBold, false, col.accent);
-                addHit({0.f, cy, w, 42.f}, toggleMode, card, col.cardBg, col.actionHover);
-                cy += 46.f;
+                cy = drawDisclosureCard(*sb.body, r, cy, w, "分辨率与刷新率", curModeStr, "", modePickerOpen,
+                                        {HitAction::OutputModeToggle, cur->name}, true);
 
                 if (modePickerOpen) {
                     const int maxShow = min<int>(int(cur->modes.size()), 12);
                     for (int i = 0; i < maxShow; ++i) {
                         const bool active = (i == cur->currentMode);
-                        drawChip(*sb.body, r, 0.f, cy, w, 28.f, cur->modes[size_t(i)].label(), active,
-                                 {HitAction::OutputModePick, cur->name, {}, i});
-                        cy += 32.f;
+                        const string state = cur->modes[size_t(i)].preferred ? "推荐" : "";
+                        cy = drawSelectableRow(*sb.body, r, cy, w, cur->modes[size_t(i)].label(), state, active,
+                                               {HitAction::OutputModePick, cur->name, {}, i}, true);
                     }
                     cy += 2.f;
                 }
@@ -486,14 +551,14 @@ struct SystemPage::Impl {
                 shell.drawLine(*sb.body, r, "缩放比例", 4.f, cy + 8.f, w - 8.f, 11.f, FontWeight::SemiBold, true);
                 cy += 20.f;
                 static constexpr array<double, 5> kScales = {1.0, 1.25, 1.5, 1.75, 2.0};
-                const float gap = 5.f;
+                const float gap = 6.f;
                 const float cw = (w - gap * 4.f) / 5.f;
                 for (size_t i = 0; i < kScales.size(); ++i) {
                     const bool active = fabs(cur->scale - kScales[i]) < 0.02;
-                    drawChip(*sb.body, r, float(i) * (cw + gap), cy, cw, 28.f, fmtDouble(kScales[i]) + "x", active,
-                             {HitAction::OutputScaleSet, cur->name, {}, 0, kScales[i]});
+                    drawPillChoice(*sb.body, r, float(i) * (cw + gap), cy, cw, 30.f, fmtDouble(kScales[i]) + "x",
+                                   active, {HitAction::OutputScaleSet, cur->name, {}, 0, kScales[i]}, true);
                 }
-                cy += 34.f;
+                cy += 36.f;
                 cy = drawStepperRow(*sb.body, r, cy, w, "精细缩放 (±0.05)", fmtDouble(cur->scale) + "x",
                                     {HitAction::OutputScaleStep, cur->name, {}, -1, cur->scale - 0.05},
                                     {HitAction::OutputScaleStep, cur->name, {}, 1, cur->scale + 0.05});
@@ -504,14 +569,14 @@ struct SystemPage::Impl {
                 shell.drawLine(*sb.body, r, "旋转与翻转", 4.f, cy + 8.f, w - 8.f, 11.f, FontWeight::SemiBold, true);
                 cy += 20.f;
                 static constexpr array<const char *, 5> kTransforms = {"normal", "90", "180", "270", "flipped"};
-                const float gap = 5.f;
+                const float gap = 6.f;
                 const float cw = (w - gap * 4.f) / 5.f;
                 for (size_t i = 0; i < kTransforms.size(); ++i) {
                     const bool active = (cur->transform == kTransforms[i]);
-                    drawChip(*sb.body, r, float(i) * (cw + gap), cy, cw, 28.f, transformLabel(kTransforms[i]), active,
-                             {HitAction::OutputTransformSet, cur->name, kTransforms[i]});
+                    drawPillChoice(*sb.body, r, float(i) * (cw + gap), cy, cw, 30.f, transformLabel(kTransforms[i]),
+                                   active, {HitAction::OutputTransformSet, cur->name, kTransforms[i]});
                 }
-                cy += 34.f;
+                cy += 36.f;
             }
 
             // Position X / Y steppers
@@ -522,9 +587,9 @@ struct SystemPage::Impl {
                                 {HitAction::OutputPosStep, cur->name, "y", cur->logicalY - 100},
                                 {HitAction::OutputPosStep, cur->name, "y", cur->logicalY + 100});
             if (cur->logicalX != 0 || cur->logicalY != 0) {
-                drawCardButton(*sb.body, r, 0.f, cy, w, 28.f, "重置位置到 (0, 0)",
-                               {HitAction::OutputPosReset, cur->name});
-                cy += 34.f;
+                drawActionBtn(*sb.body, r, 0.f, cy, w, "重置位置到 (0, 0)", "icons/undo.svg",
+                              {HitAction::OutputPosReset, cur->name});
+                cy += 42.f;
             }
 
             // VRR toggle
@@ -545,16 +610,18 @@ struct SystemPage::Impl {
         }
 
         auto prune = [&](float cutY) {
-            erase_if(hits, [&](const HitRegion &hr) { return hr.rect.y >= originY && hr.rect.y >= cutY; });
+            erase_if(regions, [&](const HitRegion &hr) { return hr.rect.y >= originY && hr.rect.y >= cutY; });
         };
-        return shell.finishSection(sb, cy > 0.f ? cy - 2.f : 0.f, viewH, prune, originX, originY);
+        return shell.finishSection(sb, cy > 0.f ? max(0.f, cy - 6.f) : 0.f, viewH, prune, originX, originY);
     }
 
     float buildInputSection(Node &parent, Renderer &r, float y, float viewH, string_view foldedQ,
                             const SystemSnapshot &snap) {
         const bool filtering = !foldedQ.empty();
-        const bool match = !filtering || matchFolded(foldedQ, "输入 键盘 触控板 鼠标 光标 速度 自然滚动 重复率 cursor input touchpad mouse");
-        shell.setSectionSearchMatched(pageIdx, "input", match);
+        const bool match = !filtering ||
+                           matchFolded(foldedQ, "输入 键盘 触控板 鼠标 光标 速度 自然滚动 重复率 cursor input touchpad mouse");
+        if (filtering)
+            shell.setSectionSearchMatched(pageIdx, "input", match);
         if (filtering && !match)
             return y;
 
@@ -591,11 +658,11 @@ struct SystemPage::Impl {
                             {HitAction::InputStep, "touchpadAccel", {}, 0, min(1.0, in.touchpadAccelSpeed + 0.1)});
         {
             const float cw = (w - 6.f) * 0.5f;
-            drawChip(*sb.body, r, 0.f, cy, cw, 28.f, "自适应加速 (Adaptive)", in.touchpadAccelProfile != "flat",
-                     {HitAction::InputAccelProfile, "touchpad", "adaptive"});
-            drawChip(*sb.body, r, cw + 6.f, cy, cw, 28.f, "线性无加速 (Flat)", in.touchpadAccelProfile == "flat",
-                     {HitAction::InputAccelProfile, "touchpad", "flat"});
-            cy += 34.f;
+            drawPillChoice(*sb.body, r, 0.f, cy, cw, 32.f, "自适应加速 (Adaptive)", in.touchpadAccelProfile != "flat",
+                           {HitAction::InputAccelProfile, "touchpad", "adaptive"});
+            drawPillChoice(*sb.body, r, cw + 6.f, cy, cw, 32.f, "线性无加速 (Flat)", in.touchpadAccelProfile == "flat",
+                           {HitAction::InputAccelProfile, "touchpad", "flat"});
+            cy += 38.f;
         }
 
         cy += 4.f;
@@ -608,33 +675,24 @@ struct SystemPage::Impl {
                             {HitAction::InputStep, "mouseAccel", {}, 0, min(1.0, in.mouseAccelSpeed + 0.1)});
         {
             const float cw = (w - 6.f) * 0.5f;
-            drawChip(*sb.body, r, 0.f, cy, cw, 28.f, "自适应加速 (Adaptive)", in.mouseAccelProfile != "flat",
-                     {HitAction::InputAccelProfile, "mouse", "adaptive"});
-            drawChip(*sb.body, r, cw + 6.f, cy, cw, 28.f, "线性无加速 (Flat)", in.mouseAccelProfile == "flat",
-                     {HitAction::InputAccelProfile, "mouse", "flat"});
-            cy += 34.f;
+            drawPillChoice(*sb.body, r, 0.f, cy, cw, 32.f, "自适应加速 (Adaptive)", in.mouseAccelProfile != "flat",
+                           {HitAction::InputAccelProfile, "mouse", "adaptive"});
+            drawPillChoice(*sb.body, r, cw + 6.f, cy, cw, 32.f, "线性无加速 (Flat)", in.mouseAccelProfile == "flat",
+                           {HitAction::InputAccelProfile, "mouse", "flat"});
+            cy += 38.f;
         }
 
         cy += 4.f;
         shell.drawLine(*sb.body, r, "光标主题与大小", 4.f, cy + 8.f, w - 8.f, 11.f, FontWeight::SemiBold, true);
         cy += 20.f;
         {
-            const HitAction toggleCur{HitAction::CursorThemeToggle};
-            const bool isHov = hoveredAction && *hoveredAction == toggleCur;
-            auto *card = box(*sb.body, isHov ? col.actionHover : col.cardBg, 6.f);
-            place(*card, 0.f, cy, w, 40.f);
-            shell.drawLine(*sb.body, r, "光标主题", 12.f, cy + 20.f, 80.f, 12.5f, FontWeight::Normal, false);
-            shell.drawMonoLine(*sb.body, r, in.cursorTheme, 96.f, cy + 20.f, w - 146.f, 11.f, FontWeight::Normal, true);
-            shell.drawLine(*sb.body, r, cursorPickerOpen ? "收起" : "选择", w - 42.f, cy + 20.f, 36.f, 11.f,
-                           FontWeight::SemiBold, false, col.accent);
-            addHit({0.f, cy, w, 40.f}, toggleCur, card, col.cardBg, col.actionHover);
-            cy += 46.f;
+            cy = drawDisclosureCard(*sb.body, r, cy, w, "光标主题", in.cursorTheme, "", cursorPickerOpen,
+                                    {HitAction::CursorThemeToggle}, true);
 
             if (cursorPickerOpen) {
                 for (const auto &theme : in.availableCursorThemes) {
-                    drawChip(*sb.body, r, 0.f, cy, w, 28.f, theme, theme == in.cursorTheme,
-                             {HitAction::CursorThemePick, theme});
-                    cy += 32.f;
+                    cy = drawSelectableRow(*sb.body, r, cy, w, theme, "", theme == in.cursorTheme,
+                                           {HitAction::CursorThemePick, theme}, true);
                 }
                 cy += 2.f;
             }
@@ -644,28 +702,29 @@ struct SystemPage::Impl {
             const float gap = 6.f;
             const float cw = (w - gap * 3.f) / 4.f;
             for (size_t i = 0; i < kSizes.size(); ++i) {
-                drawChip(*sb.body, r, float(i) * (cw + gap), cy, cw, 28.f, to_string(kSizes[i]) + " px",
-                         in.cursorSize == kSizes[i], {HitAction::CursorSizeSet, {}, {}, kSizes[i]});
+                drawPillChoice(*sb.body, r, float(i) * (cw + gap), cy, cw, 30.f, to_string(kSizes[i]) + " px",
+                               in.cursorSize == kSizes[i], {HitAction::CursorSizeSet, {}, {}, kSizes[i]}, true);
             }
-            cy += 34.f;
+            cy += 36.f;
         }
 
         auto prune = [&](float cutY) {
-            erase_if(hits, [&](const HitRegion &hr) { return hr.rect.y >= originY && hr.rect.y >= cutY; });
+            erase_if(regions, [&](const HitRegion &hr) { return hr.rect.y >= originY && hr.rect.y >= cutY; });
         };
-        return shell.finishSection(sb, cy > 0.f ? cy - 2.f : 0.f, viewH, prune, originX, originY);
+        return shell.finishSection(sb, cy > 0.f ? max(0.f, cy - 6.f) : 0.f, viewH, prune, originX, originY);
     }
 
     float buildLayoutSection(Node &parent, Renderer &r, float y, float viewH, string_view foldedQ,
                              const SystemSnapshot &snap) {
         const bool filtering = !foldedQ.empty();
         const bool match = !filtering || matchFolded(foldedQ, "布局 间隙 焦点环 边框 居中 layout gaps focus-ring border");
-        shell.setSectionSearchMatched(pageIdx, "layout", match);
+        if (filtering)
+            shell.setSectionSearchMatched(pageIdx, "layout", match);
         if (filtering && !match)
             return y;
 
         auto sb = shell.beginSection(parent, r, y, "layout", "Niri 布局", "icons/layout.svg",
-                                     "间隙 " + to_string(snap.layout.gaps) + "px", nullopt, false, true, originX,
+                                     "间隙 " + to_string(snap.layout.gaps) + "px", nullopt, true, true, originX,
                                      originY);
         const float w = kSectionW - 20.f;
         float cy = 0.f;
@@ -679,14 +738,23 @@ struct SystemPage::Impl {
                        FontWeight::SemiBold, true);
         cy += 20.f;
         {
-            static constexpr array<const char *, 3> kModes = {"never", "on-overflow", "always"};
-            const float gap = 6.f;
-            const float cw = (w - gap * 2.f) / 3.f;
-            for (size_t i = 0; i < kModes.size(); ++i) {
-                drawChip(*sb.body, r, float(i) * (cw + gap), cy, cw, 28.f, centerModeLabel(kModes[i]),
-                         lay.centerFocusedColumn == kModes[i], {HitAction::LayoutCenterSet, kModes[i]});
+            static constexpr array<pair<const char *, const char *>, 3> kModes = {{
+                {"never", "从不居中"},
+                {"on-overflow", "溢出居中"},
+                {"always", "始终居中"},
+            }};
+            float slidePos = 0.f;
+            if (lay.centerFocusedColumn == "on-overflow")
+                slidePos = 1.f;
+            else if (lay.centerFocusedColumn == "always")
+                slidePos = 2.f;
+            auto seg = ui_controls::buildSegmentedMode(*sb.body, r, 0.f, cy, w, kModes, slidePos, col.look, true, true);
+            for (size_t i = 0; i < 3; ++i) {
+                const auto &item = seg.items[i];
+                addAction(*sb.body, {item.x, item.y, item.w, item.h}, {HitAction::LayoutCenterSet, kModes[i].first},
+                          item.radius, item.hoverColor);
             }
-            cy += 36.f;
+            cy += seg.height + 8.f;
         }
 
         cy = drawToggleRow(*sb.body, r, cy, w, "焦点环 (focus-ring)", "高亮当前活动窗口外框", lay.focusRingEnabled,
@@ -706,9 +774,9 @@ struct SystemPage::Impl {
         }
 
         auto prune = [&](float cutY) {
-            erase_if(hits, [&](const HitRegion &hr) { return hr.rect.y >= originY && hr.rect.y >= cutY; });
+            erase_if(regions, [&](const HitRegion &hr) { return hr.rect.y >= originY && hr.rect.y >= cutY; });
         };
-        return shell.finishSection(sb, cy > 0.f ? cy - 2.f : 0.f, viewH, prune, originX, originY);
+        return shell.finishSection(sb, cy > 0.f ? max(0.f, cy - 6.f) : 0.f, viewH, prune, originX, originY);
     }
 
     float buildShortcutsSection(Node &parent, Renderer &r, float y, float viewH, string_view foldedQ,
@@ -725,88 +793,106 @@ struct SystemPage::Impl {
             }
         }
         const bool anyMatch = !filtering || matchFolded(foldedQ, "快捷键 校验 binds validate niri") || !visible.empty();
-        shell.setSectionSearchMatched(pageIdx, "shortcuts", anyMatch);
+        if (filtering)
+            shell.setSectionSearchMatched(pageIdx, "shortcuts", anyMatch);
         if (filtering && !anyMatch)
             return y;
 
-        string summary = snap.niriConfigValid ? (to_string(snap.shortcuts.size()) + " 项") : "配置有误";
-        optional<Color> sumCol = snap.niriConfigValid ? nullopt : optional<Color>(col.errorCol);
+        const string summary = snap.niriConfigValid ? (to_string(snap.shortcuts.size()) + " 项") : "配置有误";
+        const optional<Color> sumCol = snap.niriConfigValid ? nullopt : optional<Color>(col.errorCol);
         auto sb = shell.beginSection(parent, r, y, "shortcuts", "快捷键与校验", "icons/niri.svg", summary, sumCol,
-                                     false, true, originX, originY);
+                                     snap.niriConfigValid, true, originX, originY);
         const float w = kSectionW - 20.f;
         float cy = 0.f;
 
         // Niri validate status card
         {
             const Color accentC = snap.niriConfigValid ? col.greenCol : col.errorCol;
-            const float cardH = snap.niriConfigValid ? 72.f : 96.f;
-            auto *card = box(*sb.body, col.cardBg, 6.f);
+            const Color cardFill = snap.niriConfigValid ? col.cardBg : dangerSurface(col.look);
+            auto *msg = child<Label>(*sb.body);
+            msg->setFontSize(10.f);
+            msg->setFontFamily(monoFamily());
+            msg->setColor(col.secondary);
+            msg->setMaxWidth(w - 24.f);
+            msg->setMaxLines(snap.niriConfigValid ? 1 : 3);
+            msg->setText(snap.niriValidateOutput.empty() ? (snap.niriConfigValid ? "niri validate OK" : "配置校验失败")
+                                                         : snap.niriValidateOutput);
+            msg->setHitTestVisible(false);
+            msg->measure(r);
+
+            const float msgH = max(14.f, ceil(msg->height()));
+            const float cardH = 30.f + msgH + 46.f;
+            auto *card = box(*sb.body, cardFill, cardRadius);
             place(*card, 0.f, cy, w, cardH);
-            auto *bar = box(*sb.body, accentC, 2.f);
-            place(*bar, 0.f, cy, 4.f, cardH);
+            card->setZIndex(0);
+            auto *bar = box(*sb.body, accentC, 1.f);
+            place(*bar, 0.f, cy + 8.f, 3.f, max(1.f, cardH - 16.f));
+            bar->setZIndex(1);
 
             shell.drawLine(*sb.body, r, snap.niriConfigValid ? "Niri 配置校验通过" : "Niri 配置存在错误", 12.f,
-                           cy + 15.f, w - 24.f, 12.5f, FontWeight::SemiBold, false, accentC);
-            shell.drawMonoLine(*sb.body, r, snap.niriValidateOutput, 12.f, cy + 32.f, w - 24.f, 9.5f,
-                               FontWeight::Normal, true);
+                           cy + 16.f, w - 24.f, 13.f, FontWeight::SemiBold, false, accentC);
+            msg->setPosition(12.f, round(cy + 28.f));
+            msg->setZIndex(1);
 
-            const float bw = (w - 28.f) * 0.5f;
-            const float by = cy + cardH - 32.f;
-            drawCardButton(*sb.body, r, 12.f, by, bw, 24.f, "重新校验", {HitAction::NiriValidate});
-            drawCardButton(*sb.body, r, 16.f + bw, by, bw, 24.f, "重载配置", {HitAction::NiriReload});
+            const float bw = (w - 30.f) * 0.5f;
+            const float by = cy + cardH - 42.f;
+            drawActionBtn(*sb.body, r, 12.f, by, bw, "重新校验", "icons/check.svg", {HitAction::NiriValidate}, false,
+                          !snap.busy, snap.busy);
+            drawActionBtn(*sb.body, r, 18.f + bw, by, bw, "重载配置", "icons/refresh.svg", {HitAction::NiriReload},
+                          false, !snap.busy);
             cy += cardH + 8.f;
         }
 
         // Conflict filter bar
         if (snap.shortcutConflictCount > 0) {
-            drawChip(*sb.body, r, 0.f, cy, w, 28.f,
-                     "发现 " + to_string(snap.shortcutConflictCount) + " 条重复绑定 · " +
-                         (conflictsOnly ? "显示全部" : "仅看冲突"),
-                     conflictsOnly, {HitAction::ShortcutsConflictFilter});
-            cy += 34.f;
+            drawActionBtn(*sb.body, r, 0.f, cy, w,
+                          "发现 " + to_string(snap.shortcutConflictCount) + " 条重复绑定 · " +
+                              (conflictsOnly ? "显示全部" : "仅看冲突"),
+                          "", {HitAction::ShortcutsConflictFilter}, false, true, false, false, conflictsOnly);
+            cy += 42.f;
         }
 
         const size_t limit = (filtering || showAllShortcuts) ? visible.size() : min<size_t>(visible.size(), 30);
         for (size_t i = 0; i < limit; ++i) {
             const auto &sc = *visible[i];
-            const float rowH = 44.f;
-            auto *card = box(*sb.body, col.cardBg, 6.f);
-            place(*card, 0.f, cy, w, rowH);
-            if (sc.conflict) {
-                auto *mark = box(*sb.body, col.amberCol, 2.f);
-                place(*mark, 0.f, cy, 3.f, rowH);
-            }
-            shell.drawLine(*sb.body, r, sc.title, 12.f, cy + 15.f, w - 132.f, 12.f, FontWeight::Normal, false);
-            shell.drawMonoLine(*sb.body, r, sc.source + (sc.conflict ? " · 冲突" : ""), 12.f, cy + 31.f, w - 132.f,
-                               9.5f, FontWeight::Normal, !sc.conflict,
+            constexpr float rowH = 46.f;
+            place(*box(*sb.body, col.cardBg, cardRadius), 0.f, cy, w, rowH);
+            if (sc.conflict)
+                place(*box(*sb.body, col.amberCol, 1.f), 0.f, cy + 7.f, 3.f, rowH - 14.f);
+            shell.drawLine(*sb.body, r, sc.title, 12.f, cy + 16.f, w - 134.f, 12.f, FontWeight::Normal, false);
+            shell.drawMonoLine(*sb.body, r, sc.source + (sc.conflict ? " · 冲突" : ""), 12.f, cy + 32.f, w - 134.f,
+                               10.f, FontWeight::Normal, !sc.conflict,
                                sc.conflict ? optional<Color>(col.amberCol) : nullopt);
 
-            const float pillW = 108.f;
-            auto *pill = box(*sb.body, sc.conflict ? withAlpha(col.amberCol, 0.2f) : col.actionBg, 5.f);
-            place(*pill, w - pillW - 10.f, cy + 9.f, pillW, 26.f);
+            const float pillW = 110.f;
+            const Color pillFill =
+                sc.conflict ? blendColor(col.cardBg, col.amberCol, 0.18f) : col.look.track;
+            place(*box(*sb.body, pillFill, choiceRadius), w - pillW - 10.f, cy + 10.f, pillW, 26.f);
             auto *pl = label(*sb.body, sc.sequence, 10.f, sc.conflict ? col.amberCol : col.inkColor,
                              FontWeight::SemiBold);
-            pl->setMaxWidth(pillW - 8.f);
-            alignText(r, *pl, w - pillW * 0.5f - 10.f, cy + 22.f, true);
-            cy += rowH + 5.f;
+            pl->setFontFamily(monoFamily());
+            pl->setMaxWidth(pillW - 10.f);
+            alignText(r, *pl, w - pillW * 0.5f - 10.f, cy + 23.f, true);
+            cy += rowH + 6.f;
         }
 
         if (!filtering && !showAllShortcuts && visible.size() > limit) {
-            drawCardButton(*sb.body, r, 0.f, cy, w, 30.f,
-                           "展开全部快捷键（共 " + to_string(visible.size()) + " 条）",
-                           {HitAction::ShortcutsShowAll});
-            cy += 36.f;
+            drawActionBtn(*sb.body, r, 0.f, cy, w, "展开全部快捷键（共 " + to_string(visible.size()) + " 条）",
+                          "icons/chevron-down.svg", {HitAction::ShortcutsShowAll});
+            cy += 42.f;
         }
 
         auto prune = [&](float cutY) {
-            erase_if(hits, [&](const HitRegion &hr) { return hr.rect.y >= originY && hr.rect.y >= cutY; });
+            erase_if(regions, [&](const HitRegion &hr) { return hr.rect.y >= originY && hr.rect.y >= cutY; });
         };
-        return shell.finishSection(sb, cy > 0.f ? cy - 2.f : 0.f, viewH, prune, originX, originY);
+        return shell.finishSection(sb, cy > 0.f ? max(0.f, cy - 6.f) : 0.f, viewH, prune, originX, originY);
     }
 
     float build(Node &body, Renderer &r, float viewH, string_view foldedQ) {
-        hits.clear();
         col = shell.colors();
+        originX = 0.f;
+        buildOriginY = shell.topChromeHeight() - shell.scrollY();
+        originY = buildOriginY;
 
         auto *s = svc();
         if (!s) {
@@ -820,17 +906,20 @@ struct SystemPage::Impl {
 
         // Status feedback banner at top of page
         if (!snap.lastStatus.empty()) {
-            const float bh = 32.f;
+            constexpr float bh = 34.f;
             const Color c = snap.lastError ? col.errorCol : col.accent;
-            auto *banner = box(body, withAlpha(c, 0.14f), 6.f);
-            place(*banner, kSectionX, y, kSectionW, bh);
-            auto *bar = box(body, c, 2.f);
-            place(*bar, kSectionX, y, 3.f, bh);
-            shell.drawLine(body, r, snap.lastStatus, kSectionX + 12.f, y + bh * 0.5f, kSectionW - 24.f, 11.5f,
-                           FontWeight::Normal, false, c);
+            const Color banBg = snap.lastError ? dangerSurface(col.look) : blendColor(col.cardBg, col.accent, 0.14f);
+            auto *wrap = child<Node>(body);
+            place(*wrap, kSectionX, y, kSectionW, bh);
+            place(*box(*wrap, banBg, cardRadius), 0.f, 0.f, kSectionW, bh);
+            place(*box(*wrap, c, 1.f), 0.f, 6.f, 3.f, bh - 12.f);
+            shell.drawLine(*wrap, r, snap.lastStatus, 12.f, bh * 0.5f, kSectionW - 24.f, 12.f, FontWeight::Normal,
+                           false, c);
+            shell.registerWave(wrap, kSectionX, y);
             y += bh + 8.f;
         }
 
+        const float beforeSectionsY = y;
         const auto &order = shell.sectionOrder(pageIdx);
         for (const auto &secKey : order) {
             if (secKey == "portals")
@@ -845,7 +934,90 @@ struct SystemPage::Impl {
                 y = buildShortcutsSection(body, r, y, viewH, foldedQ, snap);
         }
 
+        if (!foldedQ.empty() && y == beforeSectionsY) {
+            auto *el1 = label(body, "无匹配项", 14.f, col.inkColor, FontWeight::SemiBold);
+            alignText(r, *el1, kContentW * 0.5f, y + 64.f, true);
+            auto *el2 = label(body, "尝试其他关键词或切换范围", 12.f, col.secondary, FontWeight::Normal);
+            alignText(r, *el2, kContentW * 0.5f, y + 88.f, true);
+            return max(y + 120.f, viewH);
+        }
+
         return max(y, 0.f);
+    }
+
+    void clearOverlayNodes() {
+        previousRegions = std::move(regions);
+        regions.clear();
+    }
+
+    void onAfterRebuild() {
+        const float nextOy = shell.topChromeHeight() - shell.scrollY();
+        const float deltaY = nextOy - buildOriginY;
+        if (fabsf(deltaY) > 0.01f) {
+            for (auto &reg : regions)
+                reg.rect.y += deltaY;
+        }
+        for (auto &old : previousRegions) {
+            if (!old.level.current && !old.level.to)
+                continue;
+            auto it = ranges::find(regions, old.action, &HitRegion::action);
+            if (it != regions.end())
+                it->level = old.level;
+        }
+        previousRegions.clear();
+
+        if (!pendingFocusSection.empty()) {
+            const string sec = exchange(pendingFocusSection, {});
+            shell.scrollToSection(sec, true);
+        }
+    }
+
+    const HitRegion *hitAt(float contentX, float topChromeH) const {
+        if (px < contentX || px >= contentX + kContentW || py < topChromeH || py >= float(shell.height()))
+            return nullptr;
+        const float lx = px - contentX;
+        const float ly = py;
+        for (auto it = regions.rbegin(); it != regions.rend(); ++it) {
+            if (it->rect.contains(lx, ly))
+                return &(*it);
+        }
+        return nullptr;
+    }
+
+    void updateOverlays(float topChromeH, float /*viewH*/, bool &movingOut) {
+        if (shell.activePageIndex() != pageIdx)
+            return;
+        const float cx = shell.contentNode() ? shell.contentNode()->x() : 0.f;
+        const auto *hovered = shell.inCrossPageSearch() ? nullptr : hitAt(cx, topChromeH);
+        const bool closing = shell.isClosing();
+        const bool red = col.reduce;
+
+        for (auto &reg : regions) {
+            reg.level.target(hovered == &reg ? 1.f : 0.f);
+            movingOut |= reg.level.advance(fast, red);
+            if (reg.hover)
+                reg.hover->setOpacity(reg.level.current);
+            if (reg.pressNode) {
+                reg.pressT.target(!red && pressed == reg.action ? .985f : 1.f);
+                movingOut |= reg.pressT.advance(fast, red);
+                reg.pressNode->setScale(reg.pressT.current);
+            }
+            if (reg.toggleSw.track && !reg.toggleChecked)
+                ui_controls::syncSwitch(reg.toggleSw, reg.toggleX, reg.toggleY, false, col.look, reg.level.current);
+            if (!red && !closing && flash == reg.action && elapsed(flashStart) < clickFlashDuration) {
+                if (!reg.pulse.wash && reg.overlay) {
+                    reg.pulse.mount(*reg.overlay, col.look, reg.radius);
+                    if (reg.pulse.bleed)
+                        reg.pulse.bleed->setZIndex(5);
+                    if (reg.pulse.wash)
+                        reg.pulse.wash->setZIndex(5);
+                }
+                reg.pulse.start = flashStart;
+                movingOut |= reg.pulse.draw(reg.hover->x(), reg.hover->y(), reg.rect.w, reg.rect.h);
+            } else if (reg.pulse.start) {
+                reg.pulse.cancel();
+            }
+        }
     }
 
     void invokeAction(const HitAction &a) {
@@ -895,8 +1067,8 @@ struct SystemPage::Impl {
         case HitAction::OutputPosStep: {
             for (const auto &o : snap.outputs) {
                 if (o.name == a.key) {
-                    int nx = (a.extra == "x") ? a.intVal : o.logicalX;
-                    int ny = (a.extra == "y") ? a.intVal : o.logicalY;
+                    const int nx = (a.extra == "x") ? a.intVal : o.logicalX;
+                    const int ny = (a.extra == "y") ? a.intVal : o.logicalY;
                     s->applyOutputPosition(a.key, nx, ny);
                     break;
                 }
@@ -1048,16 +1220,19 @@ string SystemPage::badge() const {
 }
 
 vector<BottomAction> SystemPage::bottomActions() const {
+    auto *s = d->svc();
+    const bool busy = s && s->snapshot().busy;
+    const bool invalid = s && !s->snapshot().niriConfigValid;
     return {
-        {"refresh", "icons/reboot.svg", "刷新状态", false, false,
+        {"refresh", "icons/refresh.svg", busy ? "正在刷新…" : "刷新状态", busy, busy,
          [this] {
-             if (auto *s = d->svc())
-                 s->refresh();
+             if (auto *svcPtr = d->svc())
+                 svcPtr->refresh();
          }},
-        {"validate", "icons/check.svg", "校验 Niri", false, false,
+        {"validate", "icons/check.svg", "校验 Niri", invalid, false,
          [this] {
-             if (auto *s = d->svc())
-                 s->validateNiriConfig();
+             if (auto *svcPtr = d->svc())
+                 svcPtr->validateNiriConfig();
          }},
     };
 }
@@ -1066,14 +1241,43 @@ float SystemPage::build(Node &body, Renderer &r, float viewH, string_view folded
     return d->build(body, r, viewH, foldedQuery);
 }
 
+void SystemPage::clearOverlayNodes() { d->clearOverlayNodes(); }
+void SystemPage::onAfterRebuild() { d->onAfterRebuild(); }
+void SystemPage::updateOverlays(float topChromeH, float viewH, bool &moving) {
+    d->updateOverlays(topChromeH, viewH, moving);
+}
+
+void SystemPage::onSectionCollapsed(string_view secKey) {
+    if (secKey == "portals")
+        d->expandedPortalIface.clear();
+    else if (secKey == "displays")
+        d->modePickerOpen = false;
+    else if (secKey == "input")
+        d->cursorPickerOpen = false;
+}
+
+bool SystemPage::hasDropdownOpen() const {
+    return d->modePickerOpen || d->cursorPickerOpen || !d->expandedPortalIface.empty();
+}
+
+void SystemPage::dismissDropdown() {
+    if (!hasDropdownOpen())
+        return;
+    d->modePickerOpen = false;
+    d->cursorPickerOpen = false;
+    d->expandedPortalIface.clear();
+    d->shell.markDirty();
+}
+
 void SystemPage::onOpen() {
     if (auto *s = d->svc())
         s->refresh();
 }
 
 void SystemPage::onClose() {
-    d->hoveredAction.reset();
-    d->pressedAction.reset();
+    d->px = d->py = -1.f;
+    d->pressed.reset();
+    d->flash.reset();
 }
 
 void SystemPage::onLookChanged(const SidebarColors &colors) {
@@ -1159,52 +1363,38 @@ vector<SearchHit> SystemPage::searchHits(string_view foldedQuery) const {
 
 void SystemPage::focusSection(string_view sectionKey) {
     d->shell.ensureSectionExpanded(d->pageIdx, sectionKey, true);
-    d->shell.scrollToSection(sectionKey, true);
+    d->pendingFocusSection = string(sectionKey);
+    d->shell.markDirty();
 }
 
-bool SystemPage::handlePointer(const PointerEvent &e, float contentX, float topChromeH, float viewH) {
+bool SystemPage::handlePointer(const PointerEvent &e, float contentX, float topChromeH, float /*viewH*/) {
     using P = PointerEvent::Type;
-    const float lx = e.sx - contentX;
-    const float ly = e.sy - topChromeH + d->shell.scrollY();
-    const bool inView = (lx >= 0.f && lx <= kContentW && e.sy >= topChromeH && e.sy <= topChromeH + viewH);
-
-    auto hitAt = [&]() -> const HitRegion * {
-        if (!inView)
-            return nullptr;
-        for (auto it = d->hits.rbegin(); it != d->hits.rend(); ++it) {
-            if (it->rect.contains(lx, ly))
-                return &(*it);
-        }
-        return nullptr;
-    };
+    d->px = e.sx;
+    d->py = e.sy;
 
     if (e.type == P::Motion || e.type == P::Enter) {
-        const auto *h = hitAt();
-        optional<HitAction> nextHov = h ? optional<HitAction>(h->action) : nullopt;
-        if (nextHov != d->hoveredAction) {
-            d->hoveredAction = nextHov;
-            for (auto &hr : d->hits) {
-                if (hr.hover) {
-                    const bool active = (d->hoveredAction && *d->hoveredAction == hr.action);
-                    hr.hover->setFill(active ? hr.hoverColor : hr.baseColor);
-                }
-            }
-        }
-        return h != nullptr;
+        d->shell.requestUpdate();
+        return d->hitAt(contentX, topChromeH) != nullptr;
     }
 
     if (e.type == P::Button && e.button == BTN_LEFT) {
-        const auto *h = hitAt();
+        const auto *h = d->hitAt(contentX, topChromeH);
         if (e.pressed) {
-            d->pressedAction = h ? optional<HitAction>(h->action) : nullopt;
+            d->pressed = h ? optional<HitAction>(h->action) : nullopt;
+            d->shell.requestUpdate();
             return h != nullptr;
         }
-        const bool match = (h && d->pressedAction && *d->pressedAction == h->action);
-        d->pressedAction.reset();
+        const bool match = (h && d->pressed && *d->pressed == h->action);
+        d->pressed.reset();
         if (match) {
-            d->invokeAction(h->action);
+            const HitAction act = h->action;
+            d->flash = act;
+            d->flashStart = micros();
+            d->shell.requestUpdate();
+            d->invokeAction(act);
             return true;
         }
+        d->shell.requestUpdate();
     }
     return false;
 }
@@ -1214,12 +1404,9 @@ bool SystemPage::handleKey(const KeyboardEvent &) {
 }
 
 void SystemPage::onPointerLeave() {
-    d->hoveredAction.reset();
-    d->pressedAction.reset();
-    for (auto &hr : d->hits) {
-        if (hr.hover)
-            hr.hover->setFill(hr.baseColor);
-    }
+    d->px = d->py = -1.f;
+    d->pressed.reset();
+    d->shell.requestUpdate();
 }
 
 } // namespace sidebar

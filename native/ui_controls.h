@@ -85,6 +85,15 @@ inline Node *addSpinner(Node &parent, float x, float y, float size, const Look &
     return sp;
 }
 
+inline void recolorSpinner(Node *sp, const Look &look) {
+    if (!sp || sp->children().size() < 2)
+        return;
+    if (auto *ringBg = dynamic_cast<Box *>(sp->children()[0].get()))
+        ringBg->setBorder(withAlpha(look.accent, .28f), 1.8f);
+    if (auto *dot = dynamic_cast<Box *>(sp->children()[1].get()))
+        dot->setFill(look.accent);
+}
+
 struct ToggleCardResult {
     Node *row = nullptr;
     SwitchHandles sw;

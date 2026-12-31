@@ -790,15 +790,11 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look,
                                : "将 OCR 引擎切换为「自定义命令」后可用",
             "ocr custom command rapidocr paddleocr 自定义 命令");
 
-    const NativePalette *palette = context.palette;
     Json colors = Json::array();
     // Mirror LazerTheme.qml's 5-level surface ladder and slider/reset roles:
     //   rail < control/search < card < panel < section
-    const bool adapted = palette && palette->adapt && palette->valid;
-    const bool light = palette ? palette->light : look.light;
     const Color sectionC = look.section;
-    const Color navC = adapted ? withAlpha(palette->onSurfaceVariant, .72f)
-                               : (light ? withAlpha(look.muted, .72f) : lazer::inactive);
+    const Color navC = look.inactive;
     const Color warningC = look.warning;
     const Color toggleOffC = look.toggleOff;
     const Color trackC = look.track;

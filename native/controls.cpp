@@ -1395,7 +1395,6 @@ class Flyout final : public Surface {
         if (host.config.screenshot.ocrEnabled)
             items.push_back({"ocr", "文字识别 (OCR)", "框选并提取文字", "text-recognition"});
         items.push_back({"color", "屏幕取色", "像素放大镜", "color-picker"});
-        items.push_back({"settings", "截图设置", "输出 / OCR 配置", "settings"});
 
         constexpr float w = 248.f;
         constexpr float rowH = 38.f;
@@ -1413,8 +1412,8 @@ class Flyout final : public Surface {
             g->setHitTestVisible(false);
             g->measure(r);
             g->setPosition(18.f, round(y + (rowH - g->height()) * 0.5f));
-            line(*bodyLayer, r, it.title, 42.f, y + 13.f, 188.f, 12.5f, FontWeight::SemiBold);
-            line(*bodyLayer, r, it.hint, 42.f, y + 27.f, 188.f, 10.5f, FontWeight::Normal, true);
+            line(*bodyLayer, r, it.title, 42.f, y + 13.f, 188.f, 12.f, FontWeight::SemiBold);
+            line(*bodyLayer, r, it.hint, 42.f, y + 27.f, 188.f, 11.f, FontWeight::Normal, true);
             y += rowH + gap;
         }
     }
@@ -1965,7 +1964,6 @@ class Flyout final : public Surface {
             resetCtxMenuState();
         }
         const bool hasWidget = !owner.instanceKey.empty() && !owner.key.empty();
-        const bool hasSettings = hasWidget && hasWidgetSettings(owner.key);
         const bool inlineSettings = hasWidget && hasInlineWidgetControls(owner.key);
         const bool layoutMode = host.isLayoutMode ? host.isLayoutMode() : false;
         const auto *def = hasWidget ? widgetDefinition(owner.key) : nullptr;
@@ -1991,12 +1989,10 @@ class Flyout final : public Surface {
         if (hasWidget) {
             rootRows.push_back({"move", "移动小组件", "lazer:widget-move.svg", "chevron", 0, true, false,
                                 {Action::CtxPage, 1, Audio::Output, 0, "move"}});
-            Action settingsAct = inlineSettings
-                                     ? Action{Action::CtxPage, 1, Audio::Output, 0, "widget-settings"}
-                                     : Action{Action::ContextAction, owner.section, Audio::Output,
-                                              uint32_t(max(0, owner.index)), "open-settings"};
-            rootRows.push_back({"settings", "小组件设置", "lazer:settings.svg", "chevron", 1, hasSettings, false,
-                                std::move(settingsAct)});
+            if (inlineSettings) {
+                rootRows.push_back({"settings", "小组件设置", "lazer:settings.svg", "chevron", 1, true, false,
+                                    {Action::CtxPage, 1, Audio::Output, 0, "widget-settings"}});
+            }
         }
         rootRows.push_back({"add", "添加小组件", "lazer:widget-add.svg", "chevron", 1, true, false,
                             {Action::CtxPage, 1, Audio::Output, 0, "add-widget"}});
@@ -2008,12 +2004,6 @@ class Flyout final : public Surface {
         rootRows.push_back({"shell", "桌面设置", "lazer:desktop.svg", "", 2, true, false,
                             {Action::ContextAction, owner.section, Audio::Output, uint32_t(max(0, owner.index)),
                              "shell-settings"}});
-        rootRows.push_back({"wallpaper", "壁纸切换", "lazer:wallpaper.svg", "", 2, true, false,
-                            {Action::ContextAction, owner.section, Audio::Output, uint32_t(max(0, owner.index)),
-                             "wallpaper-switcher"}});
-        rootRows.push_back({"system", "系统管理", "lazer:control-center.svg", "", 2, true, false,
-                            {Action::ContextAction, owner.section, Audio::Output, uint32_t(max(0, owner.index)),
-                             "system-control"}});
 
         int secIdx = owner.section, slotIdx = owner.index;
         if (hasWidget && !host.config.managed) {
@@ -4118,11 +4108,8 @@ class Flyout final : public Surface {
             wl_output *out = targetOutput();
             const string act = a.key;
             host.dismissPopups(true);
-            if (act == "settings") {
-                host.openLeftSidebar("settings", -1, out);
-            } else if (host.onScreenshotAction) {
+            if (host.onScreenshotAction)
                 host.onScreenshotAction(act, out);
-            }
             break;
         }
         case Action::LidToggle:
@@ -4358,16 +4345,6 @@ class Flyout final : public Surface {
                 if (a.key == "shell-settings" || a.key == "open-settings") {
                     hide();
                     host.openLeftSidebar("settings", -1, output);
-                    break;
-                }
-                if (a.key == "wallpaper-switcher") {
-                    hide();
-                    host.openLeftSidebar("wallpaper", -1, output);
-                    break;
-                }
-                if (a.key == "system-control") {
-                    hide();
-                    host.openLeftSidebar("system", -1, output);
                     break;
                 }
                 if (a.key == "remove") {
@@ -5993,13 +5970,7 @@ void Controls::click(Control c, float x, uint32_t button, wl_output *output) {
         return;
     }
     if (c.type == Control::Settings) {
-        if (config.managed) {
-            dismiss();
-            if (onOpenPreferences)
-                onOpenPreferences();
-        } else {
-            openLeftSidebar("settings", -1, output);
-        }
+        openLeftSidebar("settings", -1, output);
         return;
     }
     if (c.type == Control::Screenshot) {

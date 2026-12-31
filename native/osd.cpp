@@ -26,6 +26,64 @@ const char *kindName(OsdKind kind) {
     }
     return "unknown";
 }
+
+// Mount crisp Lazer SVG icons for all built-in OSD states, falling back to Glyph
+// only for arbitrary custom IPC icon names without a matching SVG asset.
+Node *mountOsdIcon(Node &parent, Renderer &r, string_view name, float size, Color tint, float &outW, float &outH) {
+    auto useBarSvg = [&](const char *file) -> Node * {
+        auto *img = barSvg(parent, r, file, size, tint);
+        outW = size;
+        outH = size;
+        return img;
+    };
+    auto useLazerSvg = [&](const char *file) -> Node * {
+        auto *img = svg(parent, r, file, size, tint);
+        outW = size;
+        outH = size;
+        return img;
+    };
+
+    if (name == "volume-off" || name == "volume-x" || name == "volume-muted")
+        return useBarSvg("volume-muted.svg");
+    if (name == "volume" || name == "volume-2" || name == "volume-3")
+        return useBarSvg("volume.svg");
+    if (name == "sun" || name == "sun-high" || name == "sun-low" || name == "brightness" || name == "brightness-up" ||
+        name == "brightness-down")
+        return useBarSvg("brightness.svg");
+    if (name == "bolt" || name == "flame")
+        return useBarSvg("power-bolt.svg");
+    if (name == "leaf" || name == "gauge")
+        return useLazerSvg("power.svg");
+    if (name == "bell")
+        return useLazerSvg("bell.svg");
+    if (name == "bell-off")
+        return useLazerSvg("bell-off.svg");
+    if (name == "bluetooth" || name == "bluetooth-off")
+        return useBarSvg("bluetooth.svg");
+    if (name == "wifi" || name == "wifi-off")
+        return useBarSvg("wifi.svg");
+    if (name == "music")
+        return useLazerSvg("music.svg");
+    if (name == "player-play")
+        return useLazerSvg("play.svg");
+    if (name == "player-pause")
+        return useLazerSvg("pause.svg");
+    if (name == "keyboard")
+        return useLazerSvg("keyboard.svg");
+    if (name == "lock")
+        return useLazerSvg("lock.svg");
+    if (name == "screenshot")
+        return useLazerSvg("screenshot.svg");
+
+    auto *g = child<Glyph>(parent);
+    g->setGlyph(name.empty() ? "info-circle" : name);
+    g->setGlyphSize(size);
+    g->setColor(tint);
+    g->measure(r);
+    outW = g->width();
+    outH = g->height();
+    return g;
+}
 } // namespace
 
 OsdContent OsdContent::custom(string icon, string value, optional<float> progress, bool inactive) {
@@ -122,16 +180,18 @@ void OsdOverlay::show(const OsdContent &next) {
     if (!role)
         return;
     const bool sameKind = hasShown && content.kind == next.kind && content.showProgress == next.showProgress;
+    const bool progressChanged = sameKind && next.showProgress && fabs(next.progress - content.progress) > 0.001f;
     const string nextIcon = next.icon.empty() ? (next.showProgress ? "volume" : "info-circle") : next.icon;
     const bool iconChanged = hasShown && !finished && !currentIconName.empty() && currentIconName != nextIcon;
-    reduce = host.hostLook ? host.hostLook->reduce : reducedMotion();
+    reduce = (host.hostLook && host.hostLook->reduce) || reducedMotion();
 
     if (iconChanged && !reduce) {
-        const Look curLook =
-            host.hostLook.value_or(fallbackLook(host.light, host.config.flashGlow && !host.suppressEffects));
+        Look curLook = host.hostLook.value_or(fallbackLook(host.light, host.config.flashGlow && !host.suppressEffects));
+        if (!host.config.flashGlow || host.suppressEffects)
+            curLook.halo = curLook.tickHalo = transparent;
         prevIconName = currentIconName;
         prevIconColor = content.inactive ? curLook.inactive : (content.overLimit ? curLook.warning : curLook.ink);
-        prevIconSize = content.showProgress ? 20.f : 19.f;
+        prevIconSize = 18.f;
         prevIconActive = true;
         iconFadeTween.jump(0.f);
         iconFadeTween.target(1.f);
@@ -151,26 +211,18 @@ void OsdOverlay::show(const OsdContent &next) {
     else
         progressTween.target(clampedProgress);
 
-    if (reduce) {
-        openSpring.jump(1.f);
-        closeTween.jump(1.f);
-    } else if (!hasShown || finished) {
-        openSpring.jump(0.f);
-        openSpring.target(1.f, springWindowOpen);
-        closeTween.jump(1.f);
-    } else if (closing) {
-        // Reverse smoothly from current exit position back up with window-open spring.
-        openSpring.jump(closeTween.current);
-        openSpring.target(1.f, springWindowOpen);
-        closeTween.jump(1.f);
-    }
+    if (progressChanged && !reduce)
+        fillPulse.restart(false);
 
+    const bool reopenPulse = !hasShown || finished || closing || !sameKind;
     hasShown = true;
     closing = false;
     finished = false;
     hideAtUs = micros() + kHoldUs;
     applyAnchorAndMargin();
     dirty = true;
+    if (pill.host && reopenPulse)
+        pill.pulse(reduce);
     trace("osd_show", "kind=%s icon=%s value=%s progress=%.2f bar=%d over=%d inactive=%d", kindName(content.kind),
           content.icon.c_str(), content.value.c_str(), content.progress, content.showProgress ? 1 : 0,
           content.overLimit ? 1 : 0, content.inactive ? 1 : 0);
@@ -181,21 +233,18 @@ void OsdOverlay::hide(bool immediate) {
     if (finished)
         return;
     hideAtUs = 0;
-    reduce = host.hostLook ? host.hostLook->reduce : reducedMotion();
+    reduce = (host.hostLook && host.hostLook->reduce) || reducedMotion();
     if (immediate || reduce) {
         closing = true;
         finished = true;
-        openSpring.jump(0.f);
-        closeTween.jump(0.f);
+        fillPulse.cancel();
+        pill.hide(true);
         trace("osd_hide", "immediate=1");
         return;
     }
     if (!closing) {
         closing = true;
-        const float startP = unit(openSpring.clamped());
-        openSpring.jump(startP);
-        closeTween.jump(startP);
-        closeTween.target(0.f);
+        pill.hide(false);
         trace("osd_hide", "immediate=0");
         requestUpdate();
     }
@@ -216,27 +265,28 @@ void OsdOverlay::tick() {
 
 void OsdOverlay::rebuild(Renderer &r) {
     dirty = false;
-    if (card)
-        root.removeChild(card);
-    card = nullptr;
-    shadow = nullptr;
-    bg = nullptr;
-    accentBar = nullptr;
-    iconNode = nullptr;
-    prevIconNode = nullptr;
-    contentClip = nullptr;
-    track = nullptr;
-    fill = nullptr;
-
     root.setSize(kSurfW, kSurfH);
     look = host.hostLook.value_or(fallbackLook(host.light, host.config.flashGlow && !host.suppressEffects));
+    if (!host.config.flashGlow || host.suppressEffects)
+        look.halo = look.tickHalo = transparent;
     reduce = look.reduce || reducedMotion();
 
     const Color accentTone = content.inactive ? look.inactive : (content.overLimit ? look.warning : look.accent);
     const Color iconTone = content.inactive ? look.inactive : (content.overLimit ? look.warning : look.ink);
     const Color textTone = content.inactive ? look.muted : (content.overLimit ? look.warning : look.ink);
-    const Color borderTone = withAlpha(look.ink, look.light ? 0.11f : 0.12f);
-    const Color shadowTone = rgba(0.f, 0.f, 0.f, look.light ? 0.16f : 0.42f);
+
+    if (!pill.host)
+        pill.mount(root, look, accentTone);
+    else
+        pill.restyle(look, accentTone);
+
+    while (!pill.content->children().empty())
+        pill.content->removeChild(pill.content->children().back().get());
+    iconNode = nullptr;
+    prevIconNode = nullptr;
+    track = nullptr;
+    fill = nullptr;
+    fillPulse = {};
 
     cardH = content.showProgress ? kValueCardH : kStatusCardH;
 
@@ -248,129 +298,62 @@ void OsdOverlay::rebuild(Renderer &r) {
             statusText = !content.value.empty() ? content.value : content.label;
     }
 
-    card = child<Node>(root);
-    card->setHitTestVisible(false);
-
-    shadow = child<RectNode>(*card);
-    shadow->setStyle({.fill = shadowTone, .radius = cardRadius, .softness = 12.f, .outerShadow = true});
-    shadow->setZIndex(-2);
-
-    bg = box(*card, withAlpha(look.surface, 0.94f), cardRadius);
-    bg->setBorder(borderTone, 1.f);
-    bg->setZIndex(-1);
-
-    accentBar = box(*card, accentTone, 1.5f);
-    accentBar->setZIndex(1);
-
-    auto *icon = child<Glyph>(*card);
-    icon->setGlyph(currentIconName.empty() ? (content.showProgress ? "volume" : "info-circle") : currentIconName);
-    icon->setGlyphSize(content.showProgress ? 20.f : 19.f);
-    icon->setColor(iconTone);
-    icon->measure(r);
-    iconNode = icon;
-    iconW = icon->width();
-    iconH = icon->height();
+    const string iconName = currentIconName.empty() ? (content.showProgress ? "volume" : "info-circle") : currentIconName;
+    iconNode = mountOsdIcon(*pill.content, r, iconName, 18.f, iconTone, iconW, iconH);
     iconNode->setZIndex(2);
 
     if (prevIconActive && !prevIconName.empty()) {
-        auto *prevIcon = child<Glyph>(*card);
-        prevIcon->setGlyph(prevIconName);
-        prevIcon->setGlyphSize(prevIconSize);
-        prevIcon->setColor(prevIconColor);
-        prevIcon->measure(r);
-        prevIconNode = prevIcon;
-        prevIconW = prevIcon->width();
-        prevIconH = prevIcon->height();
+        prevIconNode = mountOsdIcon(*pill.content, r, prevIconName, prevIconSize, prevIconColor, prevIconW, prevIconH);
         prevIconNode->setZIndex(2);
     }
 
-    contentClip = child<Node>(*card);
-    contentClip->setClipChildren(true);
-    contentClip->setHitTestVisible(false);
-    contentClip->setZIndex(2);
-
     if (content.showProgress) {
         targetW = kValueCardW;
-        iconCenterX = 29.f;
+        iconCenterX = 27.f;
 
         const float barY = round((cardH - kBarH) * 0.5f);
-        track = box(*contentClip, look.track, kBarH * 0.5f);
+        track = box(*pill.content, look.track, kBarH * 0.5f);
         place(*track, kBarX, barY, kBarW, kBarH);
 
-        fill = box(*contentClip, accentTone, kBarH * 0.5f);
+        fill = box(*pill.content, accentTone, kBarH * 0.5f);
         const float fillW = kBarW * unit(progressTween.current);
         place(*fill, kBarX, barY, fillW, kBarH);
         fill->setVisible(fillW > 0.5f);
 
-        auto *val = label(*contentClip, content.value, 13.f, textTone, FontWeight::SemiBold);
+        auto tickLook = look;
+        tickLook.wash = look.tick;
+        tickLook.halo = look.tickHalo;
+        fillPulse.mount(*pill.content, tickLook, kBarH * 0.5f, true);
+        if (fillPulse.bleed)
+            fillPulse.bleed->setZIndex(3);
+        if (fillPulse.wash)
+            fillPulse.wash->setZIndex(3);
+
+        auto *val = label(*pill.content, content.value, 13.f, textTone, FontWeight::SemiBold);
+        val->setFontFamily(host.config.monoFontFamily.empty() ? "monospace" : host.config.monoFontFamily);
         val->setMaxWidth(kValueColW);
         val->setEllipsize(TextEllipsize::End);
         val->measure(r);
         const float rightEdge = targetW - kRightPad;
         val->setPosition(round(rightEdge - val->width()), round(cardH * 0.5f - val->height() * 0.5f));
     } else {
-        auto *val = label(*contentClip, statusText, 13.5f, textTone, FontWeight::Medium);
+        auto *val = label(*pill.content, statusText, 13.f, textTone, FontWeight::SemiBold);
         val->setMaxWidth(kStatusMaxW - 64.f);
         val->setEllipsize(TextEllipsize::End);
         val->measure(r);
 
-        targetW = clamp(round(46.f + val->width() + 20.f), kStatusMinW, kStatusMaxW);
-        iconCenterX = 28.f;
+        targetW = clamp(round(46.f + val->width() + 18.f), kStatusMinW, kStatusMaxW);
+        iconCenterX = 27.f;
         val->setPosition(46.f, round(cardH * 0.5f - val->height() * 0.5f));
     }
 
-    if (reduce || widthTween.to <= 0.f || openSpring.clamped() < 0.05f)
-        widthTween.jump(targetW);
-    else
-        widthTween.target(targetW);
+    if (!closing)
+        pill.show(targetW, cardH, reduce, !pill.hasShown);
 }
 
 void OsdOverlay::applyGeometry() {
-    if (!card)
+    if (!pill.host)
         return;
-
-    const float curW = round(widthTween.current > 0.f ? widthTween.current : targetW);
-    const bool top = isTop();
-    const float restY = top ? round(kEdgeGap) : round(kSurfH - kEdgeGap - cardH);
-    const float hiddenY = top ? (-cardH - 16.f) : (kSurfH + 16.f);
-    const float travelPx = hiddenY - restY;
-
-    float sx = 1.f, sy = 1.f;
-    float curY = restY;
-    if (!reduce) {
-        if (closing) {
-            const float p = unit(closeTween.current);
-            const float s = max(0.01f, lerp(kScale0, 1.f, p));
-            sx = s;
-            sy = s;
-            curY = round(restY + travelPx * (1.f - p));
-        } else {
-            const float geo = openSpring.current;
-            const float cp = openSpring.clamped();
-            auto [wsx, wsy] = windowOpenScale(geo, cp, kScale0);
-            sx = wsx;
-            sy = wsy;
-            curY = round(restY + travelPx * (1.f - geo));
-        }
-    }
-
-    const float curX = round((kSurfW - curW) * 0.5f);
-    place(*card, curX, curY, curW, cardH);
-    card->setTransformOrigin(curW * 0.5f, cardH * (top ? 0.20f : 0.80f));
-    card->setScale(sx, sy);
-    card->setOpacity(1.f);
-
-    if (shadow)
-        place(*shadow, 0.f, 2.f, curW, cardH);
-    if (bg)
-        place(*bg, 0.f, 0.f, curW, cardH);
-
-    if (accentBar) {
-        const float barH = content.showProgress ? 22.f : 20.f;
-        place(*accentBar, 6.f, round((cardH - barH) * 0.5f), 3.f, barH);
-        accentBar->setOpacity(1.f);
-        accentBar->setVisible(true);
-    }
 
     const float iconAlpha = prevIconActive ? unit(iconFadeTween.current) : 1.f;
     if (iconNode) {
@@ -383,11 +366,12 @@ void OsdOverlay::applyGeometry() {
         prevIconNode->setVisible(prevIconActive && (1.f - iconAlpha) > 0.01f);
     }
 
-    if (contentClip) {
-        place(*contentClip, 0.f, 0.f, curW, cardH);
-        contentClip->setOpacity(1.f);
-        contentClip->setVisible(true);
-    }
+    const bool top = isTop();
+    const float restY = top ? round(kEdgeGap) : round(kSurfH - kEdgeGap - cardH);
+    const float edgeY = top ? 0.f : kSurfH;
+    moving |= pill.advanceAndLayout(kSurfW * 0.5f, restY, reduce, edgeY, top);
+    if (closing && !pill.open)
+        finished = true;
 }
 
 void OsdOverlay::prepare() {
@@ -396,15 +380,6 @@ void OsdOverlay::prepare() {
         rebuild(renderTarget().renderer());
 
     moving = false;
-    if (closing) {
-        moving |= closeTween.advance(kExitMs, reduce, Ease::InQuad);
-        if (!moving && closeTween.current <= 0.001f)
-            finished = true;
-    } else {
-        moving |= openSpring.advance(reduce);
-        moving |= widthTween.advance(kWidthSwitchMs, reduce, Ease::OutQuint);
-    }
-
     if (prevIconActive) {
         const bool iconMoving = iconFadeTween.advance(kIconCrossfadeMs, reduce, Ease::OutQuint);
         moving |= iconMoving;
@@ -413,11 +388,15 @@ void OsdOverlay::prepare() {
     }
 
     if (content.showProgress) {
-        moving |= progressTween.advance(kProgressMs, reduce, Ease::OutCubic);
+        moving |= progressTween.advance(kProgressMs, reduce, Ease::OutQuint);
         if (fill) {
             const float fillW = kBarW * unit(progressTween.current);
             fill->setSize(fillW, kBarH);
             fill->setVisible(fillW > 0.5f);
+            if (!closing && !reduce && fillW > 0.5f)
+                moving |= fillPulse.draw(fill->x(), fill->y(), fillW, kBarH, true, look.light);
+            else
+                fillPulse.cancel();
         }
     }
 

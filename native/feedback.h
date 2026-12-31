@@ -40,10 +40,10 @@ struct Look {
         track = light ? railInk : qtLighter(hoverFill, 1.15f);
         sliderThumb = light ? qtDarker(accent, 1.15f) : qtLighter(accent, 1.35f);
         rowHover = light ? hoverWash : qtLighter(hoverFill, 1.25f);
-        controlSurface = light ? blendColor(face, hex("#FFFFFF"), 0.06f) : qtDarker(surface, 1.05f);
+        controlSurface = light ? blendColor(face, hex("#FFFFFF"), 0.06f) : blendColor(surface, face, 0.5f);
         toggleOff = light ? railInk : track;
-        resetSurface = light ? blendColor(accent, hex("#FFFFFF"), 0.72f) : hex("#302A42");
-        resetHover = light ? blendColor(accent, hex("#FFFFFF"), 0.64f) : hex("#403653");
+        resetSurface = light ? blendColor(accent, hex("#FFFFFF"), 0.72f) : blendColor(surface, accent, 0.22f);
+        resetHover = light ? blendColor(accent, hex("#FFFFFF"), 0.64f) : blendColor(surface, accent, 0.34f);
         error = light ? hex("#CC3355") : hex("#FFB4AB");
         warning = light ? hex("#966D12") : hex("#F0C078");
         success = light ? hex("#5A8500") : hex("#88B300");
@@ -85,6 +85,11 @@ inline Color panelSurface(const Look &look) {
 }
 inline Color actionSurface(const Look &look) {
     return look.light ? blendColor(hex("#FFFFFF"), look.accent, .105f) : blendColor(look.face, look.accent, .16f);
+}
+// Recessed/tinted action button surface for buttons nested inside a look.face card,
+// preserving clear contrast on light look.face cards while staying identical to actionSurface in dark mode.
+inline Color inlineActionSurface(const Look &look) {
+    return look.light ? blendColor(look.track, look.accent, .08f) : actionSurface(look);
 }
 inline Color actionHoverVeil(const Look &look) {
     return look.light ? withAlpha(blendColor(look.accent, look.ink, .32f), .24f)
@@ -154,7 +159,7 @@ inline Look fallbackLook(bool light, bool glowEnabled = true) {
         l.gold = qtDarker(hex("#FFD000"), 1.85f);
         l.onPrimary = readableTextColorForBackground(l.accent);
     } else {
-        l.halo = glowEnabled ? glowColor(l.ink, transparent, false, true) : transparent;
+        l.halo = glowEnabled ? glowColor(l.ink, l.surface, false, true) : transparent;
         l.tickHalo = glowEnabled ? glowColor(l.accent, l.railInk, false, true) : transparent;
         l.onPrimary = readableTextColorForBackground(l.accent);
     }
@@ -326,19 +331,17 @@ inline Box *mountScrollbar(Node &clip, float containerW, float viewH, float cont
     return thumb;
 }
 
-// Unified bottom-floating pill shell shared by OsdOverlay and ScreenshotOverlay's hint bar:
-// Floating bottom pill reusing Niri's window-open Squash & Stretch harmonic spring:
-//   Enter: rise from below the viewport bottom edge while scaling 0.36 -> 1.0 around (0.5, 0.80).
-//   Exit:  mirrored scale 1.0 -> 0.36 while accelerating down past the viewport bottom edge.
-// Zero container/content opacity fade (pure geometric transform + clip).
+// Unified floating pill shell shared by OsdOverlay and ScreenshotOverlay's hint bar:
+// Flat sharp solid look.face card with a flush left 3px accent bar (matching ToastStack
+// cards.cpp), transient click-tier lazer::Pulse glow (gated by look.halo / suppressEffects),
+// and Niri window-open Squash & Stretch harmonic spring (zero dark drop shadows, zero
+// static chrome borders, zero container/content opacity fade).
 struct FloatingPill {
     static constexpr float kScale0 = 0.36f;
     static constexpr float kExitMs = 200.f;
-    static constexpr float kWidthSwitchMs = 160.f;
-    static constexpr float kGlowMs = 620.f;
+    static constexpr float kWidthSwitchMs = medium;
 
     Node *host = nullptr;
-    RectNode *shadow = nullptr;
     Box *bg = nullptr;
     Node *clip = nullptr;
     Box *accentBar = nullptr;
@@ -359,11 +362,7 @@ struct FloatingPill {
         host->setHitTestVisible(false);
         host->setVisible(false);
 
-        shadow = child<RectNode>(*host);
-        shadow->setHitTestVisible(false);
-        shadow->setZIndex(-2);
-
-        bg = box(*host, withAlpha(look.surface, 0.94f), cardRadius);
+        bg = box(*host, look.face, cardRadius);
         bg->setHitTestVisible(false);
         bg->setZIndex(-1);
 
@@ -372,7 +371,7 @@ struct FloatingPill {
         clip->setHitTestVisible(false);
         clip->setZIndex(1);
 
-        accentBar = box(*clip, accentTone, 1.5f);
+        accentBar = box(*clip, accentTone, 1.f);
         accentBar->setHitTestVisible(false);
         accentBar->setZIndex(2);
 
@@ -394,7 +393,6 @@ struct FloatingPill {
 
     void resetNodes() {
         host = nullptr;
-        shadow = nullptr;
         bg = nullptr;
         clip = nullptr;
         accentBar = nullptr;
@@ -408,18 +406,15 @@ struct FloatingPill {
     void restyle(const Look &look, Color accentTone) {
         if (!host)
             return;
-        const Color borderTone = withAlpha(look.ink, look.light ? 0.12f : 0.16f);
-        const Color shadowTone = rgba(0.f, 0.f, 0.f, look.light ? 0.18f : 0.44f);
-        if (shadow)
-            shadow->setStyle({.fill = shadowTone, .radius = cardRadius, .softness = 12.f, .outerShadow = true});
         if (bg) {
-            bg->setFill(withAlpha(look.surface, 0.94f));
-            bg->setBorder(borderTone, 1.f);
+            bg->setFill(look.face);
+            bg->clearBorder();
             bg->setRadius(cardRadius);
         }
         if (accentBar)
             accentBar->setFill(accentTone);
-        const Color haloCol = glowColor(accentTone, look.surface, look.light, true);
+        const bool glowOn = look.halo.a > 0.001f;
+        const Color haloCol = glowColor(accentTone, look.face, look.light, glowOn);
         glow.recolorCustom(accentTone, haloCol, cardRadius, kClickGlowSpread, look.light);
     }
 
@@ -452,6 +447,11 @@ struct FloatingPill {
                 glow.restart(false);
         }
         hasShown = true;
+    }
+
+    void pulse(bool reduce) {
+        if (!reduce)
+            glow.restart(false);
     }
 
     void hide(bool reduce) {
@@ -535,8 +535,6 @@ struct FloatingPill {
         host->setScale(sx, sy);
         host->setOpacity(1.f);
 
-        if (shadow)
-            place(*shadow, 0.f, 2.f, curW, curH);
         if (bg)
             place(*bg, 0.f, 0.f, curW, curH);
         if (clip) {
@@ -544,8 +542,9 @@ struct FloatingPill {
             clip->setOpacity(1.f);
         }
         if (accentBar) {
-            const float barH = std::clamp(curH - 16.f, 14.f, 24.f);
-            place(*accentBar, 6.f, std::round((curH - barH) * 0.5f), 3.f, barH);
+            const float barInset = curH >= 44.f ? 9.f : 7.f;
+            const float barH = std::max(10.f, curH - 2.f * barInset);
+            place(*accentBar, 0.f, std::round((curH - barH) * 0.5f), 3.f, barH);
             accentBar->setOpacity(1.f);
             accentBar->setVisible(true);
         }
@@ -556,7 +555,7 @@ struct FloatingPill {
         }
 
         if (!closing && !reduce)
-            moving |= glow.drawCustom(0.f, 0.f, curW, curH, kGlowMs, Ease::OutQuint, 0.14f, 0.52f);
+            moving |= glow.drawCustom(0.f, 0.f, curW, curH, clickFlashDuration, Ease::OutQuint, 0.30f, 0.55f);
         else
             glow.cancel();
 

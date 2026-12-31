@@ -36,46 +36,40 @@ struct OsdContent {
 };
 
 // Lightweight click-through Overlay OSD managed by Controls.
-// Motion reuses Niri's window-open Squash & Stretch harmonic spring (bottom-up rise +
-// scale from 0.36 -> 1.0 around bottom-biased pivot, mirrored scale-down + drop on exit,
-// zero container opacity fade; local icon swap uses subtle crossfade).
+// Reuses lazer::FloatingPill (flat sharp look.face surface, flush left 3px accent bar,
+// transient click-tier lazer::Pulse, and Niri window-open Squash & Stretch spring;
+// zero container opacity fade, local icon swap uses subtle crossfade).
 class OsdOverlay final : public Surface {
     Controls &host;
     zwlr_layer_surface_v1 *role = nullptr;
     wl_output *output = nullptr;
     Node root;
-    Node *card = nullptr;
-    RectNode *shadow = nullptr;
-    Box *bg = nullptr;
-    Box *accentBar = nullptr;
+    lazer::FloatingPill pill;
     Node *iconNode = nullptr;
     Node *prevIconNode = nullptr;
-    Node *contentClip = nullptr;
     Box *track = nullptr;
     Box *fill = nullptr;
+    lazer::Pulse fillPulse;
 
     OsdContent content;
     lazer::Look look;
-    lazer::Spring openSpring{.spec = lazer::springWindowOpen};
-    lazer::Tween closeTween;
-    lazer::Tween widthTween;
     lazer::Tween progressTween;
     lazer::Tween iconFadeTween;
 
     std::string currentIconName;
     std::string prevIconName;
     Color prevIconColor{};
-    float prevIconSize = 20.f;
+    float prevIconSize = 18.f;
     bool prevIconActive = false;
 
     long long hideAtUs = 0;
     float targetW = 268.f;
     float cardH = 52.f;
-    float iconW = 20.f;
-    float iconH = 20.f;
-    float prevIconW = 20.f;
-    float prevIconH = 20.f;
-    float iconCenterX = 29.f;
+    float iconW = 18.f;
+    float iconH = 18.f;
+    float prevIconW = 18.f;
+    float prevIconH = 18.f;
+    float iconCenterX = 28.f;
     int appliedEdgeMargin = -1;
     bool appliedTopAnchor = true;
     bool closing = false;
@@ -94,18 +88,15 @@ class OsdOverlay final : public Surface {
     static constexpr float kStatusMinW = 148.f;
     static constexpr float kStatusMaxW = 320.f;
     static constexpr float kSurfH = kEdgeGap + kValueCardH + kOuterPad;
-    static constexpr float kBarX = 50.f;
+    static constexpr float kBarX = 48.f;
     static constexpr float kValueColW = 50.f;
     static constexpr float kRightPad = 16.f;
     static constexpr float kBarGap = 12.f;
     static constexpr float kBarW = kValueCardW - kBarX - kValueColW - kRightPad - kBarGap;
     static constexpr float kBarH = 6.f;
 
-    static constexpr float kScale0 = 0.36f;
-    static constexpr float kExitMs = 200.f;
-    static constexpr float kWidthSwitchMs = 160.f;
-    static constexpr float kProgressMs = 110.f;
-    static constexpr float kIconCrossfadeMs = 140.f;
+    static constexpr float kProgressMs = lazer::fast;
+    static constexpr float kIconCrossfadeMs = lazer::fast;
     static constexpr long long kHoldUs = 1'500'000;
 
     bool isTop() const;

@@ -879,7 +879,9 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
                 if (!index.cover.enabled || !panel.sessionActions)
                     return;
                 if (app.id == "cmd-lock" || app.id == "cmd-suspend" || app.id == "cmd-wallpaper" ||
-                    app.id == "cmd-wallpaper-next" || app.id == "cmd-wallpaper-random") {
+                    app.id == "cmd-wallpaper-next" || app.id == "cmd-wallpaper-random" ||
+                    app.id == "cmd-screenshot-region" || app.id == "cmd-screenshot-fullscreen" ||
+                    app.id == "cmd-screenshot-window" || app.id == "cmd-screenshot-ocr") {
                     if (app.id == "cmd-suspend") {
                         if (!panel.sessionActions->execute("suspend"))
                             return;

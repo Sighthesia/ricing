@@ -53,15 +53,15 @@ struct LeftSidebar::Impl : SidebarDelegate {
                 .iconPath = "icons/wallpaper.svg",
                 .allowUnclippedContent = false,
                 .retainedBody = true,
-                .bodyInsetX = 16.f,
-                .bodyW = kContentW - 32.f,
+                .bodyInsetX = kDefaultBodyInsetX,
+                .bodyW = kDefaultBodyW,
             };
         }
         if (pageIdx == 2) {
             return {
                 .key = "system",
                 .title = "系统",
-                .iconPath = "icons/control-center.svg",
+                .iconPath = "icons/niri.svg",
                 .allowUnclippedContent = false,
                 .retainedBody = false,
                 .bodyInsetX = kDefaultBodyInsetX,
@@ -133,6 +133,21 @@ struct LeftSidebar::Impl : SidebarDelegate {
             wallpaperPage->hide();
     }
 
+    void clearOverlayNodes() override {
+        if (systemPage)
+            systemPage->clearOverlayNodes();
+    }
+
+    void onAfterRebuild() override {
+        if (systemPage)
+            systemPage->onAfterRebuild();
+    }
+
+    void updateOverlays(float topChromeH, float viewH, bool &moving) override {
+        if (shell->activePageIndex() == 2 && systemPage)
+            systemPage->updateOverlays(topChromeH, viewH, moving);
+    }
+
     vector<SearchHit> searchPage(int pageIdx, string_view foldedQuery) override {
         if (pageIdx == 0 && settingsPage)
             return settingsPage->searchHits(foldedQuery);
@@ -146,9 +161,12 @@ struct LeftSidebar::Impl : SidebarDelegate {
     void onJumpToHit(const SearchHit &hit) override {
         if (hit.pageIdx == 0 && settingsPage && hit.rowIndex >= 0)
             settingsPage->focusRow(hit.rowIndex);
-        else if (hit.pageIdx == 1 && wallpaperPage && hit.sectionKey == "library" && !hit.itemKey.empty())
-            wallpaperPage->focusWallpaperPath(hit.itemKey);
-        else if (hit.pageIdx == 2 && systemPage && !hit.sectionKey.empty())
+        else if (hit.pageIdx == 1 && wallpaperPage) {
+            if (hit.sectionKey == "library" && !hit.itemKey.empty())
+                wallpaperPage->focusWallpaperPath(hit.itemKey);
+            else if (!hit.sectionKey.empty())
+                shell->scrollToSection(hit.sectionKey, true);
+        } else if (hit.pageIdx == 2 && systemPage && !hit.sectionKey.empty())
             systemPage->focusSection(hit.sectionKey);
     }
 
@@ -170,6 +188,8 @@ struct LeftSidebar::Impl : SidebarDelegate {
     void onSectionCollapsed(int pageIdx, string_view secKey) override {
         if (pageIdx == 0 && settingsPage)
             settingsPage->onSectionCollapsed(secKey);
+        if (pageIdx == 2 && systemPage)
+            systemPage->onSectionCollapsed(secKey);
     }
 
     void onOpen(int pageIdx) override {
@@ -248,15 +268,21 @@ struct LeftSidebar::Impl : SidebarDelegate {
         return shell->activePageIndex() == 0 && settingsPage && settingsPage->hasInlineEditor();
     }
     bool hasDropdownOpen() const override {
-        return shell->activePageIndex() == 0 && settingsPage && settingsPage->hasDropdownOpen();
+        if (shell->activePageIndex() == 0 && settingsPage)
+            return settingsPage->hasDropdownOpen();
+        if (shell->activePageIndex() == 2 && systemPage)
+            return systemPage->hasDropdownOpen();
+        return false;
     }
     void exitInlineEditor() override {
         if (settingsPage)
             settingsPage->exitInlineEditor();
     }
     void dismissDropdown() override {
-        if (settingsPage)
+        if (shell->activePageIndex() == 0 && settingsPage)
             settingsPage->dismissDropdown();
+        else if (shell->activePageIndex() == 2 && systemPage)
+            systemPage->dismissDropdown();
     }
 };
 

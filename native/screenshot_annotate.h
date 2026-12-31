@@ -37,7 +37,7 @@ inline constexpr std::array<Color, 6> kAnnotSwatches = {{
     Color{1.00f, 0.72f, 0.14f, 1.0f}, // Amber Gold
     Color{0.21f, 0.83f, 0.42f, 1.0f}, // Emerald Green
     Color{0.20f, 0.68f, 1.00f, 1.0f}, // Sky Cyan
-    Color{0.58f, 0.42f, 1.00f, 1.0f}, // Lazer Violet
+    Color{0.463f, 0.357f, 1.00f, 1.0f}, // Lazer Accent (#765BFF)
     Color{1.00f, 1.00f, 1.00f, 1.0f}, // Pure White
 }};
 

@@ -19,11 +19,11 @@ namespace {
 
 using Json = nlohmann::ordered_json;
 
-constexpr float kBodyX = 16.f;
-constexpr float kBodyW = kContentW - 32.f; // 368px
+constexpr float kBodyX = kDefaultBodyInsetX;       // 22px (aligned with RightSidebar & SystemPage)
+constexpr float kBodyW = kDefaultBodyW;            // 356px
 constexpr float kGridGap = 8.f;
-constexpr float kThumbW = (kBodyW - kGridGap) * 0.5f; // 180px
-constexpr float kThumbH = 112.f;
+constexpr float kThumbW = (kBodyW - kGridGap) * 0.5f; // 174px
+constexpr float kThumbH = 110.f;
 constexpr float kHeroH = 152.f;
 constexpr float kBtnGap = 6.f;
 constexpr float kVirtualVisibleMargin = 240.f;
@@ -68,7 +68,6 @@ enum class WPart {
     ModeBtn,      // sub: 0..4
     IntervalBtn,  // sub: 0..5
     OrderBtn,     // sub: 0=sequential, 1=random
-    OpenSettings, // jump to settings appearance wallpaper row
     DirPick,      // click directory path in library toolbar
     DirRefresh,
     SortCycle,
@@ -160,7 +159,7 @@ struct ThumbCardNode {
     Label *stateLbl = nullptr;
     Pulse flash{};
     Pulse starFlash{};
-    Tween hover{}, pressed{}, borderT{}, starVis{}, starHover{};
+    Tween hover{}, pressed{}, borderT{}, starVis{}, starHover{}, starPress{};
     string loadedPath;
     float localX = 0.f, localY = 0.f;
     float absY = 0.f;
@@ -230,11 +229,15 @@ struct WallpaperPage::Impl {
     Label *cycleTitle = nullptr;
     Label *cycleStatus = nullptr;
     Box *cycleWell = nullptr;
+    Box *intervalActivePill = nullptr;
+    Tween intervalSlide{};
+    bool intervalSlideInit = false;
     array<PillNode, 6> intervalBtns{};
+    Box *orderWell = nullptr;
+    Box *orderActivePill = nullptr;
+    Tween orderSlide{};
+    bool orderSlideInit = false;
     array<PillNode, 2> orderBtns{};
-
-    ActionBtnNode openSettingsBtn{};
-    Image *openSettingsChevron = nullptr;
 
     Box *errorBanner = nullptr;
     Label *errorLbl = nullptr;
@@ -252,7 +255,8 @@ struct WallpaperPage::Impl {
     Box *dirClickBg = nullptr;
     Image *dirIcon = nullptr;
     Label *dirPathLbl = nullptr;
-    Tween dirHover{};
+    Pulse dirFlash{};
+    Tween dirHover{}, dirPress{};
     Box *refreshBtnBg = nullptr;
     Image *refreshIcon = nullptr;
     Node *refreshSpinner = nullptr;
@@ -270,6 +274,9 @@ struct WallpaperPage::Impl {
     Tween recHover{}, recPress{};
 
     Box *orientWell = nullptr;
+    Box *orientActivePill = nullptr;
+    Tween orientSlide{};
+    bool orientSlideInit = false;
     array<PillNode, 3> orientBtns{};
 
     Box *libEmptyCard = nullptr;
@@ -295,7 +302,7 @@ struct WallpaperPage::Impl {
     float lastContentX = 0.f, lastTopChromeH = kTitleBandH, lastViewH = 600.f, lastScrollY = 0.f;
 
     // Cached local vertical offsets inside Switcher section body for hit testing
-    float ySwitchBar = 0.f, ySourceBar = 0.f, yModeCard = 0.f, yCycleCard = 0.f, ySettingsRow = 0.f;
+    float ySwitchBar = 0.f, ySourceBar = 0.f, yModeCard = 0.f, yCycleCard = 0.f;
     bool cycleOrderVisible = false;
     bool libEmptyBtnVisible = false;
     float libEmptyBtnY = 0.f;
@@ -378,33 +385,38 @@ struct WallpaperPage::Impl {
             return;
 
         heroCard->setFill(cardBg);
-        heroFloor->setFill(sectionBg);
+        heroFloor->setFill(look.controlSurface);
         heroEmptyIcon->setForegroundTint(fixedColorSpec(secondary));
         heroEmptyLbl->setColor(secondary);
-        heroFavFlash.recolor(look, 5.f);
+        heroFavFilled->setForegroundTint(fixedColorSpec(look.gold));
+        heroFavFlash.recolor(look, choiceRadius);
 
-        for (auto &b : switchBtns)
+        for (auto &b : switchBtns) {
+            ui_controls::recolorSpinner(b.spinner, look);
             b.flash.recolor(look, choiceRadius);
-        for (auto &b : sourceBtns)
+        }
+        for (auto &b : sourceBtns) {
+            ui_controls::recolorSpinner(b.spinner, look);
             b.flash.recolor(look, choiceRadius);
+        }
 
         modeCard->setFill(cardBg);
         modeTitle->setColor(look.inactive);
-        modeWell->setFill(look.controlSurface);
+        modeWell->setFill(look.track);
         modeActivePill->setFill(look.accent);
         for (auto &p : modeBtns)
             p.flash.recolor(look, 4.f);
 
         cycleCard->setFill(cardBg);
         cycleTitle->setColor(look.inactive);
-        cycleWell->setFill(look.controlSurface);
+        cycleWell->setFill(look.track);
+        intervalActivePill->setFill(look.accent);
         for (auto &p : intervalBtns)
             p.flash.recolor(look, 4.f);
+        orderWell->setFill(look.track);
+        orderActivePill->setFill(look.accent);
         for (auto &p : orderBtns)
             p.flash.recolor(look, 4.f);
-
-        openSettingsBtn.flash.recolor(look, cardRadius);
-        openSettingsChevron->setForegroundTint(fixedColorSpec(secondary));
 
         errorBanner->setFill(dangerSurface(look));
         errorLbl->setColor(look.error);
@@ -416,17 +428,22 @@ struct WallpaperPage::Impl {
         libToolbar->setFill(cardBg);
         dirIcon->setForegroundTint(fixedColorSpec(look.accent));
         dirPathLbl->setColor(look.ink);
+        dirFlash.recolor(look, 4.f);
         refreshIcon->setForegroundTint(fixedColorSpec(look.ink));
-        refreshFlash.recolor(look, 5.f);
-        sortFlash.recolor(look, 5.f);
-        recFlash.recolor(look, 5.f);
-        orientWell->setFill(look.controlSurface);
+        ui_controls::recolorSpinner(refreshSpinner, look);
+        refreshFlash.recolor(look, choiceRadius);
+        sortFlash.recolor(look, choiceRadius);
+        recFlash.recolor(look, choiceRadius);
+        orientWell->setFill(look.track);
+        orientActivePill->setFill(look.accent);
         for (auto &p : orientBtns)
             p.flash.recolor(look, 4.f);
 
         libEmptyCard->setFill(cardBg);
         libEmptyIcon->setForegroundTint(fixedColorSpec(secondary));
+        ui_controls::recolorSpinner(libEmptySpinner, look);
         libEmptyLbl->setColor(secondary);
+        ui_controls::recolorSpinner(libEmptyPickBtn.spinner, look);
         libEmptyPickBtn.flash.recolor(look, choiceRadius);
 
         auto recolorThumbs = [&](vector<ThumbCardNode> &nodes) {
@@ -437,9 +454,9 @@ struct WallpaperPage::Impl {
                 c.hoverVeil->setFill(actionHover);
                 c.activeBadge->setFill(look.accent);
                 c.activeCheck->setForegroundTint(fixedColorSpec(look.onPrimary));
-                c.starFilled->setForegroundTint(fixedColorSpec(hex("#FFD000")));
+                c.starFilled->setForegroundTint(fixedColorSpec(look.gold));
                 c.flash.recolor(look, cardRadius);
-                c.starFlash.recolor(look, 5.f);
+                c.starFlash.recolor(look, choiceRadius);
             }
         };
         recolorThumbs(favNodes);
@@ -477,7 +494,7 @@ struct WallpaperPage::Impl {
         btn.spinner = ui_controls::addSpinner(*btn.bg, 0.f, 0.f, 14.f, look);
         btn.spinner->setZIndex(2);
         btn.spinner->setVisible(false);
-        btn.lbl = label(*btn.bg, text, 12.f, look.ink, FontWeight::SemiBold);
+        btn.lbl = label(*btn.bg, text, 12.f, look.ink, FontWeight::Bold);
         btn.lbl->setZIndex(2);
         btn.flash.mount(*btn.bg, look, radius);
     }
@@ -485,7 +502,7 @@ struct WallpaperPage::Impl {
     void mountPill(Node &parent, PillNode &p, const char *text, float radius) {
         p.bg = box(parent, transparent, radius);
         p.bg->setZIndex(2);
-        p.lbl = label(*p.bg, text, 11.5f, look.ink, FontWeight::SemiBold);
+        p.lbl = label(*p.bg, text, 11.f, look.ink, FontWeight::SemiBold);
         p.lbl->setZIndex(2);
         p.flash.mount(*p.bg, look, radius);
     }
@@ -511,23 +528,25 @@ struct WallpaperPage::Impl {
         node.borderBox->setZIndex(3);
         node.borderBox->setHitTestVisible(false);
 
-        node.activeBadge = box(*node.root, look.accent, 5.f);
+        node.activeBadge = box(*node.root, look.accent, choiceRadius);
         node.activeBadge->setZIndex(4);
         node.activeBadge->setVisible(false);
         node.activeCheck = svg(*node.activeBadge, r, "check.svg", 13.f, look.onPrimary);
         node.activeCheck->setPosition(4.5f, 4.5f);
 
-        node.starBg = box(*node.root, rgba(0.f, 0.f, 0.f, 0.48f), 5.f);
+        node.starBg = box(*node.root, rgba(0.f, 0.f, 0.f, 0.48f), choiceRadius);
         node.starBg->setZIndex(5);
         node.starOutline = svg(*node.starBg, r, "star.svg", 13.f, hex("#FFFFFF"));
         node.starOutline->setPosition(5.5f, 5.5f);
-        node.starFilled = svg(*node.starBg, r, "star-filled.svg", 13.f, hex("#FFD000"));
+        node.starFilled = svg(*node.starBg, r, "star-filled.svg", 13.f, look.gold);
         node.starFilled->setPosition(5.5f, 5.5f);
-        node.starFlash.mount(*node.starBg, look, 5.f);
+        node.starFlash.mount(*node.starBg, look, choiceRadius);
 
-        node.nameLbl = label(*node.root, "", 11.5f, hex("#FFFFFF"), FontWeight::SemiBold);
+        node.nameLbl = label(*node.root, "", 12.f, hex("#FFFFFF"), FontWeight::SemiBold);
         node.nameLbl->setZIndex(4);
-        node.metaLbl = label(*node.root, "", 9.5f, rgba(1.f, 1.f, 1.f, 0.74f), FontWeight::Normal);
+        node.metaLbl = label(*node.root, "", 10.f, rgba(1.f, 1.f, 1.f, 0.78f), FontWeight::Normal);
+        node.metaLbl->setFontFamily(controls.config.monoFontFamily.empty() ? "monospace"
+                                                                           : controls.config.monoFontFamily);
         node.metaLbl->setZIndex(4);
         node.stateLbl = label(*node.root, "", 11.f, secondary, FontWeight::Normal);
         node.stateLbl->setZIndex(2);
@@ -563,11 +582,11 @@ struct WallpaperPage::Impl {
         Node &b0 = *sections[0].body;
         heroCard = box(b0, cardBg, cardRadius);
         heroCard->setZIndex(1);
-        heroFloor = box(*heroCard, sectionBg, 5.f);
+        heroFloor = box(*heroCard, look.controlSurface, 4.f);
         heroFloor->setZIndex(1);
         heroImage = child<Image>(*heroCard);
         heroImage->setFit(ImageFit::Cover);
-        heroImage->setRadius(5.f);
+        heroImage->setRadius(4.f);
         heroImage->setScrim(bottomThumbScrim());
         heroImage->setZIndex(2);
         heroImage->setHitTestVisible(false);
@@ -575,32 +594,34 @@ struct WallpaperPage::Impl {
 
         heroEmptyIconWrap = box(*heroCard, transparent, 0.f);
         heroEmptyIconWrap->setZIndex(3);
-        heroEmptyIcon = svg(*heroEmptyIconWrap, r, "wallpaper.svg", 24.f, secondary);
+        heroEmptyIcon = svg(*heroEmptyIconWrap, r, "wallpaper.svg", 20.f, secondary);
         heroEmptyLbl = label(*heroCard, "未设置壁纸", 12.f, secondary);
         heroEmptyLbl->setZIndex(3);
 
         heroIndexPill = box(*heroCard, rgba(0.f, 0.f, 0.f, 0.54f), 4.f);
         heroIndexPill->setZIndex(4);
-        heroIndexLbl = label(*heroIndexPill, "", 10.5f, hex("#FFFFFF"), FontWeight::SemiBold);
+        heroIndexLbl = label(*heroIndexPill, "", 11.f, hex("#FFFFFF"), FontWeight::SemiBold);
         heroIndexLbl->setFontFamily(controls.config.monoFontFamily.empty() ? "monospace"
                                                                           : controls.config.monoFontFamily);
 
-        heroFavBg = box(*heroCard, rgba(0.f, 0.f, 0.f, 0.50f), 5.f);
+        heroFavBg = box(*heroCard, rgba(0.f, 0.f, 0.f, 0.48f), choiceRadius);
         heroFavBg->setZIndex(5);
         heroFavOutline = svg(*heroFavBg, r, "star.svg", 15.f, hex("#FFFFFF"));
         heroFavOutline->setPosition(6.5f, 6.5f);
-        heroFavFilled = svg(*heroFavBg, r, "star-filled.svg", 15.f, hex("#FFD000"));
+        heroFavFilled = svg(*heroFavBg, r, "star-filled.svg", 15.f, look.gold);
         heroFavFilled->setPosition(6.5f, 6.5f);
-        heroFavFlash.mount(*heroFavBg, look, 5.f);
+        heroFavFlash.mount(*heroFavBg, look, choiceRadius);
 
         heroTitle = label(*heroCard, "", 13.f, hex("#FFFFFF"), FontWeight::SemiBold);
         heroTitle->setZIndex(4);
-        heroMeta = label(*heroCard, "", 10.5f, rgba(1.f, 1.f, 1.f, 0.78f), FontWeight::Normal);
+        heroMeta = label(*heroCard, "", 11.f, rgba(1.f, 1.f, 1.f, 0.78f), FontWeight::Normal);
+        heroMeta->setFontFamily(controls.config.monoFontFamily.empty() ? "monospace"
+                                                                       : controls.config.monoFontFamily);
         heroMeta->setZIndex(4);
 
-        mountActionBtn(b0, r, switchBtns[0], "chevron-left.svg", "上一张", choiceRadius);
+        mountActionBtn(b0, r, switchBtns[0], "previous.svg", "上一张", choiceRadius);
         mountActionBtn(b0, r, switchBtns[1], "shuffle.svg", "随机", choiceRadius);
-        mountActionBtn(b0, r, switchBtns[2], "chevron-right.svg", "下一张", choiceRadius);
+        mountActionBtn(b0, r, switchBtns[2], "next.svg", "下一张", choiceRadius);
 
         mountActionBtn(b0, r, sourceBtns[0], "folder.svg", "选择文件", choiceRadius);
         mountActionBtn(b0, r, sourceBtns[1], "folder.svg", "更换目录", choiceRadius);
@@ -608,7 +629,7 @@ struct WallpaperPage::Impl {
         modeCard = box(b0, cardBg, cardRadius);
         modeCard->setZIndex(1);
         modeTitle = label(*modeCard, "显示模式", 11.f, look.inactive);
-        modeWell = box(*modeCard, look.controlSurface, choiceRadius);
+        modeWell = box(*modeCard, look.track, choiceRadius);
         modeActivePill = box(*modeWell, look.accent, 4.f);
         modeActivePill->setZIndex(1);
         for (size_t i = 0; i < kWallpaperModes.size(); ++i)
@@ -618,25 +639,26 @@ struct WallpaperPage::Impl {
         cycleCard->setZIndex(1);
         cycleTitle = label(*cycleCard, "定时自动切换", 11.f, look.inactive);
         cycleStatus = label(*cycleCard, "", 11.f, secondary);
-        cycleWell = box(*cycleCard, look.controlSurface, choiceRadius);
+        cycleWell = box(*cycleCard, look.track, choiceRadius);
+        intervalActivePill = box(*cycleWell, look.accent, 4.f);
+        intervalActivePill->setZIndex(1);
         for (size_t i = 0; i < kCycleIntervals.size(); ++i)
             mountPill(*cycleWell, intervalBtns[i], kCycleIntervals[i].shortLabel, 4.f);
-        mountPill(*cycleCard, orderBtns[0], "顺序循环", 4.f);
-        mountPill(*cycleCard, orderBtns[1], "随机不重复", 4.f);
-
-        mountActionBtn(b0, r, openSettingsBtn, "settings.svg", "外观与视差设置", cardRadius);
-        openSettingsChevron = svg(*openSettingsBtn.bg, r, "chevron-right.svg", 14.f, secondary);
-        openSettingsChevron->setZIndex(2);
+        orderWell = box(*cycleCard, look.track, choiceRadius);
+        orderActivePill = box(*orderWell, look.accent, 4.f);
+        orderActivePill->setZIndex(1);
+        mountPill(*orderWell, orderBtns[0], "顺序循环", 4.f);
+        mountPill(*orderWell, orderBtns[1], "随机不重复", 4.f);
 
         errorBanner = box(b0, dangerSurface(look), cardRadius);
         errorBanner->setZIndex(2);
         errorBanner->setVisible(false);
-        errorLbl = label(*errorBanner, "", 11.5f, look.error);
+        errorLbl = label(*errorBanner, "", 12.f, look.error);
 
         // --- Mount Section 1 (Favorites) ---
         Node &b1 = *sections[1].body;
         favEmptyCard = box(b1, cardBg, cardRadius);
-        favEmptyIcon = svg(*favEmptyCard, r, "star.svg", 16.f, secondary);
+        favEmptyIcon = svg(*favEmptyCard, r, "star.svg", 20.f, secondary);
         favEmptyLbl = label(*favEmptyCard, "点击壁纸右上角星标即可收藏常用壁纸", 12.f, secondary);
 
         // --- Mount Section 2 (Library) ---
@@ -646,28 +668,31 @@ struct WallpaperPage::Impl {
         dirClickBg = box(*libToolbar, transparent, 4.f);
         dirIcon = svg(*dirClickBg, r, "folder.svg", 14.f, look.accent);
         dirPathLbl = label(*dirClickBg, "", 12.f, look.ink, FontWeight::SemiBold);
+        dirFlash.mount(*dirClickBg, look, 4.f);
 
-        refreshBtnBg = box(*libToolbar, actionBg, 5.f);
+        refreshBtnBg = box(*libToolbar, inlineActionSurface(look), choiceRadius);
         refreshIcon = svg(*refreshBtnBg, r, "refresh.svg", 14.f, look.ink);
         refreshSpinner = ui_controls::addSpinner(*refreshBtnBg, 6.f, 6.f, 14.f, look);
         refreshSpinner->setVisible(false);
-        refreshFlash.mount(*refreshBtnBg, look, 5.f);
+        refreshFlash.mount(*refreshBtnBg, look, choiceRadius);
 
-        sortChipBg = box(*libToolbar, actionBg, 5.f);
+        sortChipBg = box(*libToolbar, inlineActionSurface(look), choiceRadius);
         sortChipLbl = label(*sortChipBg, "", 11.f, look.ink, FontWeight::SemiBold);
-        sortFlash.mount(*sortChipBg, look, 5.f);
+        sortFlash.mount(*sortChipBg, look, choiceRadius);
 
-        recChipBg = box(*libToolbar, actionBg, 5.f);
+        recChipBg = box(*libToolbar, inlineActionSurface(look), choiceRadius);
         recChipLbl = label(*recChipBg, "含子目录", 11.f, look.ink, FontWeight::SemiBold);
-        recFlash.mount(*recChipBg, look, 5.f);
+        recFlash.mount(*recChipBg, look, choiceRadius);
 
-        orientWell = box(*libToolbar, look.controlSurface, 5.f);
+        orientWell = box(*libToolbar, look.track, choiceRadius);
+        orientActivePill = box(*orientWell, look.accent, 4.f);
+        orientActivePill->setZIndex(1);
         mountPill(*orientWell, orientBtns[0], "全部", 4.f);
         mountPill(*orientWell, orientBtns[1], "横屏", 4.f);
         mountPill(*orientWell, orientBtns[2], "竖屏", 4.f);
 
         libEmptyCard = box(b2, cardBg, cardRadius);
-        libEmptyIcon = svg(*libEmptyCard, r, "wallpaper.svg", 22.f, secondary);
+        libEmptyIcon = svg(*libEmptyCard, r, "wallpaper.svg", 20.f, secondary);
         libEmptySpinner = ui_controls::addSpinner(*libEmptyCard, 0.f, 0.f, 20.f, look);
         libEmptySpinner->setVisible(false);
         libEmptyLbl = label(*libEmptyCard, "", 12.f, secondary);
@@ -834,14 +859,9 @@ struct WallpaperPage::Impl {
                     }
                     if (cycleOrderVisible && by >= yCycleCard + 62.f && by < yCycleCard + 90.f && bx >= 8.f &&
                         bx < kBodyW - 8.f) {
-                        const float w = (kBodyW - 16.f - 6.f) * 0.5f;
-                        if (bx < 8.f + w)
-                            return {WPart::OrderBtn, 0, 0};
-                        if (bx >= 8.f + w + 6.f)
-                            return {WPart::OrderBtn, 0, 1};
+                        const float cell = (kBodyW - 16.f) * 0.5f;
+                        return {WPart::OrderBtn, 0, bx < 8.f + cell ? 0 : 1};
                     }
-                    if (by >= ySettingsRow && by < ySettingsRow + 36.f)
-                        return {WPart::OpenSettings};
                 }
             }
         }
@@ -880,13 +900,13 @@ struct WallpaperPage::Impl {
                             return {WPart::DirPick};
                     }
                     if (by >= 38.f && by < 64.f) {
-                        if (bx >= 8.f && bx < 114.f)
+                        if (bx >= 8.f && bx < 110.f)
                             return {WPart::SortCycle};
-                        if (bx >= 120.f && bx < 204.f)
+                        if (bx >= 116.f && bx < 194.f)
                             return {WPart::RecursiveToggle};
-                        if (bx >= 210.f && bx < kBodyW - 8.f) {
-                            const float cell = (kBodyW - 8.f - 210.f) / 3.f;
-                            const int idx = clamp(int((bx - 210.f) / cell), 0, 2);
+                        if (bx >= 200.f && bx < kBodyW - 8.f) {
+                            const float cell = (kBodyW - 8.f - 200.f) / 3.f;
+                            const int idx = clamp(int((bx - 200.f) / cell), 0, 2);
                             return {WPart::OrientBtn, 0, idx};
                         }
                     }
@@ -984,18 +1004,21 @@ struct WallpaperPage::Impl {
             const bool isCardHover = hover.part == cardPart && hover.id == int(i);
             const bool isStarHover = hover.part == starPart && hover.id == int(i);
             const bool isCardPress = down.part == cardPart && down.id == int(i);
+            const bool isStarPress = down.part == starPart && down.id == int(i);
 
             node.hover.target((isCardHover || isStarHover) ? 1.f : 0.f);
             node.pressed.target(isCardPress ? 1.f : 0.f);
-            node.borderT.target(isCurrent ? 2.f : (isCardHover ? 1.f : 0.f));
+            node.borderT.target(isCurrent ? 2.f : 0.f);
             node.starVis.target((item.isFav || isCardHover || isStarHover) ? 1.f : 0.f);
             node.starHover.target(isStarHover ? 1.f : 0.f);
+            node.starPress.target(isStarPress ? 1.f : 0.f);
 
             moving |= node.hover.advance(fast, look.reduce);
             moving |= node.pressed.advance(fast, look.reduce);
             moving |= node.borderT.advance(fast, look.reduce);
             moving |= node.starVis.advance(fast, look.reduce);
             moving |= node.starHover.advance(fast, look.reduce);
+            moving |= node.starPress.advance(fast, look.reduce);
 
             place(*node.root, node.localX, node.localY, kThumbW, kThumbH);
             node.root->setTransformOrigin(kThumbW * 0.5f, kThumbH * 0.5f);
@@ -1021,15 +1044,13 @@ struct WallpaperPage::Impl {
             }
 
             place(*node.hoverVeil, 0.f, 0.f, kThumbW, kThumbH);
-            node.hoverVeil->setOpacity(node.hover.current * 0.55f);
+            node.hoverVeil->setOpacity(node.hover.current);
 
             place(*node.borderBox, 0.f, 0.f, kThumbW, kThumbH);
-            if (node.borderT.current > 0.05f) {
-                const Color bCol = isCurrent ? look.accent : withAlpha(look.ink, 0.35f);
-                node.borderBox->setBorder(bCol, node.borderT.current);
-            } else {
+            if (node.borderT.current > 0.05f)
+                node.borderBox->setBorder(look.accent, node.borderT.current);
+            else
                 node.borderBox->clearBorder();
-            }
 
             node.activeBadge->setVisible(isCurrent);
             if (isCurrent) {
@@ -1041,12 +1062,14 @@ struct WallpaperPage::Impl {
             node.starBg->setVisible(showStar);
             if (showStar) {
                 place(*node.starBg, kThumbW - 30.f, 6.f, 24.f, 24.f);
-                node.starBg->setFill(lerpColor(rgba(0.f, 0.f, 0.f, 0.46f), rgba(0.f, 0.f, 0.f, 0.72f),
+                node.starBg->setFill(lerpColor(rgba(0.f, 0.f, 0.f, 0.48f), rgba(0.f, 0.f, 0.f, 0.74f),
                                                node.starHover.current));
+                node.starBg->setTransformOrigin(12.f, 12.f);
+                node.starBg->setScale(1.f - 0.015f * node.starPress.current);
                 node.starBg->setOpacity(node.starVis.current);
                 node.starOutline->setVisible(!item.isFav);
                 node.starFilled->setVisible(item.isFav);
-                node.starFilled->setForegroundTint(fixedColorSpec(hex("#FFD000")));
+                node.starFilled->setForegroundTint(fixedColorSpec(look.gold));
                 moving |= node.starFlash.draw(0.f, 0.f, 24.f, 24.f);
             }
 
@@ -1099,7 +1122,7 @@ struct WallpaperPage::Impl {
         heroEmptyIconWrap->setVisible(!hasImg);
         heroEmptyLbl->setVisible(!hasImg);
         if (!hasImg) {
-            place(*heroEmptyIconWrap, round(kBodyW * 0.5f - 12.f), round(kHeroH * 0.5f - 24.f), 24.f, 24.f);
+            place(*heroEmptyIconWrap, round(kBodyW * 0.5f - 10.f), round(kHeroH * 0.5f - 22.f), 20.f, 20.f);
             heroEmptyLbl->setText(curPath.empty() ? "未设置壁纸"
                                                   : (heroImage->loadState() == ImageLoadState::Loading ? "加载预览…"
                                                                                                        : "壁纸不可用"));
@@ -1130,7 +1153,7 @@ struct WallpaperPage::Impl {
             heroFavBg->setScale(1.f - 0.015f * heroFavPress.current);
             heroFavOutline->setVisible(!curFav);
             heroFavFilled->setVisible(curFav);
-            heroFavFilled->setForegroundTint(fixedColorSpec(hex("#FFD000")));
+            heroFavFilled->setForegroundTint(fixedColorSpec(look.gold));
             moving |= heroFavFlash.draw(0.f, 0.f, 28.f, 28.f);
         }
 
@@ -1201,6 +1224,7 @@ struct WallpaperPage::Impl {
 
         const float wellW = kBodyW - 16.f;
         place(*modeWell, 8.f, 26.f, wellW, 28.f);
+        modeWell->setFill(look.track);
         int activeMode = 0;
         for (int k = 0; k < 5; ++k)
             if (controls.config.wallpaperMode == kWallpaperModes[size_t(k)].id)
@@ -1212,7 +1236,7 @@ struct WallpaperPage::Impl {
         } else {
             modeSlide.target(float(activeMode));
         }
-        moving |= modeSlide.advance(fast, look.reduce);
+        moving |= modeSlide.advance(barFillSettle, look.reduce);
         place(*modeActivePill, 2.f + modeSlide.current * cellW, 2.f, max(1.f, cellW - 4.f), 24.f);
         modeActivePill->setFill(look.accent);
 
@@ -1221,19 +1245,19 @@ struct WallpaperPage::Impl {
             const bool isSel = k == activeMode;
             const bool isHov = hover == WHit{WPart::ModeBtn, 0, k};
             p.hover.target(isHov && !isSel ? 1.f : 0.f);
+            p.pressed.target(down == WHit{WPart::ModeBtn, 0, k} ? 1.f : 0.f);
             moving |= p.hover.advance(fast, look.reduce);
-            place(*p.bg, float(k) * cellW + 2.f, 2.f, max(1.f, cellW - 4.f), 24.f);
+            moving |= p.pressed.advance(fast, look.reduce);
+            const float pw = max(1.f, cellW - 4.f);
+            place(*p.bg, float(k) * cellW + 2.f, 2.f, pw, 24.f);
             p.bg->setFill(lerpColor(withAlpha(actionHover, 0.f), actionHover, p.hover.current));
+            p.bg->setTransformOrigin(pw * 0.5f, 12.f);
+            p.bg->setScale(1.f - 0.015f * p.pressed.current);
             p.lbl->setColor(isSel ? look.onPrimary : lerpColor(secondary, look.ink, p.hover.current));
-            alignText(r, *p.lbl, max(1.f, cellW - 4.f) * 0.5f, 12.f, true);
-            moving |= p.flash.draw(0.f, 0.f, max(1.f, cellW - 4.f), 24.f);
+            alignText(r, *p.lbl, pw * 0.5f, 12.f, true);
+            moving |= p.flash.draw(0.f, 0.f, pw, 24.f);
         }
         cy += modeCardH + 8.f;
-
-        const Color chipSurface = look.light ? blendColor(look.railInk, cardBg, 0.35f) : actionBg;
-        const Color wellSurface = look.light ? blendColor(look.railInk, cardBg, 0.45f) : look.controlSurface;
-        modeWell->setFill(wellSurface);
-        cycleWell->setFill(wellSurface);
 
         // 5. Auto-cycle card
         yCycleCard = cy;
@@ -1245,9 +1269,11 @@ struct WallpaperPage::Impl {
         alignText(r, *cycleTitle, 12.f, 14.f);
 
         string statusTxt = "已关闭";
-        for (const auto &sp : kCycleIntervals) {
-            if (sp.minutes == curInterval) {
-                statusTxt = sp.descLabel;
+        int activeIntervalIdx = 0;
+        for (int k = 0; k < 6; ++k) {
+            if (kCycleIntervals[size_t(k)].minutes == curInterval) {
+                statusTxt = kCycleIntervals[size_t(k)].descLabel;
+                activeIntervalIdx = k;
                 break;
             }
         }
@@ -1260,10 +1286,21 @@ struct WallpaperPage::Impl {
                                  round(14.f - cycleStatus->height() * 0.5f));
 
         place(*cycleWell, 8.f, 26.f, wellW, 28.f);
+        cycleWell->setFill(look.track);
         const float pillCell = wellW / 6.f;
+        if (!intervalSlideInit) {
+            intervalSlide.jump(float(activeIntervalIdx));
+            intervalSlideInit = true;
+        } else {
+            intervalSlide.target(float(activeIntervalIdx));
+        }
+        moving |= intervalSlide.advance(barFillSettle, look.reduce);
+        place(*intervalActivePill, 2.f + intervalSlide.current * pillCell, 2.f, max(1.f, pillCell - 4.f), 24.f);
+        intervalActivePill->setFill(look.accent);
+
         for (int k = 0; k < 6; ++k) {
             auto &p = intervalBtns[size_t(k)];
-            const bool isSel = curInterval == kCycleIntervals[size_t(k)].minutes;
+            const bool isSel = k == activeIntervalIdx;
             const bool isHov = hover == WHit{WPart::IntervalBtn, 0, k};
             p.hover.target(isHov && !isSel ? 1.f : 0.f);
             p.pressed.target(down == WHit{WPart::IntervalBtn, 0, k} ? 1.f : 0.f);
@@ -1271,7 +1308,7 @@ struct WallpaperPage::Impl {
             moving |= p.pressed.advance(fast, look.reduce);
             const float pw = max(1.f, pillCell - 4.f);
             place(*p.bg, float(k) * pillCell + 2.f, 2.f, pw, 24.f);
-            p.bg->setFill(isSel ? look.accent : lerpColor(withAlpha(actionHover, 0.f), actionHover, p.hover.current));
+            p.bg->setFill(lerpColor(withAlpha(actionHover, 0.f), actionHover, p.hover.current));
             p.bg->setTransformOrigin(pw * 0.5f, 12.f);
             p.bg->setScale(1.f - 0.015f * p.pressed.current);
             p.lbl->setColor(isSel ? look.onPrimary : lerpColor(secondary, look.ink, p.hover.current));
@@ -1279,55 +1316,42 @@ struct WallpaperPage::Impl {
             moving |= p.flash.draw(0.f, 0.f, pw, 24.f);
         }
 
-        const float orderW = (wellW - 6.f) * 0.5f;
-        for (int k = 0; k < 2; ++k) {
-            auto &p = orderBtns[size_t(k)];
-            p.bg->setVisible(cycleOrderVisible);
-            if (!cycleOrderVisible)
-                continue;
-            const bool isSel = (k == 0 && controls.config.wallpaperCycleOrder != "random") ||
-                               (k == 1 && controls.config.wallpaperCycleOrder == "random");
-            const bool isHov = hover == WHit{WPart::OrderBtn, 0, k};
-            p.hover.target(isHov ? 1.f : 0.f);
-            p.pressed.target(down == WHit{WPart::OrderBtn, 0, k} ? 1.f : 0.f);
-            moving |= p.hover.advance(fast, look.reduce);
-            moving |= p.pressed.advance(fast, look.reduce);
-            const Color base = isSel ? look.selectedFill : chipSurface;
-            const Color hov = blendColor(base, withAlpha(actionHover, 1.f), actionHover.a);
-            place(*p.bg, 8.f + float(k) * (orderW + 6.f), 62.f, orderW, 28.f);
-            p.bg->setFill(lerpColor(base, hov, p.hover.current));
-            if (isSel)
-                p.bg->setBorder(look.accent, 1.2f);
-            else
-                p.bg->clearBorder();
-            p.bg->setTransformOrigin(orderW * 0.5f, 14.f);
-            p.bg->setScale(1.f - 0.015f * p.pressed.current);
-            p.lbl->setColor(isSel ? look.accent : look.ink);
-            alignText(r, *p.lbl, orderW * 0.5f, 14.f, true);
-            moving |= p.flash.draw(0.f, 0.f, orderW, 28.f);
+        orderWell->setVisible(cycleOrderVisible);
+        if (cycleOrderVisible) {
+            place(*orderWell, 8.f, 62.f, wellW, 28.f);
+            orderWell->setFill(look.track);
+            const int activeOrder = controls.config.wallpaperCycleOrder == "random" ? 1 : 0;
+            const float orderCell = wellW * 0.5f;
+            if (!orderSlideInit) {
+                orderSlide.jump(float(activeOrder));
+                orderSlideInit = true;
+            } else {
+                orderSlide.target(float(activeOrder));
+            }
+            moving |= orderSlide.advance(barFillSettle, look.reduce);
+            place(*orderActivePill, 2.f + orderSlide.current * orderCell, 2.f, max(1.f, orderCell - 4.f), 24.f);
+            orderActivePill->setFill(look.accent);
+            for (int k = 0; k < 2; ++k) {
+                auto &p = orderBtns[size_t(k)];
+                const bool isSel = k == activeOrder;
+                const bool isHov = hover == WHit{WPart::OrderBtn, 0, k};
+                p.hover.target(isHov && !isSel ? 1.f : 0.f);
+                p.pressed.target(down == WHit{WPart::OrderBtn, 0, k} ? 1.f : 0.f);
+                moving |= p.hover.advance(fast, look.reduce);
+                moving |= p.pressed.advance(fast, look.reduce);
+                const float pw = max(1.f, orderCell - 4.f);
+                place(*p.bg, float(k) * orderCell + 2.f, 2.f, pw, 24.f);
+                p.bg->setFill(lerpColor(withAlpha(actionHover, 0.f), actionHover, p.hover.current));
+                p.bg->setTransformOrigin(pw * 0.5f, 12.f);
+                p.bg->setScale(1.f - 0.015f * p.pressed.current);
+                p.lbl->setColor(isSel ? look.onPrimary : lerpColor(secondary, look.ink, p.hover.current));
+                alignText(r, *p.lbl, pw * 0.5f, 12.f, true);
+                moving |= p.flash.draw(0.f, 0.f, pw, 24.f);
+            }
         }
-        cy += cycleCardH + 8.f;
+        cy += cycleCardH;
 
-        // 6. Settings jump row
-        ySettingsRow = cy;
-        openSettingsBtn.hover.target(hover.part == WPart::OpenSettings ? 1.f : 0.f);
-        openSettingsBtn.pressed.target(down.part == WPart::OpenSettings ? 1.f : 0.f);
-        moving |= openSettingsBtn.hover.advance(fast, look.reduce);
-        moving |= openSettingsBtn.pressed.advance(fast, look.reduce);
-        const Color sHover = blendColor(actionBg, withAlpha(actionHover, 1.f), actionHover.a);
-        place(*openSettingsBtn.bg, 0.f, cy, kBodyW, 36.f);
-        openSettingsBtn.bg->setFill(lerpColor(actionBg, sHover, openSettingsBtn.hover.current));
-        openSettingsBtn.bg->setTransformOrigin(kBodyW * 0.5f, 18.f);
-        openSettingsBtn.bg->setScale(1.f - 0.015f * openSettingsBtn.pressed.current);
-        openSettingsBtn.icon->setPosition(12.f, 11.f);
-        openSettingsBtn.icon->setForegroundTint(fixedColorSpec(look.accent));
-        openSettingsBtn.lbl->setColor(look.ink);
-        alignText(r, *openSettingsBtn.lbl, 34.f, 18.f);
-        openSettingsChevron->setPosition(kBodyW - 24.f, 11.f);
-        moving |= openSettingsBtn.flash.draw(0.f, 0.f, kBodyW, 36.f);
-        cy += 36.f;
-
-        // 7. Optional error banner
+        // 6. Optional error banner
         const string errMsg = !controls.wallpaperPathError.empty() ? controls.wallpaperPathError
                                                                    : controls.wallpaperDirError;
         errorBanner->setVisible(!errMsg.empty());
@@ -1347,10 +1371,10 @@ struct WallpaperPage::Impl {
         if (favItems.empty()) {
             favEmptyCard->setVisible(true);
             place(*favEmptyCard, 0.f, 0.f, kBodyW, 52.f);
-            favEmptyIcon->setPosition(14.f, 18.f);
+            favEmptyIcon->setPosition(14.f, 16.f);
             favEmptyLbl->setText(lastQuery.empty() ? "点击壁纸右上角星标收藏常用壁纸" : "收藏中无匹配壁纸");
-            favEmptyLbl->setMaxWidth(kBodyW - 48.f);
-            alignText(r, *favEmptyLbl, 38.f, 26.f);
+            favEmptyLbl->setMaxWidth(kBodyW - 52.f);
+            alignText(r, *favEmptyLbl, 42.f, 26.f);
             return 52.f;
         }
         favEmptyCard->setVisible(false);
@@ -1370,10 +1394,14 @@ struct WallpaperPage::Impl {
         libToolbar->setFill(cardBg);
 
         dirHover.target(hover.part == WPart::DirPick ? 1.f : 0.f);
+        dirPress.target(down.part == WPart::DirPick ? 1.f : 0.f);
         moving |= dirHover.advance(fast, look.reduce);
+        moving |= dirPress.advance(fast, look.reduce);
         const float dirW = kBodyW - 48.f;
         place(*dirClickBg, 8.f, 6.f, dirW, 26.f);
         dirClickBg->setFill(lerpColor(withAlpha(actionHover, 0.f), actionHover, dirHover.current));
+        dirClickBg->setTransformOrigin(dirW * 0.5f, 13.f);
+        dirClickBg->setScale(1.f - 0.015f * dirPress.current);
         dirIcon->setPosition(6.f, 6.f);
         const string shownDir = (cat && !cat->resolvedDir().empty())
                                     ? wallpaper_util::shortenHomePath(cat->resolvedDir())
@@ -1383,16 +1411,16 @@ struct WallpaperPage::Impl {
         dirPathLbl->setText(shownDir);
         dirPathLbl->setMaxWidth(max(24.f, dirW - 30.f));
         alignText(r, *dirPathLbl, 26.f, 13.f);
+        moving |= dirFlash.draw(0.f, 0.f, dirW, 26.f);
 
         refreshHover.target(!scanning && hover.part == WPart::DirRefresh ? 1.f : 0.f);
         refreshPress.target(!scanning && down.part == WPart::DirRefresh ? 1.f : 0.f);
         moving |= refreshHover.advance(fast, look.reduce);
         moving |= refreshPress.advance(fast, look.reduce);
-        const Color chipSurface = look.light ? blendColor(look.railInk, cardBg, 0.35f) : actionBg;
-        const Color wellSurface = look.light ? blendColor(look.railInk, cardBg, 0.45f) : look.controlSurface;
-        const Color btnHov = blendColor(chipSurface, withAlpha(actionHover, 1.f), actionHover.a);
+        const Color nestedBtn = inlineActionSurface(look);
+        const Color btnHov = blendColor(nestedBtn, withAlpha(actionHover, 1.f), actionHover.a);
         place(*refreshBtnBg, kBodyW - 34.f, 6.f, 26.f, 26.f);
-        refreshBtnBg->setFill(lerpColor(chipSurface, btnHov, refreshHover.current));
+        refreshBtnBg->setFill(lerpColor(nestedBtn, btnHov, refreshHover.current));
         refreshBtnBg->setTransformOrigin(13.f, 13.f);
         refreshBtnBg->setScale(1.f - 0.015f * refreshPress.current);
         refreshIcon->setVisible(!scanning);
@@ -1407,59 +1435,71 @@ struct WallpaperPage::Impl {
         }
         moving |= refreshFlash.draw(0.f, 0.f, 26.f, 26.f);
 
-        // Bottom row of toolbar: Sort | Recursive | Orient (All/Land/Port)
+        // Bottom row of toolbar: Sort (102) | Recursive (78) | Orient (148)
         sortHover.target(hover.part == WPart::SortCycle ? 1.f : 0.f);
         sortPress.target(down.part == WPart::SortCycle ? 1.f : 0.f);
         moving |= sortHover.advance(fast, look.reduce);
         moving |= sortPress.advance(fast, look.reduce);
-        place(*sortChipBg, 8.f, 38.f, 106.f, 26.f);
-        sortChipBg->setFill(lerpColor(chipSurface, btnHov, sortHover.current));
-        sortChipBg->setTransformOrigin(53.f, 13.f);
+        place(*sortChipBg, 8.f, 38.f, 102.f, 26.f);
+        sortChipBg->setFill(lerpColor(nestedBtn, btnHov, sortHover.current));
+        sortChipBg->setTransformOrigin(51.f, 13.f);
         sortChipBg->setScale(1.f - 0.015f * sortPress.current);
         const string sortTxt = controls.config.wallpaperSort == "mtime"  ? "排序 · 最新"
                                : controls.config.wallpaperSort == "size" ? "排序 · 大小"
                                                                          : "排序 · 名称";
         sortChipLbl->setText(sortTxt);
         sortChipLbl->setColor(look.ink);
-        alignText(r, *sortChipLbl, 53.f, 13.f, true);
-        moving |= sortFlash.draw(0.f, 0.f, 106.f, 26.f);
+        alignText(r, *sortChipLbl, 51.f, 13.f, true);
+        moving |= sortFlash.draw(0.f, 0.f, 102.f, 26.f);
 
         const bool recOn = controls.config.wallpaperRecursive;
         recHover.target(hover.part == WPart::RecursiveToggle ? 1.f : 0.f);
         recPress.target(down.part == WPart::RecursiveToggle ? 1.f : 0.f);
         moving |= recHover.advance(fast, look.reduce);
         moving |= recPress.advance(fast, look.reduce);
-        const Color recBase = recOn ? look.selectedFill : chipSurface;
+        const Color recBase = recOn ? look.selectedFill : nestedBtn;
         const Color recHov = blendColor(recBase, withAlpha(actionHover, 1.f), actionHover.a);
-        place(*recChipBg, 120.f, 38.f, 84.f, 26.f);
+        place(*recChipBg, 116.f, 38.f, 78.f, 26.f);
         recChipBg->setFill(lerpColor(recBase, recHov, recHover.current));
-        if (recOn)
-            recChipBg->setBorder(look.accent, 1.2f);
-        else
-            recChipBg->clearBorder();
-        recChipBg->setTransformOrigin(42.f, 13.f);
+        recChipBg->clearBorder();
+        recChipBg->setTransformOrigin(39.f, 13.f);
         recChipBg->setScale(1.f - 0.015f * recPress.current);
-        recChipLbl->setColor(recOn ? look.accent : look.ink);
-        alignText(r, *recChipLbl, 42.f, 13.f, true);
-        moving |= recFlash.draw(0.f, 0.f, 84.f, 26.f);
+        recChipLbl->setColor(recOn ? look.ink : secondary);
+        alignText(r, *recChipLbl, 39.f, 13.f, true);
+        moving |= recFlash.draw(0.f, 0.f, 78.f, 26.f);
 
-        const float orientW = kBodyW - 8.f - 210.f; // 150px
-        place(*orientWell, 210.f, 38.f, orientW, 26.f);
-        orientWell->setFill(wellSurface);
+        const float orientW = kBodyW - 8.f - 200.f; // 148px
+        place(*orientWell, 200.f, 38.f, orientW, 26.f);
+        orientWell->setFill(look.track);
+        const int activeOrient = orientFilter == OrientFilter::Landscape ? 1
+                                 : orientFilter == OrientFilter::Portrait ? 2
+                                                                          : 0;
         const float oCell = orientW / 3.f;
+        if (!orientSlideInit) {
+            orientSlide.jump(float(activeOrient));
+            orientSlideInit = true;
+        } else {
+            orientSlide.target(float(activeOrient));
+        }
+        moving |= orientSlide.advance(barFillSettle, look.reduce);
+        place(*orientActivePill, 2.f + orientSlide.current * oCell, 2.f, max(1.f, oCell - 4.f), 22.f);
+        orientActivePill->setFill(look.accent);
         for (int k = 0; k < 3; ++k) {
             auto &p = orientBtns[size_t(k)];
-            const bool isSel = (k == 0 && orientFilter == OrientFilter::All) ||
-                               (k == 1 && orientFilter == OrientFilter::Landscape) ||
-                               (k == 2 && orientFilter == OrientFilter::Portrait);
+            const bool isSel = k == activeOrient;
             const bool isHov = hover == WHit{WPart::OrientBtn, 0, k};
             p.hover.target(isHov && !isSel ? 1.f : 0.f);
+            p.pressed.target(down == WHit{WPart::OrientBtn, 0, k} ? 1.f : 0.f);
             moving |= p.hover.advance(fast, look.reduce);
-            place(*p.bg, float(k) * oCell + 2.f, 2.f, max(1.f, oCell - 4.f), 22.f);
-            p.bg->setFill(isSel ? look.accent : lerpColor(withAlpha(actionHover, 0.f), actionHover, p.hover.current));
+            moving |= p.pressed.advance(fast, look.reduce);
+            const float pw = max(1.f, oCell - 4.f);
+            place(*p.bg, float(k) * oCell + 2.f, 2.f, pw, 22.f);
+            p.bg->setFill(lerpColor(withAlpha(actionHover, 0.f), actionHover, p.hover.current));
+            p.bg->setTransformOrigin(pw * 0.5f, 11.f);
+            p.bg->setScale(1.f - 0.015f * p.pressed.current);
             p.lbl->setColor(isSel ? look.onPrimary : lerpColor(secondary, look.ink, p.hover.current));
-            alignText(r, *p.lbl, max(1.f, oCell - 4.f) * 0.5f, 11.f, true);
-            moving |= p.flash.draw(0.f, 0.f, max(1.f, oCell - 4.f), 22.f);
+            alignText(r, *p.lbl, pw * 0.5f, 11.f, true);
+            moving |= p.flash.draw(0.f, 0.f, pw, 22.f);
         }
 
         libGridTopLocalY = toolbarH + 8.f;
@@ -1478,7 +1518,7 @@ struct WallpaperPage::Impl {
                 if (!look.reduce)
                     moving = true;
             } else {
-                libEmptyIcon->setPosition(round(kBodyW * 0.5f - 11.f), 14.f);
+                libEmptyIcon->setPosition(round(kBodyW * 0.5f - 10.f), 14.f);
             }
             string msg;
             if (scanning)
@@ -1566,12 +1606,14 @@ struct WallpaperPage::Impl {
             const float bodyAbsTop = sec.y + kSectionHeaderH + 8.f;
 
             float bodyH = 0.f;
-            if (s == 0)
-                bodyH = layoutSwitcherBody(r, hover, spinAngle, moving);
-            else if (s == 1)
-                bodyH = layoutFavoritesBody(r, bodyAbsTop, hover, moving);
-            else
-                bodyH = layoutLibraryBody(r, bodyAbsTop, hover, spinAngle, moving);
+            if (openFrac > 0.001f) {
+                if (s == 0)
+                    bodyH = layoutSwitcherBody(r, hover, spinAngle, moving);
+                else if (s == 1)
+                    bodyH = layoutFavoritesBody(r, bodyAbsTop, hover, moving);
+                else
+                    bodyH = layoutLibraryBody(r, bodyAbsTop, hover, spinAngle, moving);
+            }
             sec.bodyH = bodyH;
 
             const float fullDrawerH = bodyH > 0.f ? (bodyH + 18.f) : 0.f;
@@ -1584,21 +1626,27 @@ struct WallpaperPage::Impl {
 
             string summary;
             optional<Color> summaryCol;
+            bool summaryMono = false;
             if (s == 0) {
-                if (curIdx >= 0 && totalCount > 0)
+                if (curIdx >= 0 && totalCount > 0) {
                     summary = to_string(curIdx + 1) + " / " + to_string(totalCount);
-                else if (controls.config.wallpaperCycleInterval > 0) {
+                    summaryMono = true;
+                } else if (controls.config.wallpaperCycleInterval > 0) {
                     summary = "定时开启";
                     summaryCol = look.accent;
                 }
             } else if (s == 1) {
-                if (!favItems.empty())
+                if (!favItems.empty()) {
                     summary = to_string(favItems.size()) + " 张";
+                    summaryMono = true;
+                }
             } else {
-                if (cat && cat->scanning())
+                if (cat && cat->scanning()) {
                     summary = "扫描中…";
-                else
+                } else {
                     summary = to_string(libItems.size()) + " 张";
+                    summaryMono = true;
+                }
             }
 
             const bool hdrHover = (hover.part == WPart::Header || hover.part == WPart::HeaderGrip) && hover.id == s;
@@ -1606,7 +1654,8 @@ struct WallpaperPage::Impl {
             moving |= sec.headerHover.advance(fast, look.reduce);
             long long flashStart = shell.sectionFlashStart(pageIdx, sec.key);
             shell.syncRetainedSectionHeader(r, sec.header, sec.title, summary, summaryCol, openFrac, isDragging,
-                                            sec.headerHover.current, chevFrac, flashStart, sec.totalH, moving);
+                                            sec.headerHover.current, chevFrac, flashStart, sec.totalH, moving,
+                                            summaryMono);
             if (!flashStart)
                 shell.clearSectionFlash(pageIdx, sec.key);
 
@@ -1718,25 +1767,11 @@ struct WallpaperPage::Impl {
                 writeAppearanceSetting("wallpaperCycleOrder", Json(at.sub == 1 ? "random" : "sequential").dump());
             }
             return true;
-        case WPart::OpenSettings: {
-            openSettingsBtn.flash.restart(look.reduce);
-            int wpRow = -1;
-            const auto &rows = controls.index.preferences.rows;
-            for (int i = 0; i < int(rows.size()); ++i) {
-                if (rows[size_t(i)].key == "wallpaperPath") {
-                    wpRow = i;
-                    break;
-                }
-            }
-            if (wpRow >= 0)
-                controls.openLeftSidebar("settings", wpRow, shell.targetOutput());
-            else
-                shell.selectPage("settings");
-            return true;
-        }
         case WPart::DirPick:
         case WPart::EmptyPickDir:
-            if (at.part == WPart::EmptyPickDir)
+            if (at.part == WPart::DirPick)
+                dirFlash.restart(look.reduce);
+            else
                 libEmptyPickBtn.flash.restart(look.reduce);
             if (controls.onPickWallpaperDir)
                 controls.onPickWallpaperDir();
@@ -1861,8 +1896,8 @@ vector<BottomAction> WallpaperPage::bottomActions() const {
              }},
         {.id = "wallpaper-refresh",
          .iconPath = "icons/refresh.svg",
-         .label = "刷新目录",
-         .active = false,
+         .label = scanning ? "正在刷新…" : "刷新目录",
+         .active = scanning,
          .busy = scanning,
          .onInvoke =
              [this] {

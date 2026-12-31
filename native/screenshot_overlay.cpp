@@ -403,7 +403,7 @@ pair<float, float> populateKeycapHintBar(Node &hintContent, Renderer &r, const L
         const auto &it = items[i];
         for (size_t k = 0; k < it.keys.size(); ++k) {
             if (k > 0) {
-                auto *plus = label(hintContent, "+", 10.5f, withAlpha(look.muted, 0.85f), FontWeight::SemiBold);
+                auto *plus = label(hintContent, "+", 11.f, withAlpha(look.muted, 0.85f), FontWeight::SemiBold);
                 alignText(r, *plus, x, barH * 0.5f);
                 x += plus->width() + 3.f;
             }
@@ -414,25 +414,24 @@ pair<float, float> populateKeycapHintBar(Node &hintContent, Renderer &r, const L
             float glyphW = 0.f, glyphH = 0.f;
             float textW = 0.f, textH = 0.f;
 
-            const Color capBg = cap.accented ? withAlpha(look.accent, look.light ? 0.18f : 0.24f) : look.controlSurface;
-            const Color capBorder =
-                cap.accented ? withAlpha(look.accent, 0.78f) : withAlpha(look.ink, look.light ? 0.20f : 0.24f);
+            const Color capBg = cap.accented ? look.selectedFill : look.controlSurface;
             const Color capFg = cap.accented ? look.accent : look.ink;
 
             auto *pill = box(hintContent, capBg, 4.f);
-            pill->setBorder(capBorder, 1.f);
+            if (cap.accented)
+                pill->setBorder(withAlpha(look.accent, 0.75f), 1.f);
 
             Glyph *g = nullptr;
             Label *tl = nullptr;
             if (hasGlyph) {
-                g = glyphIcon(*pill, cap.glyph, 12.5f, cap.accented ? look.accent : withAlpha(look.ink, 0.90f));
+                g = glyphIcon(*pill, cap.glyph, 12.f, cap.accented ? look.accent : look.ink);
                 g->measure(r);
                 glyphW = g->width();
                 glyphH = g->height();
                 innerW += glyphW;
             }
             if (hasText) {
-                tl = label(*pill, cap.text, 10.5f, capFg, FontWeight::Bold);
+                tl = label(*pill, cap.text, 11.f, capFg, FontWeight::Bold);
                 tl->measure(r);
                 textW = tl->width();
                 textH = tl->height();
@@ -442,9 +441,6 @@ pair<float, float> populateKeycapHintBar(Node &hintContent, Renderer &r, const L
             }
             const float capW = max(22.f, ceil(innerW) + 12.f);
             place(*pill, round(x), round((barH - capH) * 0.5f), capW, capH);
-            // Subtle bottom key-ledge highlight for crisp physical keycap depth.
-            place(*box(*pill, withAlpha(look.ink, look.light ? 0.10f : 0.14f), 0.f), 3.f, capH - 2.f,
-                  max(2.f, capW - 6.f), 1.f);
 
             float cx = round((capW - innerW) * 0.5f);
             if (g) {
@@ -458,7 +454,7 @@ pair<float, float> populateKeycapHintBar(Node &hintContent, Renderer &r, const L
         }
         if (it.label && *it.label) {
             x += 2.f;
-            auto *lbl = label(hintContent, it.label, 11.5f, look.muted, FontWeight::Medium);
+            auto *lbl = label(hintContent, it.label, 12.f, look.muted, FontWeight::Medium);
             alignText(r, *lbl, x, barH * 0.5f);
             x += lbl->width() + itemGap;
         }
@@ -739,7 +735,7 @@ struct ScreenshotOverlay::Impl {
         }
         pendingComp = std::move(comp);
         // Non-frozen live capture must unmap immediately before screencopy grabs the clean desktop.
-        if (reducedMotion() || !cfg.freezeScreen) {
+        if (look.reduce || reducedMotion() || !cfg.freezeScreen) {
             completeClosingNow();
             return;
         }
@@ -810,7 +806,7 @@ struct ScreenshotOverlay::Impl {
         if (next != hoveredRegion) {
             hoveredRegion = next;
             const auto &r = next->rect;
-            if (!hoverAnimReady || reducedMotion()) {
+            if (!hoverAnimReady || look.reduce || reducedMotion()) {
                 hoverX0.jump(static_cast<float>(r.x));
                 hoverY0.jump(static_cast<float>(r.y));
                 hoverX1.jump(static_cast<float>(r.x + r.width));
@@ -935,10 +931,14 @@ struct ScreenshotOverlay::Impl {
             }
         }
 
-        auto *bar = box(*inst.toolbarLayer, withAlpha(look.surface, 0.96f), cardRadius);
-        bar->setBorder(withAlpha(look.ink, look.light ? 0.14f : 0.18f), 1.f);
+        auto *bar = box(*inst.toolbarLayer, look.face, cardRadius);
         place(*bar, round(tx), round(ty), round(totalW), kToolbarH);
         RectF bounds{tx, ty, tx + totalW, ty + kToolbarH};
+
+        const Color pVeil = primaryHoverVeil(look);
+        const Color aVeil = actionHoverVeil(look);
+        const Color primaryHov = blendColor(look.accent, withAlpha(pVeil, 1.f), pVeil.a);
+        const Color activeHov = blendColor(look.selectedFill, withAlpha(aVeil, 1.f), aVeil.a);
 
         float cx = tx + padH;
         const float cy = ty + padV;
@@ -954,30 +954,28 @@ struct ScreenshotOverlay::Impl {
             Color bg = transparent;
             Color fg = look.ink;
             if (sp.primary) {
-                bg = hov ? blendColor(look.accent, hex("#FFFFFF"), 0.12f) : look.accent;
+                bg = hov ? primaryHov : look.accent;
                 fg = look.onPrimary;
             } else if (sp.active) {
-                bg = look.selectedFill;
+                bg = hov ? activeHov : look.selectedFill;
                 fg = look.accent;
             } else if (hov) {
-                bg = actionHoverColor(look);
+                bg = aVeil;
             }
             if (sp.disabled)
-                fg = withAlpha(look.muted, 0.40f);
+                fg = withAlpha(look.muted, kDisabledButtonOpacity);
 
-            auto *btn = box(*inst.toolbarLayer, bg, 4.f);
-            if (sp.active)
-                btn->setBorder(withAlpha(look.accent, 0.85f), 1.f);
+            auto *btn = box(*inst.toolbarLayer, bg, choiceRadius);
             place(*btn, round(cx), round(cy), round(bw), kBtnSize);
 
             if (sp.text) {
                 auto *g = glyphIcon(*btn, sp.glyph, 16.f, fg);
                 g->measure(r);
                 g->setPosition(8.f, round((kBtnSize - g->height()) * 0.5f));
-                auto *lbl = label(*btn, sp.text, 12.f, fg, FontWeight::SemiBold);
+                auto *lbl = label(*btn, sp.text, 12.f, fg, FontWeight::Bold);
                 alignText(r, *lbl, 28.f, kBtnSize * 0.5f);
             } else {
-                auto *g = glyphIcon(*btn, sp.glyph, 17.f, fg);
+                auto *g = glyphIcon(*btn, sp.glyph, 16.f, fg);
                 g->measure(r);
                 g->setPosition(round((bw - g->width()) * 0.5f), round((kBtnSize - g->height()) * 0.5f));
             }
@@ -995,8 +993,7 @@ struct ScreenshotOverlay::Impl {
             const float sx = clamp(tx, margin, max(margin, sw - subW - margin));
             const float sy = subBelow ? (ty + kToolbarH + subGap) : (ty - subGap - kSubBarH);
 
-            auto *sub = box(*inst.toolbarLayer, withAlpha(look.surface, 0.96f), cardRadius);
-            sub->setBorder(withAlpha(look.ink, look.light ? 0.14f : 0.18f), 1.f);
+            auto *sub = box(*inst.toolbarLayer, look.face, cardRadius);
             place(*sub, round(sx), round(sy), round(subW), kSubBarH);
             bounds.x0 = min(bounds.x0, sx);
             bounds.y0 = min(bounds.y0, sy);
@@ -1009,12 +1006,12 @@ struct ScreenshotOverlay::Impl {
                     const bool sel = c == colorIndex;
                     const bool hov = hoveredBtn == BtnSwatchBase + c;
                     auto *chip = box(*inst.toolbarLayer, kAnnotSwatches[size_t(c)], 4.f);
+                    if (hov)
+                        chip->setBorder(withAlpha(hex("#FFFFFF"), 0.35f), 1.5f);
+                    place(*chip, round(px), round(sy + 4.f), 22.f, 22.f);
                     if (sel)
-                        chip->setBorder(look.ink, 2.f);
-                    else if (hov)
-                        chip->setBorder(withAlpha(look.ink, 0.65f), 1.f);
-                    place(*chip, round(px), round(sy + 6.f), 22.f, 22.f);
-                    inst.toolbarHits.push_back({px, sy + 6.f, 22.f, 22.f, BtnSwatchBase + c});
+                        place(*box(*inst.toolbarLayer, look.accent, 1.f), round(px), round(sy + 28.f), 22.f, 2.5f);
+                    inst.toolbarHits.push_back({px, sy + 4.f, 22.f, 26.f, BtnSwatchBase + c});
                     px += 28.f;
                 }
                 place(*box(*inst.toolbarLayer, withAlpha(look.ink, 0.14f), 0.f), round(px + 2.f), round(sy + 7.f), 1.f,
@@ -1025,8 +1022,7 @@ struct ScreenshotOverlay::Impl {
             for (int s = 0; s < 3; ++s) {
                 const bool sel = s == sizeIndex;
                 const bool hov = hoveredBtn == BtnSizeBase + s;
-                auto *cell = box(*inst.toolbarLayer, sel ? look.selectedFill : (hov ? actionHoverColor(look) : transparent),
-                                 4.f);
+                auto *cell = box(*inst.toolbarLayer, sel ? look.selectedFill : (hov ? aVeil : transparent), 4.f);
                 place(*cell, round(px), round(sy + 4.f), 26.f, 26.f);
                 const float ds = kDotSizes[size_t(s)];
                 place(*box(*cell, sel ? look.accent : look.ink, ds * 0.5f), round((26.f - ds) * 0.5f),
@@ -1058,13 +1054,14 @@ struct ScreenshotOverlay::Impl {
         // Only rebuild & upload the zoomed patch when the sampled pixel actually changes.
         if (inst.loupeSamplePx != samplePx || inst.loupeSamplePy != samplePy || inst.loupeSampleOut != inst.output) {
             static vector<uint8_t> patch;
-            patch.assign(static_cast<size_t>(kLoupeImgSize) * kLoupeImgSize * 4U, 24);
+            const uint8_t fb = look.light ? 236 : 24;
+            patch.assign(static_cast<size_t>(kLoupeImgSize) * kLoupeImgSize * 4U, fb);
             const int half = kLoupeGrid / 2;
             for (int gy = 0; gy < kLoupeGrid; ++gy) {
                 const int sy = samplePy + gy - half;
                 for (int gx = 0; gx < kLoupeGrid; ++gx) {
                     const int sx = samplePx + gx - half;
-                    uint8_t pr = 20, pg = 20, pb = 26;
+                    uint8_t pr = fb, pg = fb, pb = look.light ? 242 : 30;
                     if (sx >= 0 && sx < f->image.width && sy >= 0 && sy < f->image.height) {
                         const auto *src =
                             f->image.rgba.data() + (static_cast<size_t>(sy) * f->image.width + sx) * 4U;
@@ -1375,11 +1372,11 @@ struct ScreenshotOverlay::Impl {
                     {hx1, hy1}, {midX, hy1}, {hx0, hy1}, {hx0, midY},
                 }};
                 for (size_t i = 0; i < 8; ++i) {
-                    inst.handles[i]->setVisible(showHandles);
-                    if (showHandles) {
+                    inst.handles[i]->setVisible(showHandles && uiAlpha > 0.05f);
+                    if (showHandles && uiAlpha > 0.05f) {
                         inst.handles[i]->setFill(look.ink);
                         inst.handles[i]->setBorder(look.accent, 1.5f);
-                        inst.handles[i]->setOpacity(uiAlpha);
+                        inst.handles[i]->setOpacity(1.f);
                         place(*inst.handles[i], snap(hpos[i].first - hs * 0.5f), snap(hpos[i].second - hs * 0.5f), hs,
                               hs);
                     }
@@ -1410,13 +1407,13 @@ struct ScreenshotOverlay::Impl {
                     toolbarBounds = buildToolbarUi(inst, r, sw, sh, hx0, hy0, hx1, hy1);
                     if (inst.toolbarLayer) {
                         const float tbT = clamp(toolbarReveal.current, 0.f, 1.f);
-                        inst.toolbarLayer->setPosition(0.f, round((1.f - tbT) * 8.f));
-                        inst.toolbarLayer->setOpacity(uiAlpha * tbT);
+                        inst.toolbarLayer->setPosition(0.f, round((1.f - tbT) * 10.f));
+                        inst.toolbarLayer->setOpacity(1.f);
+                        inst.toolbarLayer->setVisible(uiAlpha > 0.05f && tbT > 0.01f);
                     }
                 } else if (inst.toolbarLayer) {
-                    inst.toolbarLayer->setOpacity(uiAlpha * clamp(toolbarReveal.current, 0.f, 1.f));
-                    if (!closing)
-                        inst.toolbarLayer->setVisible(false);
+                    inst.toolbarLayer->setOpacity(1.f);
+                    inst.toolbarLayer->setVisible(false);
                 }
                 activeToolbarBounds = toolbarBounds;
 
@@ -1453,7 +1450,7 @@ struct ScreenshotOverlay::Impl {
                         placeBadge(sw, sh, hx0 - bw, hy0 - bw, hx1 + bw, hy1 + bw, badgeW, badgeH, toolbarBounds);
                     place(*inst.badgeBox, round(bx), round(by), round(badgeW), round(badgeH));
                     inst.badgeLabel->setPosition(8.f, 5.f);
-                    inst.badgeBox->setOpacity(uiAlpha);
+                    inst.badgeBox->setOpacity(1.f);
                     inst.badgeBox->setVisible(true);
                 } else {
                     inst.badgeBox->setVisible(false);
@@ -1519,17 +1516,19 @@ struct ScreenshotOverlay::Impl {
                 const bool overlapsConfirm =
                     confirming && (activeToolbarBounds.intersects(hx, hyBase, hx + inst.hintW, hyBase + inst.hintH, 8.f) ||
                                    activeSelBounds.intersects(hx, hyBase, hx + inst.hintW, hyBase + inst.hintH, 6.f));
+                const bool red = look.reduce || reducedMotion();
                 if (overlapsConfirm) {
-                    inst.hintPill.hide(reducedMotion());
+                    inst.hintPill.hide(red);
                 } else {
-                    inst.hintPill.show(inst.hintW, inst.hintH, reducedMotion(), true);
+                    inst.hintPill.show(inst.hintW, inst.hintH, red, true);
                 }
-                inst.hintPill.advanceAndLayout(sw * 0.5f, hyBase, reducedMotion(), edgeY, cfg.hintTop);
+                inst.hintPill.advanceAndLayout(sw * 0.5f, hyBase, red, edgeY, cfg.hintTop);
             } else {
+                const bool red = look.reduce || reducedMotion();
                 const float hyBase = cfg.hintTop ? 22.f : round(max(12.f, sh - max(38.f, inst.hintH) - 22.f));
                 const float edgeY = cfg.hintTop ? 0.f : sh;
-                inst.hintPill.hide(reducedMotion());
-                inst.hintPill.advanceAndLayout(sw * 0.5f, hyBase, reducedMotion(), edgeY, cfg.hintTop);
+                inst.hintPill.hide(red);
+                inst.hintPill.advanceAndLayout(sw * 0.5f, hyBase, red, edgeY, cfg.hintTop);
             }
         }
 
@@ -1539,7 +1538,7 @@ struct ScreenshotOverlay::Impl {
         } else {
             updateLoupe(inst, r, sw, sh);
             if (inst.loupeBox && inst.loupeBox->visible())
-                inst.loupeBox->setOpacity(uiAlpha);
+                inst.loupeBox->setOpacity(1.f);
         }
     }
 
@@ -1600,28 +1599,30 @@ struct ScreenshotOverlay::Impl {
                 inst.handles[i]->setVisible(false);
             }
 
-            inst.badgeBox = box(*inst.root, withAlpha(look.surface, 0.95f), 4.f);
-            inst.badgeBox->setBorder(look.accent, 1.f);
+            inst.badgeBox = box(*inst.root, look.face, 4.f);
             inst.badgeBox->setVisible(false);
             inst.badgeLabel = label(*inst.badgeBox, "", 12.f, look.ink, FontWeight::SemiBold);
+            inst.badgeLabel->setFontFamily("monospace");
             inst.lastBadgeText.clear();
 
             inst.hintPill = {};
             inst.hintPill.mount(*inst.root, look, look.accent);
             inst.hintKey = -1;
 
-            inst.loupeBox = box(*inst.root, withAlpha(look.surface, 0.96f), 6.f);
-            inst.loupeBox->setBorder(withAlpha(look.accent, 0.85f), 1.5f);
+            inst.loupeBox = box(*inst.root, look.face, cardRadius);
+            inst.loupeBox->setBorder(look.accent, 1.5f);
             inst.loupeBox->setVisible(false);
             place(*inst.loupeBox, 0.f, 0.f, kLoupeW, kLoupeH);
             inst.loupeImg = child<Image>(*inst.loupeBox);
             inst.loupeImg->setFit(ImageFit::Stretch);
             place(*inst.loupeImg, 8.f, 8.f, static_cast<float>(kLoupeImgSize), static_cast<float>(kLoupeImgSize));
-            inst.loupeSwatch = box(*inst.loupeBox, look.accent, 3.f);
+            inst.loupeSwatch = box(*inst.loupeBox, look.accent, 4.f);
             inst.loupeSwatch->setBorder(withAlpha(look.ink, 0.3f), 1.f);
             place(*inst.loupeSwatch, 8.f, kLoupeImgSize + 13.f, 14.f, 14.f);
-            inst.loupeHex = label(*inst.loupeBox, "#000000", 11.5f, look.ink, FontWeight::Bold);
-            inst.loupePos = label(*inst.loupeBox, "0, 0", 10.5f, look.muted);
+            inst.loupeHex = label(*inst.loupeBox, "#000000", 11.f, look.ink, FontWeight::Bold);
+            inst.loupeHex->setFontFamily("monospace");
+            inst.loupePos = label(*inst.loupeBox, "0, 0", 10.f, look.muted);
+            inst.loupePos->setFontFamily("monospace");
             inst.loupeSamplePx = -1;
             inst.loupeSamplePy = -1;
             inst.loupeSampleOut = nullptr;
@@ -1638,7 +1639,7 @@ struct ScreenshotOverlay::Impl {
         if (!revealArmed && !closing) {
             revealArmed = true;
             revealArmedAt = micros();
-            if (reducedMotion()) {
+            if (look.reduce || reducedMotion()) {
                 revealStarted = true;
                 overlayReveal.jump(1.f);
             }
@@ -1751,7 +1752,7 @@ struct ScreenshotOverlay::Impl {
         const bool wasConfirming = confirming;
         confirming = true;
         if (!wasConfirming) {
-            if (reducedMotion())
+            if (look.reduce || reducedMotion())
                 toolbarReveal.jump(1.f);
             else {
                 toolbarReveal.jump(0.f);
@@ -2349,7 +2350,7 @@ struct ScreenshotOverlay::Impl {
     void tick() {
         if (!active)
             return;
-        const bool red = reducedMotion();
+        const bool red = look.reduce || reducedMotion();
         // Fallback start if compositor delays the first wl_surface_frame callback.
         if (revealArmed && !revealStarted && !closing && (red || elapsed(revealArmedAt) >= 35.f)) {
             revealStarted = true;
@@ -2369,20 +2370,20 @@ struct ScreenshotOverlay::Impl {
             moving = true;
 
         const float prevTb = toolbarReveal.current;
-        moving |= toolbarReveal.advance(140.f, red, Ease::OutQuint);
+        moving |= toolbarReveal.advance(lazer::medium, red, Ease::OutQuint);
         if (toolbarReveal.current != prevTb)
             moving = true;
 
         const float prevFl = commitFlash.current;
-        moving |= commitFlash.advance(150.f, red, Ease::OutQuint);
+        moving |= commitFlash.advance(lazer::medium, red, Ease::OutQuint);
         if (commitFlash.current != prevFl)
             moving = true;
 
         if (!closing && hoverAnimReady && !confirming && !dragging) {
-            moving |= hoverX0.advance(110.f, red, Ease::OutQuint);
-            moving |= hoverY0.advance(110.f, red, Ease::OutQuint);
-            moving |= hoverX1.advance(110.f, red, Ease::OutQuint);
-            moving |= hoverY1.advance(110.f, red, Ease::OutQuint);
+            moving |= hoverX0.advance(lazer::fast, red, Ease::OutQuint);
+            moving |= hoverY0.advance(lazer::fast, red, Ease::OutQuint);
+            moving |= hoverX1.advance(lazer::fast, red, Ease::OutQuint);
+            moving |= hoverY1.advance(lazer::fast, red, Ease::OutQuint);
         }
         for (const auto &inst : instances)
             if (inst && inst->hintPill.isAnimating())
@@ -2398,9 +2399,10 @@ struct ScreenshotOverlay::Impl {
     int timeoutMs() const {
         if (!active)
             return -1;
+        const bool red = look.reduce || reducedMotion();
         if (closing)
-            return reducedMotion() ? 0 : 8;
-        if (reducedMotion())
+            return red ? 0 : 8;
+        if (red)
             return -1;
         if (revealArmed && !revealStarted)
             return 8;
@@ -2425,8 +2427,31 @@ ScreenshotOverlay::~ScreenshotOverlay() { cancel(); }
 
 void ScreenshotOverlay::setLook(const Look &look) {
     d->look = look;
-    if (d->active)
+    if (d->active) {
+        for (auto &inst : d->instances) {
+            if (!inst)
+                continue;
+            if (inst->badgeBox)
+                inst->badgeBox->setFill(look.face);
+            if (inst->badgeLabel)
+                inst->badgeLabel->setColor(look.ink);
+            if (inst->loupeBox) {
+                inst->loupeBox->setFill(look.face);
+                inst->loupeBox->setBorder(look.accent, 1.5f);
+            }
+            if (inst->loupeHex)
+                inst->loupeHex->setColor(look.ink);
+            if (inst->loupePos)
+                inst->loupePos->setColor(look.muted);
+            if (inst->loupeSwatch)
+                inst->loupeSwatch->setBorder(withAlpha(look.ink, 0.3f), 1.f);
+            if (inst->hintPill.host) {
+                inst->hintPill.restyle(look, look.accent);
+                inst->hintKey = -1;
+            }
+        }
         d->requestRedrawAll();
+    }
 }
 
 void ScreenshotOverlay::setCompleteCallback(CompleteCallback cb) { d->onComplete = std::move(cb); }
@@ -2464,7 +2489,8 @@ void ScreenshotOverlay::begin(OverlayMode mode, const OverlayConfig &config, vec
     d->revealArmed = false;
     d->revealArmedAt = 0;
     d->revealStarted = false;
-    if (reducedMotion()) {
+    const bool red = d->look.reduce || reducedMotion();
+    if (red) {
         d->overlayReveal.jump(1.f);
         d->toolbarReveal.jump(1.f);
         d->revealArmed = true;
@@ -2481,7 +2507,7 @@ void ScreenshotOverlay::begin(OverlayMode mode, const OverlayConfig &config, vec
         d->selY1 = initialRegion->y + initialRegion->height;
         d->hasSelection = true;
         d->confirming = true;
-        if (reducedMotion())
+        if (red)
             d->toolbarReveal.jump(1.f);
         else
             d->toolbarReveal.target(1.f);
@@ -2814,7 +2840,7 @@ struct OcrResultOverlay::Impl {
         place(*root, 0.f, 0.f, sw, sh);
 
         const bool hasBanner = (!loading && !result.ok && !result.error.empty()) || (!loading && !result.hint.empty());
-        headerH = 46.f;
+        headerH = sectionHeaderH;
         const float previewH = thumbnail.empty() ? 0.f : 60.f;
         const float bannerH = hasBanner ? 34.f : 0.f;
         const float retryH = 36.f;
@@ -2824,22 +2850,19 @@ struct OcrResultOverlay::Impl {
         textBoxH = max(84.f, sh - headerH - (previewH > 0 ? previewH + 10.f : 0.f) -
                                  (bannerH > 0 ? bannerH + 8.f : 0.f) - retryH - footerH - pad * 2.f - 14.f);
 
-        auto *card = box(*root, look.surface, 0.f);
-        const Color borderTone =
-            keyboardFocused ? withAlpha(look.accent, 0.65f) : withAlpha(look.ink, look.light ? 0.14f : 0.18f);
-        card->setBorder(borderTone, 1.f);
+        auto *card = box(*root, panelSurface(look), 0.f);
         place(*card, 0.f, 0.f, sw, sh);
 
-        // Native-draggable floating window header bar (sharp osu!lazer style).
-        auto *hdr = box(*card, look.headerFill, 0.f);
+        // Native-draggable floating window header bar (sharp osu!lazer 48px railInk header).
+        auto *hdr = box(*card, look.railInk, 0.f);
         place(*hdr, 0.f, 0.f, sw, headerH);
         auto *grip = glyphIcon(*hdr, "grip-horizontal", 15.f, hoveredHeader ? look.accent : withAlpha(look.muted, 0.72f));
         grip->measure(r);
         grip->setPosition(12.f, round((headerH - grip->height()) * 0.5f));
-        auto *hIcon = glyphIcon(*hdr, "text-recognition", 17.f, look.accent);
+        auto *hIcon = glyphIcon(*hdr, "text-recognition", 16.f, look.accent);
         hIcon->measure(r);
         hIcon->setPosition(32.f, round((headerH - hIcon->height()) * 0.5f));
-        auto *hTitle = label(*hdr, "OCR 悬浮窗", 14.5f, look.ink, FontWeight::Bold);
+        auto *hTitle = label(*hdr, "OCR 悬浮窗", 14.f, look.ink, FontWeight::Bold);
         alignText(r, *hTitle, 55.f, headerH * 0.5f);
 
         // Engine / status chip in header.
@@ -2857,14 +2880,14 @@ struct OcrResultOverlay::Impl {
             chipLbl->setVisible(false);
         }
 
-        // Close button.
+        // Close button (SVG close.svg + actionHoverVeil).
+        const Color aVeil = actionHoverVeil(look);
+        const Color pVeil = primaryHoverVeil(look);
         const bool closeHov = hoveredBtn == OcrClose;
-        auto *closeBtn = box(*hdr, closeHov ? actionHoverColor(look) : transparent, 4.f);
-        place(*closeBtn, sw - 39.f, 7.f, 32.f, 32.f);
-        auto *closeG = glyphIcon(*closeBtn, "x", 16.f, look.ink);
-        closeG->measure(r);
-        closeG->setPosition(round((32.f - closeG->width()) * 0.5f), round((32.f - closeG->height()) * 0.5f));
-        hits.push_back({sw - 39.f, 7.f, 32.f, 32.f, OcrClose});
+        auto *closeBtn = box(*hdr, closeHov ? aVeil : transparent, 4.f);
+        place(*closeBtn, sw - 40.f, 8.f, 32.f, 32.f);
+        svg(*closeBtn, r, "close.svg", 14.f, closeHov ? look.ink : look.muted)->setPosition(9.f, 9.f);
+        hits.push_back({sw - 40.f, 8.f, 32.f, 32.f, OcrClose});
 
         float y = headerH + pad;
 
@@ -2888,7 +2911,8 @@ struct OcrResultOverlay::Impl {
                          result.usedPsm.empty() ? activePsm.c_str() : result.usedPsm.c_str());
             else
                 snprintf(meta, sizeof(meta), "区域 %d × %d  ·  识别未完成", srcW, srcH);
-            auto *m1 = label(*strip, meta, 12.f, look.ink, FontWeight::Medium);
+            auto *m1 = label(*strip, meta, 12.f, look.ink, FontWeight::SemiBold);
+            m1->setFontFamily("monospace");
             m1->setMaxWidth(max(80.f, textBoxW - 112.f));
             alignText(r, *m1, 104.f, 21.f);
 
@@ -2909,20 +2933,20 @@ struct OcrResultOverlay::Impl {
         if (hasBanner) {
             const bool isErr = !result.ok;
             const Color tone = isErr ? look.error : look.warning;
-            auto *ban = box(*card, withAlpha(tone, 0.14f), 4.f);
-            ban->setBorder(withAlpha(tone, 0.50f), 1.f);
+            const Color banBg = isErr ? dangerSurface(look) : blendColor(look.controlSurface, look.warning, 0.12f);
+            auto *ban = box(*card, banBg, cardRadius);
             place(*ban, pad, y, textBoxW, bannerH);
-            auto *bl = label(*ban, isErr ? result.error : result.hint, 11.5f, tone, FontWeight::Medium);
-            bl->setMaxWidth(textBoxW - 20.f);
-            alignText(r, *bl, 10.f, bannerH * 0.5f);
+            place(*box(*ban, tone, 1.f), 0.f, 6.f, 3.f, max(1.f, bannerH - 12.f));
+            auto *bl = label(*ban, isErr ? result.error : result.hint, 12.f, tone, FontWeight::Medium);
+            bl->setMaxWidth(textBoxW - 22.f);
+            alignText(r, *bl, 12.f, bannerH * 0.5f);
             y += bannerH + 8.f;
         }
 
-        // Scrollable recognized text well.
+        // Scrollable recognized text well (borderless inputWellSurface + Lazer pill scrollbar).
         textBoxX = pad;
         textBoxY = y;
-        auto *well = box(*card, inputWellSurface(look), cardRadius);
-        well->setBorder(withAlpha(look.ink, look.light ? 0.12f : 0.14f), 1.f);
+        auto *well = box(*card, inputWellSurface(look), choiceRadius);
         well->setClipChildren(true);
         place(*well, pad, y, textBoxW, textBoxH);
 
@@ -2932,20 +2956,22 @@ struct OcrResultOverlay::Impl {
                                                        : result.text;
         const Color txtCol = (loading || !result.ok || result.text.empty()) ? look.muted : look.ink;
         auto *bodyLbl = child<Label>(*well);
-        bodyLbl->setFontSize(13.5f);
+        bodyLbl->setFontSize(13.f);
         bodyLbl->setColor(txtCol);
         bodyLbl->setMaxLines(0);
-        bodyLbl->setMaxWidth(max(80.f, textBoxW - 24.f));
+        bodyLbl->setMaxWidth(max(80.f, textBoxW - 28.f));
         bodyLbl->setText(displayText);
         bodyLbl->measure(r);
-        maxScrollY = max(0.f, bodyLbl->height() + 24.f - textBoxH);
+        const float contentH = bodyLbl->height() + 24.f;
+        maxScrollY = max(0.f, contentH - textBoxH);
         scrollY = clamp(scrollY, 0.f, maxScrollY);
         bodyLbl->setPosition(12.f, round(12.f - scrollY));
+        mountScrollbar(*well, textBoxW, textBoxH, contentH, scrollY, maxScrollY, look, false);
 
         y += textBoxH + 10.f;
 
         // Quick retry row (PSM pills + language toggle).
-        auto *retryLbl = label(*card, "版面模式", 11.5f, look.muted);
+        auto *retryLbl = label(*card, "版面模式", 11.f, look.muted);
         alignText(r, *retryLbl, pad, y + 15.f);
         float px = pad + 60.f;
         struct PsmSpec {
@@ -2959,17 +2985,19 @@ struct OcrResultOverlay::Impl {
             {OcrPsmLine, "7", "单行"},
             {OcrPsmSparse, "11", "稀疏"},
         }};
+        const Color actBase = actionSurface(look);
+        const Color actHov = blendColor(actBase, withAlpha(aVeil, 1.f), aVeil.a);
+        const Color selHov = blendColor(look.selectedFill, withAlpha(aVeil, 1.f), aVeil.a);
+        const Color priHov = blendColor(look.accent, withAlpha(pVeil, 1.f), pVeil.a);
         for (const auto &ps : kPsms) {
             const bool activePill = activePsm == ps.code;
             const bool hov = hoveredBtn == ps.id;
             const float pw = 48.f;
-            Color bg = activePill ? look.selectedFill : (hov ? actionHoverColor(look) : look.controlSurface);
-            Color fg = activePill ? look.accent : look.ink;
-            auto *pill = box(*card, bg, 4.f);
-            if (activePill)
-                pill->setBorder(withAlpha(look.accent, 0.8f), 1.f);
+            const Color bg = activePill ? (hov ? selHov : look.selectedFill) : (hov ? actHov : actBase);
+            const Color fg = activePill ? look.ink : look.muted;
+            auto *pill = box(*card, bg, choiceRadius);
             place(*pill, round(px), round(y + 2.f), pw, 26.f);
-            auto *pl = label(*pill, ps.title, 11.5f, fg, activePill ? FontWeight::SemiBold : FontWeight::Normal);
+            auto *pl = label(*pill, ps.title, 11.f, fg, activePill ? FontWeight::Bold : FontWeight::Normal);
             alignText(r, *pl, pw * 0.5f, 13.f, true);
             hits.push_back({px, y + 2.f, pw, 26.f, ps.id});
             px += pw + 6.f;
@@ -2977,13 +3005,13 @@ struct OcrResultOverlay::Impl {
 
         // Language cycle button on right side of retry row.
         const string langTxt = "语言: " + (activeLang.empty() ? string("auto") : activeLang);
-        auto *langMeasure = label(*card, langTxt, 11.5f, look.ink);
+        auto *langMeasure = label(*card, langTxt, 11.f, look.ink, FontWeight::SemiBold);
         langMeasure->measure(r);
         const float lw = min(170.f, langMeasure->width() + 24.f);
         const float lx = sw - pad - lw;
         if (lx >= px + 6.f) {
             const bool langHov = hoveredBtn == OcrLangCycle;
-            auto *langBtn = box(*card, langHov ? actionHoverColor(look) : look.controlSurface, 4.f);
+            auto *langBtn = box(*card, langHov ? actHov : actBase, choiceRadius);
             place(*langBtn, round(lx), round(y + 2.f), round(lw), 26.f);
             langMeasure->setPosition(round(lx + 12.f), round(y + 2.f + (26.f - langMeasure->height()) * 0.5f));
             langMeasure->setZIndex(2);
@@ -2994,26 +3022,23 @@ struct OcrResultOverlay::Impl {
 
         y += retryH + 6.f;
 
-        // Footer actions.
+        // Footer actions (aligned with ui_controls::buildActionButton).
         float fx = pad;
         auto addFooterBtn = [&](int id, const char *glyph, const char *text, bool primary, bool disabled, float w) {
             if (fx + w > sw - pad + 2.f)
                 return;
             const bool hov = !disabled && hoveredBtn == id;
-            Color bg = primary ? (hov ? blendColor(look.accent, hex("#FFFFFF"), 0.12f) : look.accent)
-                               : (hov ? actionHoverColor(look) : actionSurface(look));
-            Color fg = primary ? look.onPrimary : look.ink;
-            if (disabled) {
-                bg = withAlpha(look.controlSurface, 0.5f);
-                fg = withAlpha(look.muted, 0.45f);
-            }
+            const Color bg = primary ? (hov ? priHov : look.accent) : (hov ? actHov : actBase);
+            const Color fg = primary ? look.onPrimary : (disabled ? look.muted : look.ink);
             auto *b = box(*card, bg, choiceRadius);
+            if (disabled)
+                b->setOpacity(kDisabledButtonOpacity);
             place(*b, round(fx), round(y), round(w), 36.f);
-            auto *g = glyphIcon(*b, glyph, 15.f, fg);
+            auto *g = glyphIcon(*b, glyph, 14.f, fg);
             g->measure(r);
             g->setPosition(11.f, round((36.f - g->height()) * 0.5f));
-            auto *tl = label(*b, text, 12.5f, fg, FontWeight::SemiBold);
-            alignText(r, *tl, 32.f, 18.f);
+            auto *tl = label(*b, text, 12.f, fg, FontWeight::Bold);
+            alignText(r, *tl, 31.f, 18.f);
             if (!disabled)
                 hits.push_back({fx, y, w, 36.f, id});
             fx += w + 8.f;

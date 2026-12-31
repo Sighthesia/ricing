@@ -1420,6 +1420,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 panel->setLook(look);
             if (screenshot)
                 screenshot->setLook(look);
+            if (windowSwitcher)
+                windowSwitcher->setLook(look);
         }
         for (auto &bar : bars)
             bar->invalidate();
@@ -1437,6 +1439,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         barHost->controls.hostLook = look;
         if (screenshot)
             screenshot->setLook(look);
+        if (windowSwitcher)
+            windowSwitcher->setLook(look);
         syncFallbackPalette();
     }
     if (syncAppThemes)

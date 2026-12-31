@@ -315,7 +315,7 @@ class SidebarShell final : public Surface {
     void syncRetainedSectionHeader(Renderer &r, RetainedHeaderHandles &h, std::string_view title,
                                    std::string_view summary, std::optional<Color> summaryCol, float openFrac,
                                    bool dragging, float hoverFrac, float chevronFrac, long long &flashStart,
-                                   float totalSectionH, bool &moving);
+                                   float totalSectionH, bool &moving, bool summaryMono = false);
 
     // Reload persisted order/collapse keys (e.g. if page sub-sections change).
     void reloadLayoutSettings();

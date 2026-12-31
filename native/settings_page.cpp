@@ -136,7 +136,7 @@ struct PathActionButton {
 
 struct PathActionsNodes {
     Label *meta = nullptr;
-    array<PathActionButton, 2> buttons{};
+    PathActionButton button{};
 };
 
 struct Row {
@@ -270,20 +270,16 @@ struct SettingsPage::Impl {
     }
 
     void syncColorsFromModel() {
-        auto role = [&](int i) {
-            const auto &c = model.colors[size_t(i)];
-            return rgba(c[0], c[1], c[2], c[3]);
-        };
         look = shell.colors().look;
-        sectionColor = role(0);
-        inactive = role(1);
-        warning = role(2);
-        off = role(3);
-        track = role(4);
-        thumbColor = role(5);
-        fieldColor = role(6);
-        resetColor = role(7);
-        resetHover = role(8);
+        sectionColor = look.section;
+        inactive = look.inactive;
+        warning = look.warning;
+        off = look.toggleOff;
+        track = look.track;
+        thumbColor = look.sliderThumb;
+        fieldColor = look.controlSurface;
+        resetColor = look.resetSurface;
+        resetHover = look.resetHover;
         panelBg = panelSurface(look);
         rowHover = actionHoverVeil(look);
         menuBg = withAlpha(look.surface, 0xF5 / 255.f);
@@ -336,12 +332,12 @@ struct SettingsPage::Impl {
                     row.caret->recolor(*row.field, look);
                 if (row.pathActions) {
                     row.pathActions->meta->setColor(look.muted);
-                    for (auto &b : row.pathActions->buttons) {
-                        b.flash.recolor(look, choiceRadius);
-                        b.lbl->setColor(look.ink);
-                        if (b.icon)
-                            b.icon->setForegroundTint(fixedColorSpec(look.ink));
-                    }
+                    auto &b = row.pathActions->button;
+                    b.flash.recolor(look, choiceRadius);
+                    b.lbl->setColor(look.ink);
+                    if (b.icon)
+                        b.icon->setForegroundTint(fixedColorSpec(look.ink));
+                    ui_controls::recolorSpinner(b.spinner, look);
                 }
             } else if (row.tick.track) {
                 row.control->setFill(track);
@@ -559,27 +555,20 @@ struct SettingsPage::Impl {
             row.caret->mount(*row.field, *row.control, look);
             if (isPathActionRow(f)) {
                 auto pa = make_unique<PathActionsNodes>();
-                pa->meta = label(*row.card, "", 10.5f, look.muted);
+                pa->meta = label(*row.card, "", 11.f, look.muted);
                 pa->meta->setZIndex(2);
                 const bool isFile = f.key == "wallpaperPath";
-                const bool isShotDir = f.key == "screenshotDir";
-                const array<pair<const char *, const char *>, 2> specs = {
-                    {{"folder.svg", isFile ? "选择文件" : "选择目录"},
-                     {isShotDir ? "screenshot.svg" : "wallpaper.svg",
-                      isShotDir ? "立即区域截图" : (isFile ? "壁纸切换器" : "打开壁纸库")}}};
-                for (int b = 0; b < 2; ++b) {
-                    auto &btn = pa->buttons[size_t(b)];
-                    btn.bg = box(*row.card, actionSurface(look), choiceRadius);
-                    btn.bg->setZIndex(2);
-                    btn.icon = svg(*btn.bg, r, specs[size_t(b)].first, 14.f, look.ink);
-                    btn.icon->setZIndex(2);
-                    btn.spinner = ui_controls::addSpinner(*btn.bg, 0.f, 0.f, 14.f, look);
-                    btn.spinner->setZIndex(2);
-                    btn.spinner->setVisible(false);
-                    btn.lbl = label(*btn.bg, specs[size_t(b)].second, 12.f, look.ink, FontWeight::SemiBold);
-                    btn.lbl->setZIndex(2);
-                    btn.flash.mount(*btn.bg, look, choiceRadius);
-                }
+                auto &btn = pa->button;
+                btn.bg = box(*row.card, inlineActionSurface(look), choiceRadius);
+                btn.bg->setZIndex(2);
+                btn.icon = svg(*btn.bg, r, "folder.svg", 14.f, look.ink);
+                btn.icon->setZIndex(2);
+                btn.spinner = ui_controls::addSpinner(*btn.bg, 0.f, 0.f, 14.f, look);
+                btn.spinner->setZIndex(2);
+                btn.spinner->setVisible(false);
+                btn.lbl = label(*btn.bg, isFile ? "选择文件" : "选择目录", 12.f, look.ink, FontWeight::Bold);
+                btn.lbl->setZIndex(2);
+                btn.flash.mount(*btn.bg, look, choiceRadius);
                 row.pathActions = std::move(pa);
             }
         } else if (f.kind == "toggle") {
@@ -665,6 +654,8 @@ struct SettingsPage::Impl {
                 controls.wallpaperPathError.clear();
             else if (key == "wallpaperDir")
                 controls.wallpaperDirError.clear();
+            else if (key == "screenshotDir")
+                controls.screenshotDirError.clear();
             if (controls.onStandaloneConfigChanged)
                 controls.onStandaloneConfigChanged();
             if (key == "autoCity" && controls.onGeocodeCity)
@@ -785,6 +776,33 @@ struct SettingsPage::Impl {
                     valid = false;
                 }
             }
+        } else if (key == "screenshotDir") {
+            if (draftVal.empty()) {
+                controls.screenshotDirError.clear();
+                next.clear();
+                write = next != old;
+            } else {
+                const string candidate = wallpaper_util::normalizeUserPath(draftVal);
+                error_code ec;
+                if (filesystem::is_directory(candidate, ec)) {
+                    controls.screenshotDirError.clear();
+                    next = candidate;
+                    write = next != old;
+                } else {
+                    controls.screenshotDirError = "目录不存在";
+                    valid = false;
+                }
+            }
+        } else if (key == "screenshot.filenamePattern") {
+            if (draftVal.empty()) {
+                valid = false;
+            } else {
+                next = draftVal;
+                write = next != old;
+            }
+        } else if (key == "screenshot.pipeCommand" || key == "screenshot.ocrCommand") {
+            next = draftVal;
+            write = next != old;
         } else if (key == "autoSunrise" || key == "autoSunset" || key == "chargeScheduleStart" ||
                    key == "chargeScheduleEnd") {
             int minutes = 0;
@@ -844,7 +862,8 @@ struct SettingsPage::Impl {
             row.caret->reset();
         if (row.field)
             row.field->setValue(next);
-        if (!valid && (key == "wallpaperPath" || key == "wallpaperDir") && controls.onStandaloneConfigChanged)
+        if (!valid && (key == "wallpaperPath" || key == "wallpaperDir" || key == "screenshotDir") &&
+            controls.onStandaloneConfigChanged)
             controls.onStandaloneConfigChanged();
         if (key == "autoCity" && controls.onGeocodeCity)
             controls.onGeocodeCity(next);
@@ -970,13 +989,8 @@ struct SettingsPage::Impl {
                 const float localY = py - row.absY;
                 const float cardW = kContentW - 44.f;
                 const float innerW = cardW - 24.f;
-                const float btnW = (innerW - 6.f) * 0.5f;
-                if (localY >= 72.f && localY < 102.f) {
-                    if (localX >= 12.f && localX < 12.f + btnW)
-                        return {Part::ActionBtn, i, 0};
-                    if (localX >= 12.f + btnW + 6.f && localX < 12.f + innerW)
-                        return {Part::ActionBtn, i, 1};
-                }
+                if (localY >= 72.f && localY < 102.f && localX >= 12.f && localX < 12.f + innerW)
+                    return {Part::ActionBtn, i, 0};
             }
             if (f.kind == "slider" && py < row.absY + row.baseHeight && contentLocalX >= trackXContent() - 6.f &&
                 contentLocalX <= trackXContent() + trackWidth() + 6.f)
@@ -1498,7 +1512,8 @@ struct SettingsPage::Impl {
         const bool hasNote = !f.note.empty();
         const bool isPathErr =
             (f.key == "wallpaperPath" && !controls.wallpaperPathError.empty()) ||
-            (f.key == "wallpaperDir" && !controls.wallpaperDirError.empty());
+            (f.key == "wallpaperDir" && !controls.wallpaperDirError.empty()) ||
+            (f.key == "screenshotDir" && !controls.screenshotDirError.empty());
         const bool showWarn = (!f.enabled && hasNote) || isPathErr;
         row.note->setVisible(hasNote);
         row.warning->setVisible(showWarn);
@@ -1560,9 +1575,9 @@ struct SettingsPage::Impl {
                                          round(14.f - pa.meta->height() * 0.5f));
                 }
 
-                const float btnW = (fieldW - 6.f) * 0.5f;
+                const float btnW = fieldW;
                 const float btnH = 30.f;
-                const Color baseBtn = actionSurface(look);
+                const Color baseBtn = inlineActionSurface(look);
                 const Color hoverOverlay = actionHoverVeil(look);
                 const Color hoveredBtn = blendColor(baseBtn, withAlpha(hoverOverlay, 1.f), hoverOverlay.a);
                 const bool busyPick = f.key == "wallpaperPath" ? controls.wallpaperFilePickerBusy
@@ -1570,40 +1585,36 @@ struct SettingsPage::Impl {
                                                                : controls.wallpaperDirPickerBusy;
                 const float spinAngle =
                     look.reduce ? 0.f : fmod(float(micros() % 960000) / 960000.f, 1.f) * 2.f * numbers::pi_v<float>;
-                for (int b = 0; b < 2; ++b) {
-                    auto &btn = pa.buttons[size_t(b)];
-                    const bool isBusy = (b == 0 && busyPick);
-                    const bool isHover = !isBusy && hover == Hit{Part::ActionBtn, i, b};
-                    const bool isPress = !isBusy && down == Hit{Part::ActionBtn, i, b};
-                    btn.hover.target(isHover ? 1.f : 0.f);
-                    btn.pressed.target(isPress ? 1.f : 0.f);
-                    moving |= btn.hover.advance(fast, look.reduce);
-                    moving |= btn.pressed.advance(fast, look.reduce);
-                    const float bx = 12.f + float(b) * (btnW + 6.f);
-                    place(*btn.bg, bx, 72.f, btnW, btnH);
-                    btn.bg->setFill(lerpColor(baseBtn, hoveredBtn, btn.hover.current));
-                    btn.bg->setTransformOrigin(btnW * 0.5f, btnH * 0.5f);
-                    btn.bg->setScale(1.f - 0.015f * btn.pressed.current);
-                    btn.bg->setOpacity(isBusy ? 0.72f : 1.f);
-                    btn.lbl->setColor(look.ink);
-                    btn.lbl->setMaxWidth(max(1.f, btnW - 30.f));
-                    btn.lbl->measure(r);
-                    const float groupW = 14.f + 6.f + btn.lbl->width();
-                    const float gx = round((btnW - groupW) * 0.5f);
-                    btn.icon->setVisible(!isBusy);
-                    btn.spinner->setVisible(isBusy);
-                    if (isBusy) {
-                        place(*btn.spinner, gx, round((btnH - 14.f) * 0.5f), 14.f, 14.f);
-                        btn.spinner->setRotation(spinAngle);
-                        if (!look.reduce)
-                            moving = true;
-                    } else {
-                        btn.icon->setPosition(gx, round((btnH - 14.f) * 0.5f));
-                        btn.icon->setForegroundTint(fixedColorSpec(look.ink));
-                    }
-                    btn.lbl->setPosition(gx + 20.f, round((btnH - btn.lbl->height()) * 0.5f));
-                    moving |= btn.flash.draw(0.f, 0.f, btnW, btnH);
+                auto &btn = pa.button;
+                const bool isHover = !busyPick && hover == Hit{Part::ActionBtn, i, 0};
+                const bool isPress = !busyPick && down == Hit{Part::ActionBtn, i, 0};
+                btn.hover.target(isHover ? 1.f : 0.f);
+                btn.pressed.target(isPress ? 1.f : 0.f);
+                moving |= btn.hover.advance(fast, look.reduce);
+                moving |= btn.pressed.advance(fast, look.reduce);
+                place(*btn.bg, 12.f, 72.f, btnW, btnH);
+                btn.bg->setFill(lerpColor(baseBtn, hoveredBtn, btn.hover.current));
+                btn.bg->setTransformOrigin(btnW * 0.5f, btnH * 0.5f);
+                btn.bg->setScale(1.f - 0.015f * btn.pressed.current);
+                btn.bg->setOpacity(busyPick ? 0.72f : 1.f);
+                btn.lbl->setColor(look.ink);
+                btn.lbl->setMaxWidth(max(1.f, btnW - 30.f));
+                btn.lbl->measure(r);
+                const float groupW = 14.f + 6.f + btn.lbl->width();
+                const float gx = round((btnW - groupW) * 0.5f);
+                btn.icon->setVisible(!busyPick);
+                btn.spinner->setVisible(busyPick);
+                if (busyPick) {
+                    place(*btn.spinner, gx, round((btnH - 14.f) * 0.5f), 14.f, 14.f);
+                    btn.spinner->setRotation(spinAngle);
+                    if (!look.reduce)
+                        moving = true;
+                } else {
+                    btn.icon->setPosition(gx, round((btnH - 14.f) * 0.5f));
+                    btn.icon->setForegroundTint(fixedColorSpec(look.ink));
                 }
+                btn.lbl->setPosition(gx + 20.f, round((btnH - btn.lbl->height()) * 0.5f));
+                moving |= btn.flash.draw(0.f, 0.f, btnW, btnH);
             }
         } else if (row.tick.track) {
             const float length = trackWidth();
@@ -1998,27 +2009,17 @@ struct SettingsPage::Impl {
                 activate(at.id);
             return true;
         case Part::ActionBtn: {
-            if (at.id < 0 || at.id >= int(model.rows.size()) || at.sub < 0 || at.sub > 1)
+            if (at.id < 0 || at.id >= int(model.rows.size()) || at.sub != 0)
                 return true;
             const auto &f = model.rows[size_t(at.id)];
             if (at.id < int(rows.size()) && rows[size_t(at.id)].pathActions)
-                rows[size_t(at.id)].pathActions->buttons[size_t(at.sub)].flash.restart(look.reduce);
-            if (at.sub == 0) {
-                if (f.key == "wallpaperPath" && controls.onPickWallpaperFile)
-                    controls.onPickWallpaperFile();
-                else if (f.key == "wallpaperDir" && controls.onPickWallpaperDir)
-                    controls.onPickWallpaperDir();
-                else if (f.key == "screenshotDir" && controls.onPickScreenshotDir)
-                    controls.onPickScreenshotDir();
-            } else if (at.sub == 1) {
-                if (f.key == "screenshotDir") {
-                    controls.closeLeftSidebar(true);
-                    if (controls.onScreenshotAction)
-                        controls.onScreenshotAction("region", controls.leftSidebarTargetOutput());
-                } else {
-                    shell.selectPage("wallpaper");
-                }
-            }
+                rows[size_t(at.id)].pathActions->button.flash.restart(look.reduce);
+            if (f.key == "wallpaperPath" && controls.onPickWallpaperFile)
+                controls.onPickWallpaperFile();
+            else if (f.key == "wallpaperDir" && controls.onPickWallpaperDir)
+                controls.onPickWallpaperDir();
+            else if (f.key == "screenshotDir" && controls.onPickScreenshotDir)
+                controls.onPickScreenshotDir();
             return true;
         }
         case Part::CardItem: {

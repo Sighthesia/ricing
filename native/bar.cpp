@@ -8,7 +8,6 @@
 #include "spectrum_view.h"
 #include "core/ui_phase.h"
 #include "render/core/texture_manager.h"
-#include "ui/controls/glyph.h"
 #include <linux/input-event-codes.h>
 #include <unordered_map>
 #include <functional>
@@ -1355,15 +1354,6 @@ class BarScene {
                 img->setSourceFile(r, iconRoot() + "/window.svg");
             }
         });
-    }
-
-    void glyph(Renderer &r, string name, float cx) {
-        auto g = child<Glyph>(*content);
-        g->setGlyph(name);
-        g->setGlyphSize(24);
-        g->setColor(text);
-        g->measure(r);
-        g->setPosition(round(cx - g->width() / 2), round(mid - g->height() / 2));
     }
 
     vector<const Niri::Window *> windows(uint64_t id) const {
