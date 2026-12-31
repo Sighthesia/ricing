@@ -325,4 +325,209 @@ inline Box *mountScrollbar(Node &clip, float containerW, float viewH, float cont
     layoutScrollbarThumb(*thumb, containerW, viewH, contentLen, scrollPos, maxScroll, look, active);
     return thumb;
 }
+
+// Unified bottom-floating pill shell shared by OsdOverlay and ScreenshotOverlay's hint bar:
+// combines lockscreen password-box center-anchored width morph + outer glow pulse with
+// Niri window-open springPop bottom-up rise.
+struct FloatingPill {
+    static constexpr float kCollapsedW = 68.f;
+    static constexpr float kRisePx = 18.f;
+    static constexpr float kExitMs = 175.f;
+    static constexpr float kGlowMs = 620.f;
+
+    Node *host = nullptr;
+    RectNode *shadow = nullptr;
+    Box *bg = nullptr;
+    Node *clip = nullptr;
+    Box *accentBar = nullptr;
+    Node *content = nullptr;
+    Pulse glow;
+
+    Spring revealSpring;
+    Spring widthSpring;
+    Tween exitTween;
+    float targetW = 0.f;
+    float targetH = 0.f;
+    bool open = false;
+    bool closing = false;
+    bool hasShown = false;
+
+    void mount(Node &parent, const Look &look, Color accentTone) {
+        host = child<Node>(parent);
+        host->setHitTestVisible(false);
+        host->setVisible(false);
+
+        shadow = child<RectNode>(*host);
+        shadow->setHitTestVisible(false);
+        shadow->setZIndex(-2);
+
+        bg = box(*host, withAlpha(look.surface, 0.94f), cardRadius);
+        bg->setHitTestVisible(false);
+        bg->setZIndex(-1);
+
+        clip = child<Node>(*host);
+        clip->setClipChildren(true);
+        clip->setHitTestVisible(false);
+        clip->setZIndex(1);
+
+        accentBar = box(*clip, accentTone, 1.5f);
+        accentBar->setHitTestVisible(false);
+        accentBar->setZIndex(2);
+
+        content = child<Node>(*clip);
+        content->setHitTestVisible(false);
+        content->setZIndex(1);
+
+        glow.mount(*host, look, cardRadius);
+        if (glow.bleed) {
+            glow.bleed->setZIndex(3);
+            glow.bleed->setHitTestVisible(false);
+        }
+        if (glow.wash) {
+            glow.wash->setZIndex(4);
+            glow.wash->setHitTestVisible(false);
+        }
+        restyle(look, accentTone);
+    }
+
+    void resetNodes() {
+        host = nullptr;
+        shadow = nullptr;
+        bg = nullptr;
+        clip = nullptr;
+        accentBar = nullptr;
+        content = nullptr;
+        glow = {};
+    }
+
+    void restyle(const Look &look, Color accentTone) {
+        if (!host)
+            return;
+        const Color borderTone = withAlpha(look.ink, look.light ? 0.12f : 0.16f);
+        const Color shadowTone = rgba(0.f, 0.f, 0.f, look.light ? 0.18f : 0.44f);
+        if (shadow)
+            shadow->setStyle({.fill = shadowTone, .radius = cardRadius, .softness = 12.f, .outerShadow = true});
+        if (bg) {
+            bg->setFill(withAlpha(look.surface, 0.94f));
+            bg->setBorder(borderTone, 1.f);
+            bg->setRadius(cardRadius);
+        }
+        if (accentBar)
+            accentBar->setFill(accentTone);
+        const Color haloCol = glowColor(accentTone, look.surface, look.light, true);
+        glow.recolorCustom(accentTone, haloCol, cardRadius, kClickGlowSpread, look.light);
+    }
+
+    void show(float w, float h, bool reduce, bool triggerPulse = true) {
+        const bool wasVisible = hasShown && open && !closing;
+        const bool sizeChanged = std::fabs(w - targetW) > 1.f || std::fabs(h - targetH) > 1.f;
+        targetW = std::max(kCollapsedW, w);
+        targetH = std::max(24.f, h);
+        open = true;
+        closing = false;
+        exitTween.jump(1.f);
+
+        if (reduce) {
+            revealSpring.jump(1.f);
+            widthSpring.jump(targetW);
+            glow.cancel();
+        } else if (!wasVisible) {
+            revealSpring.jump(0.f);
+            revealSpring.target(1.f, springPop);
+            widthSpring.jump(std::min(kCollapsedW, targetW));
+            widthSpring.target(targetW, springPop);
+            if (triggerPulse)
+                glow.restart(false);
+        } else if (sizeChanged) {
+            widthSpring.target(targetW, springPop);
+            if (triggerPulse)
+                glow.restart(false);
+        }
+        hasShown = true;
+    }
+
+    void hide(bool reduce) {
+        if (!open)
+            return;
+        if (reduce) {
+            open = false;
+            closing = false;
+            revealSpring.jump(0.f);
+            exitTween.jump(0.f);
+            glow.cancel();
+            if (host)
+                host->setVisible(false);
+            return;
+        }
+        if (!closing) {
+            closing = true;
+            exitTween.jump(std::clamp(revealSpring.clamped(), 0.f, 1.f));
+            exitTween.target(0.f);
+            widthSpring.target(std::max(kCollapsedW, targetW * 0.88f), springPop);
+        }
+    }
+
+    bool isAnimating() const {
+        if (!open)
+            return false;
+        if (closing)
+            return exitTween.current > 0.002f;
+        return revealSpring.active || widthSpring.active || glow.start != 0;
+    }
+
+    bool advanceAndLayout(float centerX, float restY, bool reduce, float extraOpacity = 1.f) {
+        if (!host || !open)
+            return false;
+        bool moving = false;
+        float posT = 1.f;
+        float op = 1.f;
+        if (closing) {
+            moving |= exitTween.advance(kExitMs, reduce, Ease::InQuad);
+            moving |= widthSpring.advance(reduce);
+            op = unit(exitTween.current);
+            posT = op;
+            if (op <= 0.002f && !moving) {
+                open = false;
+                closing = false;
+                host->setVisible(false);
+                return false;
+            }
+        } else {
+            moving |= revealSpring.advance(reduce);
+            moving |= widthSpring.advance(reduce);
+            posT = revealSpring.current;
+            op = unit(revealSpring.clamped());
+        }
+
+        const float curW = std::max(24.f, widthSpring.current);
+        const float curH = std::max(24.f, targetH);
+        const float dy = reduce ? 0.f : (closing ? (1.f - posT) * 10.f : (1.f - posT) * kRisePx);
+        const float x = std::round(centerX - curW * 0.5f);
+        const float y = std::round(restY + dy);
+
+        host->setVisible(op * extraOpacity > 0.005f);
+        place(*host, x, y, curW, curH);
+        host->setOpacity(op * extraOpacity);
+
+        if (shadow)
+            place(*shadow, 0.f, 2.f, curW, curH);
+        if (bg)
+            place(*bg, 0.f, 0.f, curW, curH);
+        if (clip)
+            place(*clip, 0.f, 0.f, curW, curH);
+        if (accentBar) {
+            const float barH = std::clamp(curH - 16.f, 14.f, 24.f);
+            place(*accentBar, 6.f, std::round((curH - barH) * 0.5f), 3.f, barH);
+        }
+        if (content)
+            place(*content, std::round((curW - targetW) * 0.5f), 0.f, targetW, curH);
+
+        if (!closing && !reduce)
+            moving |= glow.drawCustom(0.f, 0.f, curW, curH, kGlowMs, Ease::OutQuint, 0.14f, 0.52f);
+        else
+            glow.cancel();
+
+        return moving;
+    }
+};
 } // namespace lazer

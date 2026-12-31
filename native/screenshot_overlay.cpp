@@ -390,8 +390,8 @@ pair<float, float> populateKeycapHintBar(Node &hintContent, Renderer &r, const L
     while (!hintContent.children().empty())
         hintContent.removeChild(hintContent.children().back().get());
 
-    constexpr float padX = 12.f, padY = 6.f, capH = 22.f, itemGap = 10.f, sepW = 1.f;
-    float x = padX;
+    constexpr float padLeft = 18.f, padRight = 14.f, padY = 8.f, capH = 22.f, itemGap = 10.f, sepW = 1.f;
+    float x = padLeft;
     const float barH = capH + padY * 2.f;
 
     for (size_t i = 0; i < items.size(); ++i) {
@@ -463,7 +463,7 @@ pair<float, float> populateKeycapHintBar(Node &hintContent, Renderer &r, const L
             x += lbl->width() + itemGap;
         }
     }
-    const float barW = x - itemGap + padX;
+    const float barW = x - itemGap + padRight;
     return {barW, barH};
 }
 
@@ -513,7 +513,11 @@ struct ScreenshotOverlay::Impl {
     AnnotationDoc doc;
 
     // Enter / exit / toolbar / commit-flash animations.
-    Tween overlayReveal;
+    // Near-critically damped harmonic springs matching Afloat's unified physics (~460ms enter sweep).
+    static constexpr SpringSpec kCircleRevealEnter{0.92f, 180.f, 0.0005f};
+    static constexpr SpringSpec kCircleRevealExit{0.95f, 260.f, 0.0005f};
+    static constexpr SpringSpec kCommitExit{0.95f, 420.f, 0.0005f};
+    Spring overlayReveal;
     Tween toolbarReveal;
     Tween commitFlash;
     bool revealArmed = false;
@@ -589,8 +593,7 @@ struct ScreenshotOverlay::Impl {
         Box *badgeBox = nullptr;
         Label *badgeLabel = nullptr;
         string lastBadgeText;
-        Box *hintBox = nullptr;
-        Node *hintContent = nullptr;
+        FloatingPill hintPill;
         int hintKey = -1;
         float hintW = 0.f;
         float hintH = 0.f;
@@ -744,7 +747,10 @@ struct ScreenshotOverlay::Impl {
         pressOnToolbar = false;
         dragMode = DragMode::None;
         hoveredBtn = 0;
-        overlayReveal.target(0.f);
+        overlayReveal.target(0.f, cancelCircleExit ? kCircleRevealExit : kCommitExit);
+        for (auto &inst : instances)
+            if (inst)
+                inst->hintPill.hide(false);
         if (!cancelCircleExit) {
             commitFlash.jump(1.f);
             commitFlash.target(0.f);
@@ -1120,7 +1126,7 @@ struct ScreenshotOverlay::Impl {
         if (!wo)
             return;
 
-        const float alpha = clamp(overlayReveal.current, 0.f, 1.f);
+        const float alpha = clamp(overlayReveal.clamped(), 0.f, 1.f);
         const float dimTarget = clamp(cfg.dimOpacity, 0.f, 0.92f);
 
         const int outLeft = wo->logicalX;
@@ -1382,9 +1388,10 @@ struct ScreenshotOverlay::Impl {
             }
         }
 
-        // Bottom keycap shortcut hint bar (structured keycap badges + icons, auto-hides if crowded in confirm mode).
-        const bool wantHint = cfg.showDimensions && (!cursorOutput || inst.output == cursorOutput) && uiAlpha > 0.01f;
-        if (inst.hintBox) {
+        // Bottom keycap shortcut hint bar reusing Afloat's shared FloatingPill (OSD + lockscreen morph + springPop).
+        const bool wantHint = cfg.showDimensions && !closing && (!cursorOutput || inst.output == cursorOutput) &&
+                              uiAlpha > 0.05f;
+        if (inst.hintPill.host) {
             if (wantHint) {
                 const int key = (int(mode) << 4) | ((confirming ? 1 : 0) << 2) | ((smartDetectActive ? 1 : 0) << 1) |
                                 (cfg.ocrEnabled ? 1 : 0);
@@ -1419,27 +1426,27 @@ struct ScreenshotOverlay::Impl {
                         items.push_back({{{nullptr, "Ctrl"}, {nullptr, "A"}}, "全屏"});
                         items.push_back({{{nullptr, "Esc"}}, "取消"});
                     }
-                    auto [hw, hh] = populateKeycapHintBar(*inst.hintContent, r, look, items);
+                    auto [hw, hh] = populateKeycapHintBar(*inst.hintPill.content, r, look, items);
                     inst.hintW = hw;
                     inst.hintH = hh;
                     inst.hintKey = key;
+                    inst.hintPill.restyle(look, look.accent);
                 }
                 const float hx = round((sw - inst.hintW) * 0.5f);
-                const float hyBase = round(max(12.f, sh - inst.hintH - 18.f));
-                // In confirming mode, avoid overlapping selection or floating toolbar.
+                const float hyBase = round(max(12.f, sh - inst.hintH - 22.f));
                 const bool overlapsConfirm =
                     confirming && (activeToolbarBounds.intersects(hx, hyBase, hx + inst.hintW, hyBase + inst.hintH, 8.f) ||
                                    activeSelBounds.intersects(hx, hyBase, hx + inst.hintW, hyBase + inst.hintH, 6.f));
                 if (overlapsConfirm) {
-                    inst.hintBox->setVisible(false);
+                    inst.hintPill.hide(reducedMotion());
                 } else {
-                    const float slideY = (1.f - uiAlpha) * 12.f;
-                    place(*inst.hintBox, hx, round(hyBase + slideY), round(inst.hintW), round(inst.hintH));
-                    inst.hintBox->setOpacity(uiAlpha);
-                    inst.hintBox->setVisible(true);
+                    inst.hintPill.show(inst.hintW, inst.hintH, reducedMotion(), true);
                 }
+                inst.hintPill.advanceAndLayout(sw * 0.5f, hyBase, reducedMotion());
             } else {
-                inst.hintBox->setVisible(false);
+                const float hyBase = round(max(12.f, sh - max(38.f, inst.hintH) - 22.f));
+                inst.hintPill.hide(reducedMotion());
+                inst.hintPill.advanceAndLayout(sw * 0.5f, hyBase, reducedMotion());
             }
         }
 
@@ -1511,10 +1518,8 @@ struct ScreenshotOverlay::Impl {
             inst.badgeLabel = label(*inst.badgeBox, "", 12.f, look.ink, FontWeight::SemiBold);
             inst.lastBadgeText.clear();
 
-            inst.hintBox = box(*inst.root, withAlpha(look.surface, 0.94f), 6.f);
-            inst.hintBox->setBorder(withAlpha(look.ink, look.light ? 0.14f : 0.18f), 1.f);
-            inst.hintBox->setVisible(false);
-            inst.hintContent = child<Node>(*inst.hintBox);
+            inst.hintPill = {};
+            inst.hintPill.mount(*inst.root, look, look.accent);
             inst.hintKey = -1;
 
             inst.loupeBox = box(*inst.root, withAlpha(look.surface, 0.96f), 6.f);
@@ -1558,7 +1563,7 @@ struct ScreenshotOverlay::Impl {
         if (revealArmed && !revealStarted && !closing) {
             revealStarted = true;
             overlayReveal.jump(0.f);
-            overlayReveal.target(1.f);
+            overlayReveal.target(1.f, kCircleRevealEnter);
             requestRedrawAll();
             return;
         }
@@ -2241,16 +2246,14 @@ struct ScreenshotOverlay::Impl {
                 overlayReveal.jump(1.f);
             } else {
                 overlayReveal.jump(0.f);
-                overlayReveal.target(1.f);
+                overlayReveal.target(1.f, kCircleRevealEnter);
             }
             requestRedrawAll();
             return;
         }
         bool moving = false;
         const float prevRev = overlayReveal.current;
-        const float revMs = closing ? (cancelCircleExit ? 240.f : 145.f) : 380.f;
-        const Ease revEase = (closing && !cancelCircleExit) ? Ease::OutCubic : Ease::OutQuad;
-        moving |= overlayReveal.advance(revMs, red, revEase);
+        moving |= overlayReveal.advance(red);
         if (overlayReveal.current != prevRev)
             moving = true;
 
@@ -2270,7 +2273,10 @@ struct ScreenshotOverlay::Impl {
             moving |= hoverX1.advance(110.f, red, Ease::OutQuint);
             moving |= hoverY1.advance(110.f, red, Ease::OutQuint);
         }
-        if (closing && overlayReveal.current <= 0.01f) {
+        for (const auto &inst : instances)
+            if (inst && inst->hintPill.isAnimating())
+                moving = true;
+        if (closing && overlayReveal.clamped() <= 0.008f) {
             completeClosingNow();
             return;
         }
@@ -2287,9 +2293,12 @@ struct ScreenshotOverlay::Impl {
             return -1;
         if (revealArmed && !revealStarted)
             return 8;
-        if (overlayReveal.current != overlayReveal.to || toolbarReveal.current != toolbarReveal.to ||
+        if (overlayReveal.active || toolbarReveal.current != toolbarReveal.to ||
             commitFlash.current != commitFlash.to)
             return 8;
+        for (const auto &inst : instances)
+            if (inst && inst->hintPill.isAnimating())
+                return 8;
         if (hoverAnimReady && !confirming && !dragging &&
             (hoverX0.current != hoverX0.to || hoverY0.current != hoverY0.to || hoverX1.current != hoverX1.to ||
              hoverY1.current != hoverY1.to))

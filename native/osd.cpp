@@ -117,19 +117,7 @@ void OsdOverlay::show(const OsdContent &next) {
         progressTween.target(clampedProgress);
     }
 
-    if (!hasShown) {
-        reveal.jump(reduce ? 1.f : 0.f);
-        reveal.target(1.f);
-    } else if (closing) {
-        closing = false;
-        if (reduce)
-            reveal.jump(1.f);
-        else
-            reveal.target(1.f);
-    } else if (reduce) {
-        reveal.jump(1.f);
-    }
-
+    pulseOnRebuild = !hasShown || closing || !sameKind;
     hasShown = true;
     closing = false;
     finished = false;
@@ -150,13 +138,13 @@ void OsdOverlay::hide(bool immediate) {
     if (immediate || reduce) {
         closing = true;
         finished = true;
-        reveal.jump(0.f);
+        pill.hide(true);
         trace("osd_hide", "immediate=1");
         return;
     }
     if (!closing) {
         closing = true;
-        reveal.target(0.f);
+        pill.hide(false);
         trace("osd_hide", "immediate=0");
         requestUpdate();
     }
@@ -177,12 +165,6 @@ void OsdOverlay::tick() {
 
 void OsdOverlay::rebuild(Renderer &r) {
     dirty = false;
-    if (card)
-        root.removeChild(card);
-    card = nullptr;
-    shadow = nullptr;
-    bg = nullptr;
-    accentBar = nullptr;
     track = nullptr;
     fill = nullptr;
 
@@ -193,11 +175,17 @@ void OsdOverlay::rebuild(Renderer &r) {
     const Color accentTone = content.inactive ? look.inactive : (content.overLimit ? look.warning : look.accent);
     const Color iconTone = content.inactive ? look.inactive : (content.overLimit ? look.warning : look.ink);
     const Color textTone = content.inactive ? look.muted : (content.overLimit ? look.warning : look.ink);
-    const Color borderTone = withAlpha(look.ink, look.light ? 0.11f : 0.12f);
-    const Color shadowTone = rgba(0.f, 0.f, 0.f, look.light ? 0.16f : 0.42f);
 
-    float cardW = kValueCardW;
-    float cardH = content.showProgress ? kValueCardH : kStatusCardH;
+    if (!pill.host)
+        pill.mount(root, look, accentTone);
+    else
+        pill.restyle(look, accentTone);
+
+    while (!pill.content->children().empty())
+        pill.content->removeChild(pill.content->children().back().get());
+
+    cardW = kValueCardW;
+    cardH = content.showProgress ? kValueCardH : kStatusCardH;
 
     string statusText;
     if (!content.showProgress) {
@@ -207,26 +195,8 @@ void OsdOverlay::rebuild(Renderer &r) {
             statusText = !content.value.empty() ? content.value : content.label;
     }
 
-    card = child<Node>(root);
-    card->setHitTestVisible(false);
-
     if (content.showProgress) {
-        const float cx = round((kSurfW - cardW) * 0.5f);
-        const float cy = round((kSurfH - cardH) * 0.5f);
-        place(*card, cx, cy, cardW, cardH);
-
-        shadow = child<RectNode>(*card);
-        shadow->setStyle({.fill = shadowTone, .radius = cardRadius, .softness = 12.f, .outerShadow = true});
-        place(*shadow, 0.f, 2.f, cardW, cardH);
-
-        bg = box(*card, withAlpha(look.surface, 0.94f), cardRadius);
-        bg->setBorder(borderTone, 1.f);
-        place(*bg, 0.f, 0.f, cardW, cardH);
-
-        accentBar = box(*card, accentTone, 1.5f);
-        place(*accentBar, 6.f, round((cardH - 22.f) * 0.5f), 3.f, 22.f);
-
-        auto *icon = child<Glyph>(*card);
+        auto *icon = child<Glyph>(*pill.content);
         icon->setGlyph(content.icon.empty() ? "volume" : content.icon);
         icon->setGlyphSize(20.f);
         icon->setColor(iconTone);
@@ -234,45 +204,29 @@ void OsdOverlay::rebuild(Renderer &r) {
         icon->setPosition(round(29.f - icon->width() * 0.5f), round(cardH * 0.5f - icon->height() * 0.5f));
 
         const float barY = round((cardH - kBarH) * 0.5f);
-        track = box(*card, look.track, kBarH * 0.5f);
+        track = box(*pill.content, look.track, kBarH * 0.5f);
         place(*track, kBarX, barY, kBarW, kBarH);
 
-        fill = box(*card, accentTone, kBarH * 0.5f);
+        fill = box(*pill.content, accentTone, kBarH * 0.5f);
         const float fillW = kBarW * unit(progressTween.current);
         place(*fill, kBarX, barY, fillW, kBarH);
         fill->setVisible(fillW > 0.5f);
 
-        auto *val = label(*card, content.value, 13.f, textTone, FontWeight::SemiBold);
+        auto *val = label(*pill.content, content.value, 13.f, textTone, FontWeight::SemiBold);
         val->setMaxWidth(kValueColW);
         val->setEllipsize(TextEllipsize::End);
         val->measure(r);
         const float rightEdge = cardW - kRightPad;
         val->setPosition(round(rightEdge - val->width()), round(cardH * 0.5f - val->height() * 0.5f));
     } else {
-        auto *val = label(*card, statusText, 13.5f, textTone, FontWeight::Medium);
+        auto *val = label(*pill.content, statusText, 13.5f, textTone, FontWeight::Medium);
         val->setMaxWidth(kStatusMaxW - 64.f);
         val->setEllipsize(TextEllipsize::End);
         val->measure(r);
 
         cardW = clamp(round(46.f + val->width() + 20.f), kStatusMinW, kStatusMaxW);
-        const float cx = round((kSurfW - cardW) * 0.5f);
-        const float cy = round((kSurfH - cardH) * 0.5f);
-        place(*card, cx, cy, cardW, cardH);
 
-        shadow = child<RectNode>(*card);
-        shadow->setStyle({.fill = shadowTone, .radius = cardRadius, .softness = 12.f, .outerShadow = true});
-        shadow->setZIndex(-2);
-        place(*shadow, 0.f, 2.f, cardW, cardH);
-
-        bg = box(*card, withAlpha(look.surface, 0.94f), cardRadius);
-        bg->setBorder(borderTone, 1.f);
-        bg->setZIndex(-1);
-        place(*bg, 0.f, 0.f, cardW, cardH);
-
-        accentBar = box(*card, accentTone, 1.5f);
-        place(*accentBar, 6.f, round((cardH - 20.f) * 0.5f), 3.f, 20.f);
-
-        auto *icon = child<Glyph>(*card);
+        auto *icon = child<Glyph>(*pill.content);
         icon->setGlyph(content.icon.empty() ? "info-circle" : content.icon);
         icon->setGlyphSize(19.f);
         icon->setColor(iconTone);
@@ -281,6 +235,10 @@ void OsdOverlay::rebuild(Renderer &r) {
 
         val->setPosition(46.f, round(cardH * 0.5f - val->height() * 0.5f));
     }
+
+    if (!closing)
+        pill.show(cardW, cardH, reduce, pulseOnRebuild);
+    pulseOnRebuild = false;
 }
 
 void OsdOverlay::prepare() {
@@ -289,11 +247,6 @@ void OsdOverlay::prepare() {
         rebuild(renderTarget().renderer());
 
     moving = false;
-    if (closing) {
-        moving |= reveal.advance(kLeaveMs, reduce, Ease::InQuad);
-    } else {
-        moving |= reveal.advance(kEnterMs, reduce, Ease::OutQuint);
-    }
     if (content.showProgress) {
         moving |= progressTween.advance(kProgressMs, reduce, Ease::OutCubic);
         if (fill) {
@@ -303,15 +256,10 @@ void OsdOverlay::prepare() {
         }
     }
 
-    if (card) {
-        const float p = unit(reveal.current);
-        const float baseY = round((kSurfH - card->height()) * 0.5f);
-        const float dy = reduce ? 0.f : (closing ? (1.f - p) * 6.f : (1.f - p) * 10.f);
-        card->setPosition(card->x(), round(baseY + dy));
-        card->setOpacity(p);
-    }
+    const float restY = round((kSurfH - cardH) * 0.5f);
+    moving |= pill.advanceAndLayout(kSurfW * 0.5f, restY, reduce);
 
-    if (closing && reveal.current <= 0.001f && !moving)
+    if (closing && !pill.open)
         finished = true;
 
     setInputRegion({});

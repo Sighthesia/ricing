@@ -41,15 +41,11 @@ class OsdOverlay final : public Surface {
     zwlr_layer_surface_v1 *role = nullptr;
     wl_output *output = nullptr;
     Node root;
-    Node *card = nullptr;
-    RectNode *shadow = nullptr;
-    Box *bg = nullptr;
-    Box *accentBar = nullptr;
+    lazer::FloatingPill pill;
     Box *track = nullptr;
     Box *fill = nullptr;
     OsdContent content;
     lazer::Look look;
-    lazer::Tween reveal;
     lazer::Tween progressTween;
     long long hideAtUs = 0;
     int appliedBottomMargin = -1;
@@ -59,6 +55,9 @@ class OsdOverlay final : public Surface {
     bool moving = false;
     bool reduce = false;
     bool hasShown = false;
+    bool pulseOnRebuild = true;
+    float cardW = kValueCardW;
+    float cardH = kValueCardH;
 
     static constexpr float kSurfW = 360.f;
     static constexpr float kSurfH = 96.f;
@@ -75,8 +74,6 @@ class OsdOverlay final : public Surface {
     static constexpr float kBarGap = 12.f;
     static constexpr float kBarW = kValueCardW - kBarX - kValueColW - kRightPad - kBarGap;
     static constexpr float kBarH = 6.f;
-    static constexpr float kEnterMs = 150.f;
-    static constexpr float kLeaveMs = 200.f;
     static constexpr float kProgressMs = 110.f;
     static constexpr long long kHoldUs = 1'500'000;
 
