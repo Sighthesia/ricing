@@ -415,6 +415,11 @@ BarSettings BarSettings::project(const ConfigSnapshot &snapshot) {
     auto controls = value(settings, "controls", Json::object());
     out.volumeStep = clamp(int(value(controls, "volumeStep", .05f) * 100 + .5f), 1, 50);
     out.brightnessStep = clamp(int(value(controls, "brightnessStep", .05f) * 100 + .5f), 1, 25);
+    {
+        auto osdPos = value(controls, "osdPosition", "top"s);
+        out.osdPosition = (osdPos == "bottom") ? "bottom" : "top";
+        out.screenshot.hintTop = (out.osdPosition != "bottom");
+    }
     auto widgets = value(settings, "widgetSettings", Json::object());
     auto n = value(settings, "notifications", Json::object());
     out.noticePosition = value(n, "position", "top-right"s);

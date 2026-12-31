@@ -50,7 +50,7 @@ struct DetectedScene {
 //  2) Niri active-workspace window geometry (exact floating coords + tiled size matching)
 //  3) Fast visual axis-aligned window/pane/card/element boundary detection
 DetectedScene detectSmartRegions(const std::vector<FrozenOutput> &frozen, const Niri *niri,
-                                 const std::vector<OutputInsets> &insets);
+                                 const std::vector<OutputInsets> &insets, bool sensitive = false);
 
 // Best-effort focused window rect in global logical coordinates on Niri,
 // fusing exact floating coordinates and visual size-matched tiled windows.

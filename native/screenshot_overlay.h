@@ -37,6 +37,7 @@ struct OverlayConfig {
     bool confirmRegion = true;
     bool showMagnifier = true;
     bool showDimensions = true;
+    bool hintTop = true;
     bool ocrEnabled = true;
     float dimOpacity = 0.58f;
     float borderWidth = 2.f;
@@ -60,6 +61,7 @@ struct OverlayCompletion {
 class ScreenshotOverlay {
   public:
     using CompleteCallback = std::function<void(OverlayCompletion)>;
+    using RedetectCallback = std::function<DetectedScene(bool sensitive)>;
 
     ScreenshotOverlay(WaylandConnection &wayland, RenderContext &renderContext);
     ~ScreenshotOverlay();
@@ -68,6 +70,7 @@ class ScreenshotOverlay {
 
     void setLook(const lazer::Look &look);
     void setCompleteCallback(CompleteCallback cb);
+    void setRedetectCallback(RedetectCallback cb);
 
     void begin(OverlayMode mode, const OverlayConfig &config, std::vector<FrozenOutput> frozen,
                DetectedScene detected, std::optional<LogicalRect> initialRegion = std::nullopt,
@@ -79,6 +82,7 @@ class ScreenshotOverlay {
     // Transfers frozen output buffers back to the service on completion so
     // cropping happens without extra copies.
     std::vector<FrozenOutput> takeFrozenOutputs();
+    const std::vector<FrozenOutput> &frozenOutputs() const;
 
     bool onPointerEvent(const PointerEvent &event);
     bool onKeyboardEvent(const KeyboardEvent &event);

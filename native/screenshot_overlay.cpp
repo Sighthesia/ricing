@@ -502,6 +502,11 @@ struct ScreenshotOverlay::Impl {
     RenderContext &rc;
     Look look;
     CompleteCallback onComplete;
+    RedetectCallback redetectCb;
+    bool showCandidates = true;
+    bool moveMoved = false;
+    double moveStartX = 0.0;
+    double moveStartY = 0.0;
 
     bool active = false;
     bool closing = false;
@@ -585,6 +590,8 @@ struct ScreenshotOverlay::Impl {
         Box *dimBottom = nullptr;
         Box *dimLeft = nullptr;
         Box *dimRight = nullptr;
+        Node *candidateLayer = nullptr;
+        vector<Box *> candidateBoxes;
         Image *annotImage = nullptr;
         uint64_t annotUploadGen = 0;
         Box *selectionBorder = nullptr;
@@ -757,6 +764,27 @@ struct ScreenshotOverlay::Impl {
         } else {
             commitFlash.jump(0.f);
         }
+        requestRedrawAll();
+    }
+
+    bool hasSelectableRegions() const {
+        return ranges::any_of(detected.regions, [](const DetectedRegion &r) {
+            return r.rect.valid() && (r.kind == DetectedKind::Window || r.kind == DetectedKind::Element);
+        });
+    }
+
+    void triggerRedetect() {
+        if (!redetectCb || mode == OverlayMode::ColorPick || confirming)
+            return;
+        detected = redetectCb(true);
+        smartDetectActive = true;
+        hoveredRegion = nullptr;
+        hierarchyCount = 0;
+        hierarchyIndex = 0;
+        for (auto &inst : instances)
+            if (inst)
+                inst->hintKey = -1;
+        updateHoverDetection(true);
         requestRedrawAll();
     }
 
@@ -1236,6 +1264,51 @@ struct ScreenshotOverlay::Impl {
         RectF activeSelBounds{};
         RectF activeToolbarBounds{};
 
+        // Subtle outlines for all detected candidate regions (windows & elements) during hover
+        // so the user can see every selectable target at a glance.
+        if (inst.candidateLayer) {
+            const bool wantCandidates = !confirming && !dragging && !closing && smartDetectActive && showCandidates &&
+                                        mode != OverlayMode::ColorPick && uiAlpha > 0.05f;
+            inst.candidateLayer->setVisible(wantCandidates);
+            if (wantCandidates) {
+                const float pScale = max(1.f, inst.surface->effectiveBufferScale());
+                auto snap = [pScale](float v) { return round(v * pScale) / pScale; };
+                size_t used = 0;
+                constexpr size_t kMaxCandidateBoxes = 24;
+                for (const auto &reg : detected.regions) {
+                    if (used >= kMaxCandidateBoxes)
+                        break;
+                    if (reg.kind != DetectedKind::Window && reg.kind != DetectedKind::Element)
+                        continue;
+                    if (hoveredRegion && &reg == hoveredRegion)
+                        continue;
+                    const float cx0 = static_cast<float>(max(double(reg.rect.x), double(outLeft)) - outLeft);
+                    const float cy0 = static_cast<float>(max(double(reg.rect.y), double(outTop)) - outTop);
+                    const float cx1 =
+                        static_cast<float>(min(double(reg.rect.x + reg.rect.width), double(outLeft + outW)) - outLeft);
+                    const float cy1 =
+                        static_cast<float>(min(double(reg.rect.y + reg.rect.height), double(outTop + outH)) - outTop);
+                    if (cx1 - cx0 < 16.f || cy1 - cy0 < 16.f)
+                        continue;
+                    if (used >= inst.candidateBoxes.size()) {
+                        auto *b = box(*inst.candidateLayer, transparent, 0.f);
+                        b->setHitTestVisible(false);
+                        inst.candidateBoxes.push_back(b);
+                    }
+                    Box *b = inst.candidateBoxes[used++];
+                    const bool isWin = reg.kind == DetectedKind::Window;
+                    b->setFill(isWin ? withAlpha(look.accent, 0.04f * uiAlpha) : transparent);
+                    b->setBorder(isWin ? withAlpha(look.accent, 0.48f * uiAlpha)
+                                       : withAlpha(look.ink, 0.22f * uiAlpha),
+                                 isWin ? 1.5f : 1.f);
+                    place(*b, snap(cx0), snap(cy0), snap(cx1 - cx0), snap(cy1 - cy0));
+                    b->setVisible(true);
+                }
+                for (size_t i = used; i < inst.candidateBoxes.size(); ++i)
+                    inst.candidateBoxes[i]->setVisible(false);
+            }
+        }
+
         if (!showRect) {
             layoutDim(0.f, 0.f, 0.f, 0.f);
             inst.selectionBorder->setVisible(false);
@@ -1388,12 +1461,14 @@ struct ScreenshotOverlay::Impl {
             }
         }
 
-        // Bottom keycap shortcut hint bar reusing Afloat's shared FloatingPill (OSD + lockscreen morph + springPop).
+        // Keycap shortcut hint bar reusing Afloat's shared FloatingPill (top by default, follows osdPosition).
         const bool wantHint = cfg.showDimensions && !closing && (!cursorOutput || inst.output == cursorOutput) &&
                               uiAlpha > 0.05f;
+        const bool hasRegions = hasSelectableRegions();
         if (inst.hintPill.host) {
             if (wantHint) {
-                const int key = (int(mode) << 4) | ((confirming ? 1 : 0) << 2) | ((smartDetectActive ? 1 : 0) << 1) |
+                const int key = (int(mode) << 6) | ((confirming ? 1 : 0) << 4) | ((smartDetectActive ? 1 : 0) << 3) |
+                                ((showCandidates ? 1 : 0) << 2) | ((hasRegions ? 1 : 0) << 1) |
                                 (cfg.ocrEnabled ? 1 : 0);
                 if (inst.hintKey != key) {
                     vector<HintItemSpec> items;
@@ -1404,7 +1479,7 @@ struct ScreenshotOverlay::Impl {
                         items.push_back({{{nullptr, "Shift"}}, "10px"});
                         items.push_back({{{nullptr, "Esc"}}, "取消"});
                     } else if (confirming) {
-                        items.push_back({{{"corner-down-left", "Enter"}}, "完成"});
+                        items.push_back({{{"mouse", "左键"}, {"corner-down-left", "Enter"}}, "完成"});
                         if (cfg.ocrEnabled)
                             items.push_back({{{"text-recognition", "O"}}, "OCR"});
                         items.push_back({{{nullptr, "Ctrl"}, {nullptr, "C"}}, "复制"});
@@ -1412,18 +1487,24 @@ struct ScreenshotOverlay::Impl {
                         items.push_back({{{"mouse", "右键"}}, "重选"});
                         items.push_back({{{nullptr, "Esc"}}, "取消"});
                     } else if (mode == OverlayMode::OcrRegion) {
-                        items.push_back({{{"mouse", "左键"}}, "点选 / 框选文字"});
-                        items.push_back({{{"arrows-move-vertical", "滚轮"}}, "切层级"});
+                        items.push_back({{{"mouse", "左键"}}, smartDetectActive ? "点选窗口/区域" : "拖拽框选"});
+                        if (smartDetectActive && hasRegions)
+                            items.push_back({{{"arrows-move-vertical", "滚轮"}}, "切层级"});
                         items.push_back({{{"focus-auto", "S", smartDetectActive}}, "智能识别"});
+                        if (smartDetectActive)
+                            items.push_back({{{"refresh", "R", !hasRegions}}, hasRegions ? "重检" : "重新识别"});
                         items.push_back({{{nullptr, "Ctrl"}, {nullptr, "A"}}, "全屏"});
                         items.push_back({{{nullptr, "Esc"}}, "取消"});
                     } else {
-                        items.push_back({{{"mouse", "左键"}}, smartDetectActive ? "点选 / 框选" : "拖拽框选"});
-                        if (smartDetectActive)
+                        items.push_back({{{"mouse", "左键"}}, smartDetectActive ? "点选窗口/区域" : "拖拽框选"});
+                        if (smartDetectActive && hasRegions)
                             items.push_back({{{"arrows-move-vertical", "滚轮"}}, "切层级"});
                         items.push_back({{{"focus-auto", "S", smartDetectActive}}, "智能识别"});
+                        if (smartDetectActive && hasRegions)
+                            items.push_back({{{nullptr, "V", showCandidates}}, "选区框"});
+                        if (smartDetectActive)
+                            items.push_back({{{"refresh", "R", !hasRegions}}, hasRegions ? "重检" : "重新识别"});
                         items.push_back({{{"color-picker", "C"}}, "取色"});
-                        items.push_back({{{nullptr, "Ctrl"}, {nullptr, "A"}}, "全屏"});
                         items.push_back({{{nullptr, "Esc"}}, "取消"});
                     }
                     auto [hw, hh] = populateKeycapHintBar(*inst.hintPill.content, r, look, items);
@@ -1433,7 +1514,8 @@ struct ScreenshotOverlay::Impl {
                     inst.hintPill.restyle(look, look.accent);
                 }
                 const float hx = round((sw - inst.hintW) * 0.5f);
-                const float hyBase = round(max(12.f, sh - inst.hintH - 22.f));
+                const float hyBase = cfg.hintTop ? 22.f : round(max(12.f, sh - inst.hintH - 22.f));
+                const float edgeY = cfg.hintTop ? 0.f : sh;
                 const bool overlapsConfirm =
                     confirming && (activeToolbarBounds.intersects(hx, hyBase, hx + inst.hintW, hyBase + inst.hintH, 8.f) ||
                                    activeSelBounds.intersects(hx, hyBase, hx + inst.hintW, hyBase + inst.hintH, 6.f));
@@ -1442,11 +1524,12 @@ struct ScreenshotOverlay::Impl {
                 } else {
                     inst.hintPill.show(inst.hintW, inst.hintH, reducedMotion(), true);
                 }
-                inst.hintPill.advanceAndLayout(sw * 0.5f, hyBase, reducedMotion(), sh);
+                inst.hintPill.advanceAndLayout(sw * 0.5f, hyBase, reducedMotion(), edgeY, cfg.hintTop);
             } else {
-                const float hyBase = round(max(12.f, sh - max(38.f, inst.hintH) - 22.f));
+                const float hyBase = cfg.hintTop ? 22.f : round(max(12.f, sh - max(38.f, inst.hintH) - 22.f));
+                const float edgeY = cfg.hintTop ? 0.f : sh;
                 inst.hintPill.hide(reducedMotion());
-                inst.hintPill.advanceAndLayout(sw * 0.5f, hyBase, reducedMotion(), sh);
+                inst.hintPill.advanceAndLayout(sw * 0.5f, hyBase, reducedMotion(), edgeY, cfg.hintTop);
             }
         }
 
@@ -1494,6 +1577,11 @@ struct ScreenshotOverlay::Impl {
             inst.dimBottom = box(*inst.root, scrim, 0.f);
             inst.dimLeft = box(*inst.root, scrim, 0.f);
             inst.dimRight = box(*inst.root, scrim, 0.f);
+
+            inst.candidateLayer = child<Node>(*inst.root);
+            inst.candidateLayer->setHitTestVisible(false);
+            inst.candidateLayer->setVisible(false);
+            inst.candidateBoxes.clear();
 
             inst.annotImage = child<Image>(*inst.root);
             inst.annotImage->setFit(ImageFit::Stretch);
@@ -1843,14 +1931,18 @@ struct ScreenshotOverlay::Impl {
                     doc.updateStroke({lx, ly}, shiftHeld);
                     annotDirty = true;
                 } else if (dragMode == DragMode::Move) {
-                    const double dx = gx - moveRefX;
-                    const double dy = gy - moveRefY;
-                    selX0 += dx;
-                    selX1 += dx;
-                    selY0 += dy;
-                    selY1 += dy;
-                    moveRefX = gx;
-                    moveRefY = gy;
+                    if (!moveMoved && hypot(gx - moveStartX, gy - moveStartY) >= 4.0)
+                        moveMoved = true;
+                    if (moveMoved) {
+                        const double dx = gx - moveRefX;
+                        const double dy = gy - moveRefY;
+                        selX0 += dx;
+                        selX1 += dx;
+                        selY0 += dy;
+                        selY1 += dy;
+                        moveRefX = gx;
+                        moveRefY = gy;
+                    }
                 } else {
                     const double snapGx = (!altHeld && smartDetectActive) ? detected.snapX(gx) : gx;
                     const double snapGy = (!altHeld && smartDetectActive) ? detected.snapY(gy) : gy;
@@ -1984,6 +2076,9 @@ struct ScreenshotOverlay::Impl {
                         dragging = true;
                         dragMode = hm;
                         if (hm == DragMode::Move) {
+                            moveMoved = false;
+                            moveStartX = gx;
+                            moveStartY = gy;
                             moveRefX = gx;
                             moveRefY = gy;
                         } else {
@@ -2028,6 +2123,9 @@ struct ScreenshotOverlay::Impl {
                         doc.endStroke();
                         annotDirty = true;
                         requestRedrawAll();
+                    } else if (endedMode == DragMode::Move && !moveMoved) {
+                        // Re-clicking inside the confirmed selection without dragging finishes capture.
+                        finishDeferred(OverlayAction::Done);
                     } else {
                         completeSelectionAfterGesture();
                     }
@@ -2216,10 +2314,23 @@ struct ScreenshotOverlay::Impl {
             }
             if (!e.repeat && !ctrl && (e.sym == XKB_KEY_s || e.sym == XKB_KEY_S)) {
                 smartDetectActive = !smartDetectActive;
-                if (!smartDetectActive)
+                if (!smartDetectActive) {
                     hoveredRegion = nullptr;
-                else
+                } else if (!hasSelectableRegions() && redetectCb) {
+                    triggerRedetect();
+                    return true;
+                } else {
                     updateHoverDetection(true);
+                }
+                requestRedrawAll();
+                return true;
+            }
+            if (!e.repeat && !ctrl && (e.sym == XKB_KEY_r || e.sym == XKB_KEY_R)) {
+                triggerRedetect();
+                return true;
+            }
+            if (!e.repeat && !ctrl && (e.sym == XKB_KEY_v || e.sym == XKB_KEY_V)) {
+                showCandidates = !showCandidates;
                 requestRedrawAll();
                 return true;
             }
@@ -2319,6 +2430,8 @@ void ScreenshotOverlay::setLook(const Look &look) {
 }
 
 void ScreenshotOverlay::setCompleteCallback(CompleteCallback cb) { d->onComplete = std::move(cb); }
+
+void ScreenshotOverlay::setRedetectCallback(RedetectCallback cb) { d->redetectCb = std::move(cb); }
 
 void ScreenshotOverlay::begin(OverlayMode mode, const OverlayConfig &config, vector<FrozenOutput> frozen,
                               DetectedScene detected, optional<LogicalRect> initialRegion, wl_output *preferredOutput) {
@@ -2441,6 +2554,8 @@ vector<FrozenOutput> ScreenshotOverlay::takeFrozenOutputs() {
     d->frozen.clear();
     return out;
 }
+
+const vector<FrozenOutput> &ScreenshotOverlay::frozenOutputs() const { return d->frozen; }
 
 bool ScreenshotOverlay::onPointerEvent(const PointerEvent &event) { return d->handlePointer(event); }
 

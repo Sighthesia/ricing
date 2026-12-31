@@ -61,20 +61,31 @@ OsdOverlay::~OsdOverlay() {
         zwlr_layer_surface_v1_destroy(role);
 }
 
-int OsdOverlay::computeBottomMargin() const {
+bool OsdOverlay::isTop() const { return host.config.osdPosition != "bottom"; }
+
+int OsdOverlay::computeEdgeMargin(bool top) const {
+    if (top) {
+        const int barClear = !host.config.bottom ? (host.config.height + host.config.margin) : 0;
+        const int toastAvoid = (host.toasts && host.config.noticePosition == "top-center") ? 116 : 0;
+        return std::max(0, barClear + toastAvoid);
+    }
     const int barClear = host.config.bottom ? (host.config.height + host.config.margin) : 0;
     const int toastAvoid = (host.toasts && host.config.noticePosition == "bottom-center") ? 116 : 0;
     return std::max(0, barClear + toastAvoid);
 }
 
-void OsdOverlay::applyBottomMargin() {
+void OsdOverlay::applyAnchorAndMargin() {
     if (!role || !m_surface)
         return;
-    const int next = computeBottomMargin();
-    if (next == appliedBottomMargin)
+    const bool top = isTop();
+    const int next = computeEdgeMargin(top);
+    if (next == appliedEdgeMargin && top == appliedTopAnchor)
         return;
-    appliedBottomMargin = next;
-    zwlr_layer_surface_v1_set_margin(role, 0, 0, next, 0);
+    appliedTopAnchor = top;
+    appliedEdgeMargin = next;
+    zwlr_layer_surface_v1_set_anchor(role, top ? ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP
+                                               : ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM);
+    zwlr_layer_surface_v1_set_margin(role, top ? next : 0, 0, top ? 0 : next, 0);
     wl_surface_commit(m_surface);
 }
 
@@ -93,10 +104,13 @@ bool OsdOverlay::initialize() {
         [](void *p, zwlr_layer_surface_v1 *) { static_cast<OsdOverlay *>(p)->finished = true; }};
     zwlr_layer_surface_v1_add_listener(role, &listener, this);
     zwlr_layer_surface_v1_set_size(role, uint32_t(kSurfW), uint32_t(kSurfH));
-    zwlr_layer_surface_v1_set_anchor(role, ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM);
+    appliedTopAnchor = isTop();
+    appliedEdgeMargin = computeEdgeMargin(appliedTopAnchor);
+    zwlr_layer_surface_v1_set_anchor(role, appliedTopAnchor ? ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP
+                                                            : ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM);
     zwlr_layer_surface_v1_set_exclusive_zone(role, 0);
-    appliedBottomMargin = computeBottomMargin();
-    zwlr_layer_surface_v1_set_margin(role, 0, 0, appliedBottomMargin, 0);
+    zwlr_layer_surface_v1_set_margin(role, appliedTopAnchor ? appliedEdgeMargin : 0, 0,
+                                     appliedTopAnchor ? 0 : appliedEdgeMargin, 0);
     zwlr_layer_surface_v1_set_keyboard_interactivity(role, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
     setInputRegion({});
     setRunning(true);
@@ -155,7 +169,7 @@ void OsdOverlay::show(const OsdContent &next) {
     closing = false;
     finished = false;
     hideAtUs = micros() + kHoldUs;
-    applyBottomMargin();
+    applyAnchorAndMargin();
     dirty = true;
     trace("osd_show", "kind=%s icon=%s value=%s progress=%.2f bar=%d over=%d inactive=%d", kindName(content.kind),
           content.icon.c_str(), content.value.c_str(), content.progress, content.showProgress ? 1 : 0,
@@ -195,7 +209,7 @@ void OsdOverlay::refresh() {
 void OsdOverlay::tick() {
     if (finished)
         return;
-    applyBottomMargin();
+    applyAnchorAndMargin();
     if (!closing && hideAtUs && micros() >= hideAtUs)
         hide(false);
 }
@@ -316,8 +330,9 @@ void OsdOverlay::applyGeometry() {
         return;
 
     const float curW = round(widthTween.current > 0.f ? widthTween.current : targetW);
-    const float restY = round(kSurfH - kBottomGap - cardH);
-    const float hiddenY = kSurfH + 16.f;
+    const bool top = isTop();
+    const float restY = top ? round(kEdgeGap) : round(kSurfH - kEdgeGap - cardH);
+    const float hiddenY = top ? (-cardH - 16.f) : (kSurfH + 16.f);
     const float travelPx = hiddenY - restY;
 
     float sx = 1.f, sy = 1.f;
@@ -341,7 +356,7 @@ void OsdOverlay::applyGeometry() {
 
     const float curX = round((kSurfW - curW) * 0.5f);
     place(*card, curX, curY, curW, cardH);
-    card->setTransformOrigin(curW * 0.5f, cardH * 0.80f);
+    card->setTransformOrigin(curW * 0.5f, cardH * (top ? 0.20f : 0.80f));
     card->setScale(sx, sy);
     card->setOpacity(1.f);
 

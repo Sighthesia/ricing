@@ -268,6 +268,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         s.rememberLastRegion = c.rememberLastRegion;
         s.showMagnifier = c.showMagnifier;
         s.showDimensions = c.showDimensions;
+        s.hintTop = c.hintTop;
         s.showCursor = c.showCursor;
         s.dimOpacity = c.dimOpacity;
         s.saveToFile = c.saveToFile;

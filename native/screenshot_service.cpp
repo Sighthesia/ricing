@@ -378,6 +378,23 @@ struct ScreenshotService::Impl {
         : wayland(w), rc(r), niri(n), capture(w), overlay(w, r), ocrOverlay(w, r),
           deliveryFd(eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK)) {
         overlay.setCompleteCallback([this](OverlayCompletion comp) { onOverlayComplete(std::move(comp)); });
+        overlay.setRedetectCallback([this](bool sensitive) -> DetectedScene {
+            const auto &frames = overlay.frozenOutputs();
+            if (!frames.empty())
+                return detectSmartRegions(frames, &niri, currentInsets(), sensitive);
+            vector<FrozenOutput> stubs;
+            for (const auto &wo : wayland.outputs()) {
+                if (!wo.output || wo.effectiveLogicalWidth() <= 0 || wo.effectiveLogicalHeight() <= 0)
+                    continue;
+                stubs.push_back({.output = wo.output,
+                                 .connectorName = wo.connectorName,
+                                 .logicalX = wo.logicalX,
+                                 .logicalY = wo.logicalY,
+                                 .logicalWidth = wo.effectiveLogicalWidth(),
+                                 .logicalHeight = wo.effectiveLogicalHeight()});
+            }
+            return detectSmartRegions(stubs, &niri, currentInsets(), sensitive);
+        });
         OcrResultOverlay::Callbacks ocb;
         ocb.onCopyText = [this](const string &text) { queueCopyText(text); };
         ocb.onSaveImage = [this] {
@@ -704,6 +721,7 @@ struct ScreenshotService::Impl {
                     .confirmRegion = cfg.confirmRegion,
                     .showMagnifier = false,
                     .showDimensions = cfg.showDimensions,
+                    .hintTop = cfg.hintTop,
                     .ocrEnabled = cfg.ocrEnabled,
                     .dimOpacity = cfg.dimOpacity,
                 };
@@ -719,7 +737,7 @@ struct ScreenshotService::Impl {
                                      .logicalWidth = wo.effectiveLogicalWidth(),
                                      .logicalHeight = wo.effectiveLogicalHeight()});
                 }
-                auto detected = detectSmartRegions(stubs, &niri, currentInsets());
+                auto detected = detectSmartRegions(stubs, &niri, currentInsets(), false);
                 optional<LogicalRect> init =
                     (mode == OverlayMode::Region && cfg.rememberLastRegion) ? lastRegion : nullopt;
                 overlay.begin(mode, ocfg, {}, std::move(detected), init, resolveOutput(preferred));
@@ -737,14 +755,21 @@ struct ScreenshotService::Impl {
                     return;
                 }
                 DetectedScene detected;
-                if (mode != OverlayMode::ColorPick)
-                    detected = detectSmartRegions(frames, &niri, currentInsets());
+                if (mode != OverlayMode::ColorPick) {
+                    detected = detectSmartRegions(frames, &niri, currentInsets(), false);
+                    const bool hasDetailed = ranges::any_of(detected.regions, [](const DetectedRegion &r) {
+                        return r.kind == DetectedKind::Window || r.kind == DetectedKind::Element;
+                    });
+                    if (!hasDetailed)
+                        detected = detectSmartRegions(frames, &niri, currentInsets(), true);
+                }
                 OverlayConfig ocfg{
                     .freezeScreen = true,
                     .smartDetect = cfg.smartDetect,
                     .confirmRegion = cfg.confirmRegion,
                     .showMagnifier = cfg.showMagnifier,
                     .showDimensions = cfg.showDimensions,
+                    .hintTop = cfg.hintTop,
                     .ocrEnabled = cfg.ocrEnabled,
                     .dimOpacity = cfg.dimOpacity,
                 };

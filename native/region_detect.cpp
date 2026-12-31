@@ -275,8 +275,8 @@ std::vector<Segment> extractVertSegments(const Grid &g, int thr, int minLen) {
     return merged;
 }
 
-void detectSegmentBoxes(const Grid &g, std::vector<GridRect> &out) {
-    constexpr int kThr = 16;
+void detectSegmentBoxes(const Grid &g, std::vector<GridRect> &out, int edgeThr = 16) {
+    const int kThr = edgeThr;
     const int minW = std::max(14, static_cast<int>(std::floor(kMinLogicalW * g.scaleX)));
     const int minH = std::max(12, static_cast<int>(std::floor(kMinLogicalH * g.scaleY)));
     auto hSegs = extractHorizSegments(g, kThr, minW);
@@ -444,11 +444,11 @@ void subdividePanes(const Grid &g, int x0, int y0, int x1, int y1, int depth, st
 }
 
 // Connected edge-contour bounding boxes for floating dialogs, cards, thumbnails.
-void detectContourBoxes(const Grid &g, std::vector<GridRect> &out) {
+void detectContourBoxes(const Grid &g, std::vector<GridRect> &out, int edgeThr = 24) {
     const int cw = std::max(32, g.w / 2);
     const int ch = std::max(32, g.h / 2);
     std::vector<std::uint8_t> mask(static_cast<std::size_t>(cw) * ch, 0);
-    constexpr int kThr = 24;
+    const int kThr = edgeThr;
     for (int y = 0; y < ch; ++y) {
         for (int x = 0; x < cw; ++x) {
             int peak = 0;
@@ -821,7 +821,7 @@ int DetectedScene::snapY(double y, double thresholdPx) const {
 }
 
 DetectedScene detectSmartRegions(const std::vector<FrozenOutput> &frozen, const Niri *niri,
-                                 const std::vector<OutputInsets> &insets) {
+                                 const std::vector<OutputInsets> &insets, bool sensitive) {
     DetectedScene scene;
 
     for (const auto &out : frozen) {
@@ -900,18 +900,18 @@ DetectedScene detectSmartRegions(const std::vector<FrozenOutput> &frozen, const 
         }
 
         // Visual smart region detection on the frozen frame.
+        std::unordered_set<uint64_t> matchedNiriIds;
         if (!out.image.empty()) {
             const Grid g = buildGrid(out);
             std::vector<GridRect> visual;
-            detectSegmentBoxes(g, visual);
+            detectSegmentBoxes(g, visual, sensitive ? 10 : 16);
             const int gyTop = std::clamp(static_cast<int>(std::lround(workTop * g.scaleY)), 0, g.h - 1);
             const int gyBot = std::clamp(static_cast<int>(std::lround((out.logicalHeight - workBot) * g.scaleY)),
                                          gyTop + 1, g.h);
-            subdividePanes(g, 0, gyTop, g.w, gyBot, 2, visual);
-            detectContourBoxes(g, visual);
+            subdividePanes(g, 0, gyTop, g.w, gyBot, sensitive ? 3 : 2, visual);
+            detectContourBoxes(g, visual, sensitive ? 14 : 24);
 
             // Convert to global logical rects and promote any that match Niri tiled window sizes.
-            std::unordered_set<uint64_t> matchedNiriIds;
             for (const auto &vr : visual) {
                 LogicalRect lr = gridToGlobalLogical(out, g, vr);
                 refineRectToImageEdges(out, lr);
@@ -948,24 +948,104 @@ DetectedScene detectSmartRegions(const std::vector<FrozenOutput> &frozen, const 
                     scene.snapLinesY.push_back(lr.y + lr.height);
                 }
             }
+        }
 
-            // If a focused tiled window spans essentially the whole work area and wasn't matched
-            // (e.g. a borderless fullscreen-tiled terminal/editor), add it cleanly.
+        // Synthesize layout positions for any active-workspace Niri tiled windows that visual edge
+        // matching missed (e.g., borderless/dark multi-column tiled windows or non-frozen mode).
+        if (!tiledWins.empty()) {
+            struct Column {
+                unsigned colIdx = 0;
+                int width = 0;
+                bool hasFocused = false;
+                std::vector<const Niri::Window *> wins;
+            };
+            std::vector<Column> cols;
             for (const auto *tw : tiledWins) {
-                if (matchedNiriIds.contains(tw->id))
-                    continue;
-                const int ww = static_cast<int>(std::lround(tw->windowWidth > 0 ? tw->windowWidth : tw->tileWidth));
-                const int wh = static_cast<int>(std::lround(tw->windowHeight > 0 ? tw->windowHeight : tw->tileHeight));
-                if (tw->focused && std::abs(ww - workRect.width) <= 48 && std::abs(wh - workRect.height) <= 48) {
-                    const int x = workRect.x + std::max(0, (workRect.width - ww) / 2);
-                    const int y = workRect.y + std::max(0, (workRect.height - wh) / 2);
-                    LogicalRect r{x, y, std::min(ww, workRect.width), std::min(wh, workRect.height)};
-                    perOut.push_back({r, DetectedKind::Window, windowDisplayLabel(*tw), 0.95f, tw->id});
+                auto it = std::ranges::find(cols, tw->position.first, &Column::colIdx);
+                if (it == cols.end()) {
+                    cols.push_back({tw->position.first, 0, false, {}});
+                    it = std::prev(cols.end());
+                }
+                const int cw = static_cast<int>(std::lround(tw->tileWidth > 0 ? tw->tileWidth : tw->windowWidth));
+                it->width = std::max(it->width, cw);
+                it->hasFocused |= tw->focused;
+                it->wins.push_back(tw);
+            }
+            std::ranges::sort(cols, {}, &Column::colIdx);
+            for (auto &c : cols) {
+                std::ranges::sort(c.wins, [](const Niri::Window *a, const Niri::Window *b) {
+                    return a->position.second < b->position.second;
+                });
+            }
+
+            constexpr int kDefaultGap = 8;
+            int totalW = 0;
+            for (std::size_t i = 0; i < cols.size(); ++i)
+                totalW += cols[i].width + (i > 0 ? kDefaultGap : 0);
+
+            int startX = workRect.x;
+            if (totalW <= workRect.width) {
+                startX = workRect.x + (workRect.width - totalW) / 2;
+            } else {
+                // Anchor focused column inside the visible work area and lay out neighbors around it.
+                int focCol = 0;
+                for (int i = 0; i < static_cast<int>(cols.size()); ++i) {
+                    if (cols[static_cast<std::size_t>(i)].hasFocused) {
+                        focCol = i;
+                        break;
+                    }
+                }
+                int focOffset = 0;
+                for (int i = 0; i < focCol; ++i)
+                    focOffset += cols[static_cast<std::size_t>(i)].width + kDefaultGap;
+                const int focW = cols[static_cast<std::size_t>(focCol)].width;
+                const int desiredFocX = workRect.x + std::max(0, (workRect.width - focW) / 2);
+                startX = desiredFocX - focOffset;
+            }
+
+            int colX = startX;
+            for (const auto &c : cols) {
+                int colTotalH = 0;
+                for (std::size_t i = 0; i < c.wins.size(); ++i) {
+                    const auto *tw = c.wins[i];
+                    const int th =
+                        static_cast<int>(std::lround(tw->tileHeight > 0 ? tw->tileHeight : tw->windowHeight));
+                    colTotalH += th + (i > 0 ? kDefaultGap : 0);
+                }
+                int rowY = workRect.y + std::max(0, (workRect.height - colTotalH) / 2);
+                for (const auto *tw : c.wins) {
+                    const int twW =
+                        static_cast<int>(std::lround(tw->tileWidth > 0 ? tw->tileWidth : tw->windowWidth));
+                    const int twH =
+                        static_cast<int>(std::lround(tw->tileHeight > 0 ? tw->tileHeight : tw->windowHeight));
+                    const int ww =
+                        static_cast<int>(std::lround(tw->windowWidth > 0 ? tw->windowWidth : twW));
+                    const int wh =
+                        static_cast<int>(std::lround(tw->windowHeight > 0 ? tw->windowHeight : twH));
+                    const int rx = colX + static_cast<int>(std::lround(tw->offsetInTileX));
+                    const int ry = rowY + static_cast<int>(std::lround(tw->offsetInTileY));
+                    rowY += twH + kDefaultGap;
+
+                    if (matchedNiriIds.contains(tw->id))
+                        continue;
+
+                    const int ix0 = std::max(workRect.x, rx);
+                    const int iy0 = std::max(workRect.y, ry);
+                    const int ix1 = std::min(workRect.x + workRect.width, rx + ww);
+                    const int iy1 = std::min(workRect.y + workRect.height, ry + wh);
+                    if (ix1 - ix0 < kMinLogicalW || iy1 - iy0 < kMinLogicalH)
+                        continue;
+
+                    LogicalRect r{ix0, iy0, ix1 - ix0, iy1 - iy0};
+                    if (!out.image.empty())
+                        refineRectToImageEdges(out, r);
+                    perOut.push_back({r, DetectedKind::Window, windowDisplayLabel(*tw), 0.94f, tw->id});
                     scene.snapLinesX.push_back(r.x);
                     scene.snapLinesX.push_back(r.x + r.width);
                     scene.snapLinesY.push_back(r.y);
                     scene.snapLinesY.push_back(r.y + r.height);
                 }
+                colX += c.width + kDefaultGap;
             }
         }
 

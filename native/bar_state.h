@@ -18,6 +18,7 @@ struct ScreenshotConfig {
     bool rememberLastRegion = false;
     bool showMagnifier = true;
     bool showDimensions = true;
+    bool hintTop = true;
     bool showCursor = false;
     float dimOpacity = 0.58f;
 
@@ -58,6 +59,7 @@ struct BarSettings {
     ScreenshotConfig screenshot;
     SwitcherConfig switcher;
     std::string noticePosition = "top-right";
+    std::string osdPosition = "top";
     int height = 48, margin = 0, volumeStep = 5, brightnessStep = 5, cornerRadius = 16, activeMaxWidth = 240;
     float opacity = 1;
     bool bottom = false, floating = false, light = false, seconds = false, automatic = false;

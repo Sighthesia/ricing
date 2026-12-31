@@ -76,7 +76,8 @@ class OsdOverlay final : public Surface {
     float prevIconW = 20.f;
     float prevIconH = 20.f;
     float iconCenterX = 29.f;
-    int appliedBottomMargin = -1;
+    int appliedEdgeMargin = -1;
+    bool appliedTopAnchor = true;
     bool closing = false;
     bool finished = false;
     bool dirty = true;
@@ -85,14 +86,14 @@ class OsdOverlay final : public Surface {
     bool hasShown = false;
 
     static constexpr float kSurfW = 380.f;
-    static constexpr float kBottomGap = 48.f;
-    static constexpr float kTopPad = 28.f;
+    static constexpr float kEdgeGap = 24.f;
+    static constexpr float kOuterPad = 28.f;
     static constexpr float kValueCardW = 268.f;
     static constexpr float kValueCardH = 52.f;
     static constexpr float kStatusCardH = 48.f;
     static constexpr float kStatusMinW = 148.f;
     static constexpr float kStatusMaxW = 320.f;
-    static constexpr float kSurfH = kBottomGap + kValueCardH + kTopPad;
+    static constexpr float kSurfH = kEdgeGap + kValueCardH + kOuterPad;
     static constexpr float kBarX = 50.f;
     static constexpr float kValueColW = 50.f;
     static constexpr float kRightPad = 16.f;
@@ -107,8 +108,9 @@ class OsdOverlay final : public Surface {
     static constexpr float kIconCrossfadeMs = 140.f;
     static constexpr long long kHoldUs = 1'500'000;
 
-    int computeBottomMargin() const;
-    void applyBottomMargin();
+    bool isTop() const;
+    int computeEdgeMargin(bool top) const;
+    void applyAnchorAndMargin();
     void rebuild(Renderer &r);
     void applyGeometry();
     void prepare();

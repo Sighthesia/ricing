@@ -641,6 +641,9 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look,
            "0 秒表示不自动消失");
 
     // 3 · 操控
+    choice(3, "osdPosition", "OSD 与截图提示位置", "controls.osdPosition", {"top", "bottom"}, {"顶部", "底部"}, "top",
+           true, "控制音量/亮度 OSD 与截屏按键提示条的弹出位置",
+           "osd position top bottom 提示 位置 顶部 底部 截图 指示");
     slider(3, "volumeStep", "音量步长", "controls.volumeStep", 1, 20, 1, 100.0, "%", 0.05);
     slider(3, "brightnessStep", "亮度步长", "controls.brightnessStep", 1, 20, 1, 100.0, "%", 0.05);
 

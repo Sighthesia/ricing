@@ -26,6 +26,7 @@ struct ScreenshotSettings {
     bool rememberLastRegion = false;
     bool showMagnifier = true;
     bool showDimensions = true;
+    bool hintTop = true;
     bool showCursor = false;
     float dimOpacity = 0.58f;
 

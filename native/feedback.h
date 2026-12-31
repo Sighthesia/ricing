@@ -484,7 +484,7 @@ struct FloatingPill {
         return openSpring.active || widthTween.current != widthTween.to || glow.start != 0;
     }
 
-    bool advanceAndLayout(float centerX, float restY, bool reduce, float viewportBottom = -1.f) {
+    bool advanceAndLayout(float centerX, float restY, bool reduce, float viewportEdge = -1.f, bool fromTop = true) {
         if (!host || !open)
             return false;
         bool moving = false;
@@ -504,8 +504,9 @@ struct FloatingPill {
 
         const float curW = std::round(widthTween.current > 0.f ? widthTween.current : targetW);
         const float curH = std::max(24.f, targetH);
-        const float bottomEdge = viewportBottom > 0.f ? viewportBottom : (restY + curH + 48.f);
-        const float hiddenY = bottomEdge + 16.f;
+        const float hiddenY =
+            fromTop ? ((viewportEdge >= 0.f ? viewportEdge : 0.f) - curH - 16.f)
+                    : ((viewportEdge > 0.f ? viewportEdge : (restY + curH + 48.f)) + 16.f);
         const float travelPx = hiddenY - restY;
 
         float sx = 1.f, sy = 1.f;
@@ -530,7 +531,7 @@ struct FloatingPill {
         const float curX = std::round(centerX - curW * 0.5f);
         host->setVisible(true);
         place(*host, curX, curY, curW, curH);
-        host->setTransformOrigin(curW * 0.5f, curH * 0.80f);
+        host->setTransformOrigin(curW * 0.5f, curH * (fromTop ? 0.20f : 0.80f));
         host->setScale(sx, sy);
         host->setOpacity(1.f);
 
