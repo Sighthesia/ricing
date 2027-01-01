@@ -1,6 +1,7 @@
 #pragma once
 #include <gio/gdesktopappinfo.h>
 #include <array>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <thread>
@@ -14,6 +15,8 @@ struct App {
     int category = 0;
     int launches = 0;
     long lastUsed = 0;
+    int64_t clipTimeMs = 0;
+    bool clipCurrent = false;
 };
 
 std::string fold(const std::string &text);

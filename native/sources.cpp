@@ -14,12 +14,15 @@
 #include <cstddef>
 #include <deque>
 #include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string_view>
 #include <thread>
 #include <tuple>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 #include <fcntl.h>
@@ -37,7 +40,7 @@ constexpr std::size_t kMaxPreviewBytes = 16u * 1024u * 1024u;
 constexpr std::size_t kMaxPreviewTextBytes = 1024u * 1024u;
 constexpr std::size_t kMaxPreviewPixels = 16u * 1024u * 1024u;
 
-enum class Operation { Load, Copy, CopyText, Remove, Shortcut };
+enum class Operation { Load, Copy, Paste, CopyText, Remove, Shortcut };
 
 struct Request {
     Operation operation;
@@ -184,13 +187,199 @@ std::string_view view(GBytes *bytes) {
     return size ? std::string_view(data, size) : std::string_view{};
 }
 
-void clipboard(const Lifetime &lifetime, Result &result) {
+int64_t nowEpochMs() {
+    using namespace std::chrono;
+    return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+}
+
+uint64_t parseNumericId(std::string_view id) {
+    uint64_t value = 0;
+    for (char c : id) {
+        if (c < '0' || c > '9')
+            return 0;
+        value = value * 10 + static_cast<uint64_t>(c - '0');
+    }
+    return value;
+}
+
+std::string sha256Hex(std::string_view data) {
+    g_autofree gchar *sum = g_compute_checksum_for_data(
+        G_CHECKSUM_SHA256, reinterpret_cast<const guchar *>(data.data()), data.size());
+    return sum ? std::string(sum) : std::string{};
+}
+
+std::filesystem::path clipboardMetaPath() {
+    if (const char *dir = g_getenv("AFLOAT_STATE_DIR"); dir && *dir)
+        return std::filesystem::path(dir) / "clipboard-meta.json";
+    return std::filesystem::path(g_get_user_state_dir()) / "afloat/native/clipboard-meta.json";
+}
+
+struct ClipMetaItem {
+    int64_t order = 0;
+    int64_t seenMs = 0;
+    int64_t pastedMs = 0;
+    std::string hash;
+};
+
+struct PendingSelect {
+    std::string oldId;
+    std::string hash;
+    int64_t order = 0;
+    int64_t seenMs = 0;
+    int64_t pastedMs = 0;
+    uint64_t maxIdAtAction = 0;
+    int64_t createdMs = 0;
+};
+
+struct ClipboardMeta {
+    bool loaded = false;
+    bool initialized = false;
+    uint64_t maxSeenId = 0;
+    int64_t nextOrder = 1;
+    std::string activeId;
+    std::unordered_map<std::string, ClipMetaItem> items;
+    std::optional<PendingSelect> pending;
+
+    void load() {
+        if (loaded)
+            return;
+        loaded = true;
+        const auto path = clipboardMetaPath();
+        std::ifstream in(path, std::ios::binary);
+        if (!in)
+            return;
+        const auto doc = nlohmann::json::parse(in, nullptr, false);
+        if (!doc.is_object())
+            return;
+        initialized = doc.value("initialized", true);
+        maxSeenId = doc.value("maxSeenId", uint64_t{0});
+        nextOrder = doc.value("nextOrder", int64_t{1});
+        activeId = doc.value("activeId", std::string{});
+        if (auto it = doc.find("items"); it != doc.end() && it->is_object()) {
+            for (const auto &[id, obj] : it->items()) {
+                if (!obj.is_object())
+                    continue;
+                ClipMetaItem item;
+                item.order = obj.value("order", int64_t{0});
+                item.seenMs = obj.value("seenMs", int64_t{0});
+                item.pastedMs = obj.value("pastedMs", int64_t{0});
+                item.hash = obj.value("hash", std::string{});
+                items.emplace(id, std::move(item));
+            }
+        }
+        if (auto it = doc.find("pending"); it != doc.end() && it->is_object()) {
+            PendingSelect p;
+            p.oldId = it->value("oldId", std::string{});
+            p.hash = it->value("hash", std::string{});
+            p.order = it->value("order", int64_t{0});
+            p.seenMs = it->value("seenMs", int64_t{0});
+            p.pastedMs = it->value("pastedMs", int64_t{0});
+            p.maxIdAtAction = it->value("maxIdAtAction", uint64_t{0});
+            p.createdMs = it->value("createdMs", int64_t{0});
+            if (!p.oldId.empty() && !p.hash.empty())
+                pending = std::move(p);
+        }
+    }
+
+    void save() const {
+        const auto path = clipboardMetaPath();
+        std::error_code ec;
+        std::filesystem::create_directories(path.parent_path(), ec);
+        nlohmann::ordered_json doc;
+        doc["initialized"] = initialized;
+        doc["maxSeenId"] = maxSeenId;
+        doc["nextOrder"] = nextOrder;
+        doc["activeId"] = activeId;
+        nlohmann::ordered_json itemsJson = nlohmann::ordered_json::object();
+        for (const auto &[id, item] : items) {
+            nlohmann::ordered_json obj;
+            obj["order"] = item.order;
+            if (item.seenMs > 0)
+                obj["seenMs"] = item.seenMs;
+            if (item.pastedMs > 0)
+                obj["pastedMs"] = item.pastedMs;
+            if (!item.hash.empty())
+                obj["hash"] = item.hash;
+            itemsJson[id] = std::move(obj);
+        }
+        doc["items"] = std::move(itemsJson);
+        if (pending) {
+            nlohmann::ordered_json p;
+            p["oldId"] = pending->oldId;
+            p["hash"] = pending->hash;
+            p["order"] = pending->order;
+            p["seenMs"] = pending->seenMs;
+            p["pastedMs"] = pending->pastedMs;
+            p["maxIdAtAction"] = pending->maxIdAtAction;
+            p["createdMs"] = pending->createdMs;
+            doc["pending"] = std::move(p);
+        }
+        const auto text = doc.dump();
+        const auto tmp = path.string() + ".tmp";
+        int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+        if (fd < 0)
+            return;
+        const bool ok = writeAll(fd, text);
+        ::close(fd);
+        if (ok)
+            std::filesystem::rename(tmp, path, ec);
+        else
+            std::filesystem::remove(tmp, ec);
+    }
+
+    void recordSelect(const std::string &id, int64_t nowMs) {
+        load();
+        activeId = id;
+        auto it = items.find(id);
+        if (it == items.end()) {
+            ClipMetaItem fresh;
+            fresh.order = nextOrder++;
+            fresh.pastedMs = nowMs;
+            it = items.emplace(id, std::move(fresh)).first;
+        } else {
+            it->second.pastedMs = nowMs;
+        }
+        if (!it->second.hash.empty()) {
+            pending = PendingSelect{id, it->second.hash, it->second.order, it->second.seenMs,
+                                    it->second.pastedMs, maxSeenId, nowMs};
+        }
+        save();
+    }
+
+    void remove(const std::string &id) {
+        load();
+        bool dirty = items.erase(id) > 0;
+        if (activeId == id) {
+            activeId.clear();
+            dirty = true;
+        }
+        if (pending && pending->oldId == id) {
+            pending.reset();
+            dirty = true;
+        }
+        if (dirty)
+            save();
+    }
+};
+
+void clipboard(const Lifetime &lifetime, Result &result, ClipboardMeta &meta) {
     const char *argv[] = {"cliphist", "list", nullptr};
     g_autoptr(GBytes) bytes = nullptr;
     if (!command(lifetime, argv, &bytes)) {
         result.error = "剪贴板历史不可用";
         return;
     }
+    meta.load();
+    struct RawEntry {
+        Sources::Row row;
+        uint64_t numId = 0;
+        std::string hash;
+        int64_t order = 0;
+    };
+    std::vector<RawEntry> entries;
+    std::unordered_set<std::string> presentIds;
+    uint64_t highestId = meta.maxSeenId;
+
     auto lines = view(bytes);
     while (!lines.empty() && !lifetime.cancelled()) {
         const auto end = lines.find('\n');
@@ -199,15 +388,132 @@ void clipboard(const Lifetime &lifetime, Result &result) {
         const auto tab = line.find('\t');
         if (tab == line.npos || tab == 0 || line.substr(0, tab).find_first_not_of("0123456789") != line.npos)
             continue;
+        auto idView = line.substr(0, tab);
         auto preview = line.substr(tab + 1);
         if (preview.ends_with('\r'))
             preview.remove_suffix(1);
         g_autofree char *valid = preview.empty() ? g_strdup("(empty)")
                                                : g_utf8_make_valid(preview.data(), preview.size());
         const char *kind = preview.starts_with("[[ binary data") ? "二进制数据" : "文本";
-        result.rows.push_back({std::string(line.substr(0, tab)), valid, kind,
-                               fold(std::string(valid) + " " + kind), {}});
+        std::string id(idView);
+        const uint64_t numId = parseNumericId(idView);
+        highestId = std::max(highestId, numId);
+        presentIds.insert(id);
+        RawEntry entry;
+        entry.row = {id, valid, kind, fold(std::string(valid) + " " + kind), {}};
+        entry.numId = numId;
+        entry.hash = sha256Hex(preview);
+        entries.push_back(std::move(entry));
     }
+    if (lifetime.cancelled())
+        return;
+
+    const int64_t nowMs = nowEpochMs();
+    bool dirty = false;
+
+    if (!meta.initialized) {
+        meta.initialized = true;
+        int64_t order = static_cast<int64_t>(entries.size());
+        for (auto &entry : entries) {
+            ClipMetaItem item;
+            item.order = order--;
+            item.hash = entry.hash;
+            entry.order = item.order;
+            meta.items.emplace(entry.row.id, std::move(item));
+        }
+        meta.nextOrder = static_cast<int64_t>(entries.size()) + 1;
+        meta.maxSeenId = highestId;
+        if (!entries.empty())
+            meta.activeId = entries.front().row.id;
+        dirty = true;
+    } else {
+        // Expire stale pending selection if nothing replaced it within 5 minutes.
+        if (meta.pending && nowMs - meta.pending->createdMs > 5LL * 60LL * 1000LL) {
+            meta.pending.reset();
+            dirty = true;
+        }
+        // Assign order/timestamps to newly seen entries from oldest to newest.
+        std::string newestExternalId;
+        uint64_t newestExternalNumId = 0;
+        for (auto it = entries.rbegin(); it != entries.rend(); ++it) {
+            auto found = meta.items.find(it->row.id);
+            if (found != meta.items.end()) {
+                it->order = found->second.order;
+                if (found->second.hash.empty() && !it->hash.empty()) {
+                    found->second.hash = it->hash;
+                    dirty = true;
+                }
+                it->row.timestampMs = std::max(found->second.pastedMs, found->second.seenMs);
+                continue;
+            }
+            ClipMetaItem item;
+            if (meta.pending && it->numId > meta.pending->maxIdAtAction && it->hash == meta.pending->hash) {
+                // This new cliphist ID is the deduplicated replacement caused by our own wl-copy.
+                // Inherit its original order and seenMs so the row does not jump.
+                item.order = meta.pending->order;
+                item.seenMs = meta.pending->seenMs;
+                item.pastedMs = meta.pending->pastedMs > 0 ? meta.pending->pastedMs : nowMs;
+                item.hash = it->hash;
+                meta.activeId = it->row.id;
+                meta.pending.reset();
+            } else {
+                item.order = meta.nextOrder++;
+                if (it->numId > meta.maxSeenId)
+                    item.seenMs = nowMs;
+                item.hash = it->hash;
+                if (it->numId > meta.maxSeenId && it->numId >= newestExternalNumId) {
+                    newestExternalNumId = it->numId;
+                    newestExternalId = it->row.id;
+                }
+            }
+            it->order = item.order;
+            it->row.timestampMs = std::max(item.pastedMs, item.seenMs);
+            meta.items.emplace(it->row.id, std::move(item));
+            dirty = true;
+        }
+        if (!newestExternalId.empty()) {
+            meta.activeId = newestExternalId;
+            dirty = true;
+        }
+        if (highestId > meta.maxSeenId) {
+            meta.maxSeenId = highestId;
+            dirty = true;
+        }
+        for (auto it = meta.items.begin(); it != meta.items.end();) {
+            if (!presentIds.contains(it->first)) {
+                it = meta.items.erase(it);
+                dirty = true;
+            } else {
+                ++it;
+            }
+        }
+        if (!meta.activeId.empty() && !presentIds.contains(meta.activeId) && !meta.pending && !entries.empty()) {
+            meta.activeId = entries.front().row.id;
+            dirty = true;
+        }
+    }
+
+    if (dirty)
+        meta.save();
+
+    std::ranges::sort(entries, [](const RawEntry &a, const RawEntry &b) {
+        return std::tie(a.order, a.numId) > std::tie(b.order, b.numId);
+    });
+
+    result.rows.reserve(entries.size());
+    for (auto &entry : entries) {
+        entry.row.isCurrent = !meta.activeId.empty() && entry.row.id == meta.activeId;
+        result.rows.push_back(std::move(entry.row));
+    }
+}
+
+bool pasteShortcut(const Lifetime &lifetime) {
+    // Allow Niri to release layer-shell keyboard exclusivity and restore focus.
+    std::this_thread::sleep_for(120ms);
+    if (lifetime.stop.stop_requested())
+        return false;
+    const char *argv[] = {"wtype", "-M", "ctrl", "-k", "v", "-m", "ctrl", nullptr};
+    return command(lifetime, argv);
 }
 
 bool removeClip(const Lifetime &lifetime, const std::string &id) {
@@ -696,15 +1002,30 @@ struct Sources::Worker {
                 switch (request.operation) {
                 case Operation::Load:
                     if (request.mode == Clipboard)
-                        clipboard(lifetime, result);
+                        clipboard(lifetime, result, clipMeta);
                     else
                         shortcuts(lifetime, result);
                     break;
                 case Operation::Copy: {
+                    if (request.mode == Clipboard)
+                        clipMeta.recordSelect(request.value, nowEpochMs());
                     const bool copied = request.mode == Clipboard ? copyClip(lifetime, request.value)
                                                                   : copyPlainText(lifetime, request.value);
                     if (!copied)
                         result.error = "复制失败";
+                    break;
+                }
+                case Operation::Paste: {
+                    if (request.mode == Clipboard)
+                        clipMeta.recordSelect(request.value, nowEpochMs());
+                    const bool copied = request.mode == Clipboard ? copyClip(lifetime, request.value)
+                                                                  : copyPlainText(lifetime, request.value);
+                    if (!copied) {
+                        result.error = "复制失败";
+                        break;
+                    }
+                    if (!pasteShortcut(lifetime))
+                        result.error = "自动粘贴失败，内容已复制";
                     break;
                 }
                 case Operation::CopyText:
@@ -729,6 +1050,8 @@ struct Sources::Worker {
                 case Operation::Remove:
                     if (!removeClip(lifetime, request.value))
                         result.error = "无法删除剪贴板记录";
+                    else
+                        clipMeta.remove(request.value);
                     break;
                 }
 
@@ -778,6 +1101,7 @@ struct Sources::Worker {
     std::optional<PreviewRequest> pendingPreview;
     std::deque<Result> results;
     std::optional<PreviewResult> previewResult;
+    ClipboardMeta clipMeta;
     std::jthread thread;
 };
 
@@ -849,14 +1173,19 @@ void Sources::drain() {
     }
 }
 
-void Sources::activate(std::string id, bool copyOnly) {
+void Sources::activate(std::string id, bool copyOnly, bool paste) {
     if (mode == Apps)
         return;
     const auto selected = std::ranges::find(rows, id, &Row::id);
     if (selected == rows.end())
         return;
     if (mode == Clipboard) {
-        worker->action(Operation::Copy, mode, std::move(id));
+        const int64_t nowMs = nowEpochMs();
+        for (auto &row : rows)
+            row.isCurrent = (row.id == id);
+        selected->timestampMs = nowMs;
+        ++revision;
+        worker->action(paste ? Operation::Paste : Operation::Copy, mode, std::move(id));
         return;
     }
     if (shortcutStatus == ShortcutStatus::Running)

@@ -1,11 +1,37 @@
 #pragma once
 #include <gio/gio.h>
 #include <algorithm>
+#include <cstdio>
+#include <ctime>
 #include <memory>
 #include <sstream>
 #include <string_view>
 
 namespace launcher {
+inline std::string formatClipTime(int64_t ms) {
+    if (ms <= 0)
+        return {};
+    const time_t nowSec = std::time(nullptr);
+    const time_t sec = static_cast<time_t>(ms / 1000);
+    if (nowSec >= sec && nowSec - sec < 60)
+        return "刚刚";
+    struct tm local{}, nowLocal{};
+    if (!localtime_r(&sec, &local) || !localtime_r(&nowSec, &nowLocal))
+        return {};
+    char buf[32];
+    if (local.tm_year == nowLocal.tm_year && local.tm_yday == nowLocal.tm_yday) {
+        std::snprintf(buf, sizeof(buf), "%02d:%02d", local.tm_hour, local.tm_min);
+    } else if (local.tm_year == nowLocal.tm_year && local.tm_yday + 1 == nowLocal.tm_yday) {
+        std::snprintf(buf, sizeof(buf), "昨天 %02d:%02d", local.tm_hour, local.tm_min);
+    } else if (local.tm_year == nowLocal.tm_year) {
+        std::snprintf(buf, sizeof(buf), "%02d-%02d %02d:%02d", local.tm_mon + 1, local.tm_mday,
+                      local.tm_hour, local.tm_min);
+    } else {
+        std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d %02d:%02d", local.tm_year + 1900,
+                      local.tm_mon + 1, local.tm_mday, local.tm_hour, local.tm_min);
+    }
+    return buf;
+}
 // LauncherCategories.js supplies the regex literals and command lists at build
 // time. Classify only the short list summary, never decode every history item.
 inline int clipCategory(const std::string &summary) {

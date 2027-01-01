@@ -58,6 +58,7 @@ class Panel final : public Surface {
     void keyboard(const KeyboardEvent &);
     void pointer(const PointerEvent &);
     void focus(bool entered);
+    bool ctrlHeld() const;
     void indexChanged();
     struct ReturnState {
         std::string query, id;

@@ -14,13 +14,15 @@ class Sources {
         std::string sequence{};
         std::string category{};
         std::vector<std::string> arguments{};
+        int64_t timestampMs = 0;
+        bool isCurrent = false;
     };
 
     Sources();
     ~Sources();
     void load(Mode next);
     void drain();
-    void activate(std::string id, bool copyOnly = false);
+    void activate(std::string id, bool copyOnly = false, bool paste = false);
     void remove(std::string id);
     void requestPreview(std::string id);
     void copyText(std::string text);

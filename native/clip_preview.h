@@ -1,4 +1,5 @@
 #pragma once
+#include "clip_taxonomy.h"
 #include "feedback.h"
 #include "render/core/texture_manager.h"
 #include "ui/controls/selectable_label.h"
@@ -110,13 +111,26 @@ class ClipPreview {
             if (picture) {
                 // The Image now owns its copy (including context recovery).
                 std::vector<uint8_t>().swap(data.rgba);
-                caption->setText(std::to_string(data.width) + " × " + std::to_string(data.height));
+                std::string meta = (row->clipCurrent ? "当前  ·  " : "") +
+                                   std::to_string(data.width) + " × " + std::to_string(data.height);
+                if (const auto ts = formatClipTime(row->clipTimeMs); !ts.empty())
+                    meta += "  ·  " + ts;
+                caption->setText(meta);
             } else {
                 painted = ready && data.error.empty() ? data.text : row->title;
                 text->setText(painted, false);
-                caption->setText(!ready ? row->comment : !data.error.empty() ? data.error + "  ·  F5 重试" :
-                                 data.rgba.empty() ? "text/plain  ·  " + std::to_string(g_utf8_strlen(painted.c_str(), -1)) + " 字符"
-                                                   : "图像预览不可用");
+                std::string meta = row->clipCurrent ? "当前  ·  " : "";
+                if (!ready)
+                    meta += row->comment;
+                else if (!data.error.empty())
+                    meta += data.error + "  ·  F5 重试";
+                else if (data.rgba.empty()) {
+                    meta += "text/plain  ·  " + std::to_string(g_utf8_strlen(painted.c_str(), -1)) + " 字符";
+                    if (const auto ts = formatClipTime(row->clipTimeMs); !ts.empty())
+                        meta += "  ·  " + ts;
+                } else
+                    meta += "图像预览不可用";
+                caption->setText(meta);
             }
             laidOut = 0;
             reveal.target(1);

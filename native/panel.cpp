@@ -45,6 +45,8 @@ namespace {
 // WaveSurfaceLogic.js, MotionTokens.qml and the fixed LazerTheme palette.
 constexpr float pi = numbers::pi_v<float>;
 constexpr float pitch = 72, rowHeight = 64, resultsY = 134, headerHeight = 56;
+constexpr float pasteBtnW = 52, pasteBtnH = 28, pasteBtnRight = 10, pasteBtnY = (rowHeight - pasteBtnH) / 2;
+constexpr float activeBadgeW = 36, activeBadgeH = 20, activeBadgeY = (rowHeight - activeBadgeH) / 2;
 constexpr const char *chips[] = {"全部", "游戏", "开发", "图形", "媒体", "网络", "办公", "系统", "工具", "其他"};
 constexpr const char *navIcons[] = {"apps.svg", "clipboard.svg", "keyboard.svg"};
 constexpr const char *navTitles[] = {"应用", "剪贴板", "快捷键"};
@@ -66,44 +68,82 @@ pair<Sources::Mode, string> parseQuery(const string &value) {
 struct Row : Node {
     Box *cardFace = box(*this, card, cardRadius), *highlight = box(*this, selectedFill, cardRadius);
     Box *hover = box(*this, actionHoverVeil({}), cardRadius), *strip = box(*this, railInk, cardRadius);
+    Box *activeMark = box(*this, accent, 1.5f);
+    Box *activeBadge = box(*this, withAlpha(accent, 0.16f), 4);
+    Label *activeLabel = label(*activeBadge, "当前", 10, accent, FontWeight::SemiBold);
+    Box *pasteBtn = box(*this, withAlpha(accent, 0.14f), 6);
+    Label *pasteLabel = label(*pasteBtn, "粘贴", 12, accent, FontWeight::SemiBold);
     Label *name = label(*this, "", titleSize, ink, FontWeight::SemiBold),
           *description = label(*this, "", subtitleSize, muted);
     Image *icon = child<Image>(*this);
-    Tween hoverLevel, pressLevel;
+    Tween hoverLevel, pressLevel, pasteHover;
+    lazer::Pulse pasteFlash;
     float displayedY = 0, alpha = 0;
     string boundId;
     string source;
     size_t index = 0;
     bool pending = false;
+    bool isClip = false, isCurrent = false;
+    lazer::Look cachedLook{};
     explicit Row(const lazer::Look &look = {}) {
         recolor(look);
+        pasteFlash.mount(*pasteBtn, look, 6);
         icon->setTransformOrigin(14, 14);
         place(*strip, 0, 0, 40, rowHeight);
+        place(*activeMark, 0, 10, 3, rowHeight - 20);
         place(*icon, 6, 18, 28, 28);
+        activeMark->setVisible(false);
+        activeBadge->setVisible(false);
+        pasteBtn->setVisible(false);
     }
     void recolor(const lazer::Look &look) {
+        cachedLook = look;
         cardFace->setFill(look.face);
         hover->setFill(actionHoverVeil(look));
         highlight->setFill(look.selectedFill);
         strip->setFill(look.railInk);
+        activeMark->setFill(look.accent);
+        activeBadge->setFill(withAlpha(look.accent, 0.16f));
+        activeBadge->setBorder(withAlpha(look.accent, 0.45f), 1.f);
+        activeLabel->setColor(look.accent);
+        pasteBtn->setFill(withAlpha(look.accent, 0.14f));
+        pasteBtn->setBorder(withAlpha(look.accent, 0.35f), 1.f);
+        pasteLabel->setColor(look.accent);
+        pasteFlash.recolor(look, 6);
         name->setColor(look.ink);
         description->setColor(look.muted);
     }
-    void assign(Renderer &r, const App &app, float w) {
+    void assign(Renderer &r, const App &app, float w, bool clipMode = false) {
         const bool rebound = boundId != app.id;
         if (rebound) {
             boundId = app.id;
             hoverLevel.jump(0);
             pressLevel.jump(0);
+            pasteHover.jump(0);
         }
+        isClip = clipMode;
+        isCurrent = clipMode && app.clipCurrent;
         for (auto b : {cardFace, hover, highlight})
             place(*b, 0, 0, w, rowHeight);
 
+        const float rightReserve = clipMode ? (isCurrent ? 120.f : 74.f) : 12.f;
         name->setText(app.title);
         description->setText(app.comment);
         for (auto l : {name, description}) {
-            l->setMaxWidth(max(1.f, w - 64));
+            l->setMaxWidth(max(1.f, w - 52.f - rightReserve));
             l->measure(r);
+        }
+        activeMark->setVisible(isCurrent);
+        activeBadge->setVisible(isCurrent);
+        pasteBtn->setVisible(clipMode);
+        if (clipMode) {
+            place(*pasteBtn, w - pasteBtnRight - pasteBtnW, pasteBtnY, pasteBtnW, pasteBtnH);
+            alignText(r, *pasteLabel, pasteBtnW / 2, pasteBtnH / 2, true);
+        }
+        if (isCurrent) {
+            place(*activeBadge, w - pasteBtnRight - pasteBtnW - 8 - activeBadgeW, activeBadgeY,
+                  activeBadgeW, activeBadgeH);
+            alignText(r, *activeLabel, activeBadgeW / 2, activeBadgeH / 2, true);
         }
         // Pango's row box carries more leading than Quick's Text. Keep
         // the ink baselines aligned, including recycled single-line rows.
@@ -604,6 +644,10 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             if (sources.mode == Sources::Clipboard) {
                 a.category = launcher::clipCategory(row.title);
                 launcher::describeClip(a);
+                a.clipTimeMs = row.timestampMs;
+                a.clipCurrent = row.isCurrent;
+                if (const auto ts = launcher::formatClipTime(row.timestampMs); !ts.empty())
+                    a.comment += "  ·  " + ts;
             } else {
                 auto it = ranges::find(shortcutBuckets, row.category);
                 if (it != shortcutBuckets.end())
@@ -822,7 +866,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         return true;
     }
 
-    void activate(int n, bool copyOnly = false) {
+    void activate(int n, bool copyOnly = false, bool paste = false) {
         if (!apps() && failed()) {
             switchMode(sources.mode);
             return;
@@ -836,14 +880,14 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             return;
         App &app = *matches[n];
         if (sources.mode == Sources::Shortcuts) {
-            sources.activate(app.id, copyOnly);
+            sources.activate(app.id, copyOnly, false);
             chromeDirty = true;
             panel.requestUpdate();
             return;
         }
         if (!apps()) {
             launchCard(n, app);
-            sources.activate(app.id);
+            sources.activate(app.id, false, paste);
             activated = true;
             panel.setOpen(false);
             return;
@@ -952,7 +996,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         auto &row = *slot.face;
         place(row, 0, 0, width, rowHeight);
         row.index = i;
-        row.assign(r, *matches[i], width);
+        row.assign(r, *matches[i], width, sources.mode == Sources::Clipboard);
     }
 
     void navigate(int n) {
@@ -1076,8 +1120,13 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             }
             case XKB_KEY_Return:
             case XKB_KEY_KP_Enter:
-                if (!e.repeat)
-                    activate(selected, e.modifiers == KeyMod::Ctrl);
+                if (!e.repeat) {
+                    const bool ctrl = (e.modifiers & KeyMod::Ctrl) != 0;
+                    if (sources.mode == Sources::Clipboard)
+                        activate(selected, false, ctrl);
+                    else
+                        activate(selected, ctrl, false);
+                }
                 return;
             }
         }
@@ -1118,6 +1167,19 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
                                             y < resultsY + row->displayedY + rowHeight)
                 return int(row->index);
         return -1;
+    }
+    bool inPasteButton(float x, float y, int rowIndex) const {
+        if (sources.mode != Sources::Clipboard || rowIndex < 0)
+            return false;
+        for (auto slot : pool) {
+            auto row = slot->painted();
+            if (!row || int(row->index) != rowIndex || !row->pasteBtn->visible())
+                continue;
+            const float bx = railW + 8 + row->width() - pasteBtnRight - pasteBtnW;
+            const float by = resultsY + row->displayedY + pasteBtnY;
+            return x >= bx && x < bx + pasteBtnW && y >= by && y < by + pasteBtnH;
+        }
+        return false;
     }
     void pointer(const PointerEvent &e) {
         if (inPreferences) {
@@ -1239,8 +1301,19 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
                 else if (id <= -10 && (id == -10 || counts[-10 - id])) {
                     category = -10 - id;
                     filter();
-                } else if (id >= 0)
-                    activate(id);
+                } else if (id >= 0) {
+                    if (sources.mode == Sources::Clipboard) {
+                        const bool pasteClicked = inPasteButton(x, y, id);
+                        if (pasteClicked) {
+                            for (auto slot : pool)
+                                if (auto row = slot->painted(); row && int(row->index) == id)
+                                    row->pasteFlash.restart(reduce);
+                        }
+                        activate(id, false, pasteClicked || panel.ctrlHeld());
+                    } else {
+                        activate(id);
+                    }
+                }
             }
             if (!e.pressed) {
                 pressed = -1;
@@ -1277,7 +1350,8 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         const float scale = panel.effectiveBufferScale();
         focusFrame->setBorder(accent, round(1.5f * scale) / scale);
         place(*header, 0, 0, w, headerHeight);
-        subtitle->setText(apps() ? "搜索应用" : sources.mode == Sources::Clipboard ? "搜索剪贴板历史" :
+        subtitle->setText(apps() ? "搜索应用" : sources.mode == Sources::Clipboard ?
+                          "搜索剪贴板历史    ·    Enter 复制    Ctrl+点击 / Ctrl+Enter 直接粘贴" :
                           sources.shortcutStatus == Sources::ShortcutStatus::Failed ? "操作失败    ·    Ctrl+Enter 复制组合键" :
                           sources.shortcutStatus == Sources::ShortcutStatus::Running ? "正在处理快捷键…" :
                           "搜索快捷键    ·    Enter 执行    Ctrl+Enter 复制组合键");
@@ -1554,6 +1628,16 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             row->icon->setScale(1 - .015f * row->pressLevel.current);
             moving |= row->hoverLevel.advance(fast, reduce);
             row->hover->setOpacity(row->hoverLevel.current);
+            if (row->isClip && row->pasteBtn->visible()) {
+                const bool overPaste =
+                    pointerX >= 0 && inPasteButton(pointerX - viewport->x(), pointerY - body->y(), int(row->index));
+                row->pasteHover.target(overPaste);
+                moving |= row->pasteHover.advance(fast, reduce);
+                row->pasteBtn->setFill(withAlpha(accent, lerp(.14f, .28f, row->pasteHover.current)));
+                row->pasteBtn->setBorder(lerpColor(withAlpha(accent, .35f), accent, row->pasteHover.current), 1.f);
+                row->pasteLabel->setColor(lerpColor(accent, ink, row->pasteHover.current));
+                moving |= row->pasteFlash.draw(0, 0, pasteBtnW, pasteBtnH);
+            }
             // One moving outline across recycled cards. Only the part of
             // each card under the outline receives the selection tint.
             float from = selection.current + anchorY - row->index * pitch - offset;
@@ -1914,6 +1998,7 @@ void Panel::focus(bool entered) {
         scene->dispatch.setFocus(editable ? scene->editor->inputArea() : nullptr);
     trace("focus", "entered=%d editable=%d", entered, editable);
 }
+bool Panel::ctrlHeld() const { return (m_connection.keyboardModifiers() & KeyMod::Ctrl) != 0; }
 void Panel::pointer(const PointerEvent &e) { scene->pointer(e); }
 void Panel::keyboard(const KeyboardEvent &e) { scene->keyboard(e); }
 
