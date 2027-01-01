@@ -80,6 +80,7 @@ inline Color notifRailColor(const Look &look) {
 // Always computed from Look so 20-slot managed decoding and theme flips never leave stale tints.
 constexpr float kDisabledOpacity = 0.55f;
 constexpr float kDisabledButtonOpacity = 0.50f;
+constexpr float kBusyButtonOpacity = 0.78f;
 inline Color panelSurface(const Look &look) {
     return look.light ? blendColor(look.railInk, look.section, .50f) : look.surface;
 }
@@ -97,6 +98,9 @@ inline Color actionHoverVeil(const Look &look) {
 }
 inline Color primaryHoverVeil(const Look &look) {
     return withAlpha(readableTextColorForBackground(look.onPrimary), .22f);
+}
+inline Color compositeVeil(Color base, Color veil) {
+    return blendColor(base, withAlpha(veil, 1.f), veil.a);
 }
 inline Color dangerSurface(const Look &look) {
     return blendColor(look.controlSurface, look.error, .10f);

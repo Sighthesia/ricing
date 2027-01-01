@@ -23,19 +23,48 @@ string fmtDouble(double v, int prec = 2) {
         s.pop_back();
     if (!s.empty() && s.back() == '.')
         s.pop_back();
+    if (s == "-0")
+        s = "0";
     return s;
 }
 
+struct TransformSpec {
+    const char *id;
+    const char *label;
+};
+
+constexpr array<TransformSpec, 8> kAllTransforms = {{
+    {"normal", "0° (正常)"},
+    {"90", "90°"},
+    {"180", "180°"},
+    {"270", "270°"},
+    {"flipped", "水平翻转"},
+    {"flipped-90", "翻转 90°"},
+    {"flipped-180", "垂直翻转"},
+    {"flipped-270", "翻转 270°"},
+}};
+
 string transformLabel(string_view t) {
-    if (t == "normal") return "0°";
-    if (t == "90") return "90°";
-    if (t == "180") return "180°";
-    if (t == "270") return "270°";
-    if (t == "flipped") return "水平翻转";
-    if (t == "flipped-90") return "翻转 90°";
-    if (t == "flipped-180") return "垂直翻转";
-    if (t == "flipped-270") return "翻转 270°";
+    for (const auto &sp : kAllTransforms)
+        if (sp.id == t)
+            return sp.label;
     return string(t);
+}
+
+int transformIndex(string_view t) {
+    for (size_t i = 0; i < kAllTransforms.size(); ++i)
+        if (kAllTransforms[i].id == t)
+            return int(i);
+    return 0;
+}
+
+string shortPortalHint(string_view iface) {
+    if (iface == "default")
+        return "default";
+    constexpr string_view prefix = "org.freedesktop.impl.portal.";
+    if (iface.starts_with(prefix))
+        return string(iface.substr(prefix.size()));
+    return string(iface);
 }
 
 bool matchFolded(string_view q, string_view text) {
@@ -44,33 +73,61 @@ bool matchFolded(string_view q, string_view text) {
     return fold(string(text)).contains(q);
 }
 
+struct SliderSpec {
+    double minVal = 0.0;
+    double maxVal = 1.0;
+    double step = 1.0;
+};
+
+SliderSpec sliderSpecFor(string_view key) {
+    if (key == "outputScale") return {0.50, 3.00, 0.05};
+    if (key == "repeatDelay") return {100.0, 1000.0, 25.0};
+    if (key == "repeatRate") return {10.0, 100.0, 5.0};
+    if (key == "touchpadAccel" || key == "mouseAccel") return {-1.0, 1.0, 0.1};
+    if (key == "cursorSize") return {16.0, 64.0, 4.0};
+    if (key == "gaps") return {0.0, 48.0, 2.0};
+    if (key == "focusRingWidth" || key == "borderWidth") return {1.0, 12.0, 1.0};
+    return {0.0, 1.0, 1.0};
+}
+
+double quantizeSlider(string_view key, float frac) {
+    const auto sp = sliderSpecFor(key);
+    const double raw = sp.minVal + double(unit(frac)) * (sp.maxVal - sp.minVal);
+    const double snapped = sp.minVal + round((raw - sp.minVal) / sp.step) * sp.step;
+    return clamp(snapped, sp.minVal, sp.maxVal);
+}
+
+int sliderTickIndex(string_view key, double val) {
+    const auto sp = sliderSpecFor(key);
+    return int(llround((val - sp.minVal) / max(1e-6, sp.step)));
+}
+
+float sliderFrac(string_view key, double val) {
+    const auto sp = sliderSpecFor(key);
+    return sp.maxVal > sp.minVal ? unit(float((val - sp.minVal) / (sp.maxVal - sp.minVal))) : 0.f;
+}
+
 struct HitAction {
     enum Kind {
         None,
-        PortalExpand,
-        PortalSelect,
+        DropdownToggle,
+        PortalPick,
         PortalRestoreBackup,
         ServiceRestart,
         ServiceUnmask,
         OutputSelect,
-        OutputModeToggle,
         OutputModePick,
-        OutputScaleSet,
-        OutputScaleStep,
-        OutputTransformSet,
+        OutputTransformPick,
         OutputPosStep,
         OutputPosReset,
         OutputVrrToggle,
         OutputPowerToggle,
         DisplayConfirm,
         DisplayRevert,
-        InputStep,
+        Slider,
         InputToggle,
         InputAccelProfile,
-        CursorThemeToggle,
         CursorThemePick,
-        CursorSizeSet,
-        LayoutStep,
         LayoutToggle,
         LayoutCenterSet,
         NiriValidate,
@@ -93,6 +150,7 @@ struct HitRegion {
     float radius = 0.f;
     Tween level{};
     Pulse pulse{};
+    SliderTick slider{};
     Node *pressNode = nullptr;
     Tween pressT{};
     ui_controls::SwitchHandles toggleSw{};
@@ -109,13 +167,23 @@ struct SystemPage::Impl {
     SidebarColors col{};
 
     // Interactive UI state
-    string expandedPortalIface;
+    ui_controls::InlineDropdownState dropdown{};
+    SRect activeMenuRect{};
+    int activeMenuCount = 0;
+
     string selectedOutput;
-    bool modePickerOpen = false;
-    bool cursorPickerOpen = false;
     bool conflictsOnly = false;
     bool showAllShortcuts = false;
     string pendingFocusSection;
+
+    // Smooth segmented-bar slide tweens
+    Tween outputSlide{}, tpAccelSlide{}, mouseAccelSlide{}, centerSlide{};
+    bool outputSlideInit = false, tpAccelSlideInit = false, mouseAccelSlideInit = false, centerSlideInit = false;
+
+    // Slider drag state (commits once on release so we never spam niri/KDL writes mid-drag)
+    optional<HitAction> dragSlider;
+    SRect dragRect{};
+    double dragDraft = 0.0;
 
     // Animated immediate-mode regions (mirrors RightSidebar::Impl::SRegion)
     vector<HitRegion> regions;
@@ -135,7 +203,7 @@ struct SystemPage::Impl {
     SystemControlService *svc() const { return controls.systemControl; }
 
     string monoFamily() const {
-        return controls.config.monoFontFamily.empty() ? string("monospace") : controls.config.monoFontFamily;
+        return ui_controls::resolvedMonoFont(controls.config.monoFontFamily);
     }
 
     void addAction(Node &n, SRect localRect, HitAction action, float radius, optional<Color> hoverColor = nullopt,
@@ -154,9 +222,10 @@ struct SystemPage::Impl {
 
     void drawActionBtn(Node &parent, Renderer &r, float x, float y, float w, string_view text, string_view icon,
                        HitAction action, bool primary = false, bool enabled = true, bool busy = false,
-                       bool danger = false, bool selected = false) {
+                       bool danger = false, bool selected = false, bool inlineNested = false,
+                       float heightOverride = 0.f) {
         auto built = ui_controls::buildActionButton(parent, r, x, y, w, text, icon, col.look, primary, enabled, busy,
-                                                    danger, selected, true);
+                                                    danger, selected, true, inlineNested, heightOverride);
         if (built.spinner)
             shell.registerSpinner(built.spinner);
         if (enabled && !busy) {
@@ -168,54 +237,6 @@ struct SystemPage::Impl {
             originX = sx;
             originY = sy;
         }
-    }
-
-    void drawCompactBtn(Node &parent, Renderer &r, float x, float y, float w, float h, string_view text,
-                        HitAction action, bool primary = false, bool enabled = true, bool mono = false) {
-        const Color base = primary ? col.accent : inlineActionSurface(col.look);
-        const Color fg = primary ? col.look.onPrimary : (enabled ? col.inkColor : col.secondary);
-        auto *row = child<Node>(parent);
-        place(*row, x, y, w, h);
-        row->setTransformOrigin(w * 0.5f, h * 0.5f);
-        if (!enabled)
-            row->setOpacity(kDisabledButtonOpacity);
-        place(*box(*row, base, choiceRadius), 0.f, 0.f, w, h);
-        auto *lbl = label(*row, text, 11.f, fg, FontWeight::Bold);
-        if (mono)
-            lbl->setFontFamily(monoFamily());
-        lbl->setMaxWidth(max(8.f, w - 8.f));
-        alignText(r, *lbl, w * 0.5f, h * 0.5f, true);
-        if (enabled) {
-            const float sx = originX, sy = originY;
-            originX += x;
-            originY += y;
-            addAction(*row, {0.f, 0.f, w, h}, std::move(action), choiceRadius,
-                      primary ? col.primaryHover : col.actionHover, row);
-            originX = sx;
-            originY = sy;
-        }
-    }
-
-    void drawPillChoice(Node &parent, Renderer &r, float x, float y, float w, float h, string_view text, bool active,
-                        HitAction action, bool mono = false) {
-        const Color base = active ? col.accent : col.actionBg;
-        const Color fg = active ? col.look.onPrimary : col.inkColor;
-        auto *row = child<Node>(parent);
-        place(*row, x, y, w, h);
-        row->setTransformOrigin(w * 0.5f, h * 0.5f);
-        place(*box(*row, base, choiceRadius), 0.f, 0.f, w, h);
-        auto *lbl = label(*row, text, 11.f, fg, active ? FontWeight::Bold : FontWeight::SemiBold);
-        if (mono)
-            lbl->setFontFamily(monoFamily());
-        lbl->setMaxWidth(max(8.f, w - 8.f));
-        alignText(r, *lbl, w * 0.5f, h * 0.5f, true);
-        const float sx = originX, sy = originY;
-        originX += x;
-        originY += y;
-        addAction(*row, {0.f, 0.f, w, h}, std::move(action), choiceRadius,
-                  active ? col.primaryHover : col.actionHover, row);
-        originX = sx;
-        originY = sy;
     }
 
     float drawToggleRow(Node &parent, Renderer &r, float y, float w, string_view title, string_view subtitle,
@@ -237,84 +258,112 @@ struct SystemPage::Impl {
         return y + built.height + 6.f;
     }
 
-    float drawSelectableRow(Node &parent, Renderer &r, float y, float w, string_view labelTxt, string_view stateTxt,
-                            bool selected, HitAction action, bool mono = false) {
-        auto built = ui_controls::buildSelectableRow(parent, r, 0.f, y, w, labelTxt, stateTxt, selected, col.look,
-                                                     nullopt, false);
-        if (mono) {
-            for (const auto &ch : built.row->children()) {
-                if (auto *lbl = dynamic_cast<Label *>(ch.get()))
-                    lbl->setFontFamily(monoFamily());
+    float drawSliderRow(Node &parent, Renderer &r, float y, float w, string_view sliderKey, string_view extraKey,
+                        string_view title, double currentVal, string_view valueTxt, bool enabled = true) {
+        const bool isDragging = dragSlider && dragSlider->kind == HitAction::Slider && dragSlider->key == sliderKey &&
+                                dragSlider->extra == extraKey;
+        const double shownVal = isDragging ? dragDraft : currentVal;
+        const float frac = sliderFrac(sliderKey, shownVal);
+
+        string displayTxt(valueTxt);
+        if (isDragging) {
+            if (sliderKey == "outputScale")
+                displayTxt = fmtDouble(shownVal) + "x";
+            else if (sliderKey == "repeatDelay")
+                displayTxt = to_string(int(llround(shownVal))) + " ms";
+            else if (sliderKey == "repeatRate")
+                displayTxt = to_string(int(llround(shownVal))) + " /s";
+            else if (sliderKey == "touchpadAccel" || sliderKey == "mouseAccel")
+                displayTxt = fmtDouble(shownVal, 1);
+            else
+                displayTxt = to_string(int(llround(shownVal))) + " px";
+        }
+
+        auto built = ui_controls::buildSplitSliderRow(parent, r, 0.f, y, w, title, displayTxt, frac, col.look,
+                                                      monoFamily(), false, enabled);
+        if (enabled) {
+            addAction(parent,
+                      {built.layout.trackX, built.layout.trackY, built.layout.trackW, built.layout.trackH},
+                      {HitAction::Slider, string(sliderKey), string(extraKey)}, built.radius, col.actionHover);
+            regions.back().slider = {built.track, built.fill, sliderTickIndex(sliderKey, shownVal)};
+        }
+        return y + built.layout.cardH + 6.f;
+    }
+
+    float drawStepper(Node &parent, Renderer &r, float y, float w, string_view title, string_view valueText,
+                      HitAction minusAct, HitAction plusAct) {
+        auto st = ui_controls::buildStepperRow(parent, r, 0.f, y, w, title, valueText, col.look, monoFamily());
+        const float sx = originX, sy = originY;
+        originX = sx + st.minusX;
+        originY = sy + st.btnY;
+        addAction(*st.minusNode, {0.f, 0.f, st.btnW, st.btnH}, std::move(minusAct), choiceRadius, col.actionHover,
+                  st.minusNode);
+        originX = sx + st.plusX;
+        originY = sy + st.btnY;
+        addAction(*st.plusNode, {0.f, 0.f, st.btnW, st.btnH}, std::move(plusAct), choiceRadius, col.actionHover,
+                  st.plusNode);
+        originX = sx;
+        originY = sy;
+        return y + st.height + 6.f;
+    }
+
+    float drawSegmented(Node &parent, Renderer &r, float y, float w,
+                        span<const pair<const char *, const char *>> opts, int activeIdx, Tween &slide,
+                        bool &slideInit, const function<HitAction(size_t)> &makeAct, bool mono = false) {
+        if (!slideInit) {
+            slide.jump(float(activeIdx));
+            slideInit = true;
+        } else {
+            slide.target(float(activeIdx));
+        }
+        auto seg = ui_controls::buildSegmentedBar(parent, r, 0.f, y, w, opts, slide.current, col.look, true, true,
+                                                  false, mono, monoFamily());
+        for (size_t i = 0; i < seg.items.size(); ++i) {
+            const auto &item = seg.items[i];
+            addAction(parent, {item.x, item.y, item.w, item.h}, makeAct(i), item.radius, item.hoverColor);
+        }
+        return y + seg.height + 6.f;
+    }
+
+    // Canonical Choice card + inline animated Dropdown menu (identical to SettingsPage).
+    float drawChoiceDropdown(Node &parent, Renderer &r, float y, float w, string_view dropId, string_view title,
+                             string_view valueTxt, span<const ui_controls::DropdownOption> opts, int selectedIdx,
+                             const function<HitAction(int)> &makePickAct, bool valueMono = true,
+                             string_view rightHint = {}) {
+        const bool isOpen = dropdown.isOpenFor(dropId);
+        auto card = ui_controls::buildChoiceCard(parent, r, 0.f, y, w, title, valueTxt, isOpen, col.look, true,
+                                                 valueMono, monoFamily(), rightHint);
+        const float sy = originY;
+        originY += y;
+        addAction(*card.row, {0.f, 0.f, w, card.height},
+                  {HitAction::DropdownToggle, string(dropId), {}, max(0, selectedIdx), double(opts.size())},
+                  card.radius, col.actionHover, card.row);
+        originY = sy;
+        y += card.height + 6.f;
+
+        if (dropdown.isVisibleFor(dropId) && !opts.empty()) {
+            const float menuY = y - 1.f;
+            auto built = ui_controls::buildDropdownMenu(parent, r, 0.f, menuY, w, opts, selectedIdx,
+                                                        dropdown.firstOption, dropdown.reveal.current, col.look,
+                                                        valueMono, monoFamily());
+            if (isOpen) {
+                activeMenuRect = {originX, originY + menuY, w, built.visibleHeight};
+                activeMenuCount = int(opts.size());
             }
+            if (built.menu && dropdown.reveal.current > 0.2f) {
+                const float msx = originX, msy = originY;
+                originY += menuY;
+                for (const auto &it : built.items) {
+                    addAction(*built.menu, {it.x, it.y, it.w, it.h}, makePickAct(it.index), choiceRadius,
+                              it.hoverColor);
+                }
+                originX = msx;
+                originY = msy;
+            }
+            if (built.visibleHeight > 0.5f)
+                y = menuY + built.visibleHeight + 8.f;
         }
-        const float sy = originY;
-        originY += y;
-        addAction(*built.row, {0.f, 0.f, w, built.height}, std::move(action), built.radius, col.actionHover, built.row);
-        originY = sy;
-        return y + built.height + 4.f;
-    }
-
-    float drawStepperRow(Node &parent, Renderer &r, float y, float w, string_view title, string_view valueText,
-                         HitAction minusAct, HitAction plusAct) {
-        constexpr float h = 44.f;
-        place(*box(parent, col.cardBg, cardRadius), 0.f, y, w, h);
-        shell.drawLine(parent, r, title, 12.f, y + h * 0.5f, w - 156.f, 13.f, FontWeight::Normal, false);
-
-        constexpr float btnW = 28.f, btnH = 28.f;
-        const float btnY = y + round((h - btnH) * 0.5f);
-        const float plusX = w - btnW - 10.f;
-        const float minusX = plusX - btnW - 64.f;
-
-        drawCompactBtn(parent, r, minusX, btnY, btnW, btnH, "−", std::move(minusAct));
-        auto *valLbl = label(parent, valueText, 12.f, col.inkColor, FontWeight::SemiBold);
-        valLbl->setFontFamily(monoFamily());
-        valLbl->setMaxWidth(58.f);
-        alignText(r, *valLbl, minusX + btnW + 32.f, y + h * 0.5f, true);
-        drawCompactBtn(parent, r, plusX, btnY, btnW, btnH, "+", std::move(plusAct));
-        return y + h + 6.f;
-    }
-
-    float drawDisclosureCard(Node &parent, Renderer &r, float y, float w, string_view title, string_view subtitle,
-                             string_view badgeTxt, bool expanded, HitAction action, bool subtitleMono = true) {
-        constexpr float h = 48.f;
-        auto *row = child<Node>(parent);
-        place(*row, 0.f, y, w, h);
-        row->setTransformOrigin(w * 0.5f, h * 0.5f);
-        place(*box(*row, col.cardBg, cardRadius), 0.f, 0.f, w, h);
-
-        float rightEdge = w - 12.f;
-        auto *arrow = child<Node>(*row);
-        place(*arrow, rightEdge - 14.f, round((h - 14.f) * 0.5f), 14.f, 14.f);
-        arrow->setTransformOrigin(7.f, 7.f);
-        arrow->setRotation(expanded ? 0.f : -1.5707963f);
-        svg(*arrow, r, "chevron-down.svg", 14.f, expanded ? col.accent : col.secondary)->setPosition(0.f, 0.f);
-        rightEdge -= 22.f;
-
-        if (!badgeTxt.empty()) {
-            auto *pl = label(*row, badgeTxt, 11.f, expanded ? col.inkColor : col.secondary, FontWeight::SemiBold);
-            pl->setMaxWidth(104.f);
-            pl->measure(r);
-            const float pillW = clamp(pl->width() + 16.f, 52.f, 116.f);
-            const float pillX = rightEdge - pillW;
-            auto *pill = box(*row, expanded ? col.selectedFill : col.look.track, choiceRadius);
-            place(*pill, pillX, round((h - 24.f) * 0.5f), pillW, 24.f);
-            pl->setPosition(round(pillX + (pillW - pl->width()) * 0.5f), round((h - pl->height()) * 0.5f));
-            pl->setZIndex(2);
-            rightEdge = pillX - 8.f;
-        }
-
-        const float textMaxW = max(24.f, rightEdge - 12.f);
-        shell.drawLine(*row, r, title, 12.f, 16.f, textMaxW, 13.f, FontWeight::Normal, false);
-        if (subtitleMono)
-            shell.drawMonoLine(*row, r, subtitle, 12.f, 33.f, textMaxW, 10.f, FontWeight::Normal, true);
-        else
-            shell.drawLine(*row, r, subtitle, 12.f, 33.f, textMaxW, 10.f, FontWeight::Normal, true);
-
-        const float sy = originY;
-        originY += y;
-        addAction(*row, {0.f, 0.f, w, h}, std::move(action), cardRadius, col.actionHover, row);
-        originY = sy;
-        return y + h + 6.f;
+        return y;
     }
 
     float buildPortalsSection(Node &parent, Renderer &r, float y, float viewH, string_view foldedQ,
@@ -341,7 +390,7 @@ struct SystemPage::Impl {
         if (filtering && !anyMatch)
             return y;
 
-        string summary = to_string(snap.portalBackends.size()) + " 后端";
+        const string summary = to_string(snap.portalBackends.size()) + " 后端";
         auto sb = shell.beginSection(parent, r, y, "portals", "Portal 与服务", "icons/globe.svg", summary, nullopt,
                                      true, true, originX, originY);
         const float w = kSectionW - 20.f;
@@ -361,32 +410,25 @@ struct SystemPage::Impl {
                 if (filtering && !matchFolded(foldedQ, "portal 路由") && !matchFolded(foldedQ, rt.label) &&
                     !matchFolded(foldedQ, rt.interfaceKey) && !matchFolded(foldedQ, rt.currentChain))
                     continue;
-                const bool expanded = (expandedPortalIface == rt.interfaceKey);
                 const string val = rt.currentChain.empty() ? "跟随默认" : rt.currentChain;
-                const string iface = rt.interfaceKey == "default" ? "[preferred] default" : rt.interfaceKey;
-                cy = drawDisclosureCard(*sb.body, r, cy, w, rt.label, iface, val, expanded,
-                                        {HitAction::PortalExpand, rt.interfaceKey});
-
-                if (expanded) {
-                    const float chipGap = 6.f;
-                    const int cols = 3;
-                    const float chipW = (w - chipGap * float(cols - 1)) / float(cols);
-                    const float chipH = 30.f;
-                    int idx = 0;
-                    for (const auto &cand : rt.candidates) {
-                        const int colIdx = idx % cols;
-                        const int rowIdx = idx / cols;
-                        const float cx = float(colIdx) * (chipW + chipGap);
-                        const float ccy = cy + float(rowIdx) * (chipH + 6.f);
-                        const string labelTxt = cand.empty() ? "跟随默认" : cand;
-                        const bool active = (cand == rt.currentChain);
-                        drawPillChoice(*sb.body, r, cx, ccy, chipW, chipH, labelTxt, active,
-                                       {HitAction::PortalSelect, rt.interfaceKey, cand});
-                        ++idx;
-                    }
-                    const int rows = (idx + cols - 1) / cols;
-                    cy += float(rows) * (chipH + 6.f) + 2.f;
+                vector<ui_controls::DropdownOption> opts;
+                opts.reserve(rt.candidates.size());
+                int selIdx = -1;
+                for (size_t i = 0; i < rt.candidates.size(); ++i) {
+                    const auto &cand = rt.candidates[i];
+                    opts.push_back({cand.empty() ? "跟随默认" : cand, {}});
+                    if (cand == rt.currentChain)
+                        selIdx = int(i);
                 }
+                const string dropId = "portal:" + rt.interfaceKey;
+                cy = drawChoiceDropdown(
+                    *sb.body, r, cy, w, dropId, rt.label, val, opts, selIdx,
+                    [&rt](int idx) -> HitAction {
+                        const string chosen =
+                            (idx >= 0 && idx < int(rt.candidates.size())) ? rt.candidates[size_t(idx)] : string{};
+                        return {HitAction::PortalPick, rt.interfaceKey, chosen, idx};
+                    },
+                    false, shortPortalHint(rt.interfaceKey));
             }
 
             if (snap.portalBackupExists) {
@@ -424,11 +466,13 @@ struct SystemPage::Impl {
                                    FontWeight::Normal, true);
 
                 if (u.masked) {
-                    drawCompactBtn(*sb.body, r, w - 76.f, cy + 10.f, 66.f, 28.f, "解除屏蔽",
-                                   {HitAction::ServiceUnmask, u.unit}, false, !snap.busy);
+                    drawActionBtn(*sb.body, r, w - 76.f, cy + 10.f, 66.f, "解除屏蔽", "",
+                                  {HitAction::ServiceUnmask, u.unit}, false, !snap.busy, false, false, false, true,
+                                  28.f);
                 } else {
-                    drawCompactBtn(*sb.body, r, w - 64.f, cy + 10.f, 54.f, 28.f, "重启",
-                                   {HitAction::ServiceRestart, u.unit}, false, !snap.busy);
+                    drawActionBtn(*sb.body, r, w - 64.f, cy + 10.f, 54.f, "重启", "",
+                                  {HitAction::ServiceRestart, u.unit}, false, !snap.busy, false, false, false, true,
+                                  28.f);
                 }
                 cy += rowH + 6.f;
             }
@@ -463,26 +507,18 @@ struct SystemPage::Impl {
         const float w = kSectionW - 20.f;
         float cy = 0.f;
 
-        // 10-second anti-blackscreen confirmation banner
+        // 10-second anti-blackscreen confirmation banner (shared StatusBanner)
         if (snap.pendingDisplayConfirm) {
-            constexpr float bh = 86.f;
-            const Color banBg = blendColor(col.cardBg, col.amberCol, 0.14f);
-            auto *banner = box(*sb.body, banBg, cardRadius);
-            place(*banner, 0.f, cy, w, bh);
-            place(*box(*sb.body, col.amberCol, 1.f), 0.f, cy + 8.f, 3.f, bh - 16.f);
-
-            shell.drawLine(*sb.body, r,
-                           "临时显示已生效（" + to_string(snap.pendingSecondsLeft) + " 秒后自动恢复）", 12.f,
-                           cy + 16.f, w - 20.f, 12.f, FontWeight::SemiBold, false, col.amberCol);
-            shell.drawMonoLine(*sb.body, r, snap.pendingSummary, 12.f, cy + 33.f, w - 20.f, 10.f, FontWeight::Normal,
-                               true);
-
+            auto ban = ui_controls::buildStatusBanner(
+                *sb.body, r, 0.f, cy, w, ui_controls::BannerTone::Warning,
+                "临时显示已生效（" + to_string(snap.pendingSecondsLeft) + " 秒后自动恢复）", snap.pendingSummary,
+                col.look, monoFamily(), false, 36.f, 2);
             const float bw = (w - 30.f) * 0.5f;
-            drawActionBtn(*sb.body, r, 12.f, cy + 44.f, bw, "保留更改", "icons/check.svg", {HitAction::DisplayConfirm},
-                          true);
-            drawActionBtn(*sb.body, r, 18.f + bw, cy + 44.f, bw, "立即恢复", "icons/undo.svg",
-                          {HitAction::DisplayRevert}, false);
-            cy += bh + 8.f;
+            const float by = cy + ban.contentBottomY;
+            drawActionBtn(*sb.body, r, 12.f, by, bw, "保留更改", "icons/check.svg", {HitAction::DisplayConfirm}, true);
+            drawActionBtn(*sb.body, r, 18.f + bw, by, bw, "立即恢复", "icons/undo.svg", {HitAction::DisplayRevert},
+                          false, true, false, false, false, true);
+            cy += ban.height + 8.f;
         }
 
         if (snap.outputs.empty()) {
@@ -490,24 +526,24 @@ struct SystemPage::Impl {
                            true);
             cy += 34.f;
         } else {
-            const NiriOutputInfo *cur = &snap.outputs.front();
-            for (const auto &o : snap.outputs) {
-                if (o.name == selectedOutput) {
-                    cur = &o;
+            int curIdx = 0;
+            for (size_t i = 0; i < snap.outputs.size(); ++i) {
+                if (snap.outputs[i].name == selectedOutput) {
+                    curIdx = int(i);
                     break;
                 }
             }
+            const NiriOutputInfo *cur = &snap.outputs[size_t(curIdx)];
             selectedOutput = cur->name;
 
             if (snap.outputs.size() > 1) {
-                const float gap = 6.f;
-                const float cw = (w - gap * float(snap.outputs.size() - 1)) / float(snap.outputs.size());
-                for (size_t i = 0; i < snap.outputs.size(); ++i) {
-                    const auto &o = snap.outputs[i];
-                    drawPillChoice(*sb.body, r, float(i) * (cw + gap), cy, cw, 30.f, o.name, o.name == selectedOutput,
-                                   {HitAction::OutputSelect, o.name}, true);
-                }
-                cy += 36.f;
+                vector<pair<const char *, const char *>> outOpts;
+                outOpts.reserve(snap.outputs.size());
+                for (const auto &o : snap.outputs)
+                    outOpts.push_back({o.name.c_str(), o.name.c_str()});
+                cy = drawSegmented(
+                    *sb.body, r, cy, w, outOpts, curIdx, outputSlide, outputSlideInit,
+                    [&](size_t i) -> HitAction { return {HitAction::OutputSelect, snap.outputs[i].name}; }, true);
             }
 
             // Output summary card
@@ -525,71 +561,63 @@ struct SystemPage::Impl {
                 cy += 54.f;
             }
 
-            // Resolution & Refresh picker
+            // Resolution & Refresh canonical dropdown
             {
+                auto fmtMode = [](const NiriOutputMode &m) {
+                    char buf[64];
+                    snprintf(buf, sizeof(buf), "%d×%d @ %.2f Hz", m.width, m.height, double(m.refreshMHz) / 1000.0);
+                    return string(buf);
+                };
                 const string curModeStr =
                     (cur->currentMode >= 0 && cur->currentMode < int(cur->modes.size()))
-                        ? cur->modes[size_t(cur->currentMode)].label()
+                        ? fmtMode(cur->modes[size_t(cur->currentMode)])
                         : "自动";
-                cy = drawDisclosureCard(*sb.body, r, cy, w, "分辨率与刷新率", curModeStr, "", modePickerOpen,
-                                        {HitAction::OutputModeToggle, cur->name}, true);
-
-                if (modePickerOpen) {
-                    const int maxShow = min<int>(int(cur->modes.size()), 12);
-                    for (int i = 0; i < maxShow; ++i) {
-                        const bool active = (i == cur->currentMode);
-                        const string state = cur->modes[size_t(i)].preferred ? "推荐" : "";
-                        cy = drawSelectableRow(*sb.body, r, cy, w, cur->modes[size_t(i)].label(), state, active,
-                                               {HitAction::OutputModePick, cur->name, {}, i}, true);
-                    }
-                    cy += 2.f;
-                }
+                vector<ui_controls::DropdownOption> modeOpts;
+                modeOpts.reserve(cur->modes.size());
+                for (const auto &m : cur->modes)
+                    modeOpts.push_back({fmtMode(m), m.preferred ? "推荐" : ""});
+                const string outName = cur->name;
+                cy = drawChoiceDropdown(
+                    *sb.body, r, cy, w, "display:mode", "分辨率与刷新率", curModeStr, modeOpts, cur->currentMode,
+                    [outName](int idx) -> HitAction { return {HitAction::OutputModePick, outName, {}, idx}; }, false);
             }
 
-            // Scale presets + stepper
+            // Unified Scale canonical SplitSlider (replaces 5-chip row + fine stepper)
+            cy = drawSliderRow(*sb.body, r, cy, w, "outputScale", cur->name, "缩放比例", cur->scale,
+                               fmtDouble(cur->scale) + "x");
+
+            // Rotation & Flip canonical dropdown (supports all 8 Niri transforms)
             {
-                shell.drawLine(*sb.body, r, "缩放比例", 4.f, cy + 8.f, w - 8.f, 11.f, FontWeight::SemiBold, true);
-                cy += 20.f;
-                static constexpr array<double, 5> kScales = {1.0, 1.25, 1.5, 1.75, 2.0};
-                const float gap = 6.f;
-                const float cw = (w - gap * 4.f) / 5.f;
-                for (size_t i = 0; i < kScales.size(); ++i) {
-                    const bool active = fabs(cur->scale - kScales[i]) < 0.02;
-                    drawPillChoice(*sb.body, r, float(i) * (cw + gap), cy, cw, 30.f, fmtDouble(kScales[i]) + "x",
-                                   active, {HitAction::OutputScaleSet, cur->name, {}, 0, kScales[i]}, true);
-                }
-                cy += 36.f;
-                cy = drawStepperRow(*sb.body, r, cy, w, "精细缩放 (±0.05)", fmtDouble(cur->scale) + "x",
-                                    {HitAction::OutputScaleStep, cur->name, {}, -1, cur->scale - 0.05},
-                                    {HitAction::OutputScaleStep, cur->name, {}, 1, cur->scale + 0.05});
+                vector<ui_controls::DropdownOption> tOpts;
+                tOpts.reserve(kAllTransforms.size());
+                for (const auto &sp : kAllTransforms)
+                    tOpts.push_back({sp.label, {}});
+                const string outName = cur->name;
+                cy = drawChoiceDropdown(
+                    *sb.body, r, cy, w, "display:transform", "旋转与翻转", transformLabel(cur->transform), tOpts,
+                    transformIndex(cur->transform),
+                    [outName](int idx) -> HitAction {
+                        const char *tid = (idx >= 0 && idx < int(kAllTransforms.size()))
+                                              ? kAllTransforms[size_t(idx)].id
+                                              : "normal";
+                        return {HitAction::OutputTransformPick, outName, tid, idx};
+                    },
+                    false);
             }
 
-            // Transform selector
-            {
-                shell.drawLine(*sb.body, r, "旋转与翻转", 4.f, cy + 8.f, w - 8.f, 11.f, FontWeight::SemiBold, true);
-                cy += 20.f;
-                static constexpr array<const char *, 5> kTransforms = {"normal", "90", "180", "270", "flipped"};
-                const float gap = 6.f;
-                const float cw = (w - gap * 4.f) / 5.f;
-                for (size_t i = 0; i < kTransforms.size(); ++i) {
-                    const bool active = (cur->transform == kTransforms[i]);
-                    drawPillChoice(*sb.body, r, float(i) * (cw + gap), cy, cw, 30.f, transformLabel(kTransforms[i]),
-                                   active, {HitAction::OutputTransformSet, cur->name, kTransforms[i]});
+            // Position X / Y steppers (shown for multi-monitor setups or non-zero offsets)
+            if (snap.outputs.size() > 1 || cur->logicalX != 0 || cur->logicalY != 0) {
+                cy = drawStepper(*sb.body, r, cy, w, "水平位置 X", to_string(cur->logicalX) + " px",
+                                 {HitAction::OutputPosStep, cur->name, "x", cur->logicalX - 100},
+                                 {HitAction::OutputPosStep, cur->name, "x", cur->logicalX + 100});
+                cy = drawStepper(*sb.body, r, cy, w, "垂直位置 Y", to_string(cur->logicalY) + " px",
+                                 {HitAction::OutputPosStep, cur->name, "y", cur->logicalY - 100},
+                                 {HitAction::OutputPosStep, cur->name, "y", cur->logicalY + 100});
+                if (cur->logicalX != 0 || cur->logicalY != 0) {
+                    drawActionBtn(*sb.body, r, 0.f, cy, w, "重置位置到 (0, 0)", "icons/undo.svg",
+                                  {HitAction::OutputPosReset, cur->name});
+                    cy += 42.f;
                 }
-                cy += 36.f;
-            }
-
-            // Position X / Y steppers
-            cy = drawStepperRow(*sb.body, r, cy, w, "水平位置 X", to_string(cur->logicalX) + " px",
-                                {HitAction::OutputPosStep, cur->name, "x", cur->logicalX - 100},
-                                {HitAction::OutputPosStep, cur->name, "x", cur->logicalX + 100});
-            cy = drawStepperRow(*sb.body, r, cy, w, "垂直位置 Y", to_string(cur->logicalY) + " px",
-                                {HitAction::OutputPosStep, cur->name, "y", cur->logicalY - 100},
-                                {HitAction::OutputPosStep, cur->name, "y", cur->logicalY + 100});
-            if (cur->logicalX != 0 || cur->logicalY != 0) {
-                drawActionBtn(*sb.body, r, 0.f, cy, w, "重置位置到 (0, 0)", "icons/undo.svg",
-                              {HitAction::OutputPosReset, cur->name});
-                cy += 42.f;
             }
 
             // VRR toggle
@@ -633,12 +661,10 @@ struct SystemPage::Impl {
 
         shell.drawLine(*sb.body, r, "键盘与焦点", 4.f, cy + 8.f, w - 8.f, 11.f, FontWeight::SemiBold, true);
         cy += 20.f;
-        cy = drawStepperRow(*sb.body, r, cy, w, "按键重复延迟", to_string(in.repeatDelay) + " ms",
-                            {HitAction::InputStep, "repeatDelay", {}, max(100, in.repeatDelay - 25)},
-                            {HitAction::InputStep, "repeatDelay", {}, min(1000, in.repeatDelay + 25)});
-        cy = drawStepperRow(*sb.body, r, cy, w, "按键重复速率", to_string(in.repeatRate) + " /s",
-                            {HitAction::InputStep, "repeatRate", {}, max(10, in.repeatRate - 5)},
-                            {HitAction::InputStep, "repeatRate", {}, min(100, in.repeatRate + 5)});
+        cy = drawSliderRow(*sb.body, r, cy, w, "repeatDelay", {}, "按键重复延迟", double(in.repeatDelay),
+                           to_string(in.repeatDelay) + " ms");
+        cy = drawSliderRow(*sb.body, r, cy, w, "repeatRate", {}, "按键重复速率", double(in.repeatRate),
+                           to_string(in.repeatRate) + " /s");
         cy = drawToggleRow(*sb.body, r, cy, w, "启动时开启 NumLock", "", in.numlock,
                            {HitAction::InputToggle, "numlock"});
         cy = drawToggleRow(*sb.body, r, cy, w, "鼠标悬停聚焦窗口", "focus-follows-mouse", in.focusFollowsMouse,
@@ -653,16 +679,17 @@ struct SystemPage::Impl {
                            {HitAction::InputToggle, "touchpadNaturalScroll"});
         cy = drawToggleRow(*sb.body, r, cy, w, "打字时禁用触控板 (DWT)", "", in.touchpadDwt,
                            {HitAction::InputToggle, "touchpadDwt"});
-        cy = drawStepperRow(*sb.body, r, cy, w, "触控板灵敏度", fmtDouble(in.touchpadAccelSpeed),
-                            {HitAction::InputStep, "touchpadAccel", {}, 0, max(-1.0, in.touchpadAccelSpeed - 0.1)},
-                            {HitAction::InputStep, "touchpadAccel", {}, 0, min(1.0, in.touchpadAccelSpeed + 0.1)});
+        cy = drawSliderRow(*sb.body, r, cy, w, "touchpadAccel", {}, "触控板灵敏度", in.touchpadAccelSpeed,
+                           fmtDouble(in.touchpadAccelSpeed, 1));
         {
-            const float cw = (w - 6.f) * 0.5f;
-            drawPillChoice(*sb.body, r, 0.f, cy, cw, 32.f, "自适应加速 (Adaptive)", in.touchpadAccelProfile != "flat",
-                           {HitAction::InputAccelProfile, "touchpad", "adaptive"});
-            drawPillChoice(*sb.body, r, cw + 6.f, cy, cw, 32.f, "线性无加速 (Flat)", in.touchpadAccelProfile == "flat",
-                           {HitAction::InputAccelProfile, "touchpad", "flat"});
-            cy += 38.f;
+            static constexpr array<pair<const char *, const char *>, 2> kAccelOpts = {{
+                {"adaptive", "自适应加速"},
+                {"flat", "线性无加速"},
+            }};
+            cy = drawSegmented(*sb.body, r, cy, w, kAccelOpts, in.touchpadAccelProfile == "flat" ? 1 : 0, tpAccelSlide,
+                               tpAccelSlideInit, [](size_t i) -> HitAction {
+                                   return {HitAction::InputAccelProfile, "touchpad", kAccelOpts[i].first};
+                               });
         }
 
         cy += 4.f;
@@ -670,43 +697,43 @@ struct SystemPage::Impl {
         cy += 20.f;
         cy = drawToggleRow(*sb.body, r, cy, w, "鼠标自然滚动", "", in.mouseNaturalScroll,
                            {HitAction::InputToggle, "mouseNaturalScroll"});
-        cy = drawStepperRow(*sb.body, r, cy, w, "鼠标灵敏度", fmtDouble(in.mouseAccelSpeed),
-                            {HitAction::InputStep, "mouseAccel", {}, 0, max(-1.0, in.mouseAccelSpeed - 0.1)},
-                            {HitAction::InputStep, "mouseAccel", {}, 0, min(1.0, in.mouseAccelSpeed + 0.1)});
+        cy = drawSliderRow(*sb.body, r, cy, w, "mouseAccel", {}, "鼠标灵敏度", in.mouseAccelSpeed,
+                           fmtDouble(in.mouseAccelSpeed, 1));
         {
-            const float cw = (w - 6.f) * 0.5f;
-            drawPillChoice(*sb.body, r, 0.f, cy, cw, 32.f, "自适应加速 (Adaptive)", in.mouseAccelProfile != "flat",
-                           {HitAction::InputAccelProfile, "mouse", "adaptive"});
-            drawPillChoice(*sb.body, r, cw + 6.f, cy, cw, 32.f, "线性无加速 (Flat)", in.mouseAccelProfile == "flat",
-                           {HitAction::InputAccelProfile, "mouse", "flat"});
-            cy += 38.f;
+            static constexpr array<pair<const char *, const char *>, 2> kAccelOpts = {{
+                {"adaptive", "自适应加速"},
+                {"flat", "线性无加速"},
+            }};
+            cy = drawSegmented(*sb.body, r, cy, w, kAccelOpts, in.mouseAccelProfile == "flat" ? 1 : 0, mouseAccelSlide,
+                               mouseAccelSlideInit, [](size_t i) -> HitAction {
+                                   return {HitAction::InputAccelProfile, "mouse", kAccelOpts[i].first};
+                               });
         }
 
         cy += 4.f;
         shell.drawLine(*sb.body, r, "光标主题与大小", 4.f, cy + 8.f, w - 8.f, 11.f, FontWeight::SemiBold, true);
         cy += 20.f;
         {
-            cy = drawDisclosureCard(*sb.body, r, cy, w, "光标主题", in.cursorTheme, "", cursorPickerOpen,
-                                    {HitAction::CursorThemeToggle}, true);
-
-            if (cursorPickerOpen) {
-                for (const auto &theme : in.availableCursorThemes) {
-                    cy = drawSelectableRow(*sb.body, r, cy, w, theme, "", theme == in.cursorTheme,
-                                           {HitAction::CursorThemePick, theme}, true);
-                }
-                cy += 2.f;
+            vector<ui_controls::DropdownOption> themeOpts;
+            themeOpts.reserve(in.availableCursorThemes.size());
+            int curThemeIdx = 0;
+            for (size_t i = 0; i < in.availableCursorThemes.size(); ++i) {
+                themeOpts.push_back({in.availableCursorThemes[i], {}});
+                if (in.availableCursorThemes[i] == in.cursorTheme)
+                    curThemeIdx = int(i);
             }
+            cy = drawChoiceDropdown(
+                *sb.body, r, cy, w, "input:cursorTheme", "光标主题", in.cursorTheme, themeOpts, curThemeIdx,
+                [&in](int idx) -> HitAction {
+                    const string th = (idx >= 0 && idx < int(in.availableCursorThemes.size()))
+                                          ? in.availableCursorThemes[size_t(idx)]
+                                          : in.cursorTheme;
+                    return {HitAction::CursorThemePick, th, {}, idx};
+                },
+                false);
         }
-        {
-            static constexpr array<int, 4> kSizes = {20, 24, 32, 48};
-            const float gap = 6.f;
-            const float cw = (w - gap * 3.f) / 4.f;
-            for (size_t i = 0; i < kSizes.size(); ++i) {
-                drawPillChoice(*sb.body, r, float(i) * (cw + gap), cy, cw, 30.f, to_string(kSizes[i]) + " px",
-                               in.cursorSize == kSizes[i], {HitAction::CursorSizeSet, {}, {}, kSizes[i]}, true);
-            }
-            cy += 36.f;
-        }
+        cy = drawSliderRow(*sb.body, r, cy, w, "cursorSize", {}, "光标大小", double(in.cursorSize),
+                           to_string(in.cursorSize) + " px");
 
         auto prune = [&](float cutY) {
             erase_if(regions, [&](const HitRegion &hr) { return hr.rect.y >= originY && hr.rect.y >= cutY; });
@@ -730,9 +757,8 @@ struct SystemPage::Impl {
         float cy = 0.f;
         const auto &lay = snap.layout;
 
-        cy = drawStepperRow(*sb.body, r, cy, w, "窗口间隙 (gaps)", to_string(lay.gaps) + " px",
-                            {HitAction::LayoutStep, "gaps", {}, max(0, lay.gaps - 2)},
-                            {HitAction::LayoutStep, "gaps", {}, min(48, lay.gaps + 2)});
+        cy = drawSliderRow(*sb.body, r, cy, w, "gaps", {}, "窗口间隙 (gaps)", double(lay.gaps),
+                           to_string(lay.gaps) + " px");
 
         shell.drawLine(*sb.body, r, "居中聚焦列 (center-focused-column)", 4.f, cy + 8.f, w - 8.f, 11.f,
                        FontWeight::SemiBold, true);
@@ -743,34 +769,27 @@ struct SystemPage::Impl {
                 {"on-overflow", "溢出居中"},
                 {"always", "始终居中"},
             }};
-            float slidePos = 0.f;
+            int modeIdx = 0;
             if (lay.centerFocusedColumn == "on-overflow")
-                slidePos = 1.f;
+                modeIdx = 1;
             else if (lay.centerFocusedColumn == "always")
-                slidePos = 2.f;
-            auto seg = ui_controls::buildSegmentedMode(*sb.body, r, 0.f, cy, w, kModes, slidePos, col.look, true, true);
-            for (size_t i = 0; i < 3; ++i) {
-                const auto &item = seg.items[i];
-                addAction(*sb.body, {item.x, item.y, item.w, item.h}, {HitAction::LayoutCenterSet, kModes[i].first},
-                          item.radius, item.hoverColor);
-            }
-            cy += seg.height + 8.f;
+                modeIdx = 2;
+            cy = drawSegmented(*sb.body, r, cy, w, kModes, modeIdx, centerSlide, centerSlideInit,
+                               [](size_t i) -> HitAction { return {HitAction::LayoutCenterSet, kModes[i].first}; });
         }
 
         cy = drawToggleRow(*sb.body, r, cy, w, "焦点环 (focus-ring)", "高亮当前活动窗口外框", lay.focusRingEnabled,
                            {HitAction::LayoutToggle, "focusRing"});
         if (lay.focusRingEnabled) {
-            cy = drawStepperRow(*sb.body, r, cy, w, "焦点环宽度", to_string(lay.focusRingWidth) + " px",
-                                {HitAction::LayoutStep, "focusRingWidth", {}, max(1, lay.focusRingWidth - 1)},
-                                {HitAction::LayoutStep, "focusRingWidth", {}, min(12, lay.focusRingWidth + 1)});
+            cy = drawSliderRow(*sb.body, r, cy, w, "focusRingWidth", {}, "焦点环宽度", double(lay.focusRingWidth),
+                               to_string(lay.focusRingWidth) + " px");
         }
 
         cy = drawToggleRow(*sb.body, r, cy, w, "常驻边框 (border)", "所有窗口保持可见边框", lay.borderEnabled,
                            {HitAction::LayoutToggle, "border"});
         if (lay.borderEnabled) {
-            cy = drawStepperRow(*sb.body, r, cy, w, "边框宽度", to_string(lay.borderWidth) + " px",
-                                {HitAction::LayoutStep, "borderWidth", {}, max(1, lay.borderWidth - 1)},
-                                {HitAction::LayoutStep, "borderWidth", {}, min(12, lay.borderWidth + 1)});
+            cy = drawSliderRow(*sb.body, r, cy, w, "borderWidth", {}, "边框宽度", double(lay.borderWidth),
+                               to_string(lay.borderWidth) + " px");
         }
 
         auto prune = [&](float cutY) {
@@ -805,42 +824,23 @@ struct SystemPage::Impl {
         const float w = kSectionW - 20.f;
         float cy = 0.f;
 
-        // Niri validate status card
+        // Niri validate status card (shared StatusBanner)
         {
-            const Color accentC = snap.niriConfigValid ? col.greenCol : col.errorCol;
-            const Color cardFill = snap.niriConfigValid ? col.cardBg : dangerSurface(col.look);
-            auto *msg = child<Label>(*sb.body);
-            msg->setFontSize(10.f);
-            msg->setFontFamily(monoFamily());
-            msg->setColor(col.secondary);
-            msg->setMaxWidth(w - 24.f);
-            msg->setMaxLines(snap.niriConfigValid ? 1 : 3);
-            msg->setText(snap.niriValidateOutput.empty() ? (snap.niriConfigValid ? "niri validate OK" : "配置校验失败")
-                                                         : snap.niriValidateOutput);
-            msg->setHitTestVisible(false);
-            msg->measure(r);
-
-            const float msgH = max(14.f, ceil(msg->height()));
-            const float cardH = 30.f + msgH + 46.f;
-            auto *card = box(*sb.body, cardFill, cardRadius);
-            place(*card, 0.f, cy, w, cardH);
-            card->setZIndex(0);
-            auto *bar = box(*sb.body, accentC, 1.f);
-            place(*bar, 0.f, cy + 8.f, 3.f, max(1.f, cardH - 16.f));
-            bar->setZIndex(1);
-
-            shell.drawLine(*sb.body, r, snap.niriConfigValid ? "Niri 配置校验通过" : "Niri 配置存在错误", 12.f,
-                           cy + 16.f, w - 24.f, 13.f, FontWeight::SemiBold, false, accentC);
-            msg->setPosition(12.f, round(cy + 28.f));
-            msg->setZIndex(1);
-
+            const string detail = snap.niriValidateOutput.empty()
+                                      ? (snap.niriConfigValid ? "niri validate OK" : "配置校验失败")
+                                      : snap.niriValidateOutput;
+            auto ban = ui_controls::buildStatusBanner(
+                *sb.body, r, 0.f, cy, w,
+                snap.niriConfigValid ? ui_controls::BannerTone::Success : ui_controls::BannerTone::Error,
+                snap.niriConfigValid ? "Niri 配置校验通过" : "Niri 配置存在错误", detail, col.look, monoFamily(),
+                false, 36.f, snap.niriConfigValid ? 1 : 3);
             const float bw = (w - 30.f) * 0.5f;
-            const float by = cy + cardH - 42.f;
+            const float by = cy + ban.contentBottomY;
             drawActionBtn(*sb.body, r, 12.f, by, bw, "重新校验", "icons/check.svg", {HitAction::NiriValidate}, false,
-                          !snap.busy, snap.busy);
+                          !snap.busy, snap.busy, false, false, true);
             drawActionBtn(*sb.body, r, 18.f + bw, by, bw, "重载配置", "icons/refresh.svg", {HitAction::NiriReload},
-                          false, !snap.busy);
-            cy += cardH + 8.f;
+                          false, !snap.busy, false, false, false, true);
+            cy += ban.height + 8.f;
         }
 
         // Conflict filter bar
@@ -893,6 +893,8 @@ struct SystemPage::Impl {
         originX = 0.f;
         buildOriginY = shell.topChromeHeight() - shell.scrollY();
         originY = buildOriginY;
+        activeMenuRect = {};
+        activeMenuCount = 0;
 
         auto *s = svc();
         if (!s) {
@@ -904,19 +906,14 @@ struct SystemPage::Impl {
         const auto &snap = s->snapshot();
         float y = 0.f;
 
-        // Status feedback banner at top of page
+        // Status feedback banner at top of page (shared StatusBanner)
         if (!snap.lastStatus.empty()) {
-            constexpr float bh = 34.f;
-            const Color c = snap.lastError ? col.errorCol : col.accent;
-            const Color banBg = snap.lastError ? dangerSurface(col.look) : blendColor(col.cardBg, col.accent, 0.14f);
-            auto *wrap = child<Node>(body);
-            place(*wrap, kSectionX, y, kSectionW, bh);
-            place(*box(*wrap, banBg, cardRadius), 0.f, 0.f, kSectionW, bh);
-            place(*box(*wrap, c, 1.f), 0.f, 6.f, 3.f, bh - 12.f);
-            shell.drawLine(*wrap, r, snap.lastStatus, 12.f, bh * 0.5f, kSectionW - 24.f, 12.f, FontWeight::Normal,
-                           false, c);
-            shell.registerWave(wrap, kSectionX, y);
-            y += bh + 8.f;
+            auto ban = ui_controls::buildStatusBanner(
+                body, r, kSectionX, y, kSectionW,
+                snap.lastError ? ui_controls::BannerTone::Error : ui_controls::BannerTone::Info, snap.lastStatus, {},
+                col.look, monoFamily());
+            shell.registerWave(ban.root, kSectionX, y);
+            y += ban.height + 8.f;
         }
 
         const float beforeSectionsY = y;
@@ -950,19 +947,37 @@ struct SystemPage::Impl {
         regions.clear();
     }
 
+    void onPrepareBegin(bool &movingOut, bool &needRebuild) {
+        if (dropdown.advance(col.reduce)) {
+            movingOut = true;
+            needRebuild = true;
+        }
+        for (Tween *sl : {&outputSlide, &tpAccelSlide, &mouseAccelSlide, &centerSlide}) {
+            if (sl->current != sl->to) {
+                movingOut |= sl->advance(barFillSettle, col.reduce);
+                needRebuild = true;
+            }
+        }
+    }
+
     void onAfterRebuild() {
         const float nextOy = shell.topChromeHeight() - shell.scrollY();
         const float deltaY = nextOy - buildOriginY;
         if (fabsf(deltaY) > 0.01f) {
             for (auto &reg : regions)
                 reg.rect.y += deltaY;
+            if (activeMenuRect.w > 0.f)
+                activeMenuRect.y += deltaY;
         }
         for (auto &old : previousRegions) {
-            if (!old.level.current && !old.level.to)
+            if (!old.level.current && !old.level.to && !old.slider.track)
                 continue;
             auto it = ranges::find(regions, old.action, &HitRegion::action);
-            if (it != regions.end())
+            if (it != regions.end()) {
                 it->level = old.level;
+                if (it->slider.track)
+                    it->slider.follow(old.slider, col.reduce);
+            }
         }
         previousRegions.clear();
 
@@ -1004,6 +1019,10 @@ struct SystemPage::Impl {
             }
             if (reg.toggleSw.track && !reg.toggleChecked)
                 ui_controls::syncSwitch(reg.toggleSw, reg.toggleX, reg.toggleY, false, col.look, reg.level.current);
+            if (reg.slider.track) {
+                movingOut |= reg.slider.draw(reg.pulse, col.look, red || closing);
+                continue;
+            }
             if (!red && !closing && flash == reg.action && elapsed(flashStart) < clickFlashDuration) {
                 if (!reg.pulse.wash && reg.overlay) {
                     reg.pulse.mount(*reg.overlay, col.look, reg.radius);
@@ -1020,6 +1039,53 @@ struct SystemPage::Impl {
         }
     }
 
+    void updateSliderDraft(const HitAction &a, const SRect &r) {
+        auto *cn = shell.contentNode();
+        if (!cn)
+            return;
+        const float localX = px - cn->x();
+        constexpr float rangePad = 8.f;
+        const float frac = unit((localX - (r.x + rangePad)) / max(1.f, r.w - 2.f * rangePad));
+        const double nextVal = quantizeSlider(a.key, frac);
+        if (!dragSlider || fabs(nextVal - dragDraft) > 1e-6) {
+            dragDraft = nextVal;
+            shell.markDirty();
+        }
+    }
+
+    void commitSliderValue(const HitAction &a, double val) {
+        auto *s = svc();
+        if (!s)
+            return;
+        const auto &snap = s->snapshot();
+        if (a.key == "outputScale") {
+            s->applyOutputScale(a.extra, round(val * 100.0) / 100.0);
+        } else if (a.key == "repeatDelay" || a.key == "repeatRate" || a.key == "touchpadAccel" ||
+                   a.key == "mouseAccel" || a.key == "cursorSize") {
+            auto next = snap.input;
+            if (a.key == "repeatDelay")
+                next.repeatDelay = int(llround(val));
+            else if (a.key == "repeatRate")
+                next.repeatRate = int(llround(val));
+            else if (a.key == "touchpadAccel")
+                next.touchpadAccelSpeed = round(val * 10.0) / 10.0;
+            else if (a.key == "mouseAccel")
+                next.mouseAccelSpeed = round(val * 10.0) / 10.0;
+            else if (a.key == "cursorSize")
+                next.cursorSize = int(llround(val));
+            s->updateInput(next);
+        } else if (a.key == "gaps" || a.key == "focusRingWidth" || a.key == "borderWidth") {
+            auto next = snap.layout;
+            if (a.key == "gaps")
+                next.gaps = int(llround(val));
+            else if (a.key == "focusRingWidth")
+                next.focusRingWidth = int(llround(val));
+            else if (a.key == "borderWidth")
+                next.borderWidth = int(llround(val));
+            s->updateLayout(next);
+        }
+    }
+
     void invokeAction(const HitAction &a) {
         auto *s = svc();
         if (!s)
@@ -1027,12 +1093,12 @@ struct SystemPage::Impl {
         const auto &snap = s->snapshot();
 
         switch (a.kind) {
-        case HitAction::PortalExpand:
-            expandedPortalIface = (expandedPortalIface == a.key) ? string{} : a.key;
+        case HitAction::DropdownToggle:
+            dropdown.toggle(a.key, a.intVal, int(llround(a.dblVal)), col.reduce);
             shell.markDirty();
             break;
-        case HitAction::PortalSelect:
-            expandedPortalIface.clear();
+        case HitAction::PortalPick:
+            dropdown.close(col.reduce);
             s->setPortalRoute(a.key, a.extra, true);
             break;
         case HitAction::PortalRestoreBackup:
@@ -1046,22 +1112,16 @@ struct SystemPage::Impl {
             break;
         case HitAction::OutputSelect:
             selectedOutput = a.key;
-            modePickerOpen = false;
-            shell.markDirty();
-            break;
-        case HitAction::OutputModeToggle:
-            modePickerOpen = !modePickerOpen;
+            if (dropdown.isOpen() && dropdown.openId.starts_with("display:"))
+                dropdown.close(col.reduce);
             shell.markDirty();
             break;
         case HitAction::OutputModePick:
-            modePickerOpen = false;
+            dropdown.close(col.reduce);
             s->applyOutputMode(a.key, a.intVal);
             break;
-        case HitAction::OutputScaleSet:
-        case HitAction::OutputScaleStep:
-            s->applyOutputScale(a.key, a.dblVal);
-            break;
-        case HitAction::OutputTransformSet:
+        case HitAction::OutputTransformPick:
+            dropdown.close(col.reduce);
             s->applyOutputTransform(a.key, a.extra);
             break;
         case HitAction::OutputPosStep: {
@@ -1090,19 +1150,8 @@ struct SystemPage::Impl {
         case HitAction::DisplayRevert:
             s->revertDisplayChange();
             break;
-        case HitAction::InputStep: {
-            auto next = snap.input;
-            if (a.key == "repeatDelay")
-                next.repeatDelay = a.intVal;
-            else if (a.key == "repeatRate")
-                next.repeatRate = a.intVal;
-            else if (a.key == "touchpadAccel")
-                next.touchpadAccelSpeed = round(a.dblVal * 10.0) / 10.0;
-            else if (a.key == "mouseAccel")
-                next.mouseAccelSpeed = round(a.dblVal * 10.0) / 10.0;
-            s->updateInput(next);
+        case HitAction::Slider:
             break;
-        }
         case HitAction::InputToggle: {
             auto next = snap.input;
             if (a.key == "numlock")
@@ -1129,32 +1178,11 @@ struct SystemPage::Impl {
             s->updateInput(next);
             break;
         }
-        case HitAction::CursorThemeToggle:
-            cursorPickerOpen = !cursorPickerOpen;
-            shell.markDirty();
-            break;
         case HitAction::CursorThemePick: {
-            cursorPickerOpen = false;
+            dropdown.close(col.reduce);
             auto next = snap.input;
             next.cursorTheme = a.key;
             s->updateInput(next);
-            break;
-        }
-        case HitAction::CursorSizeSet: {
-            auto next = snap.input;
-            next.cursorSize = a.intVal;
-            s->updateInput(next);
-            break;
-        }
-        case HitAction::LayoutStep: {
-            auto next = snap.layout;
-            if (a.key == "gaps")
-                next.gaps = a.intVal;
-            else if (a.key == "focusRingWidth")
-                next.focusRingWidth = a.intVal;
-            else if (a.key == "borderWidth")
-                next.borderWidth = a.intVal;
-            s->updateLayout(next);
             break;
         }
         case HitAction::LayoutToggle: {
@@ -1242,34 +1270,36 @@ float SystemPage::build(Node &body, Renderer &r, float viewH, string_view folded
 }
 
 void SystemPage::clearOverlayNodes() { d->clearOverlayNodes(); }
+void SystemPage::onPrepareBegin(bool &moving, bool &needRebuild) { d->onPrepareBegin(moving, needRebuild); }
 void SystemPage::onAfterRebuild() { d->onAfterRebuild(); }
 void SystemPage::updateOverlays(float topChromeH, float viewH, bool &moving) {
     d->updateOverlays(topChromeH, viewH, moving);
 }
 
 void SystemPage::onSectionCollapsed(string_view secKey) {
-    if (secKey == "portals")
-        d->expandedPortalIface.clear();
-    else if (secKey == "displays")
-        d->modePickerOpen = false;
-    else if (secKey == "input")
-        d->cursorPickerOpen = false;
+    if (!d->dropdown.isOpen())
+        return;
+    if ((secKey == "portals" && d->dropdown.openId.starts_with("portal:")) ||
+        (secKey == "displays" && d->dropdown.openId.starts_with("display:")) ||
+        (secKey == "input" && d->dropdown.openId.starts_with("input:"))) {
+        d->dropdown.close(d->col.reduce);
+        d->shell.markDirty();
+    }
 }
 
-bool SystemPage::hasDropdownOpen() const {
-    return d->modePickerOpen || d->cursorPickerOpen || !d->expandedPortalIface.empty();
-}
+bool SystemPage::hasDropdownOpen() const { return d->dropdown.isOpen(); }
 
 void SystemPage::dismissDropdown() {
-    if (!hasDropdownOpen())
+    if (!d->dropdown.isOpen())
         return;
-    d->modePickerOpen = false;
-    d->cursorPickerOpen = false;
-    d->expandedPortalIface.clear();
+    d->dropdown.close(d->col.reduce);
     d->shell.markDirty();
 }
 
 void SystemPage::onOpen() {
+    d->outputSlideInit = d->tpAccelSlideInit = d->mouseAccelSlideInit = d->centerSlideInit = false;
+    d->dropdown.jumpClosed();
+    d->dragSlider.reset();
     if (auto *s = d->svc())
         s->refresh();
 }
@@ -1277,7 +1307,9 @@ void SystemPage::onOpen() {
 void SystemPage::onClose() {
     d->px = d->py = -1.f;
     d->pressed.reset();
+    d->dragSlider.reset();
     d->flash.reset();
+    d->dropdown.jumpClosed();
 }
 
 void SystemPage::onLookChanged(const SidebarColors &colors) {
@@ -1373,6 +1405,10 @@ bool SystemPage::handlePointer(const PointerEvent &e, float contentX, float topC
     d->py = e.sy;
 
     if (e.type == P::Motion || e.type == P::Enter) {
+        if (d->dragSlider) {
+            d->updateSliderDraft(*d->dragSlider, d->dragRect);
+            return true;
+        }
         d->shell.requestUpdate();
         return d->hitAt(contentX, topChromeH) != nullptr;
     }
@@ -1380,9 +1416,38 @@ bool SystemPage::handlePointer(const PointerEvent &e, float contentX, float topC
     if (e.type == P::Button && e.button == BTN_LEFT) {
         const auto *h = d->hitAt(contentX, topChromeH);
         if (e.pressed) {
+            if (d->dropdown.isOpen()) {
+                const bool onPick = h && (h->action.kind == HitAction::PortalPick ||
+                                          h->action.kind == HitAction::OutputModePick ||
+                                          h->action.kind == HitAction::OutputTransformPick ||
+                                          h->action.kind == HitAction::CursorThemePick);
+                const bool onToggle = h && h->action.kind == HitAction::DropdownToggle;
+                const bool inMenu = d->activeMenuRect.contains(e.sx - contentX, e.sy);
+                if (!onPick && !onToggle && !inMenu) {
+                    d->dropdown.close(d->col.reduce);
+                    d->pressed.reset();
+                    d->shell.markDirty();
+                    return true;
+                }
+            }
             d->pressed = h ? optional<HitAction>(h->action) : nullopt;
+            if (h && h->action.kind == HitAction::Slider) {
+                d->dragSlider = h->action;
+                d->dragRect = h->rect;
+                d->updateSliderDraft(h->action, h->rect);
+                return true;
+            }
             d->shell.requestUpdate();
             return h != nullptr;
+        }
+        if (d->dragSlider) {
+            d->updateSliderDraft(*d->dragSlider, d->dragRect);
+            const HitAction act = *d->dragSlider;
+            const double finalVal = d->dragDraft;
+            d->dragSlider.reset();
+            d->pressed.reset();
+            d->commitSliderValue(act, finalVal);
+            return true;
         }
         const bool match = (h && d->pressed && *d->pressed == h->action);
         d->pressed.reset();
@@ -1399,6 +1464,20 @@ bool SystemPage::handlePointer(const PointerEvent &e, float contentX, float topC
     return false;
 }
 
+bool SystemPage::handleWheel(float delta, float sx, float sy, float contentX, float /*topChromeH*/) {
+    if (!d->dropdown.isOpen())
+        return false;
+    const float lx = sx - contentX;
+    if (d->activeMenuRect.contains(lx, sy) && d->activeMenuCount > ui_controls::kDropdownMaxVisible) {
+        if (d->dropdown.scrollWheel(delta, d->activeMenuCount))
+            d->shell.markDirty();
+        return true;
+    }
+    d->dropdown.close(d->col.reduce);
+    d->shell.markDirty();
+    return false;
+}
+
 bool SystemPage::handleKey(const KeyboardEvent &) {
     return false;
 }
@@ -1406,6 +1485,12 @@ bool SystemPage::handleKey(const KeyboardEvent &) {
 void SystemPage::onPointerLeave() {
     d->px = d->py = -1.f;
     d->pressed.reset();
+    if (d->dragSlider) {
+        const HitAction act = *d->dragSlider;
+        const double finalVal = d->dragDraft;
+        d->dragSlider.reset();
+        d->commitSliderValue(act, finalVal);
+    }
     d->shell.requestUpdate();
 }
 

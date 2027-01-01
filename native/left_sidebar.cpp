@@ -188,8 +188,15 @@ struct LeftSidebar::Impl : SidebarDelegate {
     void onSectionCollapsed(int pageIdx, string_view secKey) override {
         if (pageIdx == 0 && settingsPage)
             settingsPage->onSectionCollapsed(secKey);
+        if (pageIdx == 1 && wallpaperPage)
+            wallpaperPage->onSectionCollapsed(secKey);
         if (pageIdx == 2 && systemPage)
             systemPage->onSectionCollapsed(secKey);
+    }
+
+    void onPrepareBegin(bool &moving, bool &needRebuild) override {
+        if (shell->activePageIndex() == 2 && systemPage)
+            systemPage->onPrepareBegin(moving, needRebuild);
     }
 
     void onOpen(int pageIdx) override {
@@ -242,6 +249,10 @@ struct LeftSidebar::Impl : SidebarDelegate {
     bool handleWheel(float delta, float sx, float sy, float contentX, float topChromeH) override {
         if (shell->activePageIndex() == 0 && settingsPage)
             return settingsPage->handleWheel(delta, sx, sy, contentX, topChromeH);
+        if (shell->activePageIndex() == 1 && wallpaperPage)
+            return wallpaperPage->handleWheel(delta, sx, sy, contentX, topChromeH);
+        if (shell->activePageIndex() == 2 && systemPage)
+            return systemPage->handleWheel(delta, sx, sy, contentX, topChromeH);
         return false;
     }
 
@@ -270,6 +281,8 @@ struct LeftSidebar::Impl : SidebarDelegate {
     bool hasDropdownOpen() const override {
         if (shell->activePageIndex() == 0 && settingsPage)
             return settingsPage->hasDropdownOpen();
+        if (shell->activePageIndex() == 1 && wallpaperPage)
+            return wallpaperPage->hasDropdownOpen();
         if (shell->activePageIndex() == 2 && systemPage)
             return systemPage->hasDropdownOpen();
         return false;
@@ -281,6 +294,8 @@ struct LeftSidebar::Impl : SidebarDelegate {
     void dismissDropdown() override {
         if (shell->activePageIndex() == 0 && settingsPage)
             settingsPage->dismissDropdown();
+        else if (shell->activePageIndex() == 1 && wallpaperPage)
+            wallpaperPage->dismissDropdown();
         else if (shell->activePageIndex() == 2 && systemPage)
             systemPage->dismissDropdown();
     }

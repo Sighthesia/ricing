@@ -23,9 +23,12 @@ namespace sidebar {
 namespace {
 using Json = nlohmann::json;
 
-constexpr float choiceHeaderHeight = 52.f, menuPitch = 30.f, menuPadding = 9.f, menuGap = 5.f, menuBottomGap = 9.f,
-                menuMaxHeight = 200.f, wallpaperPreviewHeight = 228.f;
-constexpr int menuLimit = 6;
+constexpr float choiceHeaderHeight = ui_controls::kChoiceHeaderH, menuGap = ui_controls::kDropdownGap,
+                menuBottomGap = 9.f, wallpaperPreviewHeight = 228.f;
+constexpr int menuLimit = ui_controls::kDropdownMaxVisible;
+constexpr array<const char *, 7> kFallbackSectionIcons = {
+    "settings.svg", "podium.svg", "bell.svg", "control-center.svg", "power.svg", "widget-add.svg", "screenshot.svg",
+};
 
 enum class Part { None, Header, HeaderGrip, Card, CardItem, ActionBtn, Reset, Slider, Option, Dismiss };
 struct Hit {
@@ -98,7 +101,8 @@ string formatAspectRatio(int w, int h) {
 
 struct CardNode {
     Node *root = nullptr;
-    Box *surface = nullptr, *strip = nullptr, *busyBox = nullptr;
+    Box *surface = nullptr, *strip = nullptr;
+    Node *busySpinner = nullptr;
     array<Box *, 5> swatches{};
     Label *name = nullptr;
     Pulse flash;
@@ -125,23 +129,15 @@ struct WallpaperPreviewNodes {
     bool geomInit = false;
 };
 
-struct PathActionButton {
-    Box *bg = nullptr;
-    Image *icon = nullptr;
-    Node *spinner = nullptr;
-    Label *lbl = nullptr;
-    Pulse flash{};
-    Tween hover{}, pressed{};
-};
-
 struct PathActionsNodes {
     Label *meta = nullptr;
-    PathActionButton button{};
+    ui_controls::RetainedActionButton button{};
 };
 
 struct Row {
     Node *root = nullptr;
     Box *card = nullptr, *reset = nullptr, *control = nullptr, *knob = nullptr, *marker = nullptr;
+    ui_controls::SwitchHandles toggleSw{};
     Node *cardsGrid = nullptr;
     Label *cardsTitle = nullptr, *cardsSubtitle = nullptr;
     vector<CardNode> cards;
@@ -170,16 +166,8 @@ struct SectionSlot {
     float y = 0.f;
     float bodyContentH = 0.f;
     float totalH = 0.f;
-    int changedCount = 0;
     Tween headerHover{};
     bool visible = true;
-};
-
-struct Option {
-    Box *face = nullptr;
-    Label *text = nullptr;
-    Pulse flash;
-    Tween hover;
 };
 
 float cardsTitleBand(const AppIndex::Preference &f) {
@@ -219,8 +207,7 @@ struct SettingsPage::Impl {
 
     Node *hostNode = nullptr;
     Node *pageRoot = nullptr;
-    Box *menu = nullptr;
-    array<Option, menuLimit> choices;
+    ui_controls::RetainedDropdownMenu dropdownMenu{};
     Label *emptyLbl = nullptr;
     Label *emptyHintLbl = nullptr;
 
@@ -231,14 +218,12 @@ struct SettingsPage::Impl {
 
     Look look{};
     Color sectionColor{}, inactive{}, warning{}, off{}, track{}, thumbColor{}, fieldColor{}, resetColor{}, resetHover{};
-    Color panelBg{}, rowHover{}, menuBg{}, menuHover{};
+    Color panelBg{};
 
-    Tween menuReveal{};
-    float activeMenuTargetHeight = 0.f;
     bool ensureMenuVisible = false;
     int selected = -1, targetRow = -1, dragging = -1, draft = 0;
     int writing = -1, editRevision = 0;
-    int dropdown = -1, activeMenuRow = -1, firstOption = 0, highlighted = 0, menuCount = 0, gestureRevision = 0;
+    int dropdown = -1, activeMenuRow = -1, highlighted = 0, gestureRevision = 0;
     int lastSliderClickRow = -1;
     long long lastSliderClickAt = 0;
     float lastSliderClickX = 0.f;
@@ -281,16 +266,10 @@ struct SettingsPage::Impl {
         resetColor = look.resetSurface;
         resetHover = look.resetHover;
         panelBg = panelSurface(look);
-        rowHover = actionHoverVeil(look);
-        menuBg = withAlpha(look.surface, 0xF5 / 255.f);
-        menuHover = actionHoverVeil(look);
 
         if (!mounted)
             return;
-        menu->setFill(menuBg);
-        menu->setBorder(look.accent, 2.f);
-        for (auto &c : choices)
-            c.flash.recolor(look, 5.f);
+        dropdownMenu.recolor(look);
         emptyLbl->setColor(look.ink);
         emptyHintLbl->setColor(look.muted);
 
@@ -303,8 +282,10 @@ struct SettingsPage::Impl {
                 row.card->setFill(look.face);
                 row.cardsTitle->setColor(look.muted);
                 row.cardsSubtitle->setColor(withAlpha(look.muted, .85f));
-                for (auto &card : row.cards)
+                for (auto &card : row.cards) {
                     card.flash.recolor(look, 4.f);
+                    ui_controls::recolorSpinner(card.busySpinner, look);
+                }
                 continue;
             }
             if (f.kind == "wallpaperPreview" && row.preview) {
@@ -332,12 +313,7 @@ struct SettingsPage::Impl {
                     row.caret->recolor(*row.field, look);
                 if (row.pathActions) {
                     row.pathActions->meta->setColor(look.muted);
-                    auto &b = row.pathActions->button;
-                    b.flash.recolor(look, choiceRadius);
-                    b.lbl->setColor(look.ink);
-                    if (b.icon)
-                        b.icon->setForegroundTint(fixedColorSpec(look.ink));
-                    ui_controls::recolorSpinner(b.spinner, look);
+                    row.pathActions->button.recolor(look);
                 }
             } else if (row.tick.track) {
                 row.control->setFill(track);
@@ -347,7 +323,7 @@ struct SettingsPage::Impl {
                 tint.wash = look.tick;
                 tint.halo = look.tickHalo;
                 row.flash.recolor(tint, 2.f);
-            } else if (row.control) {
+            } else if (row.toggleSw.track) {
                 row.flash.recolor(look, ui_controls::kSwitchTrackH * 0.5f);
             } else {
                 row.flash.recolor(look, radius);
@@ -365,7 +341,7 @@ struct SettingsPage::Impl {
         pageRoot = nullptr;
         sections.clear();
         rows.clear();
-        menu = nullptr;
+        dropdownMenu.resetNodes();
         emptyLbl = emptyHintLbl = nullptr;
         mounted = false;
     }
@@ -381,15 +357,15 @@ struct SettingsPage::Impl {
 
         const int secCount = int(model.sections.size());
         sections.resize(size_t(secCount));
-        const char *fallbackIcons[] = {"settings.svg", "podium.svg", "bell.svg", "control-center.svg", "power.svg",
-                                       "widget-add.svg", "screenshot.svg"};
         for (int g = 0; g < secCount; ++g) {
             auto &sec = sections[size_t(g)];
             sec.key = sectionKeyFor(g);
             sec.root = child<Node>(*pageRoot);
             const string iconName = g < int(model.icons.size()) && !model.icons[size_t(g)].empty()
                                         ? model.icons[size_t(g)]
-                                        : (g < 7 ? string(fallbackIcons[g]) : string("settings.svg"));
+                                        : (g < int(kFallbackSectionIcons.size())
+                                               ? string(kFallbackSectionIcons[size_t(g)])
+                                               : string("settings.svg"));
             shell.mountRetainedSectionHeader(*sec.root, r, iconName, true, sec.header);
             sec.drawer = child<Node>(*sec.root);
             place(*sec.drawer, 0.f, kSectionHeaderH, kSectionSurfaceW, 0.f);
@@ -399,17 +375,7 @@ struct SettingsPage::Impl {
         }
 
         rows.resize(model.rows.size());
-
-        menu = box(*pageRoot, menuBg, 5.f);
-        menu->setClipChildren(true);
-        menu->setZIndex(30);
-        menu->setBorder(look.accent, 2.f);
-        menu->setVisible(false);
-        for (auto &c : choices) {
-            c.face = box(*menu, transparent, 5.f);
-            c.text = label(*c.face, "", 14.f, look.ink);
-            c.flash.mount(*c.face, look, 5.f);
-        }
+        dropdownMenu.mount(*pageRoot, look, 30);
 
         emptyLbl = label(*pageRoot, model.empty.empty() ? "无匹配项" : model.empty, 15.f, look.ink);
         emptyLbl->setVisible(false);
@@ -445,9 +411,9 @@ struct SettingsPage::Impl {
                 node.swatches[j] = box(*node.strip, off, 0.f);
                 node.swatches[j]->setZIndex(1);
             }
-            node.busyBox = box(*node.strip, look.accent, 0.f);
-            node.busyBox->setZIndex(4);
-            node.busyBox->setVisible(false);
+            node.busySpinner = ui_controls::addSpinner(*node.strip, 0.f, 0.f, 14.f, look);
+            node.busySpinner->setZIndex(4);
+            node.busySpinner->setVisible(false);
             node.name = label(*node.root, card.label, 10.f, look.ink);
             node.name->setZIndex(2);
             node.flash.mount(*node.root, look, 4.f);
@@ -558,22 +524,11 @@ struct SettingsPage::Impl {
                 pa->meta = label(*row.card, "", 11.f, look.muted);
                 pa->meta->setZIndex(2);
                 const bool isFile = f.key == "wallpaperPath";
-                auto &btn = pa->button;
-                btn.bg = box(*row.card, inlineActionSurface(look), choiceRadius);
-                btn.bg->setZIndex(2);
-                btn.icon = svg(*btn.bg, r, "folder.svg", 14.f, look.ink);
-                btn.icon->setZIndex(2);
-                btn.spinner = ui_controls::addSpinner(*btn.bg, 0.f, 0.f, 14.f, look);
-                btn.spinner->setZIndex(2);
-                btn.spinner->setVisible(false);
-                btn.lbl = label(*btn.bg, isFile ? "选择文件" : "选择目录", 12.f, look.ink, FontWeight::Bold);
-                btn.lbl->setZIndex(2);
-                btn.flash.mount(*btn.bg, look, choiceRadius);
+                pa->button.mount(*row.card, r, "folder.svg", isFile ? "选择文件" : "选择目录", look, choiceRadius);
                 row.pathActions = std::move(pa);
             }
         } else if (f.kind == "toggle") {
-            row.control = box(*row.card, off, ui_controls::kSwitchTrackH * 0.5f);
-            row.knob = box(*row.control, look.muted, ui_controls::kSwitchKnobSz * 0.5f);
+            row.toggleSw = ui_controls::mountSwitch(*row.card, 0.f, 12.f, f.value != 0, look);
             row.flash.mount(*row.card, look, ui_controls::kSwitchTrackH * 0.5f);
         } else if (f.kind == "slider") {
             row.control = box(*row.card, track, 4.f);
@@ -601,7 +556,7 @@ struct SettingsPage::Impl {
 
     void dismissMenu() {
         dropdown = -1;
-        menuReveal.target(0.f);
+        dropdownMenu.close(look.reduce);
         shell.requestUpdate();
     }
 
@@ -619,13 +574,7 @@ struct SettingsPage::Impl {
         gestureRevision = model.revision;
         const auto &f = model.rows[size_t(i)];
         highlighted = f.value;
-        menuCount = min(menuLimit, int(f.labels.size()));
-        activeMenuTargetHeight = min(menuMaxHeight, float(f.labels.size()) * menuPitch + menuPadding * 2.f);
-        firstOption = clamp(highlighted - menuCount / 2, 0, max(0, int(f.labels.size()) - menuCount));
-        menuReveal.jump(0.f);
-        menuReveal.target(1.f);
-        if (menu)
-            menu->setVisible(true);
+        dropdownMenu.open(highlighted, int(f.labels.size()), look.reduce);
         ensureMenuVisible = true;
         shell.requestUpdate();
         trace("preferences_menu", "row=%d options=%zu", i, f.labels.size());
@@ -916,26 +865,19 @@ struct SettingsPage::Impl {
     bool pointOverMenu(float contentLocalX, float sy) const {
         if (dropdown < 0 || dropdown >= int(rows.size()))
             return false;
-        const auto &row = rows[size_t(dropdown)];
-        const float mx = 8.f;
-        const float my = row.absY + choiceHeaderHeight + menuGap + lastTopChromeH - lastScrollY;
-        const float mw = kContentW - 44.f;
-        const float mh = menuReveal.current * activeMenuTargetHeight;
-        return sy >= lastTopChromeH && sy <= lastTopChromeH + lastViewH && contentLocalX >= mx &&
-               contentLocalX < mx + mw && sy >= my && sy < my + mh;
+        const float my = rows[size_t(dropdown)].absY + choiceHeaderHeight + menuGap + lastTopChromeH - lastScrollY;
+        return sy >= lastTopChromeH && sy <= lastTopChromeH + lastViewH &&
+               dropdownMenu.contains(contentLocalX, sy, 8.f, my, kContentW - 44.f);
     }
 
     Hit hitContent(float contentLocalX, float sy) const {
         if (dropdown >= 0) {
-            if (pointOverMenu(contentLocalX, sy)) {
-                const float mx = 8.f;
-                const float my = rows[size_t(dropdown)].absY + choiceHeaderHeight + menuGap + lastTopChromeH - lastScrollY;
-                const float mw = kContentW - 44.f;
-                if (contentLocalX >= mx + menuPadding && contentLocalX < mx + mw - menuPadding) {
-                    const int n = int(floor((sy - (my + menuPadding)) / menuPitch));
-                    if (n >= 0 && n < menuCount)
-                        return {Part::Option, n + firstOption};
-                }
+            if (sy >= lastTopChromeH && sy <= lastTopChromeH + lastViewH) {
+                const float my =
+                    rows[size_t(dropdown)].absY + choiceHeaderHeight + menuGap + lastTopChromeH - lastScrollY;
+                const int optIdx = dropdownMenu.hitOption(contentLocalX, sy, 8.f, my, kContentW - 44.f);
+                if (optIdx >= 0)
+                    return {Part::Option, optIdx};
             }
             return {Part::Dismiss};
         }
@@ -1404,8 +1346,7 @@ struct SettingsPage::Impl {
             const float gridW = width - 24.f;
             const float cardW = max(1.f, (gridW - 18.f) / 4.f);
             const float gridY = cardsTitleBand(f);
-            const float spinAngle =
-                look.reduce ? 0.f : fmod(float(micros() % 960000) / 960000.f, 1.f) * 2.f * numbers::pi_v<float>;
+            const float spinAngle = ui_controls::spinnerAngle(look.reduce);
             for (size_t k = 0; k < row.cards.size() && k < f.cards.size(); ++k) {
                 auto &node = row.cards[k];
                 const auto &card = f.cards[k];
@@ -1443,13 +1384,10 @@ struct SettingsPage::Impl {
                     swatch->setFill(fill);
                     place(*swatch, float(j) * swatchW, 0.f, swatchW, 30.f);
                 }
-                node.busyBox->setVisible(card.busy);
+                node.busySpinner->setVisible(card.busy);
                 if (card.busy) {
-                    node.busyBox->setFill(look.accent);
-                    node.busyBox->setRadius(0.f);
-                    place(*node.busyBox, (cardW - 10.f) * 0.5f - 6.f, 9.f, 12.f, 12.f);
-                    node.busyBox->setTransformOrigin(6.f, 6.f);
-                    node.busyBox->setRotation(spinAngle);
+                    place(*node.busySpinner, round((cardW - 10.f) * 0.5f - 7.f), 8.f, 14.f, 14.f);
+                    node.busySpinner->setRotation(spinAngle);
                     if (!look.reduce)
                         moving = true;
                 }
@@ -1488,7 +1426,7 @@ struct SettingsPage::Impl {
 
         const float alpha = row.reveal.current;
         row.root->setOpacity(alpha);
-        row.card->setOpacity(f.enabled ? 1.f : .3f);
+        row.card->setOpacity(f.enabled ? 1.f : kDisabledOpacity);
         place(*row.root, -(1.f - alpha) * 8.f, row.localY, kContentW - 16.f, row.height);
         place(*row.card, 0.f, 0.f, width, cardH);
         const Color baseFill = isChoice ? fieldColor : look.face;
@@ -1533,7 +1471,8 @@ struct SettingsPage::Impl {
         }
 
         row.title->setText(f.title);
-        row.title->setMaxWidth(max(1.f, width - (row.tick.track ? trackWidth() + 46.f : row.control ? 86.f : 44.f)));
+        row.title->setMaxWidth(
+            max(1.f, width - (row.tick.track ? trackWidth() + 46.f : row.toggleSw.track ? 86.f : 44.f)));
         row.title->setColor(f.kind == "toggle" ? look.ink : inactive);
         alignText(r, *row.title, 12.f, f.kind == "toggle" ? 22.f : 14.f);
         row.value->setVisible(f.kind != "toggle" && !row.field);
@@ -1575,46 +1514,13 @@ struct SettingsPage::Impl {
                                          round(14.f - pa.meta->height() * 0.5f));
                 }
 
-                const float btnW = fieldW;
-                const float btnH = 30.f;
-                const Color baseBtn = inlineActionSurface(look);
-                const Color hoverOverlay = actionHoverVeil(look);
-                const Color hoveredBtn = blendColor(baseBtn, withAlpha(hoverOverlay, 1.f), hoverOverlay.a);
                 const bool busyPick = f.key == "wallpaperPath" ? controls.wallpaperFilePickerBusy
                                     : f.key == "screenshotDir" ? controls.screenshotDirPickerBusy
                                                                : controls.wallpaperDirPickerBusy;
-                const float spinAngle =
-                    look.reduce ? 0.f : fmod(float(micros() % 960000) / 960000.f, 1.f) * 2.f * numbers::pi_v<float>;
-                auto &btn = pa.button;
-                const bool isHover = !busyPick && hover == Hit{Part::ActionBtn, i, 0};
-                const bool isPress = !busyPick && down == Hit{Part::ActionBtn, i, 0};
-                btn.hover.target(isHover ? 1.f : 0.f);
-                btn.pressed.target(isPress ? 1.f : 0.f);
-                moving |= btn.hover.advance(fast, look.reduce);
-                moving |= btn.pressed.advance(fast, look.reduce);
-                place(*btn.bg, 12.f, 72.f, btnW, btnH);
-                btn.bg->setFill(lerpColor(baseBtn, hoveredBtn, btn.hover.current));
-                btn.bg->setTransformOrigin(btnW * 0.5f, btnH * 0.5f);
-                btn.bg->setScale(1.f - 0.015f * btn.pressed.current);
-                btn.bg->setOpacity(busyPick ? 0.72f : 1.f);
-                btn.lbl->setColor(look.ink);
-                btn.lbl->setMaxWidth(max(1.f, btnW - 30.f));
-                btn.lbl->measure(r);
-                const float groupW = 14.f + 6.f + btn.lbl->width();
-                const float gx = round((btnW - groupW) * 0.5f);
-                btn.icon->setVisible(!busyPick);
-                btn.spinner->setVisible(busyPick);
-                if (busyPick) {
-                    place(*btn.spinner, gx, round((btnH - 14.f) * 0.5f), 14.f, 14.f);
-                    btn.spinner->setRotation(spinAngle);
-                    if (!look.reduce)
-                        moving = true;
-                } else {
-                    btn.icon->setPosition(gx, round((btnH - 14.f) * 0.5f));
-                    btn.icon->setForegroundTint(fixedColorSpec(look.ink));
-                }
-                btn.lbl->setPosition(gx + 20.f, round((btnH - btn.lbl->height()) * 0.5f));
-                moving |= btn.flash.draw(0.f, 0.f, btnW, btnH);
+                const float spinAngle = ui_controls::spinnerAngle(look.reduce);
+                pa.button.draw(r, 12.f, 72.f, fieldW, 30.f, hover == Hit{Part::ActionBtn, i, 0},
+                               down == Hit{Part::ActionBtn, i, 0}, true, busyPick, false, true, false, spinAngle, look,
+                               moving);
             }
         } else if (row.tick.track) {
             const float length = trackWidth();
@@ -1640,17 +1546,9 @@ struct SettingsPage::Impl {
             row.marker->setRadius(min(2.f, mh * 0.5f));
             place(*row.marker, markerX - 2.f, (30.f - mh) * 0.5f, 4.f, mh);
             moving |= row.tick.draw(row.flash, look, look.reduce);
-        } else if (row.control) {
-            place(*row.control, width - 68.f, 12.f, ui_controls::kSwitchTrackW, ui_controls::kSwitchTrackH);
-            row.control->setTransformOrigin(ui_controls::kSwitchTrackW * 0.5f, ui_controls::kSwitchTrackH * 0.5f);
-            row.control->setScale(1.f - 0.015f * row.pressed.current);
-            row.control->setFill(lerpColor(off, look.accent, row.position.current));
-            row.control->setBorder(withAlpha(look.accent, max(row.hover.current, row.position.current)), 1.5f);
-            if (row.knob) {
-                row.knob->setFill(lerpColor(look.muted, look.onPrimary, row.position.current));
-                place(*row.knob, ui_controls::switchKnobX(0.f, row.position.current), 3.f,
-                      ui_controls::kSwitchKnobSz, ui_controls::kSwitchKnobSz);
-            }
+        } else if (row.toggleSw.track) {
+            ui_controls::syncSwitch(row.toggleSw, width - 68.f, 12.f, row.position.current, look, row.hover.current,
+                                    row.pressed.current);
             moving |= row.flash.draw(width - 68.f, 12.f, ui_controls::kSwitchTrackW, ui_controls::kSwitchTrackH);
         } else {
             const bool openHere = isChoice && dropdown == i;
@@ -1668,40 +1566,13 @@ struct SettingsPage::Impl {
     }
 
     bool drawMenu(Renderer &r) {
-        if (!menu || !menu->visible() || activeMenuRow < 0 || activeMenuRow >= int(rows.size()))
+        if (!dropdownMenu.visible() || activeMenuRow < 0 || activeMenuRow >= int(rows.size()))
             return false;
-        bool moving = false;
         const auto &row = rows[size_t(activeMenuRow)];
         const auto &f = model.rows[size_t(activeMenuRow)];
-        const float mw = kContentW - 44.f;
-        const float mh = menuReveal.current * activeMenuTargetHeight;
-        const Color hoverTransparent = withAlpha(menuHover, 0.f);
-        const Color activeVeil = primaryHoverVeil(look);
-        const Color activeHoverFill = blendColor(look.accent, withAlpha(activeVeil, 1.f), activeVeil.a);
-        for (int n = 0; n < menuLimit; ++n) {
-            auto &choice = choices[size_t(n)];
-            choice.face->setVisible(n < menuCount);
-            if (n >= menuCount)
-                continue;
-            const int k = firstOption + n;
-            const bool isCurrent = k == f.value;
-            choice.hover.target((dropdown >= 0 && k == highlighted) ? 1.f : 0.f);
-            moving |= choice.hover.advance(fast, look.reduce);
-            choice.face->setFill(isCurrent ? blendColor(look.accent, activeHoverFill, choice.hover.current)
-                                           : lerpColor(hoverTransparent, menuHover, choice.hover.current));
-            place(*choice.face, menuPadding, menuPadding + float(n) * menuPitch, max(0.f, mw - menuPadding * 2.f),
-                  menuPitch);
-            choice.text->setText(f.labels[size_t(k)]);
-            choice.text->setFontWeight(isCurrent ? FontWeight::SemiBold : FontWeight::Normal);
-            choice.text->setColor(isCurrent ? readableTextColorForBackground(look.accent) : look.ink);
-            choice.text->setMaxWidth(max(1.f, mw - menuPadding * 2.f - 30.f));
-            alignText(r, *choice.text, 15.f, menuPitch * 0.5f);
-            moving |= choice.flash.draw(0.f, 0.f, max(0.f, mw - menuPadding * 2.f), menuPitch);
-        }
-        place(*menu, 8.f, row.absY + choiceHeaderHeight + menuGap, mw, mh);
-        menu->setBorder(look.accent, menuReveal.current > 0.05f ? 2.f : 0.f);
-        menu->setOpacity(menuReveal.current);
-        return moving;
+        return dropdownMenu.layoutAndDraw(
+            r, 8.f, row.absY + choiceHeaderHeight + menuGap, kContentW - 44.f, int(f.labels.size()),
+            [&](int idx) -> string_view { return f.labels[size_t(idx)]; }, f.value, highlighted, look, 14.f);
     }
 
     float layoutAndDraw(Node &host, Renderer &r, float viewH, float scrollY, string_view foldedQuery, bool &moving) {
@@ -1714,24 +1585,16 @@ struct SettingsPage::Impl {
         lastContentX = shell.contentNode() ? shell.contentNode()->x() : 0.f;
 
         if (activeMenuRow >= 0) {
-            const bool menuAnim = menuReveal.advance(medium, look.reduce);
-            moving |= menuAnim;
-            if (dropdown < 0 && !menuAnim && menuReveal.current <= 0.001f) {
+            moving |= dropdownMenu.advance(look.reduce);
+            if (dropdown < 0 && !dropdownMenu.visible())
                 activeMenuRow = -1;
-                activeMenuTargetHeight = 0.f;
-                if (menu)
-                    menu->setVisible(false);
-            }
         }
 
         const bool queryChanged = foldedQuery != lastQuery;
         if (queryChanged) {
             lastQuery = string(foldedQuery);
             dropdown = activeMenuRow = selected = dragging = -1;
-            activeMenuTargetHeight = 0.f;
-            menuReveal.jump(0.f);
-            if (menu)
-                menu->setVisible(false);
+            dropdownMenu.jumpClosed();
         }
 
         const bool filtering = !foldedQuery.empty();
@@ -1754,15 +1617,12 @@ struct SettingsPage::Impl {
             auto &sec = sections[size_t(g)];
             const bool entireSec = !filtering || fold(model.sections[size_t(g)]).contains(foldedQuery);
             int matchedRows = 0;
-            int changedCnt = 0;
             float localY = 0.f;
 
             for (int i = 0; i < int(rows.size()); ++i) {
                 const auto &f = model.rows[size_t(i)];
                 if (f.group != g)
                     continue;
-                if (f.changed && f.reset >= 0)
-                    ++changedCnt;
                 auto &row = rows[size_t(i)];
                 const bool matches = entireSec || rowMatchesQuery(f, foldedQuery);
                 if (matches && !row.shown && !snap)
@@ -1784,9 +1644,7 @@ struct SettingsPage::Impl {
                                      : isPathActionRow(f) ? 112.f
                                      : f.kind == "text" ? 78.f
                                                         : choiceHeaderHeight;
-                    const float menuExtra = (i == activeMenuRow && menuReveal.current > 0.f)
-                                                ? (menuGap + activeMenuTargetHeight + menuBottomGap) * menuReveal.current
-                                                : 0.f;
+                    const float menuExtra = (i == activeMenuRow) ? dropdownMenu.pushHeight() : 0.f;
                     const float footerExtra = f.note.empty() ? 0.f : 30.f;
                     row.height = row.baseHeight + menuExtra + footerExtra;
                 }
@@ -1795,7 +1653,6 @@ struct SettingsPage::Impl {
             if (localY > 0.f)
                 localY -= 8.f;
 
-            sec.changedCount = changedCnt;
             sec.visible = matchedRows > 0;
             if (filtering)
                 shell.setSectionSearchMatched(pageIdx, sec.key, sec.visible);
@@ -1867,7 +1724,7 @@ struct SettingsPage::Impl {
         if (ensureMenuVisible && dropdown >= 0 && dropdown < int(rows.size())) {
             ensureMenuVisible = false;
             const auto &f = model.rows[size_t(dropdown)];
-            const float fullExtra = menuGap + activeMenuTargetHeight + menuBottomGap;
+            const float fullExtra = menuGap + dropdownMenu.targetHeight + menuBottomGap;
             const float neededBottom =
                 rows[size_t(dropdown)].absY + choiceHeaderHeight + fullExtra + (f.note.empty() ? 0.f : 30.f) + 8.f;
             if (neededBottom > shell.scrollTargetY() + viewH)
@@ -1991,9 +1848,7 @@ struct SettingsPage::Impl {
             dismissMenu();
             return true;
         case Part::Option: {
-            const int slot = at.id - firstOption;
-            if (slot >= 0 && slot < menuCount)
-                choices[size_t(slot)].flash.restart(look.reduce);
+            dropdownMenu.flashOption(at.id, look.reduce);
             if (gestureRevision == model.revision)
                 commit(dropdown, at.id);
             dismissMenu();
@@ -2013,7 +1868,7 @@ struct SettingsPage::Impl {
                 return true;
             const auto &f = model.rows[size_t(at.id)];
             if (at.id < int(rows.size()) && rows[size_t(at.id)].pathActions)
-                rows[size_t(at.id)].pathActions->button.flash.restart(look.reduce);
+                rows[size_t(at.id)].pathActions->button.triggerFlash(look.reduce);
             if (f.key == "wallpaperPath" && controls.onPickWallpaperFile)
                 controls.onPickWallpaperFile();
             else if (f.key == "wallpaperDir" && controls.onPickWallpaperDir)
@@ -2042,10 +1897,8 @@ struct SettingsPage::Impl {
         lastTopChromeH = topChromeH;
         if (dropdown >= 0) {
             const auto &f = model.rows[size_t(dropdown)];
-            if (pointOverMenu(sx - contentX, sy) && int(f.labels.size()) > menuLimit) {
-                firstOption = clamp(firstOption + (delta < 0.f ? -1 : 1), 0, max(0, int(f.labels.size()) - menuCount));
+            if (pointOverMenu(sx - contentX, sy) && dropdownMenu.scrollWheel(delta, int(f.labels.size())))
                 return true;
-            }
             dismissMenu();
         }
         return false;
@@ -2080,8 +1933,8 @@ struct SettingsPage::Impl {
             else if (sym == XKB_KEY_End) n = int(f.labels.size()) - 1;
             else if (sym == XKB_KEY_Down) ++n;
             else if (sym == XKB_KEY_Up) --n;
-            else if (sym == XKB_KEY_Page_Down) n += menuCount;
-            else if (sym == XKB_KEY_Page_Up) n -= menuCount;
+            else if (sym == XKB_KEY_Page_Down) n += dropdownMenu.visibleCount;
+            else if (sym == XKB_KEY_Page_Up) n -= dropdownMenu.visibleCount;
             else if (e.utf32 > 32 && e.utf32 < 127 && !(e.modifiers & KeyMod::Ctrl)) {
                 if (elapsed(typedAt) > 900.f)
                     prefix.clear();
@@ -2094,8 +1947,9 @@ struct SettingsPage::Impl {
                     prefix.clear();
             }
             highlighted = clamp(n, 0, max(0, int(f.labels.size()) - 1));
-            firstOption = clamp(firstOption, max(0, highlighted - menuCount + 1),
-                                min(highlighted, max(0, int(f.labels.size()) - menuCount)));
+            dropdownMenu.firstOption =
+                clamp(dropdownMenu.firstOption, max(0, highlighted - dropdownMenu.visibleCount + 1),
+                      min(highlighted, max(0, int(f.labels.size()) - dropdownMenu.visibleCount)));
             return true;
         }
         if (!e.pressed)
@@ -2144,14 +1998,14 @@ SettingsPage::~SettingsPage() = default;
 
 vector<SubSectionDef> SettingsPage::defaultSubSections() const {
     vector<SubSectionDef> out;
-    const char *fallbackIcons[] = {"settings.svg", "podium.svg", "bell.svg", "control-center.svg", "power.svg",
-                                   "widget-add.svg", "screenshot.svg"};
     const int n = int(d->model.sections.size());
     out.reserve(size_t(n));
     for (int g = 0; g < n; ++g) {
         const string icon = g < int(d->model.icons.size()) && !d->model.icons[size_t(g)].empty()
                                 ? ("icons/" + d->model.icons[size_t(g)])
-                                : (g < 7 ? (string("icons/") + fallbackIcons[g]) : string("icons/settings.svg"));
+                                : (g < int(kFallbackSectionIcons.size())
+                                       ? (string("icons/") + kFallbackSectionIcons[size_t(g)])
+                                       : string("icons/settings.svg"));
         out.push_back({d->sectionKeyFor(g), d->model.sections[size_t(g)], icon});
     }
     return out;
@@ -2197,11 +2051,8 @@ void SettingsPage::onOpen(int targetRow) {
     d->syncColorsFromModel();
     d->targetRow = targetRow;
     d->selected = d->dragging = d->dropdown = d->activeMenuRow = d->writing = d->lastSliderClickRow = -1;
-    d->activeMenuTargetHeight = 0.f;
     d->ensureMenuVisible = false;
-    d->menuReveal.jump(0.f);
-    if (d->menu)
-        d->menu->setVisible(false);
+    d->dropdownMenu.jumpClosed();
     d->snap = true;
     if (targetRow >= 0 && targetRow < int(d->model.rows.size())) {
         const int g = d->model.rows[size_t(targetRow)].group;

@@ -124,24 +124,35 @@ float RightSidebar::Impl::buildAudio(Node &body, Renderer &r, float viewH, strin
         place(*box(parent, cardBg, 6.f), 0.f, cy, innerW, rowH);
         const bool canRoute = targets.size() > 1;
         string targetLabel;
-        for (const auto *t : targets) {
-            if (t->id == d->sinkId) {
-                targetLabel = t->title.empty() ? t->name : t->title;
+        int selTargetIdx = -1;
+        for (size_t ti = 0; ti < targets.size(); ++ti) {
+            if (targets[ti]->id == d->sinkId) {
+                targetLabel = targets[ti]->title.empty() ? targets[ti]->name : targets[ti]->title;
+                selTargetIdx = int(ti);
                 break;
             }
         }
-        const float routeW = canRoute ? 96.f : 0.f;
+        const string dropId = "stream:" + to_string(d->id);
+        const bool routeOpen = canRoute && audioDropdown.isOpenFor(dropId);
+        const float routeW = canRoute ? 104.f : 0.f;
         const string title = d->title.empty() ? d->name : d->title;
         line(parent, r, title, 42.f, cy + 15.f, max(40.f, innerW - 96.f - routeW), 12.f, FontWeight::Bold);
         if (!d->mediaName.empty())
             line(parent, r, d->mediaName, 42.f, cy + 31.f, max(40.f, innerW - 56.f), 10.f, FontWeight::Normal, true);
         if (canRoute) {
             const float chipX = innerW - 46.f - routeW;
-            place(*box(parent, look.track, 4.f), chipX, cy + 5.f, routeW, 20.f);
+            auto *chipBg = box(parent, routeOpen ? selectedFill : look.track, 4.f);
+            if (routeOpen)
+                chipBg->setBorder(accent, 1.5f);
+            place(*chipBg, chipX, cy + 5.f, routeW, 20.f);
             addAction(parent, {chipX, cy + 5.f, routeW, 20.f},
-                      {SAction::OpenRouteDrawer, isCapture ? 1 : 0, d->kind, d->id, title}, 4.f);
-            line(parent, r, targetLabel.empty() ? "路由" : targetLabel, chipX + 6.f, cy + 15.f, routeW - 12.f, 10.f,
-                 FontWeight::SemiBold, true);
+                      {SAction::AudioDropdownToggle, max(0, selTargetIdx), d->kind, d->id, dropId,
+                       to_string(targets.size())},
+                      4.f);
+            line(parent, r, targetLabel.empty() ? "路由" : targetLabel, chipX + 6.f, cy + 15.f, routeW - 22.f, 10.f,
+                 FontWeight::SemiBold, !routeOpen);
+            svg(parent, r, routeOpen ? "chevron-up.svg" : "chevron-down.svg", 10.f, routeOpen ? accent : secondary)
+                ->setPosition(chipX + routeW - 14.f, cy + 10.f);
         }
         monoLine(parent, r, pctText(d->volume), innerW - 8.f, cy + 15.f, 40.f, 11.f, FontWeight::SemiBold, d->muted,
                  nullopt, true);
@@ -154,20 +165,40 @@ float RightSidebar::Impl::buildAudio(Node &body, Renderer &r, float viewH, strin
             barSvg(parent, r, d->muted ? "volume-muted.svg" : "volume.svg", 16.f, d->muted ? secondary : inkColor)
                 ->setPosition(13.f, round(slY + 5.f));
         const float slW = max(1.f, innerW - 50.f);
-        const float fillW = 8.f + clamp(d->volume / 150.f, 0.f, 1.f) * max(0.f, slW - 16.f);
         if (d->volumeWritable)
             addAction(parent, {42.f, slY, slW, 26.f}, {SAction::Volume, 0, d->kind, d->id}, 4.f);
-        auto *track = child<Node>(parent);
-        place(*track, 42.f, slY, slW, 26.f);
-        track->setTransformOrigin(slW / 2.f, 13.f);
-        place(*box(*track, look.track, 4.f), 0.f, 0.f, slW, 26.f);
-        auto *fill = box(*track, d->muted ? secondary : accent, 4.f);
-        place(*fill, 0.f, 0.f, fillW, 26.f);
-        place(*box(*track, d->muted ? secondary : look.sliderThumb, 5.f),
-              clamp(fillW - 5.f, 0.f, max(0.f, slW - 10.f)), 0.f, 10.f, 26.f);
+        auto tr = ui_controls::buildSliderTrack(parent, 42.f, slY, slW, 26.f, clamp(d->volume / 150.f, 0.f, 1.f), look,
+                                                d->muted, d->volumeWritable);
         if (d->volumeWritable)
-            regions.back().slider = {track, fill, d->volume};
-        return rowH + 6.f;
+            regions.back().slider = {tr.track, tr.fill, d->volume};
+
+        float extraH = 0.f;
+        if (canRoute && audioDropdown.isVisibleFor(dropId)) {
+            vector<ui_controls::DropdownOption> opts;
+            opts.reserve(targets.size());
+            for (const auto *t : targets)
+                opts.push_back({t->title.empty() ? t->name : t->title, pctText(t->volume)});
+            const float menuY = cy + rowH + ui_controls::kDropdownGap;
+            auto built = ui_controls::buildDropdownMenu(parent, r, 0.f, menuY, innerW, opts, selTargetIdx,
+                                                        audioDropdown.firstOption, audioDropdown.reveal.current, look);
+            if (routeOpen) {
+                audioMenuRect = {originX, originY + menuY, innerW, built.visibleHeight};
+                audioMenuCount = int(opts.size());
+            }
+            if (built.menu && audioDropdown.reveal.current > 0.2f) {
+                const float sy = originY;
+                originY += menuY;
+                for (const auto &it : built.items) {
+                    addAction(*built.menu, {it.x, it.y, it.w, it.h},
+                              {SAction::RouteSelect, int(targets[size_t(it.index)]->id), d->kind, d->id}, choiceRadius);
+                    regions.back().hover->setFill(it.hoverColor);
+                }
+                originY = sy;
+            }
+            if (built.visibleHeight > 0.5f)
+                extraH = ui_controls::kDropdownGap + built.visibleHeight + 4.f;
+        }
+        return rowH + extraH + 6.f;
     };
 
     for (const string &secKey : shell->sectionOrder(1)) {
@@ -288,19 +319,61 @@ float RightSidebar::Impl::buildAudio(Node &body, Renderer &r, float viewH, strin
                 cy = 28.f;
             } else {
                 for (const auto *card : mCards) {
-                    line(*sb.body, r, card->title.empty() ? card->name : card->title, 4.f, cy + 10.f, innerW - 8.f,
-                         12.f, FontWeight::SemiBold);
-                    cy += 22.f;
+                    vector<string> availNames;
+                    vector<ui_controls::DropdownOption> opts;
+                    int selIdx = -1;
+                    string curDesc = card->activeProfile;
                     for (const auto &prof : card->profiles) {
                         if (!prof.available && prof.name != card->activeProfile && prof.name != "off")
                             continue;
-                        const bool sel = (prof.name == card->activeProfile);
-                        selectableRow(*sb.body, r, 0.f, cy, innerW,
-                                      prof.description.empty() ? prof.name : prof.description, "", sel,
-                                      {SAction::CardProfileSelect, 0, Audio::Output, card->id, prof.name});
-                        cy += 40.f;
+                        const string &lbl = prof.description.empty() ? prof.name : prof.description;
+                        if (prof.name == card->activeProfile) {
+                            selIdx = int(availNames.size());
+                            curDesc = lbl;
+                        }
+                        availNames.push_back(prof.name);
+                        opts.push_back({lbl, {}});
                     }
-                    cy += 4.f;
+                    const string dropId = "card:" + to_string(card->id);
+                    const bool isOpen = audioDropdown.isOpenFor(dropId);
+                    const string cardTitle = card->title.empty() ? card->name : card->title;
+                    auto choice = ui_controls::buildChoiceCard(*sb.body, r, 0.f, cy, innerW, cardTitle, curDesc, isOpen,
+                                                               look, !availNames.empty());
+                    if (!availNames.empty()) {
+                        const float sy = originY;
+                        originY += cy;
+                        addAction(*choice.row, {0.f, 0.f, innerW, choice.height},
+                                  {SAction::AudioDropdownToggle, max(0, selIdx), Audio::Output, card->id, dropId,
+                                   to_string(availNames.size())},
+                                  choice.radius);
+                        regions.back().pressNode = choice.row;
+                        originY = sy;
+                    }
+                    cy += choice.height + 6.f;
+                    if (audioDropdown.isVisibleFor(dropId) && !opts.empty()) {
+                        const float menuY = cy - 1.f;
+                        auto built = ui_controls::buildDropdownMenu(*sb.body, r, 0.f, menuY, innerW, opts, selIdx,
+                                                                    audioDropdown.firstOption,
+                                                                    audioDropdown.reveal.current, look);
+                        if (isOpen) {
+                            audioMenuRect = {originX, originY + menuY, innerW, built.visibleHeight};
+                            audioMenuCount = int(opts.size());
+                        }
+                        if (built.menu && audioDropdown.reveal.current > 0.2f) {
+                            const float sy = originY;
+                            originY += menuY;
+                            for (const auto &it : built.items) {
+                                addAction(*built.menu, {it.x, it.y, it.w, it.h},
+                                          {SAction::CardProfileSelect, 0, Audio::Output, card->id,
+                                           availNames[size_t(it.index)]},
+                                          choiceRadius);
+                                regions.back().hover->setFill(it.hoverColor);
+                            }
+                            originY = sy;
+                        }
+                        if (built.visibleHeight > 0.5f)
+                            cy = menuY + built.visibleHeight + 8.f;
+                    }
                 }
                 if (cy > 6.f)
                     cy -= 6.f;
@@ -395,22 +468,19 @@ float RightSidebar::Impl::buildNetwork(Node &body, Renderer &r, float viewH, str
                 cy += 50.f;
             }
 
-            // Error banner + Forget saved profile & retry
+            // Error banner + Forget saved profile & retry (shared StatusBanner)
             if (!n.wifiError.empty()) {
                 const bool canForget = !n.wifiErrorSsid.empty();
-                const float errH = canForget ? 82.f : 42.f;
-                auto *eb = box(*sb.body, withAlpha(errorCol, 0.14f), 6.f);
-                place(*eb, 0.f, cy, innerW, errH);
-                line(*sb.body, r, n.wifiError, 10.f, cy + 19.f, innerW - 44.f, 11.f, FontWeight::SemiBold, false,
-                     errorCol);
-                addAction(*sb.body, {innerW - 30.f, cy + 4.f, 26.f, 28.f}, {SAction::WifiErrorDismiss}, 4.f);
-                svg(*sb.body, r, "close.svg", 12.f, errorCol)->setPosition(innerW - 23.f, cy + 12.f);
+                auto ban = ui_controls::buildStatusBanner(*sb.body, r, 0.f, cy, innerW, ui_controls::BannerTone::Error,
+                                                          n.wifiError, {}, look, host.config.monoFontFamily, true,
+                                                          canForget ? 38.f : 0.f);
+                addAction(*sb.body, {ban.closeX, ban.closeY, ban.closeW, ban.closeH}, {SAction::WifiErrorDismiss}, 4.f);
                 if (canForget) {
-                    actionButton(*sb.body, r, 8.f, cy + 38.f, innerW - 16.f, "忘记已保存配置并重试", "undo.svg",
-                                 {SAction::WifiErrorForgetRetry, 0, Audio::Output, 0, n.wifiErrorSsid}, false, true,
-                                 false, true);
+                    actionButton(*sb.body, r, 12.f, cy + ban.contentBottomY, innerW - 24.f, "忘记已保存配置并重试",
+                                 "undo.svg", {SAction::WifiErrorForgetRetry, 0, Audio::Output, 0, n.wifiErrorSsid},
+                                 false, true, false, true);
                 }
-                cy += errH + 6.f;
+                cy += ban.height + 6.f;
             }
 
             // Inline Password Drawer
@@ -884,20 +954,32 @@ float RightSidebar::Impl::buildBattery(Node &body, Renderer &r, float viewH, str
                 shell->setSectionSearchMatched(4, "history", true);
             auto sb = beginSection(body, r, y, "history", "电量历史", "icons/system-monitor.svg");
             float cy = 0.f;
-            // 6h / 24h / 7d segmented span selector
-            static constexpr pair<int, const char *> spans[3] = {{21600, "6 小时"}, {86400, "24 小时"}, {604800, "7 天"}};
-            const float btnW = (innerW - 12.f) / 3.f;
-            for (int si = 0; si < 3; ++si) {
-                const bool sel = (b.historySpanSec == spans[si].first);
-                const float bx = float(si) * (btnW + 6.f);
-                place(*box(*sb.body, sel ? selectedFill : cardBg, 4.f), bx, cy, btnW, 28.f);
-                addAction(*sb.body, {bx, cy, btnW, 28.f}, {SAction::BatterySpan, spans[si].first}, 4.f);
-                auto *sl = label(*sb.body, spans[si].second, 11.f, sel ? inkColor : secondary,
-                                 sel ? FontWeight::Bold : FontWeight::Normal);
-                sl->setFontFamily(host.config.monoFontFamily.empty() ? "monospace" : host.config.monoFontFamily);
-                alignText(r, *sl, bx + btnW / 2.f, cy + 14.f, true);
+            // 6h / 24h / 7d canonical SegmentedBar
+            static constexpr array<pair<const char *, const char *>, 3> spanOpts = {{
+                {"21600", "6 小时"},
+                {"86400", "24 小时"},
+                {"604800", "7 天"},
+            }};
+            static constexpr array<int, 3> spanSecs = {21600, 86400, 604800};
+            int spanIdx = 0;
+            for (int si = 0; si < 3; ++si)
+                if (b.historySpanSec == spanSecs[size_t(si)])
+                    spanIdx = si;
+            if (!historySpanInit) {
+                historySpanSlide.jump(float(spanIdx));
+                historySpanInit = true;
+            } else {
+                historySpanSlide.target(float(spanIdx));
             }
-            cy += 34.f;
+            auto spanSeg = ui_controls::buildSegmentedBar(*sb.body, r, 0.f, cy, innerW, spanOpts,
+                                                          historySpanSlide.current, look, true, true, false, true,
+                                                          host.config.monoFontFamily, 34.f);
+            for (size_t si = 0; si < spanSeg.items.size(); ++si) {
+                const auto &it = spanSeg.items[si];
+                addAction(*sb.body, {it.x, it.y, it.w, it.h}, {SAction::BatterySpan, spanSecs[si]}, it.radius);
+                regions.back().hover->setFill(it.hoverColor);
+            }
+            cy += spanSeg.height + 6.f;
 
             // Chart card
             const bool hasPts = !b.history.empty();
@@ -1066,8 +1148,8 @@ float RightSidebar::Impl::buildBattery(Node &body, Renderer &r, float viewH, str
                             }
                         }
                     }
-                    twoLineToggleRow(list, r, 0.f, cy, innerW, "定时允许充满", desc, weekly,
-                                     {SAction::ChargeScheduleToggle}, true);
+                    toggleRow(list, r, 0.f, cy, innerW, "定时允许充满", weekly, {SAction::ChargeScheduleToggle}, true,
+                              SRegion::Content, desc);
                     cy += 54.f;
                     if (weekly) {
                         if (activeField != TextField::ChargeStart && activeField != TextField::ChargeEnd) {
@@ -1122,8 +1204,8 @@ float RightSidebar::Impl::buildBattery(Node &body, Renderer &r, float viewH, str
             const auto lid = power_policy::lidRowInfo(b);
             const bool lidEditable = lid.available && (host.config.managed || host.standalone != nullptr);
             const float lidH = ui_controls::measureToggleCardHeight(r, innerW, lid.subtitle);
-            twoLineToggleRow(*sb.body, r, 0.f, cy, innerW, lid.title, lid.subtitle, lid.active, {SAction::LidToggle},
-                             lidEditable);
+            toggleRow(*sb.body, r, 0.f, cy, innerW, lid.title, lid.active, {SAction::LidToggle}, lidEditable,
+                      SRegion::Content, lid.subtitle);
             cy += lidH + 6.f;
 
             y = finishSection(sb, cy > 6.f ? cy - 6.f : cy, viewH);
@@ -1931,8 +2013,7 @@ void RightSidebar::Impl::buildSubDrawer(Node &contentNode, Renderer &r, float to
     originY = topChromeH;
     addAction(*drawerNode, {8.f, 6.f, 32.f, 32.f}, {SAction::DrawerBack}, 6.f, SRegion::Drawer);
     svg(*drawerNode, r, "chevron-left.svg", 16.f, inkColor)->setPosition(16.f, 14.f);
-    const string drawerTitle = activeKind == SubDrawerKind::AudioRoute      ? ("选择路由 · " + routeStreamTitle)
-                               : activeKind == SubDrawerKind::NetworkProfile ? ("编辑配置 · " + editProfileName)
+    const string drawerTitle = activeKind == SubDrawerKind::NetworkProfile ? ("编辑配置 · " + editProfileName)
                                                                              : "蓝牙设备详情";
     line(*drawerNode, r, drawerTitle, 44.f, backBarH / 2.f, kContentW - 56.f, 13.f, FontWeight::Bold);
 
@@ -1946,9 +2027,7 @@ void RightSidebar::Impl::buildSubDrawer(Node &contentNode, Renderer &r, float to
 
     const float w = kContentW - 24.f;
     float totalH = 0.f;
-    if (activeKind == SubDrawerKind::AudioRoute)
-        totalH = buildAudioRouteDrawer(*drawerScrollBody, r, w);
-    else if (activeKind == SubDrawerKind::NetworkProfile)
+    if (activeKind == SubDrawerKind::NetworkProfile)
         totalH = buildNetProfileDrawer(*drawerScrollBody, r, w);
     else if (activeKind == SubDrawerKind::BluetoothDetail)
         totalH = buildBtDetailDrawer(*drawerScrollBody, r, w);
@@ -1960,28 +2039,6 @@ void RightSidebar::Impl::buildSubDrawer(Node &contentNode, Renderer &r, float to
     originY = savedOy;
 }
 
-float RightSidebar::Impl::buildAudioRouteDrawer(Node &body, Renderer &r, float w) {
-    float cy = 0.f;
-    if (!host.audio)
-        return 0.f;
-    const Audio::Kind targetKind = routeStreamKind == Audio::CaptureStream ? Audio::Input : Audio::Output;
-    uint32_t currentTargetId = 0;
-    if (const auto *stream = findAudio(routeStreamKind, routeStreamId))
-        currentTargetId = stream->sinkId;
-
-    line(body, r, routeStreamKind == Audio::CaptureStream ? "选择输入设备" : "选择输出设备", 4.f, 10.f, w - 8.f, 11.f,
-         FontWeight::SemiBold, true);
-    cy = 24.f;
-    for (const auto &d : host.audio->devices) {
-        if (d.kind != targetKind)
-            continue;
-        selectableRow(body, r, 0.f, cy, w, d.title.empty() ? d.name : d.title, pctText(d.volume),
-                      d.id == currentTargetId, {SAction::RouteSelect, 0, targetKind, d.id}, nullopt, SRegion::Drawer);
-        cy += 42.f;
-    }
-    return cy;
-}
-
 float RightSidebar::Impl::buildNetProfileDrawer(Node &body, Renderer &r, float w) {
     float cy = 0.f;
     toggleRow(body, r, 0.f, cy, w, "自动连接", editProfileAuto, {SAction::ProfileAutoToggle}, true, SRegion::Drawer);
@@ -1989,12 +2046,29 @@ float RightSidebar::Impl::buildNetProfileDrawer(Node &body, Renderer &r, float w
 
     line(body, r, "IPv4 分配方式", 4.f, cy + 8.f, w - 8.f, 11.f, FontWeight::SemiBold, true);
     cy += 22.f;
-    const float hw = (w - 6.f) / 2.f;
-    actionButton(body, r, 0.f, cy, hw, "自动 (DHCP)", "", {SAction::ProfileMethodSet, 0, Audio::Output, 0, "auto"},
-                 editProfileMethod != "manual", true, false, false, SRegion::Drawer);
-    actionButton(body, r, hw + 6.f, cy, hw, "手动 (静态)", "", {SAction::ProfileMethodSet, 0, Audio::Output, 0, "manual"},
-                 editProfileMethod == "manual", true, false, false, SRegion::Drawer);
-    cy += 46.f;
+    {
+        static constexpr array<pair<const char *, const char *>, 2> kMethodOpts = {{
+            {"auto", "自动 (DHCP)"},
+            {"manual", "手动 (静态)"},
+        }};
+        const int methodIdx = editProfileMethod == "manual" ? 1 : 0;
+        if (!netMethodInit) {
+            netMethodSlide.jump(float(methodIdx));
+            netMethodInit = true;
+        } else {
+            netMethodSlide.target(float(methodIdx));
+        }
+        auto seg = ui_controls::buildSegmentedBar(body, r, 0.f, cy, w, kMethodOpts, netMethodSlide.current, look, true,
+                                                  true);
+        for (size_t i = 0; i < seg.items.size(); ++i) {
+            const auto &it = seg.items[i];
+            addAction(body, {it.x, it.y, it.w, it.h},
+                      {SAction::ProfileMethodSet, 0, Audio::Output, 0, kMethodOpts[i].first}, it.radius,
+                      SRegion::Drawer);
+            regions.back().hover->setFill(it.hoverColor);
+        }
+        cy += seg.height + 8.f;
+    }
 
     if (editProfileMethod == "manual") {
         line(body, r, "IPv4 地址 (CIDR)", 4.f, cy + 8.f, w - 8.f, 11.f, FontWeight::Normal, true);

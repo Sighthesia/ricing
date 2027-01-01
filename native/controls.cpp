@@ -74,6 +74,7 @@ struct Action {
         AudioTab,
         BtTab,
         NetTab,
+        StreamRouteToggle,
         StreamRoute,
         WifiPasswordSubmit,
         WifiPasswordCancel,
@@ -113,8 +114,6 @@ struct Region {
     ui_controls::SwitchHandles toggleSw{};
     float toggleX = 0.f, toggleY = 0.f;
     bool toggleChecked = false;
-    string settingKey{};
-    bool settingReset = false;
 };
 string percent(int n) { return n < 0 ? "—" : to_string(n) + "%"; }
 string encodeToken(string_view text) {
@@ -343,6 +342,7 @@ class Flyout final : public Surface {
     unordered_map<string, Node *> ctxPageNodes;
     unordered_map<string, float> ctxPageHeights;
     unordered_map<string, bool> ctxChoiceOpen;
+    uint32_t audioRouteStreamId = 0;
     struct OutFlash {
         Pulse pulse{};
         float w = 0.f, h = 0.f;
@@ -375,9 +375,6 @@ class Flyout final : public Surface {
         int swatchIdx = -1;
         string swatchVal;
         vector<Box *> swatchRings;
-        Pulse swatchPulse{};
-        long long swatchFlashStart = 0;
-        int swatchFlashIdx = -1;
     };
     vector<CtxSettingLive> ctxSettingsLive;
     bool bottom() const { return host.config.bottom; }
@@ -622,11 +619,24 @@ class Flyout final : public Surface {
                 items.push_back(&d);
         const float w = 360.f;
         const float innerW = w - 16.f;
+        vector<const Audio::Device *> sinks;
+        for (auto &s : audio.devices)
+            if (s.kind == Audio::Output)
+                sinks.push_back(&s);
         // Fixed top inside bodyLayer: 8px margin + 52px master slider + 8px gap + 44px mute row + 8px gap + 30px tab bar + 8px gap = 158px
         const float pinnedTop = 158.f;
         const float rowH = tabKind == Audio::Stream ? 66.f : 36.f;
         const float rowGap = 6.f;
-        const float listLen = items.empty() ? 38.f : (float(items.size()) * (rowH + rowGap) - rowGap + 8.f);
+        float extraRouteH = 0.f;
+        if (tabKind == Audio::Stream && sinks.size() > 1 && audioRouteStreamId != 0) {
+            const bool streamPresent =
+                ranges::any_of(items, [&](const Audio::Device *d) { return d->id == audioRouteStreamId; });
+            if (streamPresent)
+                extraRouteH = ui_controls::kDropdownGap + ui_controls::dropdownFullHeight(int(sinks.size())) + 6.f;
+            else
+                audioRouteStreamId = 0;
+        }
+        const float listLen = items.empty() ? 38.f : (float(items.size()) * (rowH + rowGap) - rowGap + extraRouteH + 8.f);
         const float listViewport = min(listLen, 340.f);
         rootPanel(w, 48.f + pinnedTop + listViewport);
         header(r, "音量", soundGlyph(masterMuted, masterVol), w, false, "audio");
@@ -658,10 +668,6 @@ class Flyout final : public Surface {
             alignText(r, *label(body, emptyMsg, 11.f, secondary), w / 2.f, 18.f, true);
             return;
         }
-        vector<const Audio::Device *> sinks;
-        for (auto &s : audio.devices)
-            if (s.kind == Audio::Output)
-                sinks.push_back(&s);
         float y = 0.f;
         for (const auto *d : items) {
             const string title = d->title.empty() ? d->name : d->title;
@@ -671,46 +677,67 @@ class Flyout final : public Surface {
             } else {
                 place(*box(body, look.face, 6.f), 8.f, y, innerW, 66.f);
                 const bool canRoute = sinks.size() > 1;
+                const bool routeOpen = canRoute && audioRouteStreamId == d->id;
                 string sinkLabel;
-                uint32_t nextSinkId = 0;
+                int selSinkIdx = -1;
                 for (size_t si = 0; si < sinks.size(); ++si) {
                     if (sinks[si]->id == d->sinkId) {
                         sinkLabel = sinks[si]->title.empty() ? sinks[si]->name : sinks[si]->title;
-                        if (canRoute)
-                            nextSinkId = sinks[(si + 1) % sinks.size()]->id;
+                        selSinkIdx = int(si);
                         break;
                     }
                 }
-                if (canRoute && !nextSinkId && !sinks.empty())
-                    nextSinkId = sinks.front()->id;
-                const float routeReserve = canRoute ? 96.f : 0.f;
+                const float routeReserve = canRoute ? 104.f : 0.f;
                 line(body, r, title, 50.f, y + 16.f, max(40.f, innerW - 110.f - routeReserve), 12.f, FontWeight::Bold);
                 if (canRoute) {
-                    const float chipW = 88.f;
+                    const float chipW = 96.f;
                     const float chipX = w - 66.f - chipW;
-                    place(*box(body, look.track, 4.f), chipX, y + 6.f, chipW, 20.f);
+                    auto *chipBg = box(body, routeOpen ? look.selectedFill : look.track, 4.f);
+                    if (routeOpen)
+                        chipBg->setBorder(accent, 1.5f);
+                    place(*chipBg, chipX, y + 6.f, chipW, 20.f);
                     action(body, {chipX, y + 6.f, chipW, 20.f},
-                           {Action::StreamRoute, int(nextSinkId), Audio::Stream, d->id}, 4.f);
-                    line(body, r, sinkLabel.empty() ? "切换输出" : sinkLabel, chipX + 6.f, y + 16.f, chipW - 12.f,
-                         10.f, FontWeight::SemiBold, true);
+                           {Action::StreamRouteToggle, 0, Audio::Stream, d->id}, 4.f);
+                    line(body, r, sinkLabel.empty() ? "切换输出" : sinkLabel, chipX + 6.f, y + 16.f, chipW - 22.f,
+                         10.f, FontWeight::SemiBold, !routeOpen);
+                    svg(body, r, routeOpen ? "chevron-up.svg" : "chevron-down.svg", 10.f, routeOpen ? accent : secondary)
+                        ->setPosition(chipX + chipW - 14.f, y + 11.f);
                 }
                 line(body, r, percent(d->volume), w - 60.f, y + 16.f, 44.f, 11.f, FontWeight::SemiBold, d->muted);
                 action(body, {12.f, y + 12.f, 32.f, 42.f}, {Action::Mute, 0, d->kind, d->id}, 4.f);
-                glyph(body, r, soundGlyph(d->muted, d->volume), 28.f, y + 33.f, 16.f, d->muted ? secondary : inkColor);
+                barSvg(body, r, d->muted ? "volume-muted.svg" : "volume.svg", 16.f, d->muted ? secondary : inkColor)
+                    ->setPosition(20.f, round(y + 25.f));
                 const float slW = max(1.f, innerW - 56.f);
-                const float fillW = 8.f + clamp(d->volume / 150.f, 0.f, 1.f) * max(0.f, slW - 16.f);
                 if (d->volumeWritable)
                     action(body, {50.f, y + 32.f, slW, 26.f}, {Action::Volume, 0, d->kind, d->id}, 4.f);
-                auto *track = child<Node>(body);
-                place(*track, 50.f, y + 32.f, slW, 26.f);
-                track->setTransformOrigin(slW / 2.f, 13.f);
-                place(*box(*track, look.track, 4.f), 0.f, 0.f, slW, 26.f);
-                auto *fill = box(*track, d->muted ? secondary : accent, 4.f);
-                place(*fill, 0.f, 0.f, fillW, 26.f);
-                place(*box(*track, d->muted ? secondary : look.sliderThumb, 5.f),
-                      clamp(fillW - 5.f, 0.f, max(0.f, slW - 10.f)), 0.f, 10.f, 26.f);
+                auto tr = ui_controls::buildSliderTrack(body, 50.f, y + 32.f, slW, 26.f,
+                                                        clamp(d->volume / 150.f, 0.f, 1.f), look, d->muted,
+                                                        d->volumeWritable);
                 if (d->volumeWritable)
-                    regions.back().slider = {track, fill, d->volume};
+                    regions.back().slider = {tr.track, tr.fill, d->volume};
+                if (routeOpen) {
+                    vector<ui_controls::DropdownOption> sinkOpts;
+                    sinkOpts.reserve(sinks.size());
+                    for (const auto *s : sinks)
+                        sinkOpts.push_back({s->title.empty() ? s->name : s->title, percent(s->volume)});
+                    const float menuY = y + rowH + ui_controls::kDropdownGap;
+                    auto built = ui_controls::buildDropdownMenu(body, r, 8.f, menuY, innerW, sinkOpts, selSinkIdx, 0,
+                                                                1.f, look);
+                    if (built.menu) {
+                        const float sx = originX, sy = originY;
+                        originX += 8.f;
+                        originY += menuY;
+                        for (const auto &it : built.items) {
+                            action(*built.menu, {it.x, it.y, it.w, it.h},
+                                   {Action::StreamRoute, int(sinks[size_t(it.index)]->id), Audio::Stream, d->id},
+                                   choiceRadius);
+                            regions.back().hover->setFill(it.hoverColor);
+                        }
+                        originX = sx;
+                        originY = sy;
+                    }
+                    y += ui_controls::kDropdownGap + built.visibleHeight + 6.f;
+                }
             }
             y += rowH + rowGap;
         }
@@ -1404,16 +1431,27 @@ class Flyout final : public Surface {
         header(r, "截图与识别", "screenshot", w);
         float y = 8.f;
         for (const auto &it : items) {
-            action(*bodyLayer, {8.f, y, w - 16.f, rowH}, {Action::ScreenshotAction, 0, Audio::Output, 0, it.id}, 6.f);
-            auto *g = child<Glyph>(*bodyLayer);
+            auto *row = child<Node>(*bodyLayer);
+            place(*row, 8.f, y, w - 16.f, rowH);
+            row->setTransformOrigin((w - 16.f) * 0.5f, rowH * 0.5f);
+            place(*box(*row, look.face, cardRadius), 0.f, 0.f, w - 16.f, rowH);
+            const float sx = originX, sy = originY;
+            originX += 8.f;
+            originY += y;
+            action(*row, {0.f, 0.f, w - 16.f, rowH}, {Action::ScreenshotAction, 0, Audio::Output, 0, it.id},
+                   cardRadius);
+            regions.back().pressNode = row;
+            originX = sx;
+            originY = sy;
+            auto *g = child<Glyph>(*row);
             g->setGlyph(it.glyph);
             g->setGlyphSize(16.f);
             g->setColor(string_view(it.id) == "region" ? look.accent : inkColor);
             g->setHitTestVisible(false);
             g->measure(r);
-            g->setPosition(18.f, round(y + (rowH - g->height()) * 0.5f));
-            line(*bodyLayer, r, it.title, 42.f, y + 13.f, 188.f, 12.f, FontWeight::SemiBold);
-            line(*bodyLayer, r, it.hint, 42.f, y + 27.f, 188.f, 11.f, FontWeight::Normal, true);
+            g->setPosition(10.f, round((rowH - g->height()) * 0.5f));
+            line(*row, r, it.title, 34.f, 13.f, w - 58.f, 12.f, FontWeight::SemiBold);
+            line(*row, r, it.hint, 34.f, 27.f, w - 58.f, 11.f, FontWeight::Normal, true);
             y += rowH + gap;
         }
     }
@@ -1901,20 +1939,11 @@ class Flyout final : public Surface {
                 const bool changed = nextVal != live.sliderVal;
                 live.sliderVal = nextVal;
                 live.isDefault = (nextVal == live.spec.defaultInt);
-                constexpr float rangePad = 8.f;
-                const float usable = max(0.f, live.sliderTrackW - 2.f * rangePad);
                 const float frac = live.spec.to > live.spec.from
                                        ? float(nextVal - live.spec.from) / float(live.spec.to - live.spec.from)
                                        : 0.f;
-                const float fillW = rangePad + clamp(frac, 0.f, 1.f) * usable;
-                if (live.sliderFill)
-                    live.sliderFill->setSize(fillW, 30.f);
-                if (live.sliderThumb)
-                    live.sliderThumb->setPosition(clamp(fillW - 5.f, 0.f, max(0.f, live.sliderTrackW - 10.f)), 0.f);
-                if (live.sliderLbl) {
-                    live.sliderLbl->setText(to_string(nextVal) + string(live.spec.suffix));
-                    live.sliderLbl->measure(r);
-                }
+                ui_controls::syncSplitSlider(live.sliderFill, live.sliderThumb, live.sliderLbl, r, live.sliderTrackW,
+                                             frac, to_string(nextVal) + string(live.spec.suffix), 12.f, 35.f);
                 if (changed && !reduce && live.sliderTrack) {
                     live.sliderTick.value = nextVal;
                     live.sliderTick.start = micros();
@@ -1925,7 +1954,6 @@ class Flyout final : public Surface {
                 for (size_t i = 0; i < live.spec.options.size(); ++i)
                     if (live.spec.options[i].value == nextStr)
                         idx = int(i);
-                const bool changed = idx != live.swatchIdx;
                 live.swatchVal = nextStr;
                 live.swatchIdx = idx;
                 live.isDefault = (nextStr == live.spec.defaultStr);
@@ -1934,10 +1962,6 @@ class Flyout final : public Surface {
                     live.swatchT.jump(targetX);
                 else
                     live.swatchT.target(targetX);
-                if (changed && !reduce) {
-                    live.swatchFlashStart = micros();
-                    live.swatchFlashIdx = idx;
-                }
             } else if (live.spec.kind == WidgetControlSpec::Kind::Choice) {
                 const string nextStr = v.is_string() ? v.get<string>() : string(live.spec.defaultStr);
                 live.choiceVal = nextStr;
@@ -2133,11 +2157,13 @@ class Flyout final : public Surface {
                     const float ry = y + float(i - start) * rowH;
                     auto *rn = child<Node>(*pg);
                     place(*rn, 0.f, ry, contentW, rowH);
+                    rn->setTransformOrigin(contentW * 0.5f, rowH * 0.5f);
                     rn->setOpacity(row.enabled ? 1.f : 0.42f);
                     if (isIn && regEnabled && row.enabled) {
                         originX = baseOx + pad;
                         originY = baseOy + clipTop + ry;
                         action(*rn, {0.f, 0.f, contentW, rowH}, row.act, cardR);
+                        regions.back().pressNode = rn;
                     } else if (isOut && !reduce && flash == row.act && elapsed(flashStart) < clickFlashDuration) {
                         OutFlash of;
                         of.pulse.mount(*rn, look, cardR);
@@ -2247,7 +2273,10 @@ class Flyout final : public Surface {
                     auto *cardNode = child<Node>(*rowRoot);
                     cardNode->setZIndex(1);
                     place(*cardNode, 0.f, 0.f, bodyW, mainH);
-                    auto *cardBg = box(*cardNode, look.face, cardR);
+                    cardNode->setTransformOrigin(bodyW * 0.5f, mainH * 0.5f);
+                    const bool isChoiceKind = (spec.kind == WidgetControlSpec::Kind::Choice);
+                    const float rowR = isChoiceKind ? choiceRadius : cardR;
+                    auto *cardBg = box(*cardNode, isChoiceKind ? look.controlSurface : look.face, rowR);
                     place(*cardBg, 0.f, 0.f, bodyW, mainH);
                     live.cardBg = cardBg;
 
@@ -2267,6 +2296,7 @@ class Flyout final : public Surface {
                             originY = baseOy + clipTop + y;
                             action(*cardNode, {0.f, 0.f, bodyW, mainH},
                                    {Action::CtxSettingToggle, 0, Audio::Output, 0, string(spec.settingKey)}, cardR);
+                            regions.back().pressNode = cardNode;
                             regions.back().toggleSw = sw;
                             regions.back().toggleX = swX;
                             regions.back().toggleY = swY;
@@ -2277,44 +2307,26 @@ class Flyout final : public Surface {
                                               spec.from, spec.to);
                         live.sliderVal = val;
                         live.isDefault = (val == spec.defaultInt);
-                        const float trackW = min(240.f, floor(innerW * 0.55f));
-                        const float labelMaxW = max(1.f, innerW - trackW - 8.f);
-                        auto *lbl = label(*cardNode, spec.label, 11.f, look.inactive, FontWeight::Normal);
-                        lbl->setMaxWidth(labelMaxW);
-                        alignText(r, *lbl, innerPad, 17.f);
-                        auto *valLbl = label(*cardNode, to_string(val) + string(spec.suffix), 14.f, inkColor,
-                                             FontWeight::SemiBold);
-                        valLbl->setMaxWidth(labelMaxW);
-                        alignText(r, *valLbl, innerPad, 35.f);
-                        const float tx = bodyW - innerPad - trackW;
-                        const float ty = 11.f;
-                        auto *track = child<Node>(*cardNode);
-                        place(*track, tx, ty, trackW, 30.f);
-                        track->setTransformOrigin(trackW * 0.5f, 15.f);
-                        place(*box(*track, look.track, 4.f), 0.f, 0.f, trackW, 30.f);
-                        constexpr float rangePad = 8.f;
-                        const float usable = max(0.f, trackW - 2.f * rangePad);
                         const float frac = spec.to > spec.from
                                                ? float(val - spec.from) / float(spec.to - spec.from)
                                                : 0.f;
-                        const float fillW = rangePad + clamp(frac, 0.f, 1.f) * usable;
-                        auto *fill = box(*track, accent, 4.f);
-                        place(*fill, 0.f, 0.f, fillW, 30.f);
-                        auto *thumb = box(*track, look.sliderThumb, 5.f);
-                        place(*thumb, clamp(fillW - 5.f, 0.f, max(0.f, trackW - 10.f)), 0.f, 10.f, 30.f);
-                        live.sliderTrack = track;
-                        live.sliderFill = fill;
-                        live.sliderThumb = thumb;
-                        live.sliderLbl = valLbl;
-                        live.sliderTrackW = trackW;
-                        live.sliderTick = {track, fill, val};
+                        auto built = ui_controls::buildSplitSliderRow(
+                            *cardNode, r, 0.f, 0.f, bodyW, spec.label, to_string(val) + string(spec.suffix), frac,
+                            look, host.config.monoFontFamily, false, true, false);
+                        live.sliderTrack = built.track;
+                        live.sliderFill = built.fill;
+                        live.sliderThumb = built.thumb;
+                        live.sliderLbl = built.valueLabel;
+                        live.sliderTrackW = built.layout.trackW;
+                        live.sliderTick = {built.track, built.fill, val};
                         if (isIn && regEnabled) {
                             originX = baseOx + pad;
                             originY = baseOy + clipTop + y;
-                            action(*cardNode, {tx, ty, trackW, 30.f},
+                            action(*cardNode,
+                                   {built.layout.trackX, built.layout.trackY, built.layout.trackW, built.layout.trackH},
                                    {Action::CtxSettingSlider, spec.from, Audio::Output, uint32_t(spec.to),
                                     string(spec.settingKey)},
-                                   4.f);
+                                   built.radius);
                         }
                     } else if (spec.kind == WidgetControlSpec::Kind::Swatch) {
                         const string cur = liveVal.is_string() ? liveVal.get<string>() : string(spec.defaultStr);
@@ -2359,48 +2371,50 @@ class Flyout final : public Surface {
                         live.isDefault = (cur == spec.defaultStr);
                         const bool open = ctxChoiceOpen[string(spec.settingKey)];
                         string curLabel = cur;
-                        for (const auto &opt : spec.options)
-                            if (opt.value == cur)
-                                curLabel = string(opt.label);
+                        int selIdx = -1;
+                        vector<ui_controls::DropdownOption> dOpts;
+                        dOpts.reserve(spec.options.size());
+                        for (size_t oi = 0; oi < spec.options.size(); ++oi) {
+                            dOpts.push_back({string(spec.options[oi].label), {}});
+                            if (spec.options[oi].value == cur) {
+                                curLabel = string(spec.options[oi].label);
+                                selIdx = int(oi);
+                            }
+                        }
                         if (open)
                             cardBg->setBorder(accent, 2.f);
                         auto *fl = label(*cardNode, spec.label, 11.f, look.inactive, FontWeight::Normal);
                         fl->setMaxWidth(bodyW - innerPad * 2.f - 22.f);
-                        alignText(r, *fl, innerPad, 16.f);
-                        auto *vl = label(*cardNode, curLabel, 13.f, inkColor, FontWeight::SemiBold);
+                        alignText(r, *fl, innerPad, 14.f);
+                        auto *vl = label(*cardNode, curLabel, 14.f, inkColor, FontWeight::SemiBold);
                         vl->setMaxWidth(bodyW - innerPad * 2.f - 22.f);
                         alignText(r, *vl, innerPad, 35.f);
                         live.choiceLbl = vl;
-                        drawIconSpec(*cardNode, r, open ? "lazer:chevron-up.svg" : "lazer:chevron-down.svg",
-                                     bodyW - innerPad - 8.f, 26.f, 16.f, look.inactive);
+                        svg(*cardNode, r, open ? "chevron-up.svg" : "chevron-down.svg", 16.f,
+                            open ? accent : look.inactive)
+                            ->setPosition(bodyW - 28.f, 18.f);
                         if (isIn && regEnabled) {
                             originX = baseOx + pad;
                             originY = baseOy + clipTop + y;
                             action(*cardNode, {0.f, 0.f, bodyW, mainH},
-                                   {Action::CtxSettingChoiceHead, 0, Audio::Output, 0, string(spec.settingKey)}, cardR);
+                                   {Action::CtxSettingChoiceHead, 0, Audio::Output, 0, string(spec.settingKey)},
+                                   choiceRadius);
+                            regions.back().pressNode = cardNode;
                         }
                         if (open) {
-                            const float listH = min(200.f, float(spec.options.size()) * 30.f + 18.f);
-                            auto *drop = box(*rowRoot, look.railInk, cardR);
-                            drop->setBorder(accent, 2.f);
-                            drop->setZIndex(2);
-                            place(*drop, 0.f, mainH + 5.f, bodyW, listH);
-                            for (size_t oi = 0; oi < spec.options.size(); ++oi) {
-                                const auto &opt = spec.options[oi];
-                                const float oy = 9.f + float(oi) * 30.f;
-                                const bool sel = (opt.value == cur);
-                                if (sel)
-                                    place(*box(*drop, accent, 5.f), 9.f, oy, bodyW - 18.f, 30.f);
-                                if (isIn && regEnabled) {
-                                    originX = baseOx + pad;
-                                    originY = baseOy + clipTop + y + mainH + 5.f;
-                                    action(*drop, {9.f, oy, bodyW - 18.f, 30.f},
-                                           {Action::CtxSettingChoiceOpt, int(oi), Audio::Output, 0,
+                            auto built = ui_controls::buildDropdownMenu(
+                                *rowRoot, r, 0.f, mainH + ui_controls::kDropdownGap, bodyW, dOpts, selIdx, 0, 1.f,
+                                look, false, "monospace", 2);
+                            if (built.menu && isIn && regEnabled) {
+                                originX = baseOx + pad;
+                                originY = baseOy + clipTop + y + mainH + ui_controls::kDropdownGap;
+                                for (const auto &it : built.items) {
+                                    action(*built.menu, {it.x, it.y, it.w, it.h},
+                                           {Action::CtxSettingChoiceOpt, it.index, Audio::Output, 0,
                                             string(spec.settingKey)},
-                                           5.f);
+                                           choiceRadius);
+                                    regions.back().hover->setFill(it.hoverColor);
                                 }
-                                line(*drop, r, opt.label, 24.f, oy + 15.f, bodyW - 48.f, 13.f,
-                                     sel ? FontWeight::SemiBold : FontWeight::Normal);
                             }
                         }
                     }
@@ -4223,6 +4237,7 @@ class Flyout final : public Surface {
                 const int next = clamp(a.id, 0, 2);
                 tabSlideSign = next >= audioTab ? 1.f : -1.f;
                 audioTab = next;
+                audioRouteStreamId = 0;
                 captureOutgoingTab = !reduce;
                 tabSlide.jump(reduce ? 1.f : 0.f);
                 tabSlide.target(1.f);
@@ -4256,9 +4271,15 @@ class Flyout final : public Surface {
                 refresh();
             }
             break;
+        case Action::StreamRouteToggle:
+            audioRouteStreamId = (audioRouteStreamId == a.device) ? 0 : a.device;
+            refresh();
+            break;
         case Action::StreamRoute:
+            audioRouteStreamId = 0;
             if (host.audio && a.device && a.id > 0)
                 host.audio->moveStream(a.device, uint32_t(a.id));
+            refresh();
             break;
         case Action::CtxPage:
             beginCtxPageSwap(a.key, float(a.id < 0 ? -1 : 1));

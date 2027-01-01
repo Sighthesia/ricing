@@ -29,6 +29,7 @@ class SystemPage {
 
     float build(Node &body, Renderer &r, float viewH, std::string_view foldedQuery);
     void clearOverlayNodes();
+    void onPrepareBegin(bool &moving, bool &needRebuild);
     void onAfterRebuild();
     void updateOverlays(float topChromeH, float viewH, bool &moving);
     void onSectionCollapsed(std::string_view secKey);
@@ -44,6 +45,7 @@ class SystemPage {
     void focusSection(std::string_view sectionKey);
 
     bool handlePointer(const PointerEvent &e, float contentX, float topChromeH, float viewH);
+    bool handleWheel(float delta, float sx, float sy, float contentX, float topChromeH);
     bool handleKey(const KeyboardEvent &e);
     void onPointerLeave();
 };

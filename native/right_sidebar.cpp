@@ -219,27 +219,9 @@ void RightSidebar::Impl::splitSliderRow(Node &parent, Renderer &r, float x, floa
 }
 
 void RightSidebar::Impl::toggleRow(Node &parent, Renderer &r, float x, float y, float w, string_view labelTxt,
-                                   bool checked, SAction act, bool enabled, SRegion::Layer layer) {
-    auto built = ui_controls::buildToggleCard(parent, r, x, y, w, labelTxt, {}, checked, look, enabled, false);
-    if (enabled) {
-        const float sx = originX, sy = originY;
-        originX += x;
-        originY += y;
-        addAction(*built.row, {0.f, 0.f, w, built.height}, std::move(act), built.radius, layer);
-        originX = sx;
-        originY = sy;
-        regions.back().pressNode = built.row;
-        regions.back().toggleSw = built.sw;
-        regions.back().toggleX = w - 12.f - ui_controls::kSwitchTrackW;
-        regions.back().toggleY = round((built.height - ui_controls::kSwitchTrackH) * 0.5f);
-        regions.back().toggleChecked = checked;
-    }
-}
-
-void RightSidebar::Impl::twoLineToggleRow(Node &parent, Renderer &r, float x, float y, float w, string_view titleTxt,
-                                          string_view subTxt, bool checked, SAction act, bool enabled,
-                                          SRegion::Layer layer) {
-    auto built = ui_controls::buildToggleCard(parent, r, x, y, w, titleTxt, subTxt, checked, look, enabled, false);
+                                   bool checked, SAction act, bool enabled, SRegion::Layer layer,
+                                   string_view subTxt) {
+    auto built = ui_controls::buildToggleCard(parent, r, x, y, w, labelTxt, subTxt, checked, look, enabled, false);
     if (enabled) {
         const float sx = originX, sy = originY;
         originX += x;
@@ -258,9 +240,8 @@ void RightSidebar::Impl::twoLineToggleRow(Node &parent, Renderer &r, float x, fl
 void RightSidebar::Impl::actionButton(Node &parent, Renderer &r, float x, float y, float w, string_view labelTxt,
                                       string_view iconSvg, SAction act, bool active, bool enabled, bool busy,
                                       bool danger, SRegion::Layer layer) {
-    const bool selected = active && act.type == SAction::ProfileMethodSet;
     auto built = ui_controls::buildActionButton(parent, r, x, y, w, labelTxt, iconSvg, look, active, enabled, busy,
-                                                danger, selected, false);
+                                                danger, false, false);
     if (built.spinner)
         shell->registerSpinner(built.spinner);
     if (enabled) {
@@ -657,6 +638,8 @@ float RightSidebar::Impl::buildImmediatePage(int idx, Node &body, Renderer &r, f
     buildOriginY = shell->topChromeHeight() - shell->scrollY();
     originY = buildOriginY;
     followBottom = 0.f;
+    audioMenuRect = {};
+    audioMenuCount = 0;
 
     float totalLen = 0.f;
     switch (idx) {
@@ -735,6 +718,8 @@ void RightSidebar::Impl::onAfterRebuild() {
         for (auto &reg : regions)
             if (reg.layer == SRegion::Content)
                 reg.rect.y += deltaY;
+        if (audioMenuRect.w > 0.f)
+            audioMenuRect.y += deltaY;
     }
     for (auto &old : previousRegions) {
         if (!old.level.current && !old.level.to && !old.slider.track)
@@ -810,6 +795,7 @@ void RightSidebar::Impl::onJumpToHit(const SearchHit &hit) {
 void RightSidebar::Impl::onPageSwitched(int /*oldPage*/, int newPage) {
     followingFold = FoldCount;
     closeDrawer();
+    audioDropdown.jumpClosed();
     setActiveField(TextField::None);
     resetWifiForms();
     clockInit = false;
@@ -817,6 +803,16 @@ void RightSidebar::Impl::onPageSwitched(int /*oldPage*/, int newPage) {
         host.audio = make_unique<Audio>();
     if (newPage == 4 && host.standalone)
         host.standalone->refreshBatteryDetails();
+}
+
+void RightSidebar::Impl::onSectionCollapsed(int pageIdx, string_view secKey) {
+    if (pageIdx == 1 && audioDropdown.isOpen()) {
+        if ((secKey == "apps" && audioDropdown.openId.starts_with("stream:")) ||
+            (secKey == "config" && audioDropdown.openId.starts_with("card:"))) {
+            audioDropdown.close(reduce);
+            shell->markDirty();
+        }
+    }
 }
 
 void RightSidebar::Impl::onOpen(int idx) {
@@ -827,6 +823,9 @@ void RightSidebar::Impl::onOpen(int idx) {
     drawerKind = SubDrawerKind::None;
     closingDrawerKind = SubDrawerKind::None;
     drawerT.jump(0.f);
+    audioDropdown.jumpClosed();
+    historySpanInit = false;
+    netMethodInit = false;
     activeField = TextField::None;
     resetWifiForms();
     clockInit = false;
@@ -840,6 +839,7 @@ void RightSidebar::Impl::onClose() {
     }
     dragAction.reset();
     pressed.reset();
+    audioDropdown.jumpClosed();
     activeField = TextField::None;
     resetWifiForms();
     releaseLegacyEditor();
@@ -847,13 +847,17 @@ void RightSidebar::Impl::onClose() {
 
 void RightSidebar::Impl::onPrepareBegin(bool &movingOut, bool &needRebuild) {
     moving = false;
+    if (audioDropdown.advance(reduce)) {
+        movingOut = true;
+        needRebuild = true;
+    }
     for (auto &slide : folds) {
         if (slide.current != slide.to) {
             movingOut |= slide.advance(slowMs, reduce, Ease::OutCubic);
             needRebuild = true;
         }
     }
-    for (auto *slide : {&profileSlide, &energySlide}) {
+    for (auto *slide : {&profileSlide, &energySlide, &historySpanSlide, &netMethodSlide}) {
         if (slide->current != slide->to) {
             movingOut |= slide->advance(barFillSettle, reduce);
             needRebuild = true;
@@ -1108,6 +1112,18 @@ bool RightSidebar::Impl::handlePointer(const PointerEvent &e, float contentX, fl
     const auto *h = hit(contentX, topChromeH);
     if (e.type == P::Button && e.button == BTN_LEFT) {
         if (e.pressed) {
+            if (audioDropdown.isOpen()) {
+                const bool onDrop = h && (h->action.type == SAction::AudioDropdownToggle ||
+                                          h->action.type == SAction::RouteSelect ||
+                                          h->action.type == SAction::CardProfileSelect);
+                const bool inMenu = audioMenuRect.contains(e.sx - contentX, e.sy);
+                if (!onDrop && !inMenu) {
+                    audioDropdown.close(reduce);
+                    pressed.reset();
+                    shell->markDirty();
+                    return true;
+                }
+            }
             if (h) {
                 pressed = h->action;
                 if (h->action.type == SAction::Volume || h->action.type == SAction::ChargeLimitSlider) {
@@ -1147,6 +1163,15 @@ bool RightSidebar::Impl::handleWheel(float delta, float sx, float sy, float cont
     px = sx;
     py = sy;
     followingFold = FoldCount;
+    if (audioDropdown.isOpen()) {
+        if (audioMenuRect.contains(sx - contentX, sy) && audioMenuCount > ui_controls::kDropdownMaxVisible) {
+            if (audioDropdown.scrollWheel(delta, audioMenuCount))
+                shell->markDirty();
+            return true;
+        }
+        audioDropdown.close(reduce);
+        shell->markDirty();
+    }
     const auto *h = hit(contentX, topChromeH);
     if (h && h->action.type == SAction::FocusField &&
         (TextField(h->action.id) == TextField::ChargeStart || TextField(h->action.id) == TextField::ChargeEnd)) {
@@ -1329,6 +1354,13 @@ void RightSidebar::Impl::exitInlineEditor() {
     setActiveField(TextField::None);
 }
 
+void RightSidebar::Impl::dismissDropdown() {
+    if (!audioDropdown.isOpen())
+        return;
+    audioDropdown.close(reduce);
+    shell->markDirty();
+}
+
 void RightSidebar::Impl::closeSubDrawerOrConfirm() {
     if (confirmDelete) {
         confirmDelete = false;
@@ -1383,24 +1415,28 @@ void RightSidebar::Impl::invoke(const SAction &a) {
         break;
     case SAction::Volume:
     case SAction::ChargeLimitSlider: break;
-    case SAction::OpenRouteDrawer:
-        routeStreamKind = a.kind;
-        routeStreamId = a.device;
-        routeStreamTitle = a.key;
-        openDrawer(SubDrawerKind::AudioRoute);
+    case SAction::AudioDropdownToggle: {
+        const int totalCount = atoi(a.extra.c_str());
+        audioDropdown.toggle(a.key, a.id, totalCount, reduce);
+        shell->markDirty();
         break;
+    }
     case SAction::RouteSelect:
-        if (host.audio) {
-            if (routeStreamKind == Audio::Stream)
-                host.audio->moveStream(routeStreamId, a.device);
-            else if (routeStreamKind == Audio::CaptureStream)
-                host.audio->moveCaptureStream(routeStreamId, a.device);
+        audioDropdown.close(reduce);
+        if (host.audio && a.id > 0) {
+            if (a.kind == Audio::Stream)
+                host.audio->moveStream(a.device, uint32_t(a.id));
+            else if (a.kind == Audio::CaptureStream)
+                host.audio->moveCaptureStream(a.device, uint32_t(a.id));
         }
-        closeDrawer();
+        shell->markDirty();
         break;
     case SAction::CardProfileSelect:
+        if (audioDropdown.isOpen())
+            audioDropdown.close(reduce);
         if (host.audio && !a.key.empty())
             host.audio->setCardProfile(a.device, a.key);
+        shell->markDirty();
         break;
     case SAction::WifiToggle:
         resetWifiForms();

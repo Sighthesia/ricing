@@ -140,7 +140,7 @@ enum class TextField {
     ChargeEnd,
 };
 
-enum class SubDrawerKind { None, AudioRoute, NetworkProfile, BluetoothDetail };
+enum class SubDrawerKind { None, NetworkProfile, BluetoothDetail };
 
 struct SAction {
     enum Type {
@@ -154,7 +154,7 @@ struct SAction {
         PortSelect,
         Mute,
         Volume,
-        OpenRouteDrawer,
+        AudioDropdownToggle,
         RouteSelect,
         CardProfileSelect,
         // Network
@@ -266,15 +266,6 @@ struct FlingCard {
     long long lastUs = 0;
     bool fromClearAll = false;
 };
-
-struct RollDigit {
-    Node *strip = nullptr;
-    float digitH = 30.f;
-    int target = 0;
-    float current = 0.f, from = 0.f;
-    long long start = 0;
-    bool active = false;
-};
 } // namespace sidebar
 
 struct RightSidebar::Impl : sidebar::SidebarDelegate, TextInputClient {
@@ -293,7 +284,6 @@ struct RightSidebar::Impl : sidebar::SidebarDelegate, TextInputClient {
     using SRegion = sidebar::SRegion;
     using SectionBuild = sidebar::SectionBuild;
     using FlingCard = sidebar::FlingCard;
-    using RollDigit = sidebar::RollDigit;
     using TextField = sidebar::TextField;
     using SubDrawerKind = sidebar::SubDrawerKind;
 
@@ -342,9 +332,11 @@ struct RightSidebar::Impl : sidebar::SidebarDelegate, TextInputClient {
     Tween drawerT{};
     lazer::LazerScroll drawerScrollT{};
     float drawerMaxScroll = 0.f;
-    Audio::Kind routeStreamKind = Audio::Stream;
-    uint32_t routeStreamId = 0;
-    string routeStreamTitle;
+
+    // Canonical inline dropdown state (audio stream routes & sound card profiles).
+    ui_controls::InlineDropdownState audioDropdown{};
+    SRect audioMenuRect{};
+    int audioMenuCount = 0;
 
     bool profileChanged() const;
     bool confirmDelete = false, addUrlOpen = false, remoteEvent = false;
@@ -362,8 +354,10 @@ struct RightSidebar::Impl : sidebar::SidebarDelegate, TextInputClient {
     string hiddenSsid, hiddenPassword;
     string chargeStartInput = "22:00", chargeEndInput = "05:30";
     string powerError;
-    Tween profileSlide, energySlide;
+    Tween profileSlide, energySlide, historySpanSlide, netMethodSlide;
     bool modeInit = false;
+    bool historySpanInit = false;
+    bool netMethodInit = false;
 
     // Calendar state.
     int viewYear = 0, viewMonth = 0;
@@ -449,10 +443,8 @@ struct RightSidebar::Impl : sidebar::SidebarDelegate, TextInputClient {
                         string_view valueTxt, float frac, SAction act, int sliderVal, bool muted = false,
                         bool enabled = true, SRegion::Layer layer = SRegion::Content);
     void toggleRow(Node &parent, Renderer &r, float x, float y, float w, string_view labelTxt, bool checked,
-                   SAction act, bool enabled = true, SRegion::Layer layer = SRegion::Content);
-    void twoLineToggleRow(Node &parent, Renderer &r, float x, float y, float w, string_view titleTxt,
-                          string_view subTxt, bool checked, SAction act, bool enabled = true,
-                          SRegion::Layer layer = SRegion::Content);
+                   SAction act, bool enabled = true, SRegion::Layer layer = SRegion::Content,
+                   string_view subTxt = {});
     void actionButton(Node &parent, Renderer &r, float x, float y, float w, string_view labelTxt,
                       string_view iconSvg, SAction act, bool active = false, bool enabled = true, bool busy = false,
                       bool danger = false, SRegion::Layer layer = SRegion::Content);
@@ -473,7 +465,6 @@ struct RightSidebar::Impl : sidebar::SidebarDelegate, TextInputClient {
     float buildBattery(Node &body, Renderer &r, float viewH, string_view filterQuery);
     float buildCalendar(Node &body, Renderer &r, float viewH, string_view filterQuery);
     void buildSubDrawer(Node &contentNode, Renderer &r, float topChromeH, float viewH);
-    float buildAudioRouteDrawer(Node &body, Renderer &r, float w);
     float buildNetProfileDrawer(Node &body, Renderer &r, float w);
     float buildBtDetailDrawer(Node &body, Renderer &r, float w);
 
@@ -528,6 +519,7 @@ struct RightSidebar::Impl : sidebar::SidebarDelegate, TextInputClient {
     void onSearchQueryChanged(string_view foldedQuery) override;
     void onJumpToHit(const sidebar::SearchHit &hit) override;
     void onPageSwitched(int oldPage, int newPage) override;
+    void onSectionCollapsed(int pageIdx, string_view secKey) override;
     void onOpen(int idx) override;
     void onClose() override;
     void onLookChanged(const sidebar::SidebarColors &c) override;
@@ -539,10 +531,12 @@ struct RightSidebar::Impl : sidebar::SidebarDelegate, TextInputClient {
     bool handleKey(const KeyboardEvent &e) override;
     void onPointerLeave() override;
     bool hasInlineEditor() const override { return activeField != TextField::None; }
+    bool hasDropdownOpen() const override { return audioDropdown.isOpen(); }
     bool hasSubDrawerOrConfirmOpen() const override {
         return confirmDelete || drawerKind != SubDrawerKind::None;
     }
     void exitInlineEditor() override;
+    void dismissDropdown() override;
     void closeSubDrawerOrConfirm() override;
     void releaseLegacyEditor() override;
     long long extraDue() const override;

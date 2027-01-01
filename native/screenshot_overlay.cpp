@@ -6,6 +6,7 @@
 #include "cursor-shape-v1-client-protocol.h"
 #include "render/core/texture_manager.h"
 #include "ui/controls/glyph.h"
+#include "ui_controls.h"
 #include "xdg-shell-client-protocol.h"
 
 #include <algorithm>
@@ -2611,11 +2612,12 @@ enum OcrBtnId : int {
     OcrSave = 3,
     OcrOpenUrl = 4,
     OcrRecapture = 5,
-    OcrLangCycle = 6,
+    OcrLangToggle = 6,
     OcrPsmAuto = 10,
     OcrPsmBlock = 11,
     OcrPsmLine = 12,
     OcrPsmSparse = 13,
+    OcrLangOptBase = 100,
 };
 
 uint32_t hitTestResizeEdges(float px, float py, float sw, float sh) {
@@ -2692,6 +2694,9 @@ struct OcrResultOverlay::Impl {
     float textBoxX = 0.f, textBoxY = 0.f, textBoxW = 508.f, textBoxH = 220.f;
     int hoveredBtn = 0;
     bool hoveredHeader = false;
+    bool langDropOpen = false;
+    int langDropFirst = 0;
+    float langDropX = 0.f, langDropY = 0.f, langDropW = 0.f, langDropH = 0.f;
     vector<HitBtn> hits;
 
     unique_ptr<FloatingToplevelSurface> surface;
@@ -2741,20 +2746,49 @@ struct OcrResultOverlay::Impl {
         }
     }
 
-    void cycleLanguage() {
-        vector<string> choices = {"auto"};
+    vector<string> langChoices() const {
+        vector<string> choices;
+        choices.reserve(availableLangs.size() + 2);
+        choices.emplace_back("auto");
         const bool hasChi = ranges::find(availableLangs, "chi_sim") != availableLangs.end();
         const bool hasEng = ranges::find(availableLangs, "eng") != availableLangs.end();
         if (hasChi && hasEng)
-            choices.push_back("chi_sim+eng");
+            choices.emplace_back("chi_sim+eng");
         for (const auto &l : availableLangs)
             if (ranges::find(choices, l) == choices.end())
                 choices.push_back(l);
+        return choices;
+    }
+
+    void toggleLangDropdown() {
+        const auto choices = langChoices();
         if (choices.size() <= 1)
             return;
+        if (langDropOpen) {
+            langDropOpen = false;
+            requestRedraw();
+            return;
+        }
         auto it = ranges::find(choices, activeLang);
-        size_t idx = (it == choices.end()) ? 0 : static_cast<size_t>(it - choices.begin());
-        activeLang = choices[(idx + 1) % choices.size()];
+        const int selIdx = (it == choices.end()) ? 0 : int(it - choices.begin());
+        const int vis = min(ui_controls::kDropdownMaxVisible, int(choices.size()));
+        langDropFirst = clamp(selIdx - vis / 2, 0, max(0, int(choices.size()) - vis));
+        langDropOpen = true;
+        requestRedraw();
+    }
+
+    void selectLanguageIndex(int idx) {
+        langDropOpen = false;
+        const auto choices = langChoices();
+        if (idx < 0 || idx >= int(choices.size())) {
+            requestRedraw();
+            return;
+        }
+        if (choices[size_t(idx)] == activeLang) {
+            requestRedraw();
+            return;
+        }
+        activeLang = choices[size_t(idx)];
         loading = true;
         scrollY = 0.f;
         requestRedraw();
@@ -2795,13 +2829,14 @@ struct OcrResultOverlay::Impl {
                 DeferredCall::callLater([fn = std::move(fn)] { fn(); });
             break;
         }
-        case OcrLangCycle:
-            cycleLanguage();
+        case OcrLangToggle:
+            toggleLangDropdown();
             break;
         case OcrPsmAuto:
         case OcrPsmBlock:
         case OcrPsmLine:
         case OcrPsmSparse: {
+            langDropOpen = false;
             const char *psm = id == OcrPsmBlock ? "6" : id == OcrPsmLine ? "7" : id == OcrPsmSparse ? "11" : "auto";
             activePsm = psm;
             loading = true;
@@ -2812,6 +2847,8 @@ struct OcrResultOverlay::Impl {
             break;
         }
         default:
+            if (id >= OcrLangOptBase)
+                selectLanguageIndex(id - OcrLangOptBase);
             break;
         }
     }
@@ -2882,7 +2919,6 @@ struct OcrResultOverlay::Impl {
 
         // Close button (SVG close.svg + actionHoverVeil).
         const Color aVeil = actionHoverVeil(look);
-        const Color pVeil = primaryHoverVeil(look);
         const bool closeHov = hoveredBtn == OcrClose;
         auto *closeBtn = box(*hdr, closeHov ? aVeil : transparent, 4.f);
         place(*closeBtn, sw - 40.f, 8.f, 32.f, 32.f);
@@ -2929,18 +2965,14 @@ struct OcrResultOverlay::Impl {
             y += previewH + 10.f;
         }
 
-        // Optional hint or error banner.
+        // Optional hint or error banner (shared StatusBanner).
         if (hasBanner) {
             const bool isErr = !result.ok;
-            const Color tone = isErr ? look.error : look.warning;
-            const Color banBg = isErr ? dangerSurface(look) : blendColor(look.controlSurface, look.warning, 0.12f);
-            auto *ban = box(*card, banBg, cardRadius);
-            place(*ban, pad, y, textBoxW, bannerH);
-            place(*box(*ban, tone, 1.f), 0.f, 6.f, 3.f, max(1.f, bannerH - 12.f));
-            auto *bl = label(*ban, isErr ? result.error : result.hint, 12.f, tone, FontWeight::Medium);
-            bl->setMaxWidth(textBoxW - 22.f);
-            alignText(r, *bl, 12.f, bannerH * 0.5f);
-            y += bannerH + 8.f;
+            auto ban = ui_controls::buildStatusBanner(
+                *card, r, pad, y, textBoxW,
+                isErr ? ui_controls::BannerTone::Error : ui_controls::BannerTone::Warning,
+                isErr ? result.error : result.hint, {}, look);
+            y += ban.height + 8.f;
         }
 
         // Scrollable recognized text well (borderless inputWellSurface + Lazer pill scrollbar).
@@ -2970,86 +3002,119 @@ struct OcrResultOverlay::Impl {
 
         y += textBoxH + 10.f;
 
-        // Quick retry row (PSM pills + language toggle).
-        auto *retryLbl = label(*card, "版面模式", 11.f, look.muted);
+        // Quick retry row (generalized N-way SegmentedBar for PSM + canonical language dropdown trigger).
+        const float retryRowY = y;
+        auto *retryLbl = label(*card, "版面", 11.f, look.muted);
         alignText(r, *retryLbl, pad, y + 15.f);
-        float px = pad + 60.f;
-        struct PsmSpec {
-            int id;
-            const char *code;
-            const char *title;
-        };
-        static constexpr array<PsmSpec, 4> kPsms{{
-            {OcrPsmAuto, "auto", "自动"},
-            {OcrPsmBlock, "6", "段落"},
-            {OcrPsmLine, "7", "单行"},
-            {OcrPsmSparse, "11", "稀疏"},
+        static constexpr array<pair<const char *, const char *>, 4> kPsmOpts = {{
+            {"auto", "自动"},
+            {"6", "段落"},
+            {"7", "单行"},
+            {"11", "稀疏"},
         }};
-        const Color actBase = actionSurface(look);
-        const Color actHov = blendColor(actBase, withAlpha(aVeil, 1.f), aVeil.a);
-        const Color selHov = blendColor(look.selectedFill, withAlpha(aVeil, 1.f), aVeil.a);
-        const Color priHov = blendColor(look.accent, withAlpha(pVeil, 1.f), pVeil.a);
-        for (const auto &ps : kPsms) {
-            const bool activePill = activePsm == ps.code;
-            const bool hov = hoveredBtn == ps.id;
-            const float pw = 48.f;
-            const Color bg = activePill ? (hov ? selHov : look.selectedFill) : (hov ? actHov : actBase);
-            const Color fg = activePill ? look.ink : look.muted;
-            auto *pill = box(*card, bg, choiceRadius);
-            place(*pill, round(px), round(y + 2.f), pw, 26.f);
-            auto *pl = label(*pill, ps.title, 11.f, fg, activePill ? FontWeight::Bold : FontWeight::Normal);
-            alignText(r, *pl, pw * 0.5f, 13.f, true);
-            hits.push_back({px, y + 2.f, pw, 26.f, ps.id});
-            px += pw + 6.f;
+        static constexpr array<int, 4> kPsmIds = {OcrPsmAuto, OcrPsmBlock, OcrPsmLine, OcrPsmSparse};
+        int activePsmIdx = 0;
+        for (int i = 0; i < 4; ++i)
+            if (activePsm == kPsmOpts[size_t(i)].first)
+                activePsmIdx = i;
+
+        const float segX = pad + 34.f;
+        const float segW = min(216.f, max(148.f, textBoxW - 178.f));
+        auto psmSeg = ui_controls::buildSegmentedBar(*card, r, segX, round(y + 1.f), segW, kPsmOpts,
+                                                     float(activePsmIdx), look, !loading, true, false, false,
+                                                     "monospace", 28.f);
+        for (size_t i = 0; i < psmSeg.items.size(); ++i) {
+            const auto &it = psmSeg.items[i];
+            if (hoveredBtn == kPsmIds[i] && !it.selected) {
+                auto *hv = box(*card, it.hoverColor, it.radius);
+                place(*hv, it.x, it.y, it.w, it.h);
+            }
+            hits.push_back({it.x, it.y, it.w, it.h, kPsmIds[i]});
         }
 
-        // Language cycle button on right side of retry row.
-        const string langTxt = "语言: " + (activeLang.empty() ? string("auto") : activeLang);
-        auto *langMeasure = label(*card, langTxt, 11.f, look.ink, FontWeight::SemiBold);
-        langMeasure->measure(r);
-        const float lw = min(170.f, langMeasure->width() + 24.f);
-        const float lx = sw - pad - lw;
-        if (lx >= px + 6.f) {
-            const bool langHov = hoveredBtn == OcrLangCycle;
-            auto *langBtn = box(*card, langHov ? actHov : actBase, choiceRadius);
-            place(*langBtn, round(lx), round(y + 2.f), round(lw), 26.f);
-            langMeasure->setPosition(round(lx + 12.f), round(y + 2.f + (26.f - langMeasure->height()) * 0.5f));
-            langMeasure->setZIndex(2);
-            hits.push_back({lx, y + 2.f, lw, 26.f, OcrLangCycle});
-        } else {
-            langMeasure->setVisible(false);
-        }
+        // Canonical language dropdown trigger (never hidden on narrow windows).
+        const auto langs = langChoices();
+        const string langTxt = "语言 · " + (activeLang.empty() ? string("auto") : activeLang);
+        const float lx = segX + segW + 8.f;
+        const float lw = max(92.f, sw - pad - lx);
+        const bool langHov = hoveredBtn == OcrLangToggle || langDropOpen;
+        const Color actBase = actionSurface(look);
+        const Color actHov = compositeVeil(actBase, aVeil);
+        auto *langBtn = box(*card, langHov ? actHov : actBase, choiceRadius);
+        place(*langBtn, round(lx), round(y + 1.f), round(lw), 28.f);
+        if (langDropOpen)
+            langBtn->setBorder(look.accent, 1.5f);
+        auto *langLbl = label(*langBtn, langTxt, 11.f, look.ink, FontWeight::SemiBold);
+        langLbl->setMaxWidth(max(24.f, lw - 28.f));
+        alignText(r, *langLbl, 10.f, 14.f);
+        svg(*langBtn, r, langDropOpen ? "chevron-up.svg" : "chevron-down.svg", 12.f,
+            langDropOpen ? look.accent : look.inactive)
+            ->setPosition(round(lw - 18.f), 8.f);
+        hits.push_back({lx, y + 1.f, lw, 28.f, OcrLangToggle});
 
         y += retryH + 6.f;
 
-        // Footer actions (aligned with ui_controls::buildActionButton).
+        // Footer actions (reusing canonical ui_controls::buildActionButton + native SVGs).
         float fx = pad;
-        auto addFooterBtn = [&](int id, const char *glyph, const char *text, bool primary, bool disabled, float w) {
+        auto addFooterBtn = [&](int id, const char *iconRel, const char *text, bool primary, bool disabled, float w) {
             if (fx + w > sw - pad + 2.f)
                 return;
-            const bool hov = !disabled && hoveredBtn == id;
-            const Color bg = primary ? (hov ? priHov : look.accent) : (hov ? actHov : actBase);
-            const Color fg = primary ? look.onPrimary : (disabled ? look.muted : look.ink);
-            auto *b = box(*card, bg, choiceRadius);
-            if (disabled)
-                b->setOpacity(kDisabledButtonOpacity);
-            place(*b, round(fx), round(y), round(w), 36.f);
-            auto *g = glyphIcon(*b, glyph, 14.f, fg);
-            g->measure(r);
-            g->setPosition(11.f, round((36.f - g->height()) * 0.5f));
-            auto *tl = label(*b, text, 12.f, fg, FontWeight::Bold);
-            alignText(r, *tl, 31.f, 18.f);
+            auto built = ui_controls::buildActionButton(*card, r, round(fx), round(y), round(w), text, iconRel, look,
+                                                        primary, !disabled, false, false, false, true);
+            if (!disabled && hoveredBtn == id && built.row) {
+                auto *hv = box(*built.row, built.hoverColor, built.radius);
+                place(*hv, 0.f, 0.f, round(w), built.height);
+                hv->setZIndex(4);
+            }
             if (!disabled)
-                hits.push_back({fx, y, w, 36.f, id});
+                hits.push_back({fx, y, w, built.height, id});
             fx += w + 8.f;
         };
 
         const bool canCopy = !loading && result.ok && !result.text.empty();
-        addFooterBtn(OcrCopy, "copy", copiedFlash ? "已复制" : "复制文字", true, !canCopy, 104.f);
-        addFooterBtn(OcrSave, "device-floppy", "保存截图", false, false, 98.f);
+        addFooterBtn(OcrCopy, "icons/clipboard.svg", copiedFlash ? "已复制" : "复制文字", true, !canCopy, 104.f);
+        addFooterBtn(OcrSave, "icons/folder.svg", "保存截图", false, false, 98.f);
         if (!loading && result.ok && !result.detectedUrl.empty())
-            addFooterBtn(OcrOpenUrl, "external-link", "打开链接", false, false, 98.f);
-        addFooterBtn(OcrRecapture, "crop", "重新选区", false, false, 98.f);
+            addFooterBtn(OcrOpenUrl, "icons/globe.svg", "打开链接", false, false, 98.f);
+        addFooterBtn(OcrRecapture, "icons/screenshot.svg", "重新选区", false, false, 98.f);
+
+        // Open canonical language dropdown menu anchored above retry row so it stays inside window bounds.
+        langDropW = langDropH = 0.f;
+        if (langDropOpen && langs.size() > 1) {
+            vector<ui_controls::DropdownOption> dOpts;
+            dOpts.reserve(langs.size());
+            int selIdx = 0;
+            for (size_t i = 0; i < langs.size(); ++i) {
+                dOpts.push_back({langs[i], {}});
+                if (langs[i] == activeLang)
+                    selIdx = int(i);
+            }
+            const float mw = clamp(max(lw, 176.f), 148.f, textBoxW);
+            const float mh = ui_controls::dropdownFullHeight(int(dOpts.size()));
+            const float mx = clamp(sw - pad - mw, pad, max(pad, sw - pad - mw));
+            const float my = max(headerH + 8.f, retryRowY - mh - 4.f);
+            langDropX = mx;
+            langDropY = my;
+            langDropW = mw;
+            langDropH = mh;
+            auto built = ui_controls::buildDropdownMenu(*card, r, round(mx), round(my), round(mw), dOpts, selIdx,
+                                                        langDropFirst, 1.f, look, true, "monospace", 25);
+            if (built.menu) {
+                // Prepend dropdown option hits so they take priority over underlying controls.
+                vector<HitBtn> dropHits;
+                dropHits.reserve(built.items.size());
+                for (const auto &it : built.items) {
+                    const int optId = OcrLangOptBase + it.index;
+                    if (hoveredBtn == optId) {
+                        auto *hv = box(*built.menu, it.hoverColor, choiceRadius);
+                        place(*hv, it.x, it.y, it.w, it.h);
+                        hv->setZIndex(4);
+                    }
+                    dropHits.push_back({mx + it.x, my + it.y, it.w, it.h, optId});
+                }
+                hits.insert(hits.begin(), dropHits.begin(), dropHits.end());
+            }
+        }
 
         surface->setSceneRoot(root.get());
     }
@@ -3073,6 +3138,17 @@ struct OcrResultOverlay::Impl {
             return true;
         }
         if (e.type == PointerEvent::Type::Axis) {
+            if (langDropOpen && langDropW > 0.f && px >= langDropX && px < langDropX + langDropW && py >= langDropY &&
+                py < langDropY + langDropH) {
+                const int total = int(langChoices().size());
+                if (total > ui_controls::kDropdownMaxVisible) {
+                    const float delta = e.axisDiscrete != 0 ? float(e.axisDiscrete) : float(e.axisValue);
+                    langDropFirst = clamp(langDropFirst + (delta < 0.f ? -1 : 1), 0,
+                                          max(0, total - ui_controls::kDropdownMaxVisible));
+                    requestRedraw();
+                }
+                return true;
+            }
             if (maxScrollY > 0.f && px >= textBoxX && px < textBoxX + textBoxW && py >= textBoxY &&
                 py < textBoxY + textBoxH) {
                 const float delta = e.axisDiscrete != 0 ? float(e.axisDiscrete) * 32.f : float(e.axisValue) * 2.5f;
@@ -3110,6 +3186,11 @@ struct OcrResultOverlay::Impl {
                     return true;
                 }
             }
+            if (langDropOpen) {
+                langDropOpen = false;
+                requestRedraw();
+                return true;
+            }
             const uint32_t serial = e.serial != 0 ? e.serial : wayland.lastInputSerial();
             const uint32_t edges = hitTestResizeEdges(px, py, winW, winH);
             if (edges != XDG_TOPLEVEL_RESIZE_EDGE_NONE) {
@@ -3144,6 +3225,11 @@ struct OcrResultOverlay::Impl {
             return true;
         const bool ctrl = (e.modifiers & KeyMod::Ctrl) != 0;
         if (!e.repeat && e.sym == XKB_KEY_Escape) {
+            if (langDropOpen) {
+                langDropOpen = false;
+                requestRedraw();
+                return true;
+            }
             closeDeferred(true);
             return true;
         }

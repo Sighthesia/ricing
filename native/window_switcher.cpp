@@ -170,7 +170,7 @@ struct CachedThumb {
 
 constexpr float kPadX = 12.f;
 constexpr float kPadY = 12.f;
-constexpr float kHeaderH = 44.f;
+constexpr float kHeaderH = lazer::sectionHeaderH;
 constexpr float kFooterH = 38.f;
 constexpr float kSelSlideMs = lazer::medium;
 constexpr float kThumbFadeMs = lazer::medium;

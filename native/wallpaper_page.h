@@ -10,10 +10,10 @@ namespace sidebar {
 // Retained-node, virtualized Wallpaper selector & switcher page for LeftSidebar.
 // Hosts three collapsible, drag-reorderable sections synced with the left rail:
 //   - "switcher": current wallpaper hero preview, prev/random/next bar, file/dir
-//     pickers, display mode strip, auto-cycle timer, and settings jump link.
+//     pickers, canonical display-mode & auto-cycle dropdowns, and cycle order.
 //   - "favorites": 2-column thumbnail grid of starred wallpapers.
-//   - "library": directory toolbar (sort, recursive, orientation filter, refresh)
-//     and virtualized 2-column thumbnail grid with click-origin circular reveal.
+//   - "library": directory toolbar (sort dropdown, recursive toggle, orientation
+//     segmented bar, refresh) and virtualized 2-column thumbnail grid.
 class WallpaperPage {
     struct Impl;
     std::unique_ptr<Impl> d;
@@ -33,10 +33,14 @@ class WallpaperPage {
     void onLookChanged(const SidebarColors &colors);
     void onOpen();
     void onClose();
+    void onSectionCollapsed(std::string_view secKey);
+    bool hasDropdownOpen() const;
+    void dismissDropdown();
     void focusWallpaperPath(std::string_view path);
     std::vector<SearchHit> searchHits(std::string_view foldedQuery) const;
 
     bool handlePointer(const PointerEvent &e, float contentX, float topChromeH, float viewH);
+    bool handleWheel(float delta, float sx, float sy, float contentX, float topChromeH);
     bool handleKey(const KeyboardEvent &e);
     void onPointerLeave();
 };
