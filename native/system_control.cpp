@@ -323,6 +323,8 @@ void parseInputKdlText(const string &text, NiriInputState &st) {
                 st.touchpadNaturalScroll = true;
             else if (line == "dwt")
                 st.touchpadDwt = true;
+            else if (line == "disabled-on-external-mouse")
+                st.touchpadDisabledOnExternalMouse = true;
             else if (sscanf(line.c_str(), "accel-speed %lf", &dv) == 1)
                 st.touchpadAccelSpeed = clamp(dv, -1.0, 1.0);
             else if (line.find("accel-profile") == 0) {
@@ -834,6 +836,7 @@ void SystemControlService::loadNiriSettings(SystemSnapshot &snap) {
             snap.input.touchpadTap = false;
             snap.input.touchpadNaturalScroll = false;
             snap.input.touchpadDwt = false;
+            snap.input.touchpadDisabledOnExternalMouse = false;
         }
         if (managedText.find("mouse {") != string::npos)
             snap.input.mouseNaturalScroll = false;
@@ -1215,6 +1218,8 @@ bool SystemControlService::writeManagedNiriKdl(const NiriInputState &in, const N
         ss << "        natural-scroll\n";
     if (in.touchpadDwt)
         ss << "        dwt\n";
+    if (in.touchpadDisabledOnExternalMouse)
+        ss << "        disabled-on-external-mouse\n";
     ss << "        accel-speed " << formatDoubleCompact(in.touchpadAccelSpeed) << "\n";
     ss << "        accel-profile \"" << (in.touchpadAccelProfile == "flat" ? "flat" : "adaptive") << "\"\n";
     ss << "    }\n";

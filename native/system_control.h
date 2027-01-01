@@ -70,6 +70,7 @@ struct NiriInputState {
     bool touchpadTap = true;
     bool touchpadNaturalScroll = true;
     bool touchpadDwt = false;
+    bool touchpadDisabledOnExternalMouse = false;
     double touchpadAccelSpeed = 0.0;
     std::string touchpadAccelProfile = "adaptive";
     bool mouseNaturalScroll = false;

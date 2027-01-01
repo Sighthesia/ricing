@@ -698,6 +698,8 @@ struct SystemPage::Impl {
                            {HitAction::InputToggle, "touchpadNaturalScroll"});
         cy = drawToggleRow(*sb.body, r, cy, w, "打字时禁用触控板", "", in.touchpadDwt,
                            {HitAction::InputToggle, "touchpadDwt"});
+        cy = drawToggleRow(*sb.body, r, cy, w, "插入鼠标时禁用触控板", "", in.touchpadDisabledOnExternalMouse,
+                           {HitAction::InputToggle, "touchpadDisabledOnExternalMouse"});
         cy = drawSliderRow(*sb.body, r, cy, w, "touchpadAccel", {}, "触控板灵敏度", in.touchpadAccelSpeed,
                            fmtDouble(in.touchpadAccelSpeed, 1));
         {
@@ -1199,6 +1201,8 @@ struct SystemPage::Impl {
                 next.touchpadNaturalScroll = !next.touchpadNaturalScroll;
             else if (a.key == "touchpadDwt")
                 next.touchpadDwt = !next.touchpadDwt;
+            else if (a.key == "touchpadDisabledOnExternalMouse")
+                next.touchpadDisabledOnExternalMouse = !next.touchpadDisabledOnExternalMouse;
             else if (a.key == "mouseNaturalScroll")
                 next.mouseNaturalScroll = !next.mouseNaturalScroll;
             s->updateInput(next);
