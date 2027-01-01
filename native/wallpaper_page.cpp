@@ -259,7 +259,6 @@ struct WallpaperPage::Impl {
     Image *heroImage = nullptr;
     Image *heroEmptyIcon = nullptr;
     Label *heroEmptyLbl = nullptr;
-    Box *heroIndexPill = nullptr;
     Label *heroIndexLbl = nullptr;
     StarOverlayBtn heroFav{};
     Label *heroTitle = nullptr;
@@ -274,7 +273,6 @@ struct WallpaperPage::Impl {
     ui_controls::RetainedSegmentedStrip orderStrip{};
 
     Box *errorBanner = nullptr;
-    Box *errorStripe = nullptr;
     Label *errorLbl = nullptr;
 
     // --- Section 1: Favorites ---
@@ -500,7 +498,6 @@ struct WallpaperPage::Impl {
         orderStrip.recolor(look);
 
         errorBanner->setFill(dangerSurface(look));
-        errorStripe->setFill(look.error);
         errorLbl->setColor(look.error);
 
         favEmptyCard->setFill(cardBg);
@@ -650,9 +647,8 @@ struct WallpaperPage::Impl {
         heroEmptyLbl = label(*heroCard, "未设置壁纸", 12.f, secondary);
         heroEmptyLbl->setZIndex(3);
 
-        heroIndexPill = box(*heroCard, rgba(0.f, 0.f, 0.f, 0.54f), 4.f);
-        heroIndexPill->setZIndex(4);
-        heroIndexLbl = label(*heroIndexPill, "", 11.f, hex("#FFFFFF"), FontWeight::SemiBold);
+        heroIndexLbl = label(*heroCard, "", 11.f, hex("#FFFFFF"), FontWeight::Medium);
+        heroIndexLbl->setZIndex(4);
         heroIndexLbl->setFontFamily(ui_controls::resolvedMonoFont(controls.config.monoFontFamily));
 
         heroFav.mount(*heroCard, r, 15.f, look, 5);
@@ -678,8 +674,6 @@ struct WallpaperPage::Impl {
         errorBanner = box(b0, dangerSurface(look), cardRadius);
         errorBanner->setZIndex(2);
         errorBanner->setVisible(false);
-        errorStripe = box(*errorBanner, look.error, 1.f);
-        errorStripe->setZIndex(2);
         errorLbl = label(*errorBanner, "", 12.f, look.error, FontWeight::Medium);
 
         // --- Mount Section 1 (Favorites) ---
@@ -1103,15 +1097,15 @@ struct WallpaperPage::Impl {
             alignText(r, *heroEmptyLbl, kBodyW * 0.5f, kHeroH * 0.5f + 12.f, true);
         }
 
-        if (curIdx >= 0 && totalCount > 0) {
-            heroIndexPill->setVisible(true);
+        const bool showIndex = hasImg && curIdx >= 0 && totalCount > 1;
+        heroIndexLbl->setVisible(showIndex);
+        float metaWidth = imgW - 20.f;
+        if (showIndex) {
             heroIndexLbl->setText(to_string(curIdx + 1) + " / " + to_string(totalCount));
             heroIndexLbl->measure(r);
-            const float pw = heroIndexLbl->width() + 14.f;
-            place(*heroIndexPill, 12.f, 12.f, pw, 22.f);
-            heroIndexLbl->setPosition(7.f, round((22.f - heroIndexLbl->height()) * 0.5f));
-        } else {
-            heroIndexPill->setVisible(false);
+            heroIndexLbl->setPosition(round(kBodyW - 16.f - heroIndexLbl->width()),
+                                      round(kHeroH - 18.f - heroIndexLbl->height() * 0.5f));
+            metaWidth -= heroIndexLbl->width() + 8.f;
         }
 
         heroFav.draw(kBodyW - 38.f, 12.f, 28.f, 15.f, curFav, !curPath.empty(), hover.part == WPart::HeroFav,
@@ -1144,7 +1138,7 @@ struct WallpaperPage::Impl {
             if (meta.empty())
                 meta = wallpaper_util::shortenHomePath(fp.parent_path().string());
             heroMeta->setText(meta);
-            heroMeta->setMaxWidth(imgW - 20.f);
+            heroMeta->setMaxWidth(metaWidth);
             alignText(r, *heroMeta, 16.f, kHeroH - 18.f);
         } else {
             heroTitle->setVisible(false);
@@ -1214,14 +1208,13 @@ struct WallpaperPage::Impl {
             cy += 38.f;
         }
 
-        // 7. Optional error banner (with canonical flush-left 3px error bar)
+        // 7. Optional error banner
         const string errMsg = !controls.wallpaperPathError.empty() ? controls.wallpaperPathError
                                                                    : controls.wallpaperDirError;
         errorBanner->setVisible(!errMsg.empty());
         if (!errMsg.empty()) {
             cy += 8.f;
             place(*errorBanner, 0.f, cy, kBodyW, 34.f);
-            place(*errorStripe, 0.f, 6.f, 3.f, 22.f);
             errorLbl->setText(errMsg);
             errorLbl->setMaxWidth(kBodyW - 24.f);
             alignText(r, *errorLbl, 12.f, 17.f);
@@ -1330,7 +1323,8 @@ struct WallpaperPage::Impl {
 
         if (libItems.empty()) {
             libEmptyCard->setVisible(true);
-            const bool showPick = !scanning && lastQuery.empty() && orientFilter == OrientFilter::All;
+            const bool failed = cat && !cat->error().empty();
+            const bool showPick = !scanning && (failed || (lastQuery.empty() && orientFilter == OrientFilter::All));
             libEmptyBtnVisible = showPick;
             const float emptyH = showPick ? 116.f : 72.f;
             place(*libEmptyCard, 0.f, libGridTopLocalY, kBodyW, emptyH);
@@ -1347,15 +1341,16 @@ struct WallpaperPage::Impl {
             string msg;
             if (scanning)
                 msg = "正在扫描壁纸目录…";
+            else if (failed)
+                msg = cat->error();
             else if (!lastQuery.empty())
                 msg = "未找到匹配壁纸";
             else if (orientFilter != OrientFilter::All)
                 msg = orientFilter == OrientFilter::Landscape ? "当前目录下没有横屏壁纸" : "当前目录下没有竖屏壁纸";
-            else if (cat && !cat->error().empty())
-                msg = cat->error();
             else
                 msg = "当前目录暂无可用壁纸";
             libEmptyLbl->setText(msg);
+            libEmptyLbl->setMaxWidth(kBodyW - 24.f);
             alignText(r, *libEmptyLbl, kBodyW * 0.5f, 48.f, true);
 
             libEmptyPickBtn.setVisible(showPick);
@@ -1412,12 +1407,6 @@ struct WallpaperPage::Impl {
             if (ranges::find(ordered, s) == ordered.end())
                 ordered.push_back(s);
 
-        const auto *cat = controls.wallpaperCatalog;
-        const int totalCount = cat ? int(cat->entries().size()) : 0;
-        const int curIdx = (cat && !controls.config.wallpaperPath.empty())
-                               ? cat->indexOfPath(controls.config.wallpaperPath)
-                               : -1;
-
         float y = 0.f;
         vector<SectionMetric> metrics;
         for (int s : ordered) {
@@ -1458,45 +1447,18 @@ struct WallpaperPage::Impl {
             sec.root->setZIndex(isDragging ? 20 : 1);
             sec.root->setOpacity(isDragging ? 0.94f : 1.f);
 
-            string summary;
-            optional<Color> summaryCol;
-            bool summaryMono = false;
-            if (s == 0) {
-                if (curIdx >= 0 && totalCount > 0) {
-                    summary = to_string(curIdx + 1) + " / " + to_string(totalCount);
-                    summaryMono = true;
-                } else if (controls.config.wallpaperCycleInterval > 0) {
-                    summary = "定时开启";
-                    summaryCol = look.accent;
-                }
-            } else if (s == 1) {
-                if (!favItems.empty()) {
-                    summary = to_string(favItems.size()) + " 张";
-                    summaryMono = true;
-                }
-            } else {
-                if (cat && cat->scanning()) {
-                    summary = "扫描中…";
-                } else {
-                    summary = to_string(libItems.size()) + " 张";
-                    summaryMono = true;
-                }
-            }
-
             const bool hdrHover = (hover.part == WPart::Header || hover.part == WPart::HeaderGrip) && hover.id == s;
             sec.headerHover.target(hdrHover ? 1.f : 0.f);
             moving |= sec.headerHover.advance(fast, look.reduce);
             long long flashStart = shell.sectionFlashStart(pageIdx, sec.key);
-            shell.syncRetainedSectionHeader(r, sec.header, sec.title, summary, summaryCol, openFrac, isDragging,
-                                            sec.headerHover.current, chevFrac, flashStart, sec.totalH, moving,
-                                            summaryMono);
+            shell.syncRetainedSectionHeader(r, sec.header, sec.title, {}, nullopt, openFrac, isDragging,
+                                            sec.headerHover.current, chevFrac, flashStart, sec.totalH, moving);
             if (!flashStart)
                 shell.clearSectionFlash(pageIdx, sec.key);
 
             const float clampedOpen = clamp(openFrac, 0.f, 1.f);
             place(*sec.drawer, 0.f, kSectionHeaderH, kSectionSurfaceW, drawerH);
             sec.drawer->setVisible(drawerH > 0.5f);
-            sec.drawer->setOpacity(look.reduce ? 1.f : min(1.f, clampedOpen / 0.40f));
             place(*sec.body, kBodyX, round(8.f - (1.f - clampedOpen) * 10.f), kBodyW, bodyH);
 
             metrics.push_back({sec.key, expanded, sec.y, sec.y + sec.totalH, sec.y + kSectionHeaderH * 0.5f});
@@ -1637,6 +1599,8 @@ struct WallpaperPage::Impl {
                 controls.onPickWallpaperDir();
             return true;
         case WPart::DirRefresh:
+            if (controls.wallpaperCatalog && controls.wallpaperCatalog->scanning())
+                return true;
             refreshBtn.triggerFlash(look.reduce);
             if (controls.onRefreshWallpaperCatalog)
                 controls.onRefreshWallpaperCatalog();
@@ -1768,10 +1732,7 @@ vector<SubSectionDef> WallpaperPage::defaultSubSections() const {
 }
 
 string WallpaperPage::badge() const {
-    if (!d->controls.wallpaperCatalog || !d->controls.wallpaperCatalog->loaded())
-        return {};
-    const size_t n = d->controls.wallpaperCatalog->entries().size();
-    return n > 0 ? to_string(n) : string{};
+    return {};
 }
 
 vector<BottomAction> WallpaperPage::bottomActions() const {

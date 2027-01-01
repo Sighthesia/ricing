@@ -859,7 +859,8 @@ struct SidebarShell::Impl {
             place(*surf, 0.f, 0.f, kSectionSurfaceW, kSectionHeaderH);
 
             // Header click toggles collapse (leave room on right for "前往 →" button).
-            const float gotoW = 62.f;
+            const bool compact = cfg.edge == Edge::Left;
+            const float gotoW = compact ? 30.f : 62.f;
             const float gotoX = kSectionSurfaceW - 12.f - gotoW;
             const float chevSize = 14.f;
             const float chevX = gotoX - 10.f - chevSize;
@@ -871,15 +872,17 @@ struct SidebarShell::Impl {
                 sidebarSvg(*sec, r, meta.iconPath, sectionHeaderIconSize, col.accent)
                     ->setPosition(sectionHeaderInset, round((kSectionHeaderH - sectionHeaderIconSize) * 0.5f));
             }
-            const string cntStr = to_string(hits.size()) + " 项";
-            auto *cntLbl = label(*sec, cntStr, 11.f, col.secondary, FontWeight::Normal);
-            cntLbl->setFontFamily(host.config.monoFontFamily.empty() ? "monospace" : host.config.monoFontFamily);
-            cntLbl->measure(r);
-            const float cntX = chevX - 8.f - cntLbl->width();
-            cntLbl->setPosition(round(cntX), round(kSectionHeaderH * 0.5f - cntLbl->height() * 0.5f));
+            float titleEnd = chevX;
+            if (!compact) {
+                auto *count = label(*sec, to_string(hits.size()) + " 项", 11.f, col.secondary);
+                count->setFontFamily(host.config.monoFontFamily.empty() ? "monospace" : host.config.monoFontFamily);
+                count->measure(r);
+                titleEnd -= 8.f + count->width();
+                count->setPosition(round(titleEnd), round((kSectionHeaderH - count->height()) * 0.5f));
+            }
 
             self.drawLine(*sec, r, meta.title, sectionHeaderTitleX, kSectionHeaderH * 0.5f,
-                          max(1.f, cntX - sectionHeaderTitleX - 8.f), sectionHeaderTitleSize, FontWeight::SemiBold);
+                          max(1.f, titleEnd - sectionHeaderTitleX - 8.f), sectionHeaderTitleSize, FontWeight::SemiBold);
 
             auto *chevWrap = child<Node>(*sec);
             place(*chevWrap, chevX, round((kSectionHeaderH - chevSize) * 0.5f), chevSize, chevSize);
@@ -895,8 +898,9 @@ struct SidebarShell::Impl {
             addShellAction(*gotoNode, {0.f, 0.f, gotoW, 26.f}, {ShellAction::SearchGroupGoto, p}, 4.f,
                            ShellRegion::Body, gotoX, topChromeH - scrollT.current + y + round((kSectionHeaderH - 26.f) * 0.5f),
                            gotoNode);
-            self.drawLine(*gotoNode, r, "前往", 10.f, 13.f, 34.f, 11.f, FontWeight::SemiBold, false, col.inkColor);
-            svg(*gotoNode, r, "chevron-right.svg", 12.f, col.secondary)->setPosition(gotoW - 18.f, 7.f);
+            if (!compact)
+                self.drawLine(*gotoNode, r, "前往", 10.f, 13.f, 34.f, 11.f, FontWeight::SemiBold, false, col.inkColor);
+            svg(*gotoNode, r, "chevron-right.svg", 12.f, col.secondary)->setPosition(compact ? 9.f : gotoW - 18.f, 7.f);
 
             float bodyH = 0.f;
             if (grpExpanded) {
@@ -2636,7 +2640,8 @@ float SidebarShell::finishSection(SectionBuild &sb, float bodyContentH, float /*
     const float clampedOpen = clamp(sb.openFrac, 0.f, 1.f);
     sb.drawer->setSize(kSectionSurfaceW, drawerH);
     sb.drawer->setVisible(drawerH > 0.5f);
-    sb.drawer->setOpacity(d->col.reduce ? 1.f : min(1.f, clampedOpen / 0.40f));
+    if (d->cfg.edge == Edge::Right)
+        sb.drawer->setOpacity(d->col.reduce ? 1.f : min(1.f, clampedOpen / 0.40f));
     place(*sb.body, meta.bodyInsetX, round(8.f - (1.f - clampedOpen) * 10.f), meta.bodyW, bodyContentH);
 
     if ((!st.expanded || drawerH < 4.f) && pruneBodyHits)

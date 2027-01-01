@@ -117,7 +117,6 @@ struct WallpaperPreviewNodes {
     array<Box *, 2> deadMasks{};
     Box *travelFrame = nullptr;
     Box *viewFrame = nullptr;
-    Label *badge = nullptr;
     Label *emptyLabel = nullptr;
     Label *infoSrc = nullptr;
     Label *infoScreen = nullptr;
@@ -130,7 +129,6 @@ struct WallpaperPreviewNodes {
 };
 
 struct PathActionsNodes {
-    Label *meta = nullptr;
     ui_controls::RetainedActionButton button{};
 };
 
@@ -292,7 +290,6 @@ struct SettingsPage::Impl {
                 row.card->setFill(look.face);
                 row.title->setColor(inactive);
                 row.preview->canvas->setFill(sectionColor);
-                row.preview->badge->setColor(look.muted);
                 row.preview->emptyLabel->setColor(look.muted);
                 const Color infoPrimary = lerpColor(look.muted, look.ink, 0.55f);
                 row.preview->infoSrc->setColor(infoPrimary);
@@ -312,7 +309,6 @@ struct SettingsPage::Impl {
                 if (row.caret)
                     row.caret->recolor(*row.field, look);
                 if (row.pathActions) {
-                    row.pathActions->meta->setColor(look.muted);
                     row.pathActions->button.recolor(look);
                 }
             } else if (row.tick.track) {
@@ -435,8 +431,6 @@ struct SettingsPage::Impl {
         row.title = label(*row.card, f.title, 11.f, inactive);
         row.title->setZIndex(2);
         auto p = make_unique<WallpaperPreviewNodes>();
-        p->badge = label(*row.card, "", 11.f, look.muted);
-        p->badge->setZIndex(2);
         p->canvas = box(*row.card, sectionColor, 4.f);
         p->canvas->setClipChildren(true);
         p->canvas->setZIndex(2);
@@ -521,8 +515,6 @@ struct SettingsPage::Impl {
             row.caret->mount(*row.field, *row.control, look);
             if (isPathActionRow(f)) {
                 auto pa = make_unique<PathActionsNodes>();
-                pa->meta = label(*row.card, "", 11.f, look.muted);
-                pa->meta->setZIndex(2);
                 const bool isFile = f.key == "wallpaperPath";
                 pa->button.mount(*row.card, r, "folder.svg", isFile ? "选择文件" : "选择目录", look, choiceRadius);
                 row.pathActions = std::move(pa);
@@ -1030,7 +1022,7 @@ struct SettingsPage::Impl {
                 p.travelFrame->setVisible(false);
             };
 
-            string badgeText, infoSrcText, infoScreenText = "屏幕 " + screenRatio, infoViewText, infoRegionText;
+            string infoSrcText, infoScreenText = "屏幕 " + screenRatio, infoViewText, infoRegionText;
             if (wp.imagePath.empty() || !p.image->hasImage()) {
                 p.image->setVisible(false);
                 hideMasks();
@@ -1204,14 +1196,6 @@ struct SettingsPage::Impl {
                     else if (zoom > 1.005f)
                         infoRegionText = "留边 +" + to_string(max(1, int(lround((zoom - 1.f) * 100.f)))) + "%";
                     else infoRegionText = "双向裁剪";
-                    if (hasTravelX && hasTravelY) badgeText = "横纵视差";
-                    else if (hasTravelX)
-                        badgeText = "横向视差 " + to_string(wp.colIndex) + "/" +
-                                    to_string(max(1, wp.parallaxMode == "adaptive" ? wp.colCount : wp.parallaxSpan));
-                    else if (hasTravelY)
-                        badgeText = "纵向视差 " + to_string(wp.wsIndex) + "/" +
-                                    to_string(max(1, wp.parallaxMode == "adaptive" ? wp.wsCount : wp.parallaxSpan));
-                    else badgeText = (cropX || cropY) ? "裁剪 · 居中" : "无裁剪";
                 } else if (wp.mode == "stretch") {
                     const Rect imgRect = fitRect(rectAspect, inner);
                     p.floorPlate->setVisible(true);
@@ -1234,7 +1218,6 @@ struct SettingsPage::Impl {
                     const float extra = max(activeX ? minZoomX : 1.f, activeY ? minZoomY : 1.f);
                     infoRegionText = extra > 1.005f ? "留边 +" + to_string(max(1, int(lround((extra - 1.f) * 100.f)))) + "%"
                                                     : "拉伸全屏";
-                    badgeText = (activeX || activeY) ? "拉伸 · 视差" : "拉伸 · 无裁剪";
                 } else if (wp.mode == "fit") {
                     const Rect screen = fitRect(rectAspect, inner);
                     const Rect imgRect = fitRect(texAspect, screen);
@@ -1248,7 +1231,6 @@ struct SettingsPage::Impl {
                     infoRegionText = texAspect > rectAspect + 0.01f ? "上下留底色"
                                      : texAspect < rectAspect - 0.01f ? "左右留底色"
                                                                       : "贴合屏幕";
-                    badgeText = "完整显示 · 无裁剪";
                 } else if (wp.mode == "center") {
                     const float unionW = max(srcW, wp.screenWidth), unionH = max(srcH, wp.screenHeight);
                     const Rect unionRect = fitRect(unionW / max(1.f, unionH), inner);
@@ -1278,7 +1260,6 @@ struct SettingsPage::Impl {
                     infoViewText = "显示  " + to_string(visW) + "×" + to_string(visH) + " · " +
                                    to_string(clamp(int(lround(float(visW * visH) / max(1.f, srcW * srcH) * 100.f)), 1, 100)) + "%";
                     infoRegionText = (natOverflowX || natOverflowY) ? "居中裁剪" : "居中留边";
-                    badgeText = (natOverflowX || natOverflowY) ? "居中 · 有裁剪" : "居中 · 无裁剪";
                 } else {
                     const Rect screen = fitRect(rectAspect, inner);
                     p.floorPlate->setVisible(true);
@@ -1289,14 +1270,9 @@ struct SettingsPage::Impl {
                     applyViewport(screen, screen, false, false, screen, false, false);
                     infoViewText = "显示  " + to_string(scrW) + "×" + to_string(scrH) + " · 平铺";
                     infoRegionText = "无缝平铺";
-                    badgeText = "平铺 · 无裁剪";
                 }
             }
 
-            p.badge->setText(badgeText);
-            p.badge->setColor(look.muted);
-            p.badge->measure(r);
-            p.badge->setPosition(round(width - 12.f - p.badge->width()), round(15.f - p.badge->height() * 0.5f));
             const Color infoPrimary = lerpColor(look.muted, look.ink, 0.55f);
             const float infoY1 = canvasY + canvasH + 15.f, infoY2 = infoY1 + 19.f;
             p.infoSrc->setText(infoSrcText);
@@ -1495,25 +1471,6 @@ struct SettingsPage::Impl {
             moving |= row.caret->draw(r, *row.field, look.ink);
             if (row.pathActions) {
                 auto &pa = *row.pathActions;
-                string metaTxt;
-                if (f.key == "wallpaperPath" && !f.text.empty()) {
-                    metaTxt = filesystem::path(f.text).filename().string();
-                } else if (f.key == "wallpaperDir" && controls.wallpaperCatalog) {
-                    if (controls.wallpaperCatalog->scanning())
-                        metaTxt = "扫描中…";
-                    else if (controls.wallpaperCatalog->loaded())
-                        metaTxt = to_string(controls.wallpaperCatalog->entries().size()) + " 张";
-                }
-                pa.meta->setVisible(!metaTxt.empty());
-                if (!metaTxt.empty()) {
-                    pa.meta->setText(metaTxt);
-                    pa.meta->setColor(look.muted);
-                    pa.meta->setMaxWidth(max(40.f, width - 110.f));
-                    pa.meta->measure(r);
-                    pa.meta->setPosition(round(width - 12.f - pa.meta->width()),
-                                         round(14.f - pa.meta->height() * 0.5f));
-                }
-
                 const bool busyPick = f.key == "wallpaperPath" ? controls.wallpaperFilePickerBusy
                                     : f.key == "screenshotDir" ? controls.screenshotDirPickerBusy
                                                                : controls.wallpaperDirPickerBusy;
@@ -1690,7 +1647,6 @@ struct SettingsPage::Impl {
             const float clampedOpen = clamp(openFrac, 0.f, 1.f);
             place(*sec.drawer, 0.f, kSectionHeaderH, kSectionSurfaceW, drawerH);
             sec.drawer->setVisible(drawerH > 0.5f);
-            sec.drawer->setOpacity(look.reduce ? 1.f : min(1.f, clampedOpen / 0.40f));
             place(*sec.body, 8.f, round(8.f - (1.f - clampedOpen) * 10.f), kContentW - 16.f, localY);
 
             const float bodyAbsTop = sec.y + kSectionHeaderH + 8.f;
