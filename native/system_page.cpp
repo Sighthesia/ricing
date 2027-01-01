@@ -8,6 +8,7 @@
 #include <linux/input-event-codes.h>
 #include <optional>
 #include <sstream>
+#include <xkbcommon/xkbcommon-keysyms.h>
 
 namespace sidebar {
 using namespace std;
@@ -58,13 +59,20 @@ int transformIndex(string_view t) {
     return 0;
 }
 
-string shortPortalHint(string_view iface) {
-    if (iface == "default")
-        return "default";
-    constexpr string_view prefix = "org.freedesktop.impl.portal.";
-    if (iface.starts_with(prefix))
-        return string(iface.substr(prefix.size()));
-    return string(iface);
+string portalLabel(string_view key, const string &chain) {
+    if (chain.empty())
+        return key == "default" ? "系统默认" : "跟随默认";
+    string result;
+    istringstream parts(chain);
+    string id;
+    while (getline(parts, id, ';')) {
+        if (id.empty())
+            continue;
+        if (!result.empty())
+            result += " → ";
+        result += id == "gnome" ? "GNOME" : id == "kde" ? "KDE" : id == "gtk" ? "GTK" : id;
+    }
+    return result.empty() ? chain : result;
 }
 
 bool matchFolded(string_view q, string_view text) {
@@ -130,8 +138,8 @@ struct HitAction {
         CursorThemePick,
         LayoutToggle,
         LayoutCenterSet,
-        NiriValidate,
-        NiriReload,
+        ShortcutDetails,
+        ConfigErrorDetails,
         ShortcutsConflictFilter,
         ShortcutsShowAll,
     } kind = None;
@@ -170,9 +178,12 @@ struct SystemPage::Impl {
     ui_controls::InlineDropdownState dropdown{};
     SRect activeMenuRect{};
     int activeMenuCount = 0;
+    int portalFocus = -1;
 
     string selectedOutput;
     bool conflictsOnly = false;
+    bool showConfigError = false;
+    string expandedShortcut;
     bool showAllShortcuts = false;
     string pendingFocusSection;
 
@@ -328,11 +339,14 @@ struct SystemPage::Impl {
     // Canonical Choice card + inline animated Dropdown menu (identical to SettingsPage).
     float drawChoiceDropdown(Node &parent, Renderer &r, float y, float w, string_view dropId, string_view title,
                              string_view valueTxt, span<const ui_controls::DropdownOption> opts, int selectedIdx,
-                             const function<HitAction(int)> &makePickAct, bool valueMono = true,
-                             string_view rightHint = {}) {
+                             const function<HitAction(int)> &makePickAct, bool enabled = true) {
         const bool isOpen = dropdown.isOpenFor(dropId);
-        auto card = ui_controls::buildChoiceCard(parent, r, 0.f, y, w, title, valueTxt, isOpen, col.look, true,
-                                                 valueMono, monoFamily(), rightHint);
+        const bool portal = dropId.starts_with("portal:");
+        const bool selectable = enabled && opts.size() > 1;
+        const auto card = ui_controls::buildChoiceRow(parent, r, 0.f, y, w, title, valueTxt, isOpen, col.look,
+                                                       selectable);
+        if (!selectable)
+            return y + card.height + 6.f;
         const float sy = originY;
         originY += y;
         addAction(*card.row, {0.f, 0.f, w, card.height},
@@ -345,15 +359,19 @@ struct SystemPage::Impl {
             const float menuY = y - 1.f;
             auto built = ui_controls::buildDropdownMenu(parent, r, 0.f, menuY, w, opts, selectedIdx,
                                                         dropdown.firstOption, dropdown.reveal.current, col.look,
-                                                        valueMono, monoFamily());
+                                                        false, monoFamily(), 30,
+                                                        portal ? "更改后将重启 Portal" : "",
+                                                        portal ? portalFocus : -1);
             if (isOpen) {
                 activeMenuRect = {originX, originY + menuY, w, built.visibleHeight};
                 activeMenuCount = int(opts.size());
             }
-            if (built.menu && dropdown.reveal.current > 0.2f) {
+            if (isOpen && built.menu) {
                 const float msx = originX, msy = originY;
                 originY += menuY;
                 for (const auto &it : built.items) {
+                    if (it.y + it.h > built.visibleHeight + 0.5f)
+                        continue;
                     addAction(*built.menu, {it.x, it.y, it.w, it.h}, makePickAct(it.index), choiceRadius,
                               it.hoverColor);
                 }
@@ -369,7 +387,7 @@ struct SystemPage::Impl {
     float buildPortalsSection(Node &parent, Renderer &r, float y, float viewH, string_view foldedQ,
                               const SystemSnapshot &snap) {
         const bool filtering = !foldedQ.empty();
-        bool anyMatch = !filtering || matchFolded(foldedQ, "portal 路由 服务 polkit xdg-desktop-portal");
+        bool anyMatch = !filtering || matchFolded(foldedQ, "portal 路由 服务 polkit xdg-desktop-portal 恢复备份");
         if (!anyMatch) {
             for (const auto &rt : snap.portalRoutes) {
                 if (matchFolded(foldedQ, rt.label) || matchFolded(foldedQ, rt.interfaceKey) ||
@@ -390,9 +408,8 @@ struct SystemPage::Impl {
         if (filtering && !anyMatch)
             return y;
 
-        const string summary = to_string(snap.portalBackends.size()) + " 后端";
-        auto sb = shell.beginSection(parent, r, y, "portals", "Portal 与服务", "icons/globe.svg", summary, nullopt,
-                                     true, true, originX, originY);
+        auto sb = shell.beginSection(parent, r, y, "portals", "Portal 与服务", "icons/globe.svg", {}, nullopt,
+                                     false, true, originX, originY);
         const float w = kSectionW - 20.f;
         float cy = 0.f;
 
@@ -402,21 +419,19 @@ struct SystemPage::Impl {
                            true);
             cy = 34.f;
         } else {
-            shell.drawLine(*sb.body, r, "接口路由（niri-portals.conf）", 4.f, cy + 8.f, w - 8.f, 11.f,
-                           FontWeight::SemiBold, true);
-            cy += 20.f;
-
             for (const auto &rt : snap.portalRoutes) {
                 if (filtering && !matchFolded(foldedQ, "portal 路由") && !matchFolded(foldedQ, rt.label) &&
                     !matchFolded(foldedQ, rt.interfaceKey) && !matchFolded(foldedQ, rt.currentChain))
                     continue;
-                const string val = rt.currentChain.empty() ? "跟随默认" : rt.currentChain;
+                string val = portalLabel(rt.interfaceKey, rt.currentChain);
+                if (rt.candidates.size() <= 1)
+                    val += "（无其他后端）";
                 vector<ui_controls::DropdownOption> opts;
                 opts.reserve(rt.candidates.size());
                 int selIdx = -1;
                 for (size_t i = 0; i < rt.candidates.size(); ++i) {
                     const auto &cand = rt.candidates[i];
-                    opts.push_back({cand.empty() ? "跟随默认" : cand, {}});
+                    opts.push_back({portalLabel(rt.interfaceKey, cand), {}});
                     if (cand == rt.currentChain)
                         selIdx = int(i);
                 }
@@ -428,22 +443,28 @@ struct SystemPage::Impl {
                             (idx >= 0 && idx < int(rt.candidates.size())) ? rt.candidates[size_t(idx)] : string{};
                         return {HitAction::PortalPick, rt.interfaceKey, chosen, idx};
                     },
-                    false, shortPortalHint(rt.interfaceKey));
+                    !snap.busy);
             }
 
-            if (snap.portalBackupExists) {
+            if (snap.portalBackupExists && (!filtering || matchFolded(foldedQ, "portal 恢复备份"))) {
                 cy += 2.f;
                 drawActionBtn(*sb.body, r, 0.f, cy, w, "恢复 Portal 上次备份并重启", "icons/undo.svg",
                               {HitAction::PortalRestoreBackup}, false, !snap.busy, snap.busy);
                 cy += 42.f;
             }
 
-            cy += 4.f;
-            shell.drawLine(*sb.body, r, "会话服务（systemd --user）", 4.f, cy + 8.f, w - 8.f, 11.f,
-                           FontWeight::SemiBold, true);
-            cy += 20.f;
+            const bool showServices = !filtering || matchFolded(foldedQ, "portal 服务 polkit") ||
+                any_of(snap.services.begin(), snap.services.end(), [&](const auto &u) {
+                    return matchFolded(foldedQ, u.label) || matchFolded(foldedQ, u.unit);
+                });
+            if (showServices) {
+                cy += 4.f;
+                shell.drawLine(*sb.body, r, "会话服务", 4.f, cy + 8.f, w - 8.f, 11.f,
+                               FontWeight::SemiBold, true);
+                cy += 20.f;
+            }
 
-            if (snap.services.empty()) {
+            if (showServices && snap.services.empty()) {
                 shell.drawLine(*sb.body, r, "当前会话未检测到 systemd 用户服务", 8.f, cy + 12.f, w - 16.f, 11.f,
                                FontWeight::Normal, true);
                 cy += 26.f;
@@ -461,9 +482,9 @@ struct SystemPage::Impl {
                 place(*box(*sb.body, dotC, 4.f), 12.f, cy + 20.f, 8.f, 8.f);
 
                 shell.drawLine(*sb.body, r, u.label, 28.f, cy + 16.f, w - 112.f, 13.f, FontWeight::Normal, false);
-                const string sub = u.masked ? "已屏蔽 (masked)" : (running ? "运行中" : u.activeState);
-                shell.drawMonoLine(*sb.body, r, sub + " · " + u.unit, 28.f, cy + 33.f, w - 112.f, 10.f,
-                                   FontWeight::Normal, true);
+                const string sub = u.masked ? "已屏蔽" : running ? "运行中" :
+                                   u.activeState == "inactive" ? "未运行" : u.activeState == "failed" ? "启动失败" : u.activeState;
+                shell.drawLine(*sb.body, r, sub, 28.f, cy + 33.f, w - 112.f, 11.f, FontWeight::Normal, true);
 
                 if (u.masked) {
                     drawActionBtn(*sb.body, r, w - 76.f, cy + 10.f, 66.f, "解除屏蔽", "",
@@ -501,8 +522,7 @@ struct SystemPage::Impl {
         if (filtering && !anyMatch)
             return y;
 
-        const string summary = snap.outputs.empty() ? "未检测到" : (to_string(snap.outputs.size()) + " 台");
-        auto sb = shell.beginSection(parent, r, y, "displays", "显示器", "icons/desktop.svg", summary, nullopt, true,
+        auto sb = shell.beginSection(parent, r, y, "displays", "显示器", "icons/desktop.svg", {}, nullopt, false,
                                      true, originX, originY);
         const float w = kSectionW - 20.f;
         float cy = 0.f;
@@ -579,7 +599,7 @@ struct SystemPage::Impl {
                 const string outName = cur->name;
                 cy = drawChoiceDropdown(
                     *sb.body, r, cy, w, "display:mode", "分辨率与刷新率", curModeStr, modeOpts, cur->currentMode,
-                    [outName](int idx) -> HitAction { return {HitAction::OutputModePick, outName, {}, idx}; }, false);
+                    [outName](int idx) -> HitAction { return {HitAction::OutputModePick, outName, {}, idx}; });
             }
 
             // Unified Scale canonical SplitSlider (replaces 5-chip row + fine stepper)
@@ -601,8 +621,7 @@ struct SystemPage::Impl {
                                               ? kAllTransforms[size_t(idx)].id
                                               : "normal";
                         return {HitAction::OutputTransformPick, outName, tid, idx};
-                    },
-                    false);
+                    });
             }
 
             // Position X / Y steppers (shown for multi-monitor setups or non-zero offsets)
@@ -654,7 +673,7 @@ struct SystemPage::Impl {
             return y;
 
         auto sb = shell.beginSection(parent, r, y, "input", "输入与光标", "icons/keyboard.svg",
-                                     snap.input.cursorTheme, nullopt, false, true, originX, originY);
+                                     {}, nullopt, false, true, originX, originY);
         const float w = kSectionW - 20.f;
         float cy = 0.f;
         const auto &in = snap.input;
@@ -667,17 +686,17 @@ struct SystemPage::Impl {
                            to_string(in.repeatRate) + " /s");
         cy = drawToggleRow(*sb.body, r, cy, w, "启动时开启 NumLock", "", in.numlock,
                            {HitAction::InputToggle, "numlock"});
-        cy = drawToggleRow(*sb.body, r, cy, w, "鼠标悬停聚焦窗口", "focus-follows-mouse", in.focusFollowsMouse,
+        cy = drawToggleRow(*sb.body, r, cy, w, "鼠标悬停聚焦窗口", "", in.focusFollowsMouse,
                            {HitAction::InputToggle, "focusFollowsMouse"});
 
         cy += 4.f;
         shell.drawLine(*sb.body, r, "触控板", 4.f, cy + 8.f, w - 8.f, 11.f, FontWeight::SemiBold, true);
         cy += 20.f;
-        cy = drawToggleRow(*sb.body, r, cy, w, "轻点点击 (Tap)", "", in.touchpadTap,
+        cy = drawToggleRow(*sb.body, r, cy, w, "轻点点击", "", in.touchpadTap,
                            {HitAction::InputToggle, "touchpadTap"});
         cy = drawToggleRow(*sb.body, r, cy, w, "触控板自然滚动", "", in.touchpadNaturalScroll,
                            {HitAction::InputToggle, "touchpadNaturalScroll"});
-        cy = drawToggleRow(*sb.body, r, cy, w, "打字时禁用触控板 (DWT)", "", in.touchpadDwt,
+        cy = drawToggleRow(*sb.body, r, cy, w, "打字时禁用触控板", "", in.touchpadDwt,
                            {HitAction::InputToggle, "touchpadDwt"});
         cy = drawSliderRow(*sb.body, r, cy, w, "touchpadAccel", {}, "触控板灵敏度", in.touchpadAccelSpeed,
                            fmtDouble(in.touchpadAccelSpeed, 1));
@@ -729,8 +748,7 @@ struct SystemPage::Impl {
                                           ? in.availableCursorThemes[size_t(idx)]
                                           : in.cursorTheme;
                     return {HitAction::CursorThemePick, th, {}, idx};
-                },
-                false);
+                });
         }
         cy = drawSliderRow(*sb.body, r, cy, w, "cursorSize", {}, "光标大小", double(in.cursorSize),
                            to_string(in.cursorSize) + " px");
@@ -751,16 +769,15 @@ struct SystemPage::Impl {
             return y;
 
         auto sb = shell.beginSection(parent, r, y, "layout", "Niri 布局", "icons/layout.svg",
-                                     "间隙 " + to_string(snap.layout.gaps) + "px", nullopt, true, true, originX,
-                                     originY);
+                                     {}, nullopt, false, true, originX, originY);
         const float w = kSectionW - 20.f;
         float cy = 0.f;
         const auto &lay = snap.layout;
 
-        cy = drawSliderRow(*sb.body, r, cy, w, "gaps", {}, "窗口间隙 (gaps)", double(lay.gaps),
+        cy = drawSliderRow(*sb.body, r, cy, w, "gaps", {}, "窗口间隙", double(lay.gaps),
                            to_string(lay.gaps) + " px");
 
-        shell.drawLine(*sb.body, r, "居中聚焦列 (center-focused-column)", 4.f, cy + 8.f, w - 8.f, 11.f,
+        shell.drawLine(*sb.body, r, "聚焦列居中方式", 4.f, cy + 8.f, w - 8.f, 11.f,
                        FontWeight::SemiBold, true);
         cy += 20.f;
         {
@@ -778,14 +795,14 @@ struct SystemPage::Impl {
                                [](size_t i) -> HitAction { return {HitAction::LayoutCenterSet, kModes[i].first}; });
         }
 
-        cy = drawToggleRow(*sb.body, r, cy, w, "焦点环 (focus-ring)", "高亮当前活动窗口外框", lay.focusRingEnabled,
+        cy = drawToggleRow(*sb.body, r, cy, w, "高亮当前窗口边框", "", lay.focusRingEnabled,
                            {HitAction::LayoutToggle, "focusRing"});
         if (lay.focusRingEnabled) {
             cy = drawSliderRow(*sb.body, r, cy, w, "focusRingWidth", {}, "焦点环宽度", double(lay.focusRingWidth),
                                to_string(lay.focusRingWidth) + " px");
         }
 
-        cy = drawToggleRow(*sb.body, r, cy, w, "常驻边框 (border)", "所有窗口保持可见边框", lay.borderEnabled,
+        cy = drawToggleRow(*sb.body, r, cy, w, "所有窗口显示边框", "", lay.borderEnabled,
                            {HitAction::LayoutToggle, "border"});
         if (lay.borderEnabled) {
             cy = drawSliderRow(*sb.body, r, cy, w, "borderWidth", {}, "边框宽度", double(lay.borderWidth),
@@ -801,53 +818,50 @@ struct SystemPage::Impl {
     float buildShortcutsSection(Node &parent, Renderer &r, float y, float viewH, string_view foldedQ,
                                 const SystemSnapshot &snap) {
         const bool filtering = !foldedQ.empty();
+        if (!snap.shortcutConflictCount)
+            conflictsOnly = false;
         vector<const NiriShortcutRow *> visible;
         for (const auto &sc : snap.shortcuts) {
-            if (conflictsOnly && !sc.conflict)
+            if (!filtering && conflictsOnly && !sc.conflict)
                 continue;
-            if (!filtering || matchFolded(foldedQ, "快捷键 校验 binds validate niri") ||
+            if (!filtering || matchFolded(foldedQ, "快捷键 binds niri") ||
                 matchFolded(foldedQ, sc.sequence) || matchFolded(foldedQ, sc.title) ||
                 matchFolded(foldedQ, sc.detail) || matchFolded(foldedQ, sc.source)) {
                 visible.push_back(&sc);
             }
         }
-        const bool anyMatch = !filtering || matchFolded(foldedQ, "快捷键 校验 binds validate niri") || !visible.empty();
+        const bool anyMatch = !filtering || matchFolded(foldedQ, "快捷键 binds niri") || !visible.empty();
         if (filtering)
             shell.setSectionSearchMatched(pageIdx, "shortcuts", anyMatch);
         if (filtering && !anyMatch)
             return y;
 
-        const string summary = snap.niriConfigValid ? (to_string(snap.shortcuts.size()) + " 项") : "配置有误";
-        const optional<Color> sumCol = snap.niriConfigValid ? nullopt : optional<Color>(col.errorCol);
-        auto sb = shell.beginSection(parent, r, y, "shortcuts", "快捷键与校验", "icons/niri.svg", summary, sumCol,
-                                     snap.niriConfigValid, true, originX, originY);
+        auto sb = shell.beginSection(parent, r, y, "shortcuts", "快捷键", "icons/niri.svg", {}, nullopt,
+                                     false, true, originX, originY);
         const float w = kSectionW - 20.f;
         float cy = 0.f;
 
-        // Niri validate status card (shared StatusBanner)
-        {
-            const string detail = snap.niriValidateOutput.empty()
-                                      ? (snap.niriConfigValid ? "niri validate OK" : "配置校验失败")
-                                      : snap.niriValidateOutput;
-            auto ban = ui_controls::buildStatusBanner(
-                *sb.body, r, 0.f, cy, w,
-                snap.niriConfigValid ? ui_controls::BannerTone::Success : ui_controls::BannerTone::Error,
-                snap.niriConfigValid ? "Niri 配置校验通过" : "Niri 配置存在错误", detail, col.look, monoFamily(),
-                false, 36.f, snap.niriConfigValid ? 1 : 3);
-            const float bw = (w - 30.f) * 0.5f;
-            const float by = cy + ban.contentBottomY;
-            drawActionBtn(*sb.body, r, 12.f, by, bw, "重新校验", "icons/check.svg", {HitAction::NiriValidate}, false,
-                          !snap.busy, snap.busy, false, false, true);
-            drawActionBtn(*sb.body, r, 18.f + bw, by, bw, "重载配置", "icons/refresh.svg", {HitAction::NiriReload},
-                          false, !snap.busy, false, false, false, true);
-            cy += ban.height + 8.f;
+        if (!snap.niriConfigValid) {
+            shell.drawLine(*sb.body, r, "Niri 配置有误，列表可能不完整", 12.f, cy + 17.f, w - 48.f,
+                           12.f, FontWeight::Normal, false, col.errorCol);
+            svg(*sb.body, r, showConfigError ? "chevron-up.svg" : "chevron-down.svg", 14.f, col.secondary)
+                ->setPosition(w - 26.f, cy + 10.f);
+            addAction(*sb.body, {0.f, cy, w, 34.f}, {HitAction::ConfigErrorDetails}, cardRadius);
+            cy += 38.f;
+            if (showConfigError) {
+                auto *detail = label(*sb.body, snap.niriValidateOutput, 12.f, col.errorCol);
+                detail->setMaxWidth(w - 24.f);
+                detail->setMaxLines(0);
+                detail->measure(r);
+                detail->setPosition(12.f, cy);
+                cy += detail->height() + 8.f;
+            }
+        } else if (snap.shortcuts.empty() && snap.loaded) {
+            shell.drawLine(*sb.body, r, "未找到快捷键", 12.f, cy + 16.f, w - 24.f, 13.f, FontWeight::Normal, true);
+            cy += 38.f;
         }
-
-        // Conflict filter bar
-        if (snap.shortcutConflictCount > 0) {
-            drawActionBtn(*sb.body, r, 0.f, cy, w,
-                          "发现 " + to_string(snap.shortcutConflictCount) + " 条重复绑定 · " +
-                              (conflictsOnly ? "显示全部" : "仅看冲突"),
+        if (!filtering && snap.shortcutConflictCount > 0) {
+            drawActionBtn(*sb.body, r, 0.f, cy, w, conflictsOnly ? "显示全部快捷键" : "仅看重复绑定",
                           "", {HitAction::ShortcutsConflictFilter}, false, true, false, false, conflictsOnly);
             cy += 42.f;
         }
@@ -855,24 +869,37 @@ struct SystemPage::Impl {
         const size_t limit = (filtering || showAllShortcuts) ? visible.size() : min<size_t>(visible.size(), 30);
         for (size_t i = 0; i < limit; ++i) {
             const auto &sc = *visible[i];
-            constexpr float rowH = 46.f;
-            place(*box(*sb.body, col.cardBg, cardRadius), 0.f, cy, w, rowH);
-            if (sc.conflict)
-                place(*box(*sb.body, col.amberCol, 1.f), 0.f, cy + 7.f, 3.f, rowH - 14.f);
-            shell.drawLine(*sb.body, r, sc.title, 12.f, cy + 16.f, w - 134.f, 12.f, FontWeight::Normal, false);
-            shell.drawMonoLine(*sb.body, r, sc.source + (sc.conflict ? " · 冲突" : ""), 12.f, cy + 32.f, w - 134.f,
-                               10.f, FontWeight::Normal, !sc.conflict,
-                               sc.conflict ? optional<Color>(col.amberCol) : nullopt);
-
-            const float pillW = 110.f;
-            const Color pillFill =
-                sc.conflict ? blendColor(col.cardBg, col.amberCol, 0.18f) : col.look.track;
-            place(*box(*sb.body, pillFill, choiceRadius), w - pillW - 10.f, cy + 10.f, pillW, 26.f);
-            auto *pl = label(*sb.body, sc.sequence, 10.f, sc.conflict ? col.amberCol : col.inkColor,
-                             FontWeight::SemiBold);
-            pl->setFontFamily(monoFamily());
-            pl->setMaxWidth(pillW - 10.f);
-            alignText(r, *pl, w - pillW * 0.5f - 10.f, cy + 23.f, true);
+            const string id = to_string(&sc - snap.shortcuts.data()) + ":" + sc.sequence;
+            const bool expanded = expandedShortcut == id;
+            auto *face = box(*sb.body, col.cardBg, cardRadius);
+            auto *title = label(*face, sc.title, 13.f, col.inkColor);
+            auto *keys = label(*face, sc.sequence, 12.f, col.inkColor, FontWeight::SemiBold);
+            keys->setFontFamily(monoFamily());
+            const float inner = w - 24.f;
+            for (auto *line : {title, keys}) {
+                line->setMaxWidth(inner);
+                line->setMaxLines(0);
+                line->measure(r);
+            }
+            const bool stack = title->width() + keys->width() + 16.f > inner;
+            float rowH = stack ? title->height() + keys->height() + 24.f
+                               : max(40.f, max(title->height(), keys->height()) + 16.f);
+            title->setPosition(12.f, stack ? 10.f : round((rowH - title->height()) / 2.f));
+            keys->setPosition(stack ? 12.f : round(w - 12.f - keys->width()),
+                              stack ? 14.f + title->height() : round((rowH - keys->height()) / 2.f));
+            if (expanded || sc.conflict) {
+                string info = sc.conflict ? "重复绑定" : "";
+                if (expanded)
+                    info += (sc.conflict ? " · " : "") + sc.source;
+                auto *source = label(*face, info, 12.f, sc.conflict ? col.amberCol : col.secondary);
+                source->setMaxWidth(inner);
+                source->setMaxLines(0);
+                source->measure(r);
+                source->setPosition(12.f, rowH - 5.f);
+                rowH += source->height() + 4.f;
+            }
+            place(*face, 0.f, cy, w, rowH);
+            addAction(*sb.body, {0.f, cy, w, rowH}, {HitAction::ShortcutDetails, id}, cardRadius);
             cy += rowH + 6.f;
         }
 
@@ -906,14 +933,14 @@ struct SystemPage::Impl {
         const auto &snap = s->snapshot();
         float y = 0.f;
 
-        // Status feedback banner at top of page (shared StatusBanner)
-        if (!snap.lastStatus.empty()) {
-            auto ban = ui_controls::buildStatusBanner(
-                body, r, kSectionX, y, kSectionW,
-                snap.lastError ? ui_controls::BannerTone::Error : ui_controls::BannerTone::Info, snap.lastStatus, {},
-                col.look, monoFamily());
-            shell.registerWave(ban.root, kSectionX, y);
-            y += ban.height + 8.f;
+        if (snap.lastError && !snap.lastStatus.empty()) {
+            auto *message = label(body, snap.lastStatus, 12.f, col.errorCol);
+            message->setMaxWidth(kDefaultBodyW);
+            message->setMaxLines(0);
+            message->measure(r);
+            message->setPosition(kDefaultBodyInsetX, 10.f);
+            shell.registerWave(message, kDefaultBodyInsetX, 10.f);
+            y = message->height() + 20.f;
         }
 
         const float beforeSectionsY = y;
@@ -1094,12 +1121,20 @@ struct SystemPage::Impl {
 
         switch (a.kind) {
         case HitAction::DropdownToggle:
+            portalFocus = -1;
             dropdown.toggle(a.key, a.intVal, int(llround(a.dblVal)), col.reduce);
             shell.markDirty();
             break;
         case HitAction::PortalPick:
             dropdown.close(col.reduce);
-            s->setPortalRoute(a.key, a.extra, true);
+            shell.markDirty();
+            for (const auto &route : snap.portalRoutes) {
+                if (route.interfaceKey == a.key && !snap.busy && route.currentChain != a.extra &&
+                    find(route.candidates.begin(), route.candidates.end(), a.extra) != route.candidates.end()) {
+                    s->setPortalRoute(a.key, a.extra, true);
+                    break;
+                }
+            }
             break;
         case HitAction::PortalRestoreBackup:
             s->restorePortalBackup();
@@ -1200,11 +1235,13 @@ struct SystemPage::Impl {
             s->updateLayout(next);
             break;
         }
-        case HitAction::NiriValidate:
-            s->validateNiriConfig();
+        case HitAction::ShortcutDetails:
+            expandedShortcut = expandedShortcut == a.key ? string{} : a.key;
+            shell.markDirty();
             break;
-        case HitAction::NiriReload:
-            s->reloadNiriConfig();
+        case HitAction::ConfigErrorDetails:
+            showConfigError = !showConfigError;
+            shell.markDirty();
             break;
         case HitAction::ShortcutsConflictFilter:
             conflictsOnly = !conflictsOnly;
@@ -1231,7 +1268,7 @@ vector<SubSectionDef> SystemPage::defaultSubSections() const {
         {"displays", "显示器", "icons/desktop.svg"},
         {"input", "输入与光标", "icons/keyboard.svg"},
         {"layout", "Niri 布局", "icons/layout.svg"},
-        {"shortcuts", "快捷键与校验", "icons/niri.svg"},
+        {"shortcuts", "快捷键", "icons/niri.svg"},
     };
 }
 
@@ -1242,25 +1279,22 @@ string SystemPage::badge() const {
     const auto &snap = s->snapshot();
     if (snap.pendingDisplayConfirm)
         return to_string(snap.pendingSecondsLeft) + "s";
-    if (!snap.niriConfigValid)
-        return "!";
     return {};
 }
 
 vector<BottomAction> SystemPage::bottomActions() const {
     auto *s = d->svc();
     const bool busy = s && s->snapshot().busy;
-    const bool invalid = s && !s->snapshot().niriConfigValid;
     return {
         {"refresh", "icons/refresh.svg", busy ? "正在刷新…" : "刷新状态", busy, busy,
          [this] {
              if (auto *svcPtr = d->svc())
                  svcPtr->refresh();
          }},
-        {"validate", "icons/check.svg", "校验 Niri", invalid, false,
+        {"reload", "icons/niri.svg", "重载 Niri", false, busy,
          [this] {
              if (auto *svcPtr = d->svc())
-                 svcPtr->validateNiriConfig();
+                 svcPtr->reloadNiriConfig();
          }},
     };
 }
@@ -1328,13 +1362,13 @@ vector<SearchHit> SystemPage::searchHits(string_view foldedQuery) const {
     const auto &snap = s->snapshot();
 
     for (const auto &rt : snap.portalRoutes) {
-        if (matchFolded(foldedQuery, rt.label) || matchFolded(foldedQuery, rt.interfaceKey) ||
-            matchFolded(foldedQuery, rt.currentChain)) {
+        if (matchFolded(foldedQuery, "portal 路由") || matchFolded(foldedQuery, rt.label) ||
+            matchFolded(foldedQuery, rt.interfaceKey) || matchFolded(foldedQuery, rt.currentChain)) {
             out.push_back({.pageIdx = d->pageIdx,
                            .sectionKey = "portals",
                            .itemKey = rt.interfaceKey,
                            .title = rt.label,
-                           .subtitle = rt.currentChain.empty() ? "跟随默认" : rt.currentChain,
+                           .subtitle = portalLabel(rt.interfaceKey, rt.currentChain),
                            .iconRel = "icons/globe.svg"});
         }
     }
@@ -1478,7 +1512,33 @@ bool SystemPage::handleWheel(float delta, float sx, float sy, float contentX, fl
     return false;
 }
 
-bool SystemPage::handleKey(const KeyboardEvent &) {
+bool SystemPage::handleKey(const KeyboardEvent &e) {
+    if (!e.pressed || !d->dropdown.openId.starts_with("portal:") || !d->svc() || !d->activeMenuCount)
+        return false;
+    const auto &snap = d->svc()->snapshot();
+    for (const auto &route : snap.portalRoutes) {
+        if (d->dropdown.openId != "portal:" + route.interfaceKey || snap.busy)
+            continue;
+        const auto &opts = route.candidates;
+        const int count = int(opts.size());
+        if (count < 2)
+            return false;
+        int &focus = d->portalFocus;
+        if (e.sym == XKB_KEY_Up || e.sym == XKB_KEY_Down) {
+            if (focus < 0) {
+                const auto current = find(opts.begin(), opts.end(), route.currentChain);
+                focus = current == opts.end() ? -1 : int(current - opts.begin());
+            }
+            focus = clamp(focus + (e.sym == XKB_KEY_Up ? -1 : 1), 0, count - 1);
+            d->dropdown.firstOption = clamp(d->dropdown.firstOption, max(0, focus + 1 - ui_controls::kDropdownMaxVisible), focus);
+            d->shell.markDirty();
+            return true;
+        }
+        if ((e.sym == XKB_KEY_Return || e.sym == XKB_KEY_KP_Enter) && focus >= 0 && focus < count) {
+            d->invokeAction({HitAction::PortalPick, route.interfaceKey, opts[size_t(focus)], focus});
+            return true;
+        }
+    }
     return false;
 }
 

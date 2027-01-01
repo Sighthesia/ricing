@@ -176,7 +176,6 @@ class SystemControlService {
     void updateLayout(const NiriLayoutState &next);
 
     // Niri diagnostics
-    void validateNiriConfig();
     void reloadNiriConfig();
 
   private:

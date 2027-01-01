@@ -689,7 +689,7 @@ void SystemControlService::loadPortals(SystemSnapshot &snap) {
 
     // 3. Build key interface routes
     static const array<pair<const char *, const char *>, 8> kKnownRoutes = {{
-        {"default", "默认回退链"},
+        {"default", "默认后端"},
         {"org.freedesktop.impl.portal.FileChooser", "文件选择器"},
         {"org.freedesktop.impl.portal.Settings", "外观与深浅色"},
         {"org.freedesktop.impl.portal.ScreenCast", "录屏与投屏"},
@@ -707,19 +707,26 @@ void SystemControlService::loadPortals(SystemSnapshot &snap) {
             r.currentChain = it->second;
 
         if (string_view(iface) == "default") {
-            r.candidates = {"kde;gnome", "gnome;kde", "gnome;gtk", "kde;gtk", "gnome", "kde"};
+            for (const string chain : {"kde;gnome", "gnome;kde", "gnome;gtk", "kde;gtk"}) {
+                const auto ids = splitChar(chain, ';');
+                if (all_of(ids.begin(), ids.end(), [&](const auto &id) { return byId.contains(id); }))
+                    r.candidates.push_back(chain);
+            }
+            for (const string id : {"gnome", "kde", "gtk"})
+                if (byId.contains(id))
+                    r.candidates.push_back(id);
         } else {
             for (const auto &b : snap.portalBackends) {
                 if (find(b.interfaces.begin(), b.interfaces.end(), iface) != b.interfaces.end())
                     r.candidates.push_back(b.id);
             }
-            if (!r.currentChain.empty() &&
-                find(r.candidates.begin(), r.candidates.end(), r.currentChain) == r.candidates.end()) {
-                r.candidates.insert(r.candidates.begin(), r.currentChain);
-            }
-            // Allow clearing override so it falls back to `default`
-            r.candidates.push_back("");
         }
+        // Keep custom chains intact. Clearing default and clearing a per-interface override
+        // are both represented by removing the corresponding key.
+        if (!r.currentChain.empty() &&
+            find(r.candidates.begin(), r.candidates.end(), r.currentChain) == r.candidates.end())
+            r.candidates.insert(r.candidates.begin(), r.currentChain);
+        r.candidates.push_back("");
         snap.portalRoutes.push_back(std::move(r));
     }
 }
@@ -968,18 +975,9 @@ void SystemControlService::setPortalRoute(string interfaceKey, string chain, boo
             publish(collectAll(err, true));
             return;
         }
-        string msg = "已更新 " + interfaceKey;
-        bool isErr = false;
-        if (restartPortal) {
-            auto r = runSubprocess({"systemctl", "--user", "restart", "xdg-desktop-portal.service"});
-            if (r.exitCode == 0)
-                msg += " 并重启 Portal 服务";
-            else {
-                msg += "（重启 Portal 失败）";
-                isErr = true;
-            }
-        }
-        publish(collectAll(msg, isErr));
+        const bool failed = restartPortal &&
+                            runSubprocess({"systemctl", "--user", "restart", "xdg-desktop-portal.service"}).exitCode != 0;
+        publish(collectAll(failed ? "配置已写入，但 Portal 自动重启失败，请手动重试" : "", failed));
     });
 }
 
@@ -1015,8 +1013,9 @@ void SystemControlService::restorePortalBackup() {
             publish(collectAll(err, true));
             return;
         }
-        runSubprocess({"systemctl", "--user", "restart", "xdg-desktop-portal.service"});
-        publish(collectAll("已恢复 Portal 配置备份并重启服务", false));
+        const auto result = runSubprocess({"systemctl", "--user", "restart", "xdg-desktop-portal.service"});
+        const bool failed = result.exitCode != 0;
+        publish(collectAll(failed ? "备份已恢复，但 Portal 自动重启失败，请手动重试" : "", failed));
     });
 }
 
@@ -1332,15 +1331,6 @@ void SystemControlService::updateLayout(const NiriLayoutState &next) {
             return;
         }
         publish(collectAll("已保存 Niri 布局设置（Niri 自动重载）", false));
-    });
-}
-
-void SystemControlService::validateNiriConfig() {
-    enqueue([this] {
-        auto snap = collectAll();
-        snap.lastStatus = snap.niriConfigValid ? "Niri 配置校验通过" : "Niri 配置存在语法错误";
-        snap.lastError = !snap.niriConfigValid;
-        publish(std::move(snap));
     });
 }
 

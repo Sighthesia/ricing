@@ -610,10 +610,38 @@ struct ChoiceCardResult {
     float radius = choiceRadius;
 };
 
+// Compact form row: the setting name, not the selected value, anchors the scan column.
+inline ChoiceCardResult buildChoiceRow(Node &parent, Renderer &r, float x, float y, float w, std::string_view title,
+                                       std::string_view value, bool open, const Look &look, bool selectable) {
+    auto *row = child<Node>(parent);
+    auto *name = label(*row, title, 13.f, look.ink, FontWeight::Normal);
+    auto *current = label(*row, value, 13.f, selectable ? look.ink : look.muted, FontWeight::Normal);
+    const float right = w - (selectable ? 36.f : 12.f);
+    name->setMaxWidth(right - 12.f);
+    current->setMaxWidth(right - 12.f);
+    current->setMaxLines(0);
+    name->measure(r);
+    current->measure(r);
+    const bool stacked = name->width() + current->width() + 28.f > right;
+    const float h = stacked ? std::max(kChoiceHeaderH, 36.f + current->height()) : 40.f;
+    place(*row, x, y, w, h);
+    row->setTransformOrigin(w * 0.5f, h * 0.5f);
+    auto *card = box(*row, look.face, cardRadius);
+    card->setZIndex(-1);
+    place(*card, 0.f, 0.f, w, h);
+    if (open)
+        card->setBorder(look.accent, 2.f);
+    alignText(r, *name, 12.f, stacked ? 15.f : h * 0.5f);
+    alignText(r, *current, stacked ? 12.f : right - current->width(), stacked ? 26.f + current->height() * 0.5f : h * 0.5f);
+    if (selectable)
+        svg(*row, r, open ? "chevron-up.svg" : "chevron-down.svg", 16.f, open ? look.accent : look.inactive)
+            ->setPosition(w - 28.f, h * 0.5f - 8.f);
+    return {row, card, h, cardRadius};
+}
+
 inline ChoiceCardResult buildChoiceCard(Node &parent, Renderer &r, float x, float y, float w, std::string_view title,
                                         std::string_view value, bool open, const Look &look, bool enabled = true,
-                                        bool valueMono = false, std::string_view monoFamily = "monospace",
-                                        std::string_view rightHint = {}) {
+                                        bool valueMono = false, std::string_view monoFamily = "monospace") {
     ChoiceCardResult res;
     auto *row = child<Node>(parent);
     place(*row, x, y, w, kChoiceHeaderH);
@@ -626,19 +654,8 @@ inline ChoiceCardResult buildChoiceCard(Node &parent, Renderer &r, float x, floa
     if (open)
         card->setBorder(look.accent, 2.f);
 
-    float titleMaxW = std::max(1.f, w - 44.f);
-    if (!rightHint.empty()) {
-        auto *hl = label(*row, rightHint, 10.f, look.muted, FontWeight::Normal);
-        hl->setFontFamily(resolvedMonoFont(monoFamily));
-        hl->setMaxWidth(std::max(24.f, w * 0.45f));
-        hl->measure(r);
-        const float hx = std::round(w - 34.f - hl->width());
-        hl->setPosition(hx, std::round(14.f - hl->height() * 0.5f));
-        titleMaxW = std::max(24.f, hx - 18.f);
-    }
-
     auto *tl = label(*row, title, 11.f, look.inactive, FontWeight::Normal);
-    tl->setMaxWidth(titleMaxW);
+    tl->setMaxWidth(std::max(1.f, w - 44.f));
     alignText(r, *tl, 12.f, 14.f);
 
     auto *vl = label(*row, value, 14.f, enabled ? look.ink : look.muted, FontWeight::SemiBold);
@@ -675,14 +692,16 @@ struct DropdownMenuResult {
 inline DropdownMenuResult buildDropdownMenu(Node &parent, Renderer &r, float x, float y, float w,
                                             std::span<const DropdownOption> opts, int selectedIndex, int firstVisible,
                                             float revealFrac, const Look &look, bool valueMono = false,
-                                            std::string_view monoFamily = "monospace", int zIndex = 30) {
+                                            std::string_view monoFamily = "monospace", int zIndex = 30,
+                                            std::string_view note = {}, int focusedIndex = -1) {
     DropdownMenuResult res;
     const int total = int(opts.size());
     if (total <= 0)
         return res;
     const int visCount = std::min(kDropdownMaxVisible, total);
     const int first = std::clamp(firstVisible, 0, std::max(0, total - visCount));
-    res.fullHeight = dropdownFullHeight(total);
+    const float noteH = note.empty() ? 0.f : 26.f;
+    res.fullHeight = dropdownFullHeight(total) + noteH;
     res.visibleHeight = res.fullHeight * unit(revealFrac);
     res.visibleCount = visCount;
 
@@ -693,6 +712,11 @@ inline DropdownMenuResult buildDropdownMenu(Node &parent, Renderer &r, float x, 
     if (revealFrac > 0.05f)
         menu->setBorder(look.accent, 2.f);
 
+    if (!note.empty()) {
+        auto *line = label(*menu, note, 12.f, look.muted, FontWeight::Normal);
+        line->setMaxWidth(w - 24.f);
+        alignText(r, *line, 12.f, noteH * 0.5f + 3.f);
+    }
     const float itemW = std::max(1.f, w - kDropdownPad * 2.f);
     const Color selFg = readableTextColorForBackground(look.accent);
     const Color priHover = primaryHoverVeil(look);
@@ -703,11 +727,16 @@ inline DropdownMenuResult buildDropdownMenu(Node &parent, Renderer &r, float x, 
     for (int n = 0; n < visCount; ++n) {
         const int idx = first + n;
         const auto &opt = opts[size_t(idx)];
-        const float iy = kDropdownPad + float(n) * kDropdownPitch;
+        const float iy = noteH + kDropdownPad + float(n) * kDropdownPitch;
         const bool sel = (idx == selectedIndex);
         if (sel)
             place(*box(*menu, look.accent, choiceRadius), kDropdownPad, iy, itemW, kDropdownPitch);
 
+        if (idx == focusedIndex) {
+            auto *ring = box(*menu, transparent, choiceRadius);
+            ring->setBorder(sel ? selFg : look.accent, 1.5f);
+            place(*ring, kDropdownPad, iy, itemW, kDropdownPitch);
+        }
         float rightEdge = kDropdownPad + itemW - 12.f;
         if (!opt.tag.empty()) {
             auto *tagL = label(*menu, opt.tag, 10.f, sel ? withAlpha(selFg, 0.85f) : look.muted, FontWeight::Normal);
@@ -728,7 +757,7 @@ inline DropdownMenuResult buildDropdownMenu(Node &parent, Renderer &r, float x, 
     }
 
     if (total > kDropdownMaxVisible && res.visibleHeight > 24.f) {
-        const float contentLen = float(total) * kDropdownPitch + kDropdownPad * 2.f;
+        const float contentLen = float(total) * kDropdownPitch + kDropdownPad * 2.f + noteH;
         const float maxScroll = std::max(0.f, float(total - visCount) * kDropdownPitch);
         mountScrollbar(*menu, w, res.fullHeight, contentLen, float(first) * kDropdownPitch, maxScroll, look, false);
     }
