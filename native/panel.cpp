@@ -45,7 +45,7 @@ namespace {
 // WaveSurfaceLogic.js, MotionTokens.qml and the fixed LazerTheme palette.
 constexpr float pi = numbers::pi_v<float>;
 constexpr float pitch = 72, rowHeight = 64, resultsY = 134, headerHeight = 56;
-constexpr float pasteBtnW = 52, pasteBtnH = 28, pasteBtnRight = 10, pasteBtnY = (rowHeight - pasteBtnH) / 2;
+constexpr float pasteColW = 28.f;
 constexpr float activeBadgeW = 36, activeBadgeH = 20, activeBadgeY = (rowHeight - activeBadgeH) / 2;
 constexpr const char *chips[] = {"全部", "游戏", "开发", "图形", "媒体", "网络", "办公", "系统", "工具", "其他"};
 constexpr const char *navIcons[] = {"apps.svg", "clipboard.svg", "keyboard.svg"};
@@ -71,8 +71,8 @@ struct Row : Node {
     Box *activeMark = box(*this, accent, 1.5f);
     Box *activeBadge = box(*this, withAlpha(accent, 0.16f), 4);
     Label *activeLabel = label(*activeBadge, "当前", 10, accent, FontWeight::SemiBold);
-    Box *pasteBtn = box(*this, withAlpha(accent, 0.14f), 6);
-    Label *pasteLabel = label(*pasteBtn, "粘贴", 12, accent, FontWeight::SemiBold);
+    Box *pasteBtn = box(*this, transparent, 0);
+    Image *pasteIcon = nullptr;
     Label *name = label(*this, "", titleSize, ink, FontWeight::SemiBold),
           *description = label(*this, "", subtitleSize, muted);
     Image *icon = child<Image>(*this);
@@ -86,8 +86,10 @@ struct Row : Node {
     bool isClip = false, isCurrent = false;
     lazer::Look cachedLook{};
     explicit Row(const lazer::Look &look = {}) {
+        pasteBtn->setRadii({0.f, cardRadius, cardRadius, 0.f});
+        pasteBtn->setOpacity(0.f);
         recolor(look);
-        pasteFlash.mount(*pasteBtn, look, 6);
+        pasteFlash.mount(*this, look, cardRadius);
         icon->setTransformOrigin(14, 14);
         place(*strip, 0, 0, 40, rowHeight);
         place(*activeMark, 0, 10, 3, rowHeight - 20);
@@ -106,10 +108,10 @@ struct Row : Node {
         activeBadge->setFill(withAlpha(look.accent, 0.16f));
         activeBadge->setBorder(withAlpha(look.accent, 0.45f), 1.f);
         activeLabel->setColor(look.accent);
-        pasteBtn->setFill(withAlpha(look.accent, 0.14f));
-        pasteBtn->setBorder(withAlpha(look.accent, 0.35f), 1.f);
-        pasteLabel->setColor(look.accent);
-        pasteFlash.recolor(look, 6);
+        pasteBtn->setFill(look.hoverWash);
+        if (pasteIcon)
+            pasteIcon->setForegroundTint(fixedColorSpec(lerpColor(look.muted, look.ink, pasteHover.current)));
+        pasteFlash.recolor(look, cardRadius);
         name->setColor(look.ink);
         description->setColor(look.muted);
     }
@@ -126,7 +128,7 @@ struct Row : Node {
         for (auto b : {cardFace, hover, highlight})
             place(*b, 0, 0, w, rowHeight);
 
-        const float rightReserve = clipMode ? (isCurrent ? 120.f : 74.f) : 12.f;
+        const float rightReserve = clipMode ? (isCurrent ? pasteColW + activeBadgeW + 18.f : pasteColW + 10.f) : 12.f;
         name->setText(app.title);
         description->setText(app.comment);
         for (auto l : {name, description}) {
@@ -137,11 +139,18 @@ struct Row : Node {
         activeBadge->setVisible(isCurrent);
         pasteBtn->setVisible(clipMode);
         if (clipMode) {
-            place(*pasteBtn, w - pasteBtnRight - pasteBtnW, pasteBtnY, pasteBtnW, pasteBtnH);
-            alignText(r, *pasteLabel, pasteBtnW / 2, pasteBtnH / 2, true);
+            if (!pasteIcon)
+                pasteIcon = svg(*this, r, "clipboard.svg", 14.f, cachedLook.muted);
+            place(*pasteBtn, w - pasteColW, 0.f, pasteColW, rowHeight);
+            pasteIcon->setVisible(true);
+            pasteIcon->setPosition(round(w - 21.f), round(rowHeight * 0.5f - 7.f));
+            pasteIcon->setForegroundTint(
+                fixedColorSpec(lerpColor(cachedLook.muted, cachedLook.ink, pasteHover.current)));
+        } else if (pasteIcon) {
+            pasteIcon->setVisible(false);
         }
         if (isCurrent) {
-            place(*activeBadge, w - pasteBtnRight - pasteBtnW - 8 - activeBadgeW, activeBadgeY,
+            place(*activeBadge, w - pasteColW - 8.f - activeBadgeW, activeBadgeY,
                   activeBadgeW, activeBadgeH);
             alignText(r, *activeLabel, activeBadgeW / 2, activeBadgeH / 2, true);
         }
@@ -1175,9 +1184,9 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             auto row = slot->painted();
             if (!row || int(row->index) != rowIndex || !row->pasteBtn->visible())
                 continue;
-            const float bx = railW + 8 + row->width() - pasteBtnRight - pasteBtnW;
-            const float by = resultsY + row->displayedY + pasteBtnY;
-            return x >= bx && x < bx + pasteBtnW && y >= by && y < by + pasteBtnH;
+            const float bx = railW + 8 + row->width() - pasteColW;
+            const float by = resultsY + row->displayedY;
+            return x >= bx && x < bx + pasteColW && y >= by && y < by + rowHeight;
         }
         return false;
     }
@@ -1633,10 +1642,10 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
                     pointerX >= 0 && inPasteButton(pointerX - viewport->x(), pointerY - body->y(), int(row->index));
                 row->pasteHover.target(overPaste);
                 moving |= row->pasteHover.advance(fast, reduce);
-                row->pasteBtn->setFill(withAlpha(accent, lerp(.14f, .28f, row->pasteHover.current)));
-                row->pasteBtn->setBorder(lerpColor(withAlpha(accent, .35f), accent, row->pasteHover.current), 1.f);
-                row->pasteLabel->setColor(lerpColor(accent, ink, row->pasteHover.current));
-                moving |= row->pasteFlash.draw(0, 0, pasteBtnW, pasteBtnH);
+                row->pasteBtn->setOpacity(row->pasteHover.current);
+                if (row->pasteIcon)
+                    row->pasteIcon->setForegroundTint(fixedColorSpec(lerpColor(muted, ink, row->pasteHover.current)));
+                moving |= row->pasteFlash.draw(row->width() - pasteColW, 0.f, pasteColW, rowHeight);
             }
             // One moving outline across recycled cards. Only the part of
             // each card under the outline receives the selection tint.
