@@ -214,8 +214,6 @@ CardRefs buildCard(Node &parent, Renderer &r, AppIndex &index, const Notices::En
     refs.height = h;
     place(*face, 0.f, 0.f, w, h);
     place(*rail, 0.f, 0.f, kIconStripW, h);
-    if (n.urgency == 2)
-        place(*box(*face, look.error, 1.f), 0.f, 9.f, 3.f, max(1.f, h - 18.f));
 
     // 24x24 icon centered inside the 40xh rail; fallback to bell.svg or application-x-executable.
     string iconPath = n.icon.empty() ? string{} : index.iconPath(n.icon);
