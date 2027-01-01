@@ -722,6 +722,7 @@ struct WallpaperSurface::Impl {
     int parallaxCol = 1, parallaxColCount = 1;
     int parallaxWs = 1, parallaxWsCount = 1;
     bool parallaxInitialized = false;
+    WallpaperBackdropSnapshot lastPublishedBackdrop{};
 
     Impl(WallpaperSurface &s, RenderContext &renderer, const WallpaperConfig &initial, bool takeover)
         : surface(s), cache(renderer.asyncTextureCache()), config(initial), takeoverOnStart(takeover) {
@@ -1343,6 +1344,37 @@ struct WallpaperSurface::Impl {
         } else {
             revealLayer->setVisible(false);
         }
+        WallpaperBackdropSnapshot snap{};
+        snap.valid = true;
+        snap.screenW = w;
+        snap.screenH = h;
+        snap.floorColor = floorCurrent;
+        snap.mode = modeIndex(config.mode);
+        if (settled.texture.valid() && settledOpacity > 0.f) {
+            snap.settledTex = settled.texture.id;
+            snap.settledTexW = float(settled.texture.sourceWidth > 0 ? settled.texture.sourceWidth : settled.texture.width);
+            snap.settledTexH = float(settled.texture.sourceHeight > 0 ? settled.texture.sourceHeight : settled.texture.height);
+            snap.settledOpacity = settledOpacity;
+        }
+        if (revealing && incoming.texture.valid() && revealRadius > 0.f) {
+            snap.revealing = true;
+            snap.incomingTex = incoming.texture.id;
+            snap.incomingTexW = float(incoming.texture.sourceWidth > 0 ? incoming.texture.sourceWidth : incoming.texture.width);
+            snap.incomingTexH = float(incoming.texture.sourceHeight > 0 ? incoming.texture.sourceHeight : incoming.texture.height);
+            snap.revealRadius = revealRadius;
+            snap.revealOriginX = originX;
+            snap.revealOriginY = originY;
+        }
+        snap.parallaxMode = parallaxParams.mode;
+        snap.parallaxForceMask = parallaxParams.forceMask;
+        snap.parallaxMinZoomX = parallaxParams.minZoomX;
+        snap.parallaxMinZoomY = parallaxParams.minZoomY;
+        snap.parallaxProgressX = parallaxParams.progressX;
+        snap.parallaxProgressY = parallaxParams.progressY;
+        const bool snapChanged = !(snap == lastPublishedBackdrop);
+        lastPublishedBackdrop = snap;
+        if (snapChanged && surface.onBackdropUpdated)
+            surface.onBackdropUpdated();
         surface.requestRedraw();
     }
 };
@@ -1422,6 +1454,25 @@ pair<int, int> WallpaperSurface::sourceSize() const {
                 cur.texture.sourceHeight > 0 ? cur.texture.sourceHeight : int(cur.texture.height)};
     }
     return {0, 0};
+}
+
+WallpaperBackdropSnapshot WallpaperSurface::backdropSnapshot() const {
+    if (!impl || !impl->lastPublishedBackdrop.valid)
+        return {};
+    // Guard against any released texture handles between frames.
+    WallpaperBackdropSnapshot snap = impl->lastPublishedBackdrop;
+    const auto &settled = impl->slots[impl->settledSlot];
+    if (!settled.texture.valid() || settled.texture.id != snap.settledTex) {
+        snap.settledTex = {};
+        snap.settledOpacity = 0.f;
+    }
+    const auto &incoming = impl->slots[impl->incomingSlot];
+    if (!impl->revealing || !incoming.texture.valid() || incoming.texture.id != snap.incomingTex) {
+        snap.revealing = false;
+        snap.incomingTex = {};
+        snap.revealRadius = 0.f;
+    }
+    return snap;
 }
 
 void WallpaperSurface::onFrameCallbackDone() {

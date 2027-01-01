@@ -3048,6 +3048,7 @@ class BarScene {
         barBgColor = bg;
         barFillNode = child<BarFillNode>(*content);
         barFillNode->setHitTestVisible(false);
+        barFillNode->setBackdropProvider(bar.wallpaperBackdropProvider());
         place(*barFillNode, 0.f, config.bottom ? -freeExtent : 0.f, w, h + freeExtent);
         rippleNode = child<RippleNode>(*content);
         place(*rippleNode, 0.f, config.bottom ? -freeExtent : 0.f, w, h + freeExtent);
@@ -3896,10 +3897,10 @@ class BarScene {
         if (baseShoulderR > 0.f) {
             shoulderOcc = bar_shoulder::computeOcclusion(niri, &index, bar.outputName(), float(sw), float(sh), barH,
                                                          baseShoulderR, config.bottom);
-            shoulderOcc.left |=
-                bar.shoulderOverlayOccludedLeft() || host.controls.isLeftSidebarOpenOn(bar.targetOutput());
-            shoulderOcc.right |=
-                bar.shoulderOverlayOccludedRight() || host.controls.isRightSidebarOpenOn(bar.targetOutput());
+            shoulderOcc.left |= niri.overviewOpen || bar.shoulderOverlayOccludedLeft() ||
+                                host.controls.isLeftSidebarOpenOn(bar.targetOutput());
+            shoulderOcc.right |= niri.overviewOpen || bar.shoulderOverlayOccludedRight() ||
+                                 host.controls.isRightSidebarOpenOn(bar.targetOutput());
         }
         const float targetShoulderL = shoulderOcc.left ? 0.f : baseShoulderR;
         const float targetShoulderR = shoulderOcc.right ? 0.f : baseShoulderR;
@@ -3926,8 +3927,22 @@ class BarScene {
         const float revealScale = clamp(bar.reveal.progress, 0.f, 1.f);
         const float renderShoulderL = shoulderLeft.current * revealScale;
         const float renderShoulderR = shoulderRight.current * revealScale;
-        if (barFillNode)
+        if (barFillNode) {
             barFillNode->setParams(barH, renderShoulderL, renderShoulderR, config.bottom, barBgColor);
+            const bool allowPassthrough = !config.floating && !bar.reveal.fullscreen && !bar.reveal.owned &&
+                                          !niri.overviewOpen && bar.reveal.progress > 0.99f &&
+                                          config.opacity < 0.999f &&
+                                          (renderShoulderL > 0.01f || renderShoulderR > 0.01f);
+            WallpaperBackdropSnapshot backdrop{};
+            if (allowPassthrough && bar.wallpaperBackdropProvider())
+                backdrop = bar.wallpaperBackdropProvider()();
+            const float slideOffsetY = content ? (content->y() - float(bar.outerGlowOffsetY())) : 0.f;
+            const float fillScreenX = float(config.margin);
+            const float refH = (backdrop.valid && backdrop.screenH > 0.f) ? backdrop.screenH : float(sh);
+            const float fillScreenY =
+                (config.bottom ? (refH - float(bar.height())) : 0.f) + slideOffsetY;
+            barFillNode->setPassthrough(allowPassthrough && backdrop.valid, fillScreenX, fillScreenY, backdrop);
+        }
         if (rippleNode) {
             if (bar.reveal.progress <= 0.01f) {
                 rippleNode->clear();

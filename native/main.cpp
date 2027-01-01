@@ -567,6 +567,13 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             auto created =
                 make_unique<WallpaperSurface>(wayland, renderer, wo.output, wo.connectorName, wallpaperConfig, managed);
             created->onSourceReady = [&] { wallpaperSourceDirty = true; };
+            wl_output *wpOut = wo.output;
+            created->onBackdropUpdated = [wpOut, &bars] {
+                for (auto &b : bars) {
+                    if (!b->targetOutput() || b->targetOutput() == wpOut)
+                        b->requestUpdate();
+                }
+            };
             if (!created->initialize()) {
                 trace("wallpaper_output_failed", "output=%s", wo.connectorName.c_str());
                 continue;
@@ -604,6 +611,14 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             auto created = make_unique<Bar>(wayland, renderer, niri, index, *barHost, wo.output, wo.connectorName);
             Bar *raw = created.get();
             created->setOutputChangedHandler([raw, &applyFullscreenToBar] { applyFullscreenToBar(*raw); });
+            wl_output *barOut = wo.output;
+            created->setWallpaperBackdropProvider([barOut, &wallpapers]() -> WallpaperBackdropSnapshot {
+                for (const auto &wp : wallpapers) {
+                    if (wp && !wp->finished && (!barOut || wp->targetOutput() == barOut))
+                        return wp->backdropSnapshot();
+                }
+                return {};
+            });
             if (!created->initialize()) {
                 trace("bar_output_failed", "output=%s", wo.connectorName.c_str());
                 continue;

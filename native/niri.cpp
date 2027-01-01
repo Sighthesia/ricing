@@ -136,6 +136,7 @@ void Niri::disconnect() {
     workspaceFocusSeq.clear();
     if (connected) {
         connected = false;
+        overviewOpen = false;
         windows.clear();
         workspaces.clear();
         ++revision;
@@ -442,6 +443,11 @@ bool Niri::receive(Channel &ch) try {
                 windowFocusSeq[id.get<uint64_t>()] = ++focusSeq;
             for (auto &win : windows)
                 win.focused = id == win.id;
+        } else if (msg.contains("OverviewOpenedOrClosed")) {
+            const bool nextOpen = msg.at("OverviewOpenedOrClosed").at("is_open").get<bool>();
+            if (overviewOpen == nextOpen)
+                continue;
+            overviewOpen = nextOpen;
         } else {
             continue;
         }

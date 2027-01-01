@@ -33,6 +33,7 @@ class Niri {
     std::vector<Workspace> workspaces;
     std::vector<Window> windows;
     bool connected = false;
+    bool overviewOpen = false;
     uint64_t revision = 0;
 
     Niri();

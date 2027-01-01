@@ -1,9 +1,11 @@
 #pragma once
 
 #include "panel.h"
+#include "wallpaper.h"
 #include "render/core/color.h"
 #include "render/scene/custom_draw_node.h"
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -27,9 +29,16 @@ class CornerWedgeNode final : public CustomDrawNode {
 // concave corner shoulders. Rendering body + shoulders in one unified SDF pass
 // eliminates any alpha double-blending or fractional-scale hairline seam at the
 // bar edge and lets each shoulder radius morph smoothly (R <-> 0) into the bar.
+// When desktop passthrough is active, the shoulder regions sample the live
+// desktop wallpaper texture and composite the translucent bar tint directly over
+// it at alpha=1, so shoulders see straight through opaque maximize-to-edge windows
+// to the desktop wallpaper without any color jump at the bar edge.
 class BarFillNode final : public CustomDrawNode {
   public:
     void setParams(float barHeight, float leftRadius, float rightRadius, bool bottom, Color color);
+    void setBackdropProvider(std::function<WallpaperBackdropSnapshot()> provider);
+    void setPassthrough(bool enabled, float screenOriginX, float screenOriginY,
+                        const WallpaperBackdropSnapshot &snapshot);
     void draw(RenderBackend &backend, const CustomDrawContext &context) const override;
 
   private:
@@ -38,6 +47,11 @@ class BarFillNode final : public CustomDrawNode {
     float rightRadius_ = 0.f;
     bool bottom_ = false;
     Color color_{};
+    bool passthrough_ = false;
+    float screenOriginX_ = 0.f;
+    float screenOriginY_ = 0.f;
+    WallpaperBackdropSnapshot backdrop_{};
+    std::function<WallpaperBackdropSnapshot()> backdropProvider_;
 };
 
 struct ScreenCornersConfig {

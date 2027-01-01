@@ -2,6 +2,7 @@
 
 #include "panel.h"
 #include "render/core/color.h"
+#include "render/core/texture_handle.h"
 #include <functional>
 #include <memory>
 #include <string>
@@ -78,6 +79,28 @@ struct OverviewBackdropConfig {
     bool operator==(const OverviewBackdropConfig &) const = default;
 };
 
+// Read-only GPU snapshot of the live desktop wallpaper on one output, allowing
+// Bar's concave shoulders to composite directly against the desktop wallpaper
+// (seeing straight through opaque maximize-to-edge windows with zero seam).
+struct WallpaperBackdropSnapshot {
+    bool valid = false;
+    float screenW = 0.f, screenH = 0.f;
+    Color floorColor{};
+    int mode = 0; // 0=crop, 1=fit, 2=stretch, 3=tile, 4=center
+    TextureId settledTex{};
+    float settledTexW = 1.f, settledTexH = 1.f;
+    float settledOpacity = 0.f;
+    bool revealing = false;
+    TextureId incomingTex{};
+    float incomingTexW = 1.f, incomingTexH = 1.f;
+    float revealRadius = 0.f, revealOriginX = 0.f, revealOriginY = 0.f;
+    int parallaxMode = 0;
+    int parallaxForceMask = 0;
+    float parallaxMinZoomX = 1.f, parallaxMinZoomY = 1.f;
+    float parallaxProgressX = 0.5f, parallaxProgressY = 0.5f;
+    bool operator==(const WallpaperBackdropSnapshot &) const = default;
+};
+
 // One background layer surface per output. The theme floor is painted from the
 // first frame; decoded wallpaper pixels arrive through the shared async texture
 // cache, and a wallpaper change is handed over by a circular reveal measured
@@ -99,7 +122,9 @@ class WallpaperSurface final : public Surface {
     void clearNextRevealOrigin();
     void setParallaxTarget(int colIndex, int colCount, int workspaceIndex, int workspaceCount, bool immediate = false);
     std::pair<int, int> sourceSize() const;
+    WallpaperBackdropSnapshot backdropSnapshot() const;
     std::function<void()> onSourceReady;
+    std::function<void()> onBackdropUpdated;
     bool finished = false;
 
   private:

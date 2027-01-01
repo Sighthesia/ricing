@@ -3,6 +3,7 @@
 #include "fullscreen_reveal.h"
 #include "niri.h"
 #include "panel.h"
+#include "wallpaper.h"
 #include <functional>
 
 // Shared bar configuration, telemetry thread and single-instance device controls
@@ -48,6 +49,7 @@ class Bar final : public Surface {
         bool operator==(const RegionKey &) const = default;
     } inputRegion;
     std::function<void()> onOutput;
+    std::function<WallpaperBackdropSnapshot()> wallpaperBackdrop_;
 
   public:
     FullscreenReveal reveal;
@@ -82,6 +84,10 @@ class Bar final : public Surface {
     const std::string &outputName() const { return output_; }
     void setOutputName(std::string name);
     void setOutputChangedHandler(std::function<void()> cb) { onOutput = std::move(cb); }
+    void setWallpaperBackdropProvider(std::function<WallpaperBackdropSnapshot()> cb) {
+        wallpaperBackdrop_ = std::move(cb);
+    }
+    const std::function<WallpaperBackdropSnapshot()> &wallpaperBackdropProvider() const { return wallpaperBackdrop_; }
     void setFullscreenState(bool enabled, bool fullscreen, bool pinnedByHost);
     void setLocalOverlayState(bool panelOpen, bool coverActive);
     void setShoulderOverlayOcclusion(bool left, bool right);
