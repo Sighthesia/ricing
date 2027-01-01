@@ -355,7 +355,6 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         const bool cover = panelActive && panel->coverActive();
         const bool lockStandby = (lockClient && lockClient->holdsDesktop()) || remoteLockStandby;
         const bool hintHeld = windowHint && windowHint->held();
-        const bool switcherOpen = windowSwitcher && windowSwitcher->isOpen();
         const bool screenshotBusy = screenshot && screenshot->busy();
         wl_output *panelOut = panelActive ? panel->targetOutput() : nullptr;
         for (auto &b : bars) {
@@ -363,7 +362,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             const bool hintOnThis =
                 hintHeld && (windowHint->targetOutputName().empty() || b->outputName() == windowHint->targetOutputName());
             b->setLocalOverlayState((onThis || hintOnThis) && !lockStandby, (onThis && cover) || lockStandby);
-            const bool shoulderOverlay = onThis || switcherOpen || screenshotBusy;
+            const bool shoulderOverlay = onThis || screenshotBusy;
             b->setShoulderOverlayOcclusion(shoulderOverlay, shoulderOverlay);
         }
     };
