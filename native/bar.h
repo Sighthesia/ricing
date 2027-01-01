@@ -40,6 +40,8 @@ class Bar final : public Surface {
     std::string output_;
     bool hostPinned = false, panelPinned = false;
     bool exclusiveReleased = false, reclaimHold = false;
+    bool shoulderOverlayLeft = false, shoulderOverlayRight = false;
+    bool lastLeftSidebarOpen = false, lastRightSidebarOpen = false;
     struct RegionKey {
         uint32_t width = 0, height = 0;
         bool bottom = false, full = true, owned = false, applied = false;
@@ -61,10 +63,17 @@ class Bar final : public Surface {
 
   public:
     static constexpr int kOuterGlowBleed = 40;
+    static constexpr int kDefaultShoulderAllowance = 32;
     Bar(WaylandConnection &, RenderContext &, Niri &, AppIndex &, BarHost &, wl_output *targetOutput = nullptr,
         std::string outputName = {});
     int barHeight() const { return host.settings.height; }
-    int outerGlowOffsetY() const { return host.settings.bottom ? kOuterGlowBleed : 0; }
+    int maxShoulderRadius() const {
+        return (!host.settings.floating && host.settings.cornerRadius > 0)
+                   ? std::min(host.settings.cornerRadius, host.settings.height)
+                   : 0;
+    }
+    int freeEdgeExtent() const { return kOuterGlowBleed + std::max(kDefaultShoulderAllowance, maxShoulderRadius()); }
+    int outerGlowOffsetY() const { return host.settings.bottom ? freeEdgeExtent() : 0; }
     BarHost &sharedHost() { return host; }
     const BarHost &sharedHost() const { return host; }
     wl_output *targetOutput() const { return targetOutput_; }
@@ -75,6 +84,9 @@ class Bar final : public Surface {
     void setOutputChangedHandler(std::function<void()> cb) { onOutput = std::move(cb); }
     void setFullscreenState(bool enabled, bool fullscreen, bool pinnedByHost);
     void setLocalOverlayState(bool panelOpen, bool coverActive);
+    void setShoulderOverlayOcclusion(bool left, bool right);
+    bool shoulderOverlayOccludedLeft() const { return shoulderOverlayLeft; }
+    bool shoulderOverlayOccludedRight() const { return shoulderOverlayRight; }
     void setExclusiveReleased(bool released);
     bool standdownCleared() const { return reveal.progress <= 0.001f; }
     void onPointerEnter(float distance);

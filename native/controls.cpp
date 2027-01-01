@@ -5696,6 +5696,14 @@ bool Controls::isLeftSidebarOpen() const {
 bool Controls::isLeftSidebarOpenPage(string_view page) const {
     return leftSidebar && leftSidebar->isOpenPage(page);
 }
+bool Controls::isLeftSidebarOpenOn(wl_output *output) const {
+    return leftSidebar && !leftSidebar->isClosing() && !leftSidebar->isFinished() &&
+           (!output || !leftSidebar->targetOutput() || leftSidebar->targetOutput() == output);
+}
+bool Controls::isRightSidebarOpenOn(wl_output *output) const {
+    return sidebar && !sidebar->isClosing() && !sidebar->isFinished() &&
+           (!output || !sidebar->targetOutput() || sidebar->targetOutput() == output);
+}
 wl_output *Controls::leftSidebarTargetOutput() const {
     return leftSidebar ? leftSidebar->targetOutput() : nullptr;
 }

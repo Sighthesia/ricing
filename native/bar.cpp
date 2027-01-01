@@ -1,6 +1,8 @@
 #include "bar.h"
+#include "bar_shoulder.h"
 #include "clock_easter.h"
 #include "ripple.h"
+#include "screen_corners.h"
 #include "widget_settings.h"
 #include "launcher_motion.h"
 #include "style.h"
@@ -120,42 +122,6 @@ string durationCompact(int seconds) {
     snprintf(buf, sizeof(buf), "%.1fd", hours / 24.0);
     return buf;
 }
-
-// 4x4 supersampled opaque-black quarter-circle wedge matching ScreenCornerMask.js.
-vector<uint8_t> rasterCornerWedge(float radius, float bleed, float scale, bool left, bool top, int &pxSize) {
-    const float boxSize = radius + bleed;
-    pxSize = max(1, int(ceil(boxSize * scale)));
-    vector<uint8_t> rgba(size_t(pxSize) * size_t(pxSize) * 4, 0);
-    const float cx = left ? boxSize : 0.f;
-    const float cy = top ? boxSize : 0.f;
-    const float r2 = radius * radius;
-    const float invScale = 1.f / max(0.25f, scale);
-    for (int py = 0; py < pxSize; ++py) {
-        for (int px = 0; px < pxSize; ++px) {
-            int hits = 0;
-            for (int sy = 0; sy < 4; ++sy) {
-                const float ly = (float(py) + (float(sy) + 0.5f) * 0.25f) * invScale;
-                const bool outY = top ? (ly < bleed) : (ly > radius);
-                const float dy = ly - cy;
-                const float dy2 = dy * dy;
-                for (int sx = 0; sx < 4; ++sx) {
-                    const float lx = (float(px) + (float(sx) + 0.5f) * 0.25f) * invScale;
-                    const bool outX = left ? (lx < bleed) : (lx > radius);
-                    if (outX || outY) {
-                        ++hits;
-                    } else {
-                        const float dx = lx - cx;
-                        if (dx * dx + dy2 > r2)
-                            ++hits;
-                    }
-                }
-            }
-            const size_t idx = (size_t(py) * size_t(pxSize) + size_t(px)) * 4;
-            rgba[idx + 3] = uint8_t((hits * 255 + 8) / 16);
-        }
-    }
-    return rgba;
-}
 } // namespace
 
 class BarScene {
@@ -165,15 +131,14 @@ class BarScene {
     AppIndex &index;
     Color text, sub, accentColor = accent, inactiveColor = inactive;
     Node *content = nullptr;
+    BarFillNode *barFillNode = nullptr;
+    Color barBgColor{};
     RippleNode *rippleNode = nullptr;
     Box *edgeHint = nullptr;
     Node *bezel = nullptr;
-    struct WedgeCache {
-        float radius = -1, scale = -1;
-        bool bottom = false;
-        int pxSize = 0;
-        vector<uint8_t> leftRgba, rightRgba;
-    } wedgeCache;
+    Tween shoulderLeft{}, shoulderRight{};
+    bool shouldersInitialized = false;
+    float lastShoulderTargetL = -1.f, lastShoulderTargetR = -1.f;
     float mid = 0;
     bool reduce = reducedMotion();
     Target pressed, flash;
@@ -3043,6 +3008,7 @@ class BarScene {
         activeFill = underline = nullptr;
         markerTargetWinId = markerTargetWsId = 0;
         markerTargetRelX = 0.f;
+        barFillNode = nullptr;
         rippleNode = nullptr;
         wsViewportNode = wsScrollInner = wsLeftCueNode = wsRightCueNode = nullptr;
         wsLeftCueGrad = wsRightCueGrad = nullptr;
@@ -3063,7 +3029,7 @@ class BarScene {
         const float w = bar.width();
         const float surfH = float(bar.height());
         const float h = float(bar.barHeight());
-        const float glowBleed = float(Bar::kOuterGlowBleed);
+        const float freeExtent = float(bar.freeEdgeExtent());
         mid = round(h / 2);
         root.setSize(w, surfH);
         content->setSize(w, h);
@@ -3079,9 +3045,12 @@ class BarScene {
                                   : (light ? barLight : barDark);
         auto bg = surface;
         bg.a = config.opacity;
-        place(*box(*content, bg), 0, 0, w, h);
+        barBgColor = bg;
+        barFillNode = child<BarFillNode>(*content);
+        barFillNode->setHitTestVisible(false);
+        place(*barFillNode, 0.f, config.bottom ? -freeExtent : 0.f, w, h + freeExtent);
         rippleNode = child<RippleNode>(*content);
-        place(*rippleNode, 0.f, config.bottom ? -glowBleed : 0.f, w, h + glowBleed);
+        place(*rippleNode, 0.f, config.bottom ? -freeExtent : 0.f, w, h + freeExtent);
         rippleNode->setHitTestVisible(false);
         rippleNode->setVisible(false);
         edgeHint = box(root, surface, 0);
@@ -3415,39 +3384,27 @@ class BarScene {
             if (!groups[i].empty())
                 place(*box(*content, accentColor, 1.75f), i ? w - 10.5f : 7.f, 7, 3.5f, h - 14);
         // Shared screen corner bezel (ScreenCornerMask.js barCornerMask): painted on root
-        // after content so wedges stay locked at the display corners during fullscreen hide
-        // and sit above the translucent bar fill.
+        // after content via the same GPU analytic-SDF CornerWedgeNode used by ScreenCorners,
+        // so display corners stay locked during fullscreen hide and sit above translucent bar fill.
         if (!config.floating && config.cornerRadius > 0) {
             auto [sw, sh] = bar.outputExtent();
             float limit = min(float(sw > 0 ? sw : int(w)), float(sh > 0 ? sh : 720)) * 0.5f;
             float effR = min(float(config.cornerRadius), limit);
             if (effR > 0.f) {
-                constexpr float bleed = 2.f;
-                const float scale = bar.effectiveBufferScale();
                 const bool top = !config.bottom;
-                if (wedgeCache.radius != effR || wedgeCache.scale != scale || wedgeCache.bottom != config.bottom) {
-                    int px = 0;
-                    wedgeCache.leftRgba = rasterCornerWedge(effR, bleed, scale, true, top, px);
-                    wedgeCache.rightRgba = rasterCornerWedge(effR, bleed, scale, false, top, px);
-                    wedgeCache.pxSize = px;
-                    wedgeCache.radius = effR;
-                    wedgeCache.scale = scale;
-                    wedgeCache.bottom = config.bottom;
-                }
                 bezel = child<Node>(root);
                 bezel->setSize(w, surfH);
                 bezel->setHitTestVisible(false);
-                const float boxSize = effR + bleed;
-                const float wy = top ? -bleed : (surfH - effR);
-                auto mountWedge = [&](float wx, const vector<uint8_t> &buf) {
-                    auto img = child<Image>(*bezel);
-                    img->setHitTestVisible(false);
-                    place(*img, wx, wy, boxSize, boxSize);
-                    img->setSourceRaw(r, buf.data(), buf.size(), wedgeCache.pxSize, wedgeCache.pxSize,
-                                      wedgeCache.pxSize * 4, PixmapFormat::RGBA);
+                const float boxSize = ceilf(effR);
+                const float wy = top ? 0.f : max(0.f, surfH - boxSize);
+                auto mountWedge = [&](float wx, bool onLeft) {
+                    auto wedge = child<CornerWedgeNode>(*bezel);
+                    wedge->setHitTestVisible(false);
+                    place(*wedge, wx, wy, boxSize, boxSize);
+                    wedge->setParams(effR, onLeft, top, hex("#000000"));
                 };
-                mountWedge(-bleed, wedgeCache.leftRgba);
-                mountWedge(w - effR, wedgeCache.rightRgba);
+                mountWedge(0.f, true);
+                mountWedge(max(0.f, w - boxSize), false);
             }
         }
         for (auto &old : previous) {
@@ -3929,19 +3886,60 @@ class BarScene {
             content->setPosition(0, round((1.f - bar.reveal.progress) *
                                           (config.bottom ? float(bar.barHeight()) : -float(bar.barHeight()))) +
                                         float(bar.outerGlowOffsetY()));
+        auto [sw, sh] = bar.outputExtent();
+        const float barH = float(bar.barHeight());
+        const float barW = float(bar.width());
+        const float freeExtent = float(bar.freeEdgeExtent());
+        const float baseShoulderR =
+            (!config.floating && config.cornerRadius > 0) ? min(float(config.cornerRadius), min(barH, barW * 0.5f)) : 0.f;
+        BarShoulderOcclusion shoulderOcc{};
+        if (baseShoulderR > 0.f) {
+            shoulderOcc = bar_shoulder::computeOcclusion(niri, &index, bar.outputName(), float(sw), float(sh), barH,
+                                                         baseShoulderR, config.bottom);
+            shoulderOcc.left |=
+                bar.shoulderOverlayOccludedLeft() || host.controls.isLeftSidebarOpenOn(bar.targetOutput());
+            shoulderOcc.right |=
+                bar.shoulderOverlayOccludedRight() || host.controls.isRightSidebarOpenOn(bar.targetOutput());
+        }
+        const float targetShoulderL = shoulderOcc.left ? 0.f : baseShoulderR;
+        const float targetShoulderR = shoulderOcc.right ? 0.f : baseShoulderR;
+        if (!shouldersInitialized) {
+            shouldersInitialized = true;
+            shoulderLeft.jump(targetShoulderL);
+            shoulderRight.jump(targetShoulderR);
+        } else {
+            shoulderLeft.target(targetShoulderL);
+            shoulderRight.target(targetShoulderR);
+            const float durL = shoulderLeft.to < shoulderLeft.from ? medium : slowMs;
+            const float durR = shoulderRight.to < shoulderRight.from ? medium : slowMs;
+            moving |= shoulderLeft.advance(durL, reduce, Ease::OutQuint);
+            moving |= shoulderRight.advance(durR, reduce, Ease::OutQuint);
+        }
+        if (fabsf(targetShoulderL - lastShoulderTargetL) > 0.01f ||
+            fabsf(targetShoulderR - lastShoulderTargetR) > 0.01f) {
+            lastShoulderTargetL = targetShoulderL;
+            lastShoulderTargetR = targetShoulderR;
+            trace("bar_shoulders", "output=%s base=%.1f left=%.1f right=%.1f occL=%d occR=%d",
+                  bar.outputName().c_str(), baseShoulderR, targetShoulderL, targetShoulderR, shoulderOcc.left ? 1 : 0,
+                  shoulderOcc.right ? 1 : 0);
+        }
+        const float revealScale = clamp(bar.reveal.progress, 0.f, 1.f);
+        const float renderShoulderL = shoulderLeft.current * revealScale;
+        const float renderShoulderR = shoulderRight.current * revealScale;
+        if (barFillNode)
+            barFillNode->setParams(barH, renderShoulderL, renderShoulderR, config.bottom, barBgColor);
         if (rippleNode) {
             if (bar.reveal.progress <= 0.01f) {
                 rippleNode->clear();
             } else {
-                auto [sw, sh] = bar.outputExtent();
-                const float barH = float(bar.barHeight());
                 const float bleed = float(Bar::kOuterGlowBleed);
                 const float ox = float(config.margin);
                 const float oy = (config.bottom ? float(sh - config.margin - bar.barHeight()) : float(config.margin)) +
                                  (content ? content->y() - float(bar.outerGlowOffsetY()) : 0.f);
                 moving |= rippleNode->sync(host.controls.ripple, bar.outputName(), ox, oy, float(sw), float(sh), 0.f,
                                            light, accentColor, micros(), 1.f, 1.f,
-                                           0.f, config.bottom ? bleed : 0.f, float(bar.width()), barH, bleed);
+                                           0.f, config.bottom ? freeExtent : 0.f, barW, barH, bleed,
+                                           renderShoulderL, renderShoulderR, config.bottom);
             }
         }
         if (edgeHint)
@@ -4531,9 +4529,15 @@ bool BarHost::reconfigure(string_view body, bool &moved, bool &sectionsChanged, 
     const bool oldNetworkTraffic = settings.networkShowTraffic;
     const bool oldTranslated = settings.preferTranslatedLyrics;
     const auto oldDesktopLabel = settings.activeDesktopLabel;
+    auto freeExtentFor = [](const BarSettings &s) {
+        const int maxShoulder = (!s.floating && s.cornerRadius > 0) ? min(s.cornerRadius, s.height) : 0;
+        return Bar::kOuterGlowBleed + max(Bar::kDefaultShoulderAllowance, maxShoulder);
+    };
+    const int oldFreeExtent = freeExtentFor(settings);
     if (!settings.applyLayout(body))
         return false;
-    moved = oldHeight != settings.height || oldBottom != settings.bottom || oldMargin != settings.margin;
+    moved = oldHeight != settings.height || oldBottom != settings.bottom || oldMargin != settings.margin ||
+            oldFreeExtent != freeExtentFor(settings);
     sectionsChanged = oldSections != settings.sections || oldInstanceKeys != settings.instanceKeys;
     visualChanged = oldFloating != settings.floating || oldCornerRadius != settings.cornerRadius ||
                     fabs(oldOpacity - settings.opacity) > 0.001f || oldSeconds != settings.seconds ||
@@ -4606,8 +4610,14 @@ bool BarHost::applyStandalone(const BarSettings &nextInput, bool &moved, bool &s
     const auto oldNotifications = settings.notifications;
     const auto oldPinnedTrayKeys = settings.pinnedTrayKeys;
     const bool oldRipplePulse = settings.ripplePulse;
+    auto freeExtentFor = [](const BarSettings &s) {
+        const int maxShoulder = (!s.floating && s.cornerRadius > 0) ? min(s.cornerRadius, s.height) : 0;
+        return Bar::kOuterGlowBleed + max(Bar::kDefaultShoulderAllowance, maxShoulder);
+    };
+    const int oldFreeExtent = freeExtentFor(settings);
     settings = std::move(next);
-    moved = oldHeight != settings.height || oldBottom != settings.bottom || oldMargin != settings.margin;
+    moved = oldHeight != settings.height || oldBottom != settings.bottom || oldMargin != settings.margin ||
+            oldFreeExtent != freeExtentFor(settings);
     sectionsChanged = oldSections != settings.sections || oldInstanceKeys != settings.instanceKeys;
     visualChanged = oldFloating != settings.floating || oldCornerRadius != settings.cornerRadius ||
                     fabs(oldOpacity - settings.opacity) > 0.001f || oldSeconds != settings.seconds ||
@@ -4794,6 +4804,14 @@ void Bar::setLocalOverlayState(bool panelOpen, bool coverActive) {
         handleCollapse(collapsed, coverActive ? "cover" : nextPanelPin ? "panel_open" : "panel_close");
 }
 
+void Bar::setShoulderOverlayOcclusion(bool left, bool right) {
+    if (shoulderOverlayLeft == left && shoulderOverlayRight == right)
+        return;
+    shoulderOverlayLeft = left;
+    shoulderOverlayRight = right;
+    requestUpdate();
+}
+
 void Bar::setExclusiveReleased(bool released) {
     if (exclusiveReleased == released)
         return;
@@ -4927,7 +4945,7 @@ void Bar::applyGeometry() {
     if (!role)
         return;
     const auto &settings = host.settings;
-    zwlr_layer_surface_v1_set_size(role, 0, settings.height + kOuterGlowBleed);
+    zwlr_layer_surface_v1_set_size(role, 0, settings.height + freeEdgeExtent());
     zwlr_layer_surface_v1_set_anchor(
         role, ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT |
                   (settings.bottom ? ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM : ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP));
@@ -4956,6 +4974,13 @@ void Bar::pointer(const PointerEvent &e) { scene->pointer(e); }
 void Bar::tick() {
     scene->sample(host.latestStatus);
     syncPinned();
+    const bool leftSide = host.controls.isLeftSidebarOpenOn(targetOutput_);
+    const bool rightSide = host.controls.isRightSidebarOpenOn(targetOutput_);
+    if (leftSide != lastLeftSidebarOpen || rightSide != lastRightSidebarOpen) {
+        lastLeftSidebarOpen = leftSide;
+        lastRightSidebarOpen = rightSide;
+        requestUpdate();
+    }
     if (reveal.tickIdle(micros(), reduceMotion()))
         handleCollapse(true, "idle");
     if (!exclusiveReleased && reclaimHold && reveal.progress >= 0.999f) {

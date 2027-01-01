@@ -211,7 +211,22 @@ void AppIndex::refresh(bool includeTrayIcons) {
                     app.comment = desc;
                 if (auto wm = g_desktop_app_info_get_startup_wm_class(G_DESKTOP_APP_INFO(info)))
                     app.wmClass = wm;
-                app.category = classify(g_desktop_app_info_get_categories(G_DESKTOP_APP_INFO(info)));
+                const char *desktopCategories = g_desktop_app_info_get_categories(G_DESKTOP_APP_INFO(info));
+                app.category = classify(desktopCategories);
+                if (desktopCategories) {
+                    string_view rest(desktopCategories);
+                    while (!rest.empty()) {
+                        const auto sep = rest.find(';');
+                        const string_view tok = sep == string_view::npos ? rest : rest.substr(0, sep);
+                        if (fold(string(tok)) == "terminalemulator") {
+                            app.isTerminal = true;
+                            break;
+                        }
+                        if (sep == string_view::npos)
+                            break;
+                        rest.remove_prefix(sep + 1);
+                    }
+                }
                 const auto id = app.id.ends_with(".desktop") ? app.id.substr(0, app.id.size() - 8) : app.id;
                 if (app.title.empty())
                     app.title = id;

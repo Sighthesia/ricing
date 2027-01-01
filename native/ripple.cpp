@@ -46,6 +46,7 @@ uniform vec2 u_node_size;
 uniform vec4 u_host_rect; // xy=bar/card origin inside node quad, zw=bar/card size
 uniform float u_out_bleed; // outward glow spillover past host edge (0 = clipped)
 uniform float u_corner_radius;
+uniform vec3 u_shoulders; // x=rLeft, y=rRight, z=bottom (0=top bar, 1=bottom bar)
 uniform vec4 u_ring_color;
 uniform vec4 u_glow_color;
 uniform vec4 u_flash_color;
@@ -68,6 +69,55 @@ void compositeOver(inout vec3 accRgb, inout float accA, vec3 rgb, float a) {
 
 float unionAlpha(float a, float b) {
     return a + b - a * b;
+}
+
+// Exact signed distance and closest point on the bar's free-edge contour
+// (straight bar edge + left/right concave quarter-circle shoulders) in normalized
+// coordinates where bar body is [0, W] x [0, H] and shoulders hang into y > H.
+float barFreeEdgeQuery(vec2 np, float W, float H, float rL, float rR, out vec2 qFree) {
+    float maxR = max(rL, rR);
+    if (maxR <= 0.001) {
+        qFree = vec2(clamp(np.x, 0.0, W), H);
+        return np.y - H;
+    }
+    if (rL > 0.001 && np.x <= rL && np.y <= H + rL) {
+        vec2 c = vec2(rL, H + rL);
+        vec2 v = np - c;
+        float len = length(v);
+        qFree = len > 0.0001 ? (c + v * (rL / len)) : (c + vec2(-0.70710678, -0.70710678) * rL);
+        return rL - len;
+    }
+    if (rR > 0.001 && np.x >= W - rR && np.y <= H + rR) {
+        vec2 c = vec2(W - rR, H + rR);
+        vec2 v = np - c;
+        float len = length(v);
+        qFree = len > 0.0001 ? (c + v * (rR / len)) : (c + vec2(0.70710678, -0.70710678) * rR);
+        return rR - len;
+    }
+    if (np.y <= H) {
+        qFree = vec2(clamp(np.x, rL, W - rR), H);
+        return np.y - H;
+    }
+    vec2 qMid = vec2(clamp(np.x, rL, W - rR), H);
+    float bestD = length(np - qMid);
+    qFree = qMid;
+    if (rL > 0.001) {
+        vec2 qL = vec2(0.0, H + rL);
+        float dL = length(np - qL);
+        if (dL < bestD) {
+            bestD = dL;
+            qFree = qL;
+        }
+    }
+    if (rR > 0.001) {
+        vec2 qR = vec2(W, H + rR);
+        float dR = length(np - qR);
+        if (dR < bestD) {
+            bestD = dR;
+            qFree = qR;
+        }
+    }
+    return bestD;
 }
 
 void edgeContribution(float edgeDist, float dEdge, float outerR, float seedR, float travelR,
@@ -116,6 +166,12 @@ void main() {
     float outEnv = 0.0;
     float cardSdf = -1000.0;
     bool isRounded = u_corner_radius > 0.0;
+    bool isBottom = u_shoulders.z > 0.5;
+    float rL = 0.0;
+    float rR = 0.0;
+    vec2 np = p;
+    vec2 qFree = vec2(0.0);
+    float dFree = 0.0;
     if (isRounded) {
         vec2 halfSize = hostSize * 0.5;
         float r = min(u_corner_radius, min(halfSize.x, halfSize.y));
@@ -129,18 +185,24 @@ void main() {
             outEnv = 1.0 - smoothstep(outBleed * 0.35, outBleed, cardSdf);
         }
     } else {
-        float yDistOut = max(0.0, max(-p.y, p.y - hostSize.y));
-        float ySdf = max(-p.y, p.y - hostSize.y);
-        inCov = 1.0 - smoothstep(-u_aa, u_aa, ySdf);
-        if (yDistOut > 0.0) {
-            if (outBleed <= 0.0 || yDistOut >= outBleed) {
-                discard;
-            }
-            outEnv = 1.0 - smoothstep(outBleed * 0.35, outBleed, yDistOut);
-        }
-        // Keep horizontal clip tight for rectangular hosts.
+        // Keep horizontal clip tight and never spill past the screen-attached bar edge.
         if (p.x < -u_aa || p.x > hostSize.x + u_aa) {
             discard;
+        }
+        rL = clamp(u_shoulders.x, 0.0, min(hostSize.y, hostSize.x * 0.5));
+        rR = clamp(u_shoulders.y, 0.0, min(hostSize.y, hostSize.x * 0.5));
+        np = isBottom ? vec2(p.x, hostSize.y - p.y) : p;
+        if (np.y < -u_aa) {
+            discard;
+        }
+        dFree = barFreeEdgeQuery(np, hostSize.x, hostSize.y, rL, rR, qFree);
+        float barSdf = max(-np.y, dFree);
+        inCov = 1.0 - smoothstep(-u_aa, u_aa, barSdf);
+        if (dFree > 0.0) {
+            if (outBleed <= 0.0 || dFree >= outBleed) {
+                discard;
+            }
+            outEnv = 1.0 - smoothstep(outBleed * 0.35, outBleed, dFree);
         }
     }
     if (inCov <= 0.0005 && outEnv <= 0.0005) {
@@ -247,15 +309,17 @@ void main() {
                                      outBleed, 4.5, 10.0, 0.82, 0.50, eGlow, eFlash);
                     sideMask = outEnv * 0.92;
                 }
-            } else if (p.y >= 0.0 && p.y <= hostSize.y) {
-                float dTop = p.y;
-                float dBot = hostSize.y - p.y;
-                float dLeft = p.x;
-                float dRight = hostSize.x - p.x;
-                edgeContribution(dTop, length(u_host_origin + vec2(p.x, 0.0) - origin),
+            } else if (dFree <= 0.0) {
+                float dAttached = max(0.0, np.y);
+                float dFreeIn = max(0.0, -dFree);
+                float dLeft = max(0.0, p.x);
+                float dRight = max(0.0, hostSize.x - p.x);
+                vec2 attachedPt = isBottom ? vec2(p.x, hostSize.y) : vec2(p.x, 0.0);
+                vec2 freePt = isBottom ? vec2(qFree.x, hostSize.y - qFree.y) : qFree;
+                edgeContribution(dAttached, length(u_host_origin + attachedPt - origin),
                                  outerR, seedR, travelR, invCurve, elapsedMs, durationMs, u_aa,
                                  36.0, 4.2, 18.0, 0.78, 0.48, eGlow, eFlash);
-                edgeContribution(dBot, length(u_host_origin + vec2(p.x, hostSize.y) - origin),
+                edgeContribution(dFreeIn, length(u_host_origin + freePt - origin),
                                  outerR, seedR, travelR, invCurve, elapsedMs, durationMs, u_aa,
                                  36.0, 4.2, 18.0, 0.78, 0.48, eGlow, eFlash);
                 // Wider reach on left/right ends so glow clearly pours past bar end accent rules.
@@ -266,11 +330,10 @@ void main() {
                                  outerR, seedR, travelR, invCurve, elapsedMs, durationMs, u_aa,
                                  72.0, 6.0, 28.0, 0.86, 0.54, eGlow, eFlash);
             } else {
-                // Volumetric outward glow spilling off the crossed free edge onto the desktop/windows.
-                float edgeY = p.y > hostSize.y ? hostSize.y : 0.0;
-                float outDist = abs(p.y - edgeY);
-                float dFreeEdge = length(u_host_origin + vec2(p.x, edgeY) - origin);
-                edgeContribution(outDist, dFreeEdge, outerR, seedR, travelR, invCurve, elapsedMs, durationMs, u_aa,
+                // Volumetric outward glow spilling off the crossed free edge & concave shoulders.
+                vec2 freePt = isBottom ? vec2(qFree.x, hostSize.y - qFree.y) : qFree;
+                float dFreeEdge = length(u_host_origin + freePt - origin);
+                edgeContribution(dFree, dFreeEdge, outerR, seedR, travelR, invCurve, elapsedMs, durationMs, u_aa,
                                  outBleed, 4.6, 15.0, 0.80, 0.52, eGlow, eFlash);
                 sideMask = outEnv * 0.92;
             }
@@ -302,8 +365,8 @@ class RippleProgram final : public RenderExtension {
     void draw(const CustomDrawContext &context,
               const array<RipplePulseService::Sample, RipplePulseService::kMaxRings> &rings, int count,
               float hostOriginX, float hostOriginY, float hostRectX, float hostRectY, float hostRectW, float hostRectH,
-              float outBleed, float cornerRadius, float intensity, float edgeStrength,
-              const RipplePulseService::Palette &palette) const;
+              float outBleed, float cornerRadius, float shoulderLeft, float shoulderRight, bool shoulderBottom,
+              float intensity, float edgeStrength, const RipplePulseService::Palette &palette) const;
 
   private:
     ShaderProgram m_program;
@@ -317,6 +380,7 @@ class RippleProgram final : public RenderExtension {
     GLint m_hostRect = -1;
     GLint m_outBleed = -1;
     GLint m_cornerRadius = -1;
+    GLint m_shoulders = -1;
     GLint m_ringColor = -1;
     GLint m_glowColor = -1;
     GLint m_flashColor = -1;
@@ -342,6 +406,7 @@ void RippleProgram::ensureInitialized() {
         m_hostRect = glGetUniformLocation(m_program.id(), "u_host_rect");
         m_outBleed = glGetUniformLocation(m_program.id(), "u_out_bleed");
         m_cornerRadius = glGetUniformLocation(m_program.id(), "u_corner_radius");
+        m_shoulders = glGetUniformLocation(m_program.id(), "u_shoulders");
         m_ringColor = glGetUniformLocation(m_program.id(), "u_ring_color");
         m_glowColor = glGetUniformLocation(m_program.id(), "u_glow_color");
         m_flashColor = glGetUniformLocation(m_program.id(), "u_flash_color");
@@ -352,9 +417,9 @@ void RippleProgram::ensureInitialized() {
         m_aa = glGetUniformLocation(m_program.id(), "u_aa");
         m_opacity = glGetUniformLocation(m_program.id(), "u_opacity");
         if (m_position < 0 || m_surfaceSize < 0 || m_quadSize < 0 || m_transform < 0 || m_hostOrigin < 0 ||
-            m_nodeSize < 0 || m_hostRect < 0 || m_outBleed < 0 || m_cornerRadius < 0 || m_ringColor < 0 ||
-            m_glowColor < 0 || m_flashColor < 0 || m_params < 0 || m_ringCount < 0 || m_rings < 0 ||
-            m_ringMeta < 0 || m_aa < 0 || m_opacity < 0)
+            m_nodeSize < 0 || m_hostRect < 0 || m_outBleed < 0 || m_cornerRadius < 0 || m_shoulders < 0 ||
+            m_ringColor < 0 || m_glowColor < 0 || m_flashColor < 0 || m_params < 0 || m_ringCount < 0 ||
+            m_rings < 0 || m_ringMeta < 0 || m_aa < 0 || m_opacity < 0)
             throw runtime_error("missing ripple shader location");
     } catch (const exception &error) {
         fprintf(stderr, "mono_us=%lld event=ripple_shader_failed reason=%s\n", micros(), error.what());
@@ -367,7 +432,7 @@ void RippleProgram::ensureInitialized() {
 void RippleProgram::destroy() {
     m_program.destroy();
     m_position = m_surfaceSize = m_quadSize = m_transform = -1;
-    m_hostOrigin = m_nodeSize = m_hostRect = m_outBleed = m_cornerRadius = -1;
+    m_hostOrigin = m_nodeSize = m_hostRect = m_outBleed = m_cornerRadius = m_shoulders = -1;
     m_ringColor = m_glowColor = m_flashColor = m_params = -1;
     m_ringCount = m_rings = m_ringMeta = m_aa = m_opacity = -1;
 }
@@ -377,8 +442,9 @@ void RippleProgram::abandon() noexcept { m_program.abandon(); }
 void RippleProgram::draw(const CustomDrawContext &context,
                          const array<RipplePulseService::Sample, RipplePulseService::kMaxRings> &rings, int count,
                          float hostOriginX, float hostOriginY, float hostRectX, float hostRectY, float hostRectW,
-                         float hostRectH, float outBleed, float cornerRadius, float intensity,
-                         float edgeStrength, const RipplePulseService::Palette &palette) const {
+                         float hostRectH, float outBleed, float cornerRadius, float shoulderLeft, float shoulderRight,
+                         bool shoulderBottom, float intensity, float edgeStrength,
+                         const RipplePulseService::Palette &palette) const {
     if (!m_program.isValid() || count <= 0 || context.width <= 0.f || context.height <= 0.f ||
         context.surfaceWidth <= 0.f || context.surfaceHeight <= 0.f || context.opacity <= 0.f)
         return;
@@ -410,6 +476,7 @@ void RippleProgram::draw(const CustomDrawContext &context,
     glUniform4f(m_hostRect, hostRectX, hostRectY, hostRectW, hostRectH);
     glUniform1f(m_outBleed, max(0.f, outBleed));
     glUniform1f(m_cornerRadius, max(0.f, cornerRadius));
+    glUniform3f(m_shoulders, max(0.f, shoulderLeft), max(0.f, shoulderRight), shoulderBottom ? 1.f : 0.f);
     glUniform4f(m_ringColor, palette.ring.r, palette.ring.g, palette.ring.b, palette.ring.a);
     glUniform4f(m_glowColor, palette.glow.r, palette.glow.g, palette.glow.b, palette.glow.a);
     glUniform4f(m_flashColor, palette.flash.r, palette.flash.g, palette.flash.b, palette.flash.a);
@@ -568,14 +635,16 @@ int RipplePulseService::collect(string_view outputName, float screenWidth, float
 bool RippleNode::sync(const RipplePulseService &service, string_view outputName, float ox, float oy,
                       float screenWidth, float screenHeight, float radius, bool nextLight, Color accent,
                       long long nowUs, float nextIntensity, float nextEdgeStrength,
-                      float rx, float ry, float rw, float rh, float nextOutBleed) {
+                      float rx, float ry, float rw, float rh, float nextOutBleed,
+                      float nextShoulderLeft, float nextShoulderRight, bool nextShoulderBottom) {
     array<RipplePulseService::Sample, RipplePulseService::kMaxRings> next{};
     const int n = service.collect(outputName, screenWidth, screenHeight, nowUs, next);
     const auto nextPalette = RipplePulseService::paletteFor(nextLight, accent);
     bool changed = n != ringCount || ox != hostOriginX || oy != hostOriginY || radius != cornerRadius ||
                    nextLight != light || nextIntensity != intensity || nextEdgeStrength != edgeStrength ||
                    rx != hostRectX || ry != hostRectY || rw != hostRectW || rh != hostRectH ||
-                   nextOutBleed != outBleed ||
+                   nextOutBleed != outBleed || fabsf(nextShoulderLeft - shoulderLeft) > 0.001f ||
+                   fabsf(nextShoulderRight - shoulderRight) > 0.001f || nextShoulderBottom != shoulderBottom ||
                    !(nextPalette.ring == palette.ring) || !(nextPalette.glow == palette.glow) ||
                    !(nextPalette.flash == palette.flash);
     if (!changed) {
@@ -604,6 +673,9 @@ bool RippleNode::sync(const RipplePulseService &service, string_view outputName,
         hostRectW = rw;
         hostRectH = rh;
         outBleed = nextOutBleed;
+        shoulderLeft = nextShoulderLeft;
+        shoulderRight = nextShoulderRight;
+        shoulderBottom = nextShoulderBottom;
         palette = nextPalette;
         markPaintDirty();
     }
@@ -625,5 +697,5 @@ void RippleNode::draw(RenderBackend &backend, const CustomDrawContext &context) 
     auto &program = backend.extension<RippleProgram>();
     program.ensureInitialized();
     program.draw(context, samples, ringCount, hostOriginX, hostOriginY, hostRectX, hostRectY, hostRectW, hostRectH,
-                 outBleed, cornerRadius, intensity, edgeStrength, palette);
+                 outBleed, cornerRadius, shoulderLeft, shoulderRight, shoulderBottom, intensity, edgeStrength, palette);
 }

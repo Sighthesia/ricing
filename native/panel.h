@@ -50,6 +50,10 @@ class Panel final : public Surface {
     ~Panel() override;
     bool initialize() override;
     void setInsets(int top, int bottom);
+    void setScreenCornerRadius(int radius);
+    int topInset() const { return insetTop; }
+    int bottomInset() const { return insetBottom; }
+    int screenCornerRadius() const { return screenCornerRadius_; }
     void setOpen(bool open);
     void coverReply(const std::string &line);
     void coverSessionFinished(const std::string &action, bool ok);
@@ -77,7 +81,7 @@ class Panel final : public Surface {
     std::function<void(int)> onOpenSettingsRow;
 
   private:
-    int insetTop = 48, insetBottom = 0;
+    int insetTop = 48, insetBottom = 0, screenCornerRadius_ = 0;
     void render() override;
     void onFrameCallbackDone() override;
     const long long sceneStart = micros();

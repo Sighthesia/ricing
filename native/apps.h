@@ -17,6 +17,7 @@ struct App {
     long lastUsed = 0;
     int64_t clipTimeMs = 0;
     bool clipCurrent = false;
+    bool isTerminal = false;
 };
 
 std::string fold(const std::string &text);

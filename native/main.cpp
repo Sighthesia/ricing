@@ -12,6 +12,7 @@
 #include "lock_client.h"
 #include "palette.h"
 #include "power_policy.h"
+#include "screen_corners.h"
 #include "screenshot_service.h"
 #include "session_actions.h"
 #include "standalone_prefs.h"
@@ -236,6 +237,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     SystemColorScheme systemScheme;
     std::function<void()> syncAppThemes;
     vector<unique_ptr<Bar>> bars;
+    unique_ptr<ScreenCorners> screenCorners;
     vector<unique_ptr<WallpaperSurface>> wallpapers;
     WallpaperConfig wallpaperConfig;
     wallpaperConfig.reducedMotion = lazer::reducedMotion();
@@ -353,12 +355,16 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         const bool cover = panelActive && panel->coverActive();
         const bool lockStandby = (lockClient && lockClient->holdsDesktop()) || remoteLockStandby;
         const bool hintHeld = windowHint && windowHint->held();
+        const bool switcherOpen = windowSwitcher && windowSwitcher->isOpen();
+        const bool screenshotBusy = screenshot && screenshot->busy();
         wl_output *panelOut = panelActive ? panel->targetOutput() : nullptr;
         for (auto &b : bars) {
             const bool onThis = panelActive && (!panelOut || !b->targetOutput() || panelOut == b->targetOutput());
             const bool hintOnThis =
                 hintHeld && (windowHint->targetOutputName().empty() || b->outputName() == windowHint->targetOutputName());
             b->setLocalOverlayState((onThis || hintOnThis) && !lockStandby, (onThis && cover) || lockStandby);
+            const bool shoulderOverlay = onThis || switcherOpen || screenshotBusy;
+            b->setShoulderOverlayOcclusion(shoulderOverlay, shoulderOverlay);
         }
     };
     auto syncClockPlacement = [&] {
@@ -609,6 +615,13 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
         }
         syncWallpapers();
         syncOverviewBackdrops();
+        if (shell && !managed && barHost) {
+            if (!screenCorners)
+                screenCorners = make_unique<ScreenCorners>(wayland, renderer);
+            screenCorners->setConfig({barHost->settings.cornerRadius, barHost->settings.bottom,
+                                      barHost->settings.floating, barsStarted && !bars.empty()});
+            screenCorners->syncOutputs();
+        }
         syncPanelPin();
         syncClockPlacement();
     };
@@ -943,6 +956,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                     ++it;
                 }
             }
+            if (screenCorners)
+                screenCorners->removeOutput(out);
             for (auto it = wallpapers.begin(); it != wallpapers.end();) {
                 if ((*it)->targetOutput() == out) {
                     trace("wallpaper_output_removed", "output=%s reason=hotplug remaining=%zu",
@@ -1196,10 +1211,12 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                     refreshPrefs();
                 barHost->controls.openLeftSidebar("settings", targetRow, out);
             };
-            if (barHost)
+            if (barHost) {
                 panel->setInsets(barHost->topInset(), barHost->bottomInset());
-            else if (managed)
+                panel->setScreenCornerRadius(barHost->settings.cornerRadius);
+            } else if (managed) {
                 panel->setInsets(max(0, hostReservation), max(0, -hostReservation));
+            }
             if (!panel->initialize())
                 throw runtime_error("layer surface creation");
         }
@@ -1654,8 +1671,13 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 b->invalidate();
             applyFullscreenToBar(*b);
         }
-        if (panel)
+        if (screenCorners && barHost)
+            screenCorners->setConfig({barHost->settings.cornerRadius, barHost->settings.bottom,
+                                      barHost->settings.floating, barsStarted && !bars.empty()});
+        if (panel) {
             panel->setInsets(barHost->topInset(), barHost->bottomInset());
+            panel->setScreenCornerRadius(barHost->settings.cornerRadius);
+        }
         barHost->controls.setSidebarInsets(barHost->topInset(), barHost->bottomInset());
         barHost->controls.refresh();
         if (screenshot) {
@@ -2125,6 +2147,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                 }
             }
             if (outputsDirty || ranges::any_of(bars, [](const unique_ptr<Bar> &b) { return b->finished; }) ||
+                (screenCorners && screenCorners->hasFinished()) ||
                 ranges::any_of(wallpapers, [](const unique_ptr<WallpaperSurface> &w) { return w->finished; }) ||
                 ranges::any_of(overviewBackdrops,
                                [](const unique_ptr<OverviewBackdropSurface> &o) { return o->finished; }))
@@ -2472,8 +2495,10 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
                         for (auto &b : bars)
                             b->invalidate();
                     }
-                    if (panel)
+                    if (panel) {
                         panel->setInsets(barHost->topInset(), barHost->bottomInset());
+                        panel->setScreenCornerRadius(barHost->settings.cornerRadius);
+                    }
                 } else if (barHost && cmd.starts_with("bar-fullscreen:")) {
                     auto data = nlohmann::json::parse(string_view(cmd).substr(15), nullptr, false);
                     if (!data.is_object() || !data["enabled"].is_boolean() || !data["outputs"].is_object())
@@ -2835,6 +2860,7 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     screenshot.reset();
     panel.reset();
     bars.clear();
+    screenCorners.reset();
     overviewBackdrops.clear();
     wallpapers.clear();
     barHost.reset();

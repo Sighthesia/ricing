@@ -232,6 +232,8 @@ class Controls {
     void closeLeftSidebar(bool immediate = false);
     bool isLeftSidebarOpen() const;
     bool isLeftSidebarOpenPage(std::string_view page) const;
+    bool isLeftSidebarOpenOn(wl_output *output) const;
+    bool isRightSidebarOpenOn(wl_output *output) const;
     wl_output *leftSidebarTargetOutput() const;
     void setSidebarInsets(int top, int bottom);
     void setKeyboardFocus(wl_surface *surface, bool entered);

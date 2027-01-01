@@ -1,6 +1,7 @@
 #include "sidebar_shell.h"
 #include "config_snapshot.h"
 #include "config_store.h"
+#include "screen_corners.h"
 #include "core/ui_phase.h"
 #include <algorithm>
 #include <cmath>
@@ -90,6 +91,8 @@ struct SidebarShell::Impl {
     Box *railBgBox = nullptr;
     Node *railDynamic = nullptr;
     Box *railMark = nullptr;
+    CornerWedgeNode *screenCornerTop = nullptr;
+    CornerWedgeNode *screenCornerBottom = nullptr;
 
     // Persistent top search + selectable scope strip (never destroyed on rebuild).
     Node *topChrome = nullptr;
@@ -241,7 +244,38 @@ struct SidebarShell::Impl {
         railNode->setClipChildren(true);
         railBgBox = box(*railNode, lazer::railInk, 0.f);
         railDynamic = child<Node>(*railNode);
+        screenCornerTop = child<CornerWedgeNode>(root);
+        screenCornerTop->setZIndex(100);
+        screenCornerTop->setHitTestVisible(false);
+        screenCornerTop->setVisible(false);
+        screenCornerBottom = child<CornerWedgeNode>(root);
+        screenCornerBottom->setZIndex(100);
+        screenCornerBottom->setHitTestVisible(false);
+        screenCornerBottom->setVisible(false);
         topChromeMounted = true;
+    }
+
+    void syncScreenCorners(float W, float H) {
+        if (!screenCornerTop || !screenCornerBottom || W <= 0.f || H <= 0.f)
+            return;
+        const bool onLeft = cfg.edge == Edge::Left;
+        const float effR = host.config.cornerRadius > 0
+                               ? min(float(host.config.cornerRadius), min(W, H) * 0.5f)
+                               : 0.f;
+        const float boxSize = ceilf(effR);
+        const float wx = onLeft ? 0.f : max(0.f, W - boxSize);
+        if (effR > 0.f && insetTop == 0) {
+            place(*screenCornerTop, wx, 0.f, boxSize, boxSize);
+            screenCornerTop->setParams(effR, onLeft, true, hex("#000000"));
+        } else {
+            screenCornerTop->setParams(0.f, onLeft, true, hex("#000000"));
+        }
+        if (effR > 0.f && insetBottom == 0) {
+            place(*screenCornerBottom, wx, max(0.f, H - boxSize), boxSize, boxSize);
+            screenCornerBottom->setParams(effR, onLeft, false, hex("#000000"));
+        } else {
+            screenCornerBottom->setParams(0.f, onLeft, false, hex("#000000"));
+        }
     }
 
     void rebuildScopeChipNodes() {
@@ -1654,6 +1688,7 @@ struct SidebarShell::Impl {
         const auto rev = computeRevealLayout(cfg.edge, W, rw, kContentW, p);
         railNode->setPosition(round(rev.railX), 0.f);
         contentNode->setPosition(round(rev.contentX), 0.f);
+        syncScreenCorners(W, H);
 
         const float topChromeH = currentTopChromeH();
         const float viewH = max(1.f, H - topChromeH);

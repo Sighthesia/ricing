@@ -4,6 +4,7 @@
 #include "launcher_motion.h"
 #include "launcher_prime.h"
 #include "preferences.h"
+#include "screen_corners.h"
 #include "session_actions.h"
 #include "editor_feedback.h"
 #include "clip_preview.h"
@@ -295,6 +296,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
     bool inPreferences = false;
     string previousResult;
     Node *viewport = child<Node>(root);
+    CornerWedgeNode *screenCorners[4]{};
     Box *bands[4]{};
     Box *body = nullptr, *header = nullptr, *rail = nullptr, *query = nullptr, *tabMark = nullptr, *railMark = nullptr,
         *activeNav = nullptr;
@@ -454,6 +456,12 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         retry = box(*body, face, 6);
         retryText = label(*retry, "重试", 13, ink);
         retryFlash.mount(*retry, *this, 6);
+        for (int k = 0; k < 4; ++k) {
+            screenCorners[k] = child<CornerWedgeNode>(root);
+            screenCorners[k]->setZIndex(100);
+            screenCorners[k]->setHitTestVisible(false);
+            screenCorners[k]->setVisible(false);
+        }
         spinner = child<Node>(*body);
         plate = box(*spinner, withAlpha(ink, 0.7f), 8);
         place(*plate, 0, 0, 44, 44);
@@ -1450,6 +1458,35 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
         chromeDirty = false;
     }
 
+    void syncScreenCorners() {
+        const float pw = float(panel.width()), ph = float(panel.height());
+        const float effR = panel.screenCornerRadius() > 0 && pw > 0.f && ph > 0.f
+                               ? min(float(panel.screenCornerRadius()), min(pw, ph) * 0.5f)
+                               : 0.f;
+        const bool showTop = effR > 0.f && (cover.active || panel.topInset() == 0);
+        const bool showBot = effR > 0.f && (cover.active || panel.bottomInset() == 0);
+        const float boxSize = ceilf(effR);
+        const struct {
+            bool show, left, top;
+            float x, y;
+        } specs[4] = {
+            {showTop, true, true, 0.f, 0.f},
+            {showTop, false, true, max(0.f, pw - boxSize), 0.f},
+            {showBot, false, false, max(0.f, pw - boxSize), max(0.f, ph - boxSize)},
+            {showBot, true, false, 0.f, max(0.f, ph - boxSize)},
+        };
+        for (int k = 0; k < 4; ++k) {
+            if (!screenCorners[k])
+                continue;
+            if (specs[k].show) {
+                place(*screenCorners[k], specs[k].x, specs[k].y, boxSize, boxSize);
+                screenCorners[k]->setParams(effR, specs[k].left, specs[k].top, hex("#000000"));
+            } else {
+                screenCorners[k]->setParams(0.f, specs[k].left, specs[k].top, hex("#000000"));
+            }
+        }
+    }
+
     void prepare() {
         const bool profile = profiling();
         const auto start = profile || !paintList ? micros() : 0;
@@ -1462,6 +1499,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             if (state == PreferencesPage::Back)
                 resumeLauncher();
             else {
+                syncScreenCorners();
                 settled = !moving;
                 panel.finished = state == PreferencesPage::Closed;
                 panel.requestRedraw();
@@ -1708,6 +1746,7 @@ class Scene final : public VirtualListAdapter, public lazer::Look {
             if (!cover.active)
                 panel.fullBleed(false);
         }
+        syncScreenCorners();
         if (!opening && t >= 1 && !flying)
             panel.finished = true;
         panel.requestRedraw();
@@ -1872,6 +1911,13 @@ void Panel::setInsets(int top, int bottom) {
         wl_surface_commit(m_surface);
         requestUpdate();
     }
+}
+void Panel::setScreenCornerRadius(int radius) {
+    const int clamped = max(0, radius);
+    if (screenCornerRadius_ == clamped)
+        return;
+    screenCornerRadius_ = clamped;
+    requestUpdate();
 }
 void Panel::fullBleed(bool enabled) {
     m_connection.stopKeyRepeat();
