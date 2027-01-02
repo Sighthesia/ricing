@@ -19,41 +19,18 @@ namespace {
 
 using Json = nlohmann::ordered_json;
 
-constexpr float kBodyX = kDefaultBodyInsetX;       // 22px (aligned with RightSidebar & SystemPage)
-constexpr float kBodyW = kDefaultBodyW;            // 356px
+constexpr float kBodyX = 8.f;
+constexpr float kBodyW = kContentW - 2.f * kBodyX;
+constexpr float kOrientX = 116.f;
+constexpr float kOrientW = kBodyW - 8.f - kOrientX;
 constexpr float kGridGap = 8.f;
-constexpr float kThumbW = (kBodyW - kGridGap) * 0.5f; // 174px
+constexpr float kThumbW = (kBodyW - kGridGap) * 0.5f;
 constexpr float kThumbH = 110.f;
 constexpr float kHeroH = 152.f;
 constexpr float kBtnGap = 6.f;
 constexpr float kVirtualVisibleMargin = 240.f;
 constexpr float kVirtualEvictMargin = 720.f;
 constexpr size_t kEvictThreshold = 48;
-
-struct ModeSpec {
-    const char *id;
-    const char *label;
-};
-constexpr array<ModeSpec, 5> kWallpaperModes = {{
-    {"crop", "裁剪填充"},
-    {"fit", "完整适应"},
-    {"stretch", "拉伸填满"},
-    {"tile", "平铺"},
-    {"center", "居中"},
-}};
-
-struct IntervalSpec {
-    int minutes;
-    const char *descLabel;
-};
-constexpr array<IntervalSpec, 6> kCycleIntervals = {{
-    {0, "已关闭"},
-    {5, "每 5 分钟"},
-    {15, "每 15 分钟"},
-    {30, "每 30 分钟"},
-    {60, "每 1 小时"},
-    {1440, "每天"},
-}};
 
 struct SortSpec {
     const char *id;
@@ -67,7 +44,7 @@ constexpr array<SortSpec, 3> kSortModes = {{
 }};
 
 enum class OrientFilter { All, Landscape, Portrait };
-enum class WDrop { None, Mode, Interval, Sort };
+enum class WDrop { None, Sort };
 
 enum class WPart {
     None,
@@ -75,16 +52,10 @@ enum class WPart {
     HeaderGrip,
     HeroFav,
     SwitchBtn,       // sub: 0=prev, 1=random, 2=next
-    SourceBtn,       // sub: 0=pick file, 1=pick dir
-    ModeChoice,      // canonical dropdown header
-    CycleChoice,     // canonical dropdown header
-    OrderBtn,        // sub: 0=sequential, 1=random
-    DirPick,         // click directory path in library toolbar
+    OpenSettings,    // click directory path in library toolbar
     DirRefresh,
     SortDropTrigger, // compact dropdown trigger in library toolbar
-    RecursiveToggle,
     OrientBtn,       // sub: 0=all, 1=landscape, 2=portrait
-    EmptyPickDir,    // pick dir button in empty library state
     FavCard,         // id = index in favItems
     FavStar,         // id = index in favItems
     LibCard,         // id = index in libItems
@@ -266,12 +237,6 @@ struct WallpaperPage::Impl {
     string heroLoadedPath;
 
     array<ui_controls::RetainedActionButton, 3> switchBtns{}; // prev, random, next
-    array<ui_controls::RetainedActionButton, 2> sourceBtns{}; // pick file, pick dir
-
-    ui_controls::RetainedChoiceCard modeChoice{};
-    ui_controls::RetainedChoiceCard cycleChoice{};
-    ui_controls::RetainedSegmentedStrip orderStrip{};
-
     Box *errorBanner = nullptr;
     Label *errorLbl = nullptr;
 
@@ -299,14 +264,12 @@ struct WallpaperPage::Impl {
     Pulse sortFlash{};
     Tween sortHover{}, sortPress{}, sortBorder{};
 
-    ui_controls::RetainedActionButton recBtn{};
     ui_controls::RetainedSegmentedStrip orientStrip{};
 
     Box *libEmptyCard = nullptr;
     Image *libEmptyIcon = nullptr;
     Node *libEmptySpinner = nullptr;
     Label *libEmptyLbl = nullptr;
-    ui_controls::RetainedActionButton libEmptyPickBtn{};
 
     vector<ThumbItemData> libItems;
     vector<ThumbCardNode> libNodes;
@@ -318,21 +281,19 @@ struct WallpaperPage::Impl {
     uint64_t lastCatalogRev = ~0ULL;
     size_t lastFavHash = 0;
     bool itemsDirty = true;
-    string pendingFocusPath;
 
     WHit down{};
     float mouseX = -1.f, mouseY = -1.f;
     float lastContentX = 0.f, lastTopChromeH = kTitleBandH, lastViewH = 600.f, lastScrollY = 0.f;
 
     // Cached local vertical offsets inside Switcher section body for hit testing
-    float ySwitchBar = 0.f, ySourceBar = 0.f, yModeChoice = 0.f, yCycleChoice = 0.f, yOrderStrip = 0.f;
-    bool cycleOrderVisible = false;
-    bool libEmptyBtnVisible = false;
-    float libEmptyBtnY = 0.f;
+    float ySwitchBar = 0.f;
+    WallpaperPage &owner;
 
-    Impl(SidebarShell &s, Controls &c, int pIdx) : shell(s), controls(c), pageIdx(pIdx) {
+    Impl(SidebarShell &s, Controls &c, int pIdx, WallpaperPage &page)
+        : shell(s), controls(c), pageIdx(pIdx), owner(page) {
         sections[0].key = "switcher";
-        sections[0].title = "切换控制";
+        sections[0].title = "当前壁纸";
         sections[0].iconRel = "icons/shuffle.svg";
         sections[1].key = "favorites";
         sections[1].title = "收藏壁纸";
@@ -349,20 +310,6 @@ struct WallpaperPage::Impl {
         return -1;
     }
 
-    int activeModeIndex() const {
-        for (int k = 0; k < int(kWallpaperModes.size()); ++k)
-            if (controls.config.wallpaperMode == kWallpaperModes[size_t(k)].id)
-                return k;
-        return 0;
-    }
-
-    int activeIntervalIndex() const {
-        for (int k = 0; k < int(kCycleIntervals.size()); ++k)
-            if (controls.config.wallpaperCycleInterval == kCycleIntervals[size_t(k)].minutes)
-                return k;
-        return 0;
-    }
-
     int activeSortIndex() const {
         for (int k = 0; k < int(kSortModes.size()); ++k)
             if (controls.config.wallpaperSort == kSortModes[size_t(k)].id)
@@ -371,30 +318,18 @@ struct WallpaperPage::Impl {
     }
 
     int dropOptionCount(WDrop kind) const {
-        if (kind == WDrop::Mode)
-            return int(kWallpaperModes.size());
-        if (kind == WDrop::Interval)
-            return int(kCycleIntervals.size());
         if (kind == WDrop::Sort)
             return int(kSortModes.size());
         return 0;
     }
 
     int dropSelectedIndex(WDrop kind) const {
-        if (kind == WDrop::Mode)
-            return activeModeIndex();
-        if (kind == WDrop::Interval)
-            return activeIntervalIndex();
         if (kind == WDrop::Sort)
             return activeSortIndex();
         return 0;
     }
 
     string_view dropOptionLabel(WDrop kind, int idx) const {
-        if (kind == WDrop::Mode && idx >= 0 && idx < int(kWallpaperModes.size()))
-            return kWallpaperModes[size_t(idx)].label;
-        if (kind == WDrop::Interval && idx >= 0 && idx < int(kCycleIntervals.size()))
-            return kCycleIntervals[size_t(idx)].descLabel;
         if (kind == WDrop::Sort && idx >= 0 && idx < int(kSortModes.size()))
             return kSortModes[size_t(idx)].menuLabel;
         return {};
@@ -419,11 +354,7 @@ struct WallpaperPage::Impl {
     }
 
     void commitDropOption(WDrop kind, int idx) {
-        if (kind == WDrop::Mode && idx >= 0 && idx < int(kWallpaperModes.size()))
-            writeAppearanceSetting("wallpaperMode", Json(kWallpaperModes[size_t(idx)].id).dump());
-        else if (kind == WDrop::Interval && idx >= 0 && idx < int(kCycleIntervals.size()))
-            writeAppearanceSetting("wallpaperCycleInterval", Json(kCycleIntervals[size_t(idx)].minutes).dump());
-        else if (kind == WDrop::Sort && idx >= 0 && idx < int(kSortModes.size()))
+        if (kind == WDrop::Sort && idx >= 0 && idx < int(kSortModes.size()) && idx != activeSortIndex())
             writeAppearanceSetting("wallpaperSort", Json(kSortModes[size_t(idx)].id).dump());
     }
 
@@ -490,13 +421,6 @@ struct WallpaperPage::Impl {
 
         for (auto &b : switchBtns)
             b.recolor(look);
-        for (auto &b : sourceBtns)
-            b.recolor(look);
-
-        modeChoice.recolor(look);
-        cycleChoice.recolor(look);
-        orderStrip.recolor(look);
-
         errorBanner->setFill(dangerSurface(look));
         errorLbl->setColor(look.error);
 
@@ -512,14 +436,12 @@ struct WallpaperPage::Impl {
         sortArrowDown->setForegroundTint(fixedColorSpec(look.inactive));
         sortArrowUp->setForegroundTint(fixedColorSpec(look.accent));
         sortFlash.recolor(look, choiceRadius);
-        recBtn.recolor(look);
         orientStrip.recolor(look);
 
         libEmptyCard->setFill(cardBg);
         libEmptyIcon->setForegroundTint(fixedColorSpec(secondary));
         ui_controls::recolorSpinner(libEmptySpinner, look);
         libEmptyLbl->setColor(secondary);
-        libEmptyPickBtn.recolor(look);
 
         auto recolorThumbs = [&](vector<ThumbCardNode> &nodes) {
             for (auto &c : nodes) {
@@ -542,17 +464,10 @@ struct WallpaperPage::Impl {
             hostNode->removeChild(pageRoot);
         pageRoot = nullptr;
         dropdownMenu.resetNodes();
-        modeChoice.resetNodes();
-        cycleChoice.resetNodes();
-        orderStrip.resetNodes();
         orientStrip.resetNodes();
         for (auto &b : switchBtns)
             b.resetNodes();
-        for (auto &b : sourceBtns)
-            b.resetNodes();
         refreshBtn.resetNodes();
-        recBtn.resetNodes();
-        libEmptyPickBtn.resetNodes();
         favNodes.clear();
         libNodes.clear();
         for (auto &s : sections) {
@@ -663,14 +578,6 @@ struct WallpaperPage::Impl {
         switchBtns[1].mount(b0, r, "shuffle.svg", "随机", look, choiceRadius);
         switchBtns[2].mount(b0, r, "next.svg", "下一张", look, choiceRadius);
 
-        sourceBtns[0].mount(b0, r, "folder.svg", "选择文件", look, choiceRadius);
-        sourceBtns[1].mount(b0, r, "folder.svg", "更换目录", look, choiceRadius);
-
-        modeChoice.mount(b0, r, "显示模式", look);
-        cycleChoice.mount(b0, r, "定时自动切换", look);
-        static constexpr array<string_view, 2> kOrderLabels = {"顺序循环", "随机不重复"};
-        orderStrip.mount(b0, kOrderLabels, look, false, choiceRadius);
-
         errorBanner = box(b0, dangerSurface(look), cardRadius);
         errorBanner->setZIndex(2);
         errorBanner->setVisible(false);
@@ -687,7 +594,7 @@ struct WallpaperPage::Impl {
         libToolbar = box(b2, cardBg, cardRadius);
         libToolbar->setZIndex(2);
         dirClickBg = box(*libToolbar, transparent, 4.f);
-        dirIcon = svg(*dirClickBg, r, "folder.svg", 14.f, look.accent);
+        dirIcon = svg(*dirClickBg, r, "settings.svg", 14.f, look.accent);
         dirPathLbl = label(*dirClickBg, "", 12.f, look.ink, FontWeight::SemiBold);
         dirFlash.mount(*dirClickBg, look, 4.f);
 
@@ -701,7 +608,6 @@ struct WallpaperPage::Impl {
         sortArrowUp->setVisible(false);
         sortFlash.mount(*sortBtnBg, look, choiceRadius);
 
-        recBtn.mount(*libToolbar, r, "check.svg", "含子目录", look, choiceRadius, 11.f, FontWeight::SemiBold);
         static constexpr array<string_view, 3> kOrientLabels = {"全部", "横屏", "竖屏"};
         orientStrip.mount(*libToolbar, kOrientLabels, look, true, 4.f);
 
@@ -710,7 +616,6 @@ struct WallpaperPage::Impl {
         libEmptySpinner = ui_controls::addSpinner(*libEmptyCard, 0.f, 0.f, 20.f, look);
         libEmptySpinner->setVisible(false);
         libEmptyLbl = label(*libEmptyCard, "", 12.f, secondary);
-        libEmptyPickBtn.mount(*libEmptyCard, r, "folder.svg", "选择壁纸目录", look, choiceRadius);
 
         mounted = true;
         itemsDirty = true;
@@ -872,22 +777,6 @@ struct WallpaperPage::Impl {
                                 return {WPart::SwitchBtn, 0, k};
                         }
                     }
-                    if (by >= ySourceBar && by < ySourceBar + 34.f) {
-                        const float bw = (kBodyW - kBtnGap) * 0.5f;
-                        if (bx < bw)
-                            return {WPart::SourceBtn, 0, 0};
-                        if (bx >= bw + kBtnGap)
-                            return {WPart::SourceBtn, 0, 1};
-                    }
-                    if (by >= yModeChoice && by < yModeChoice + ui_controls::kChoiceHeaderH)
-                        return {WPart::ModeChoice};
-                    if (by >= yCycleChoice && by < yCycleChoice + ui_controls::kChoiceHeaderH)
-                        return {WPart::CycleChoice};
-                    if (cycleOrderVisible) {
-                        const int oi = orderStrip.hitIndex(bx, by, 0.f, yOrderStrip, kBodyW, 38.f);
-                        if (oi >= 0)
-                            return {WPart::OrderBtn, 0, oi};
-                    }
                 }
             }
         }
@@ -923,21 +812,15 @@ struct WallpaperPage::Impl {
                         if (bx >= kBodyW - 34.f && bx < kBodyW - 8.f)
                             return {WPart::DirRefresh};
                         if (bx >= 8.f && bx < kBodyW - 40.f)
-                            return {WPart::DirPick};
+                            return {WPart::OpenSettings};
                     }
                     if (by >= 38.f && by < 64.f) {
                         if (bx >= 8.f && bx < 110.f)
                             return {WPart::SortDropTrigger};
-                        if (bx >= 116.f && bx < 194.f)
-                            return {WPart::RecursiveToggle};
-                        const int oi = orientStrip.hitIndex(bx, by, 200.f, 38.f, kBodyW - 8.f - 200.f, 26.f);
+                        const int oi = orientStrip.hitIndex(bx, by, kOrientX, 38.f, kOrientW, 26.f);
                         if (oi >= 0)
                             return {WPart::OrientBtn, 0, oi};
                     }
-                    if (libEmptyBtnVisible && by >= libEmptyBtnY && by < libEmptyBtnY + 34.f && bx >= 84.f &&
-                        bx < kBodyW - 84.f)
-                        return {WPart::EmptyPickDir};
-
                     for (int i = 0; i < int(libNodes.size()); ++i) {
                         const auto &n = libNodes[size_t(i)];
                         if (bx >= n.localX && bx < n.localX + kThumbW && by >= n.localY && by < n.localY + kThumbH) {
@@ -1062,7 +945,7 @@ struct WallpaperPage::Impl {
         }
     }
 
-    float layoutSwitcherBody(Renderer &r, float bodyAbsTop, const WHit &hover, float spinAngle, bool &moving) {
+    float layoutSwitcherBody(Renderer &r, const WHit &hover, float spinAngle, bool &moving) {
         const auto *cat = controls.wallpaperCatalog;
         const string &curPath = controls.config.wallpaperPath;
         const int totalCount = cat ? int(cat->entries().size()) : 0;
@@ -1156,61 +1039,9 @@ struct WallpaperPage::Impl {
                                        hover == WHit{WPart::SwitchBtn, 0, k}, down == WHit{WPart::SwitchBtn, 0, k},
                                        canStep, false, k == 1, false, false, spinAngle, look, moving);
         }
-        cy += 36.f + 6.f;
+        cy += 36.f;
 
-        // 3. Source pickers: Pick File / Pick Dir
-        ySourceBar = cy;
-        const float srcW = (kBodyW - kBtnGap) * 0.5f;
-        sourceBtns[0].draw(r, 0.f, cy, srcW, 34.f, hover == WHit{WPart::SourceBtn, 0, 0},
-                           down == WHit{WPart::SourceBtn, 0, 0}, true, controls.wallpaperFilePickerBusy, false, false,
-                           false, spinAngle, look, moving);
-        sourceBtns[1].draw(r, srcW + kBtnGap, cy, srcW, 34.f, hover == WHit{WPart::SourceBtn, 0, 1},
-                           down == WHit{WPart::SourceBtn, 0, 1}, true, controls.wallpaperDirPickerBusy, false, false,
-                           false, spinAngle, look, moving);
-        cy += 34.f + 8.f;
-
-        // 4. Display mode canonical Choice dropdown (replaces 5-pill bespoke strip)
-        yModeChoice = cy;
-        const int modeIdx = activeModeIndex();
-        modeChoice.draw(r, 0.f, cy, kBodyW, kWallpaperModes[size_t(modeIdx)].label, openDrop == WDrop::Mode,
-                        hover.part == WPart::ModeChoice, down.part == WPart::ModeChoice, !controls.config.managed, look,
-                        moving);
-        if (activeDrop == WDrop::Mode) {
-            dropMenuX = kBodyX;
-            dropMenuY = bodyAbsTop + cy + ui_controls::kChoiceHeaderH + ui_controls::kDropdownGap;
-            dropMenuW = kBodyW;
-        }
-        cy += ui_controls::kChoiceHeaderH + (activeDrop == WDrop::Mode ? dropdownMenu.pushHeight() : 0.f) + 8.f;
-
-        // 5. Auto-cycle canonical Choice dropdown (replaces cramped 6-pill strip)
-        yCycleChoice = cy;
-        const int intIdx = activeIntervalIndex();
-        cycleChoice.draw(r, 0.f, cy, kBodyW, kCycleIntervals[size_t(intIdx)].descLabel, openDrop == WDrop::Interval,
-                         hover.part == WPart::CycleChoice, down.part == WPart::CycleChoice, !controls.config.managed,
-                         look, moving);
-        if (activeDrop == WDrop::Interval) {
-            dropMenuX = kBodyX;
-            dropMenuY = bodyAbsTop + cy + ui_controls::kChoiceHeaderH + ui_controls::kDropdownGap;
-            dropMenuW = kBodyW;
-        }
-        cy += ui_controls::kChoiceHeaderH + (activeDrop == WDrop::Interval ? dropdownMenu.pushHeight() : 0.f);
-
-        // 6. Auto-cycle order 2-way canonical SegmentedStrip (visible only when auto-cycle enabled)
-        cycleOrderVisible = controls.config.wallpaperCycleInterval > 0;
-        orderStrip.setVisible(cycleOrderVisible);
-        if (cycleOrderVisible) {
-            cy += 8.f;
-            yOrderStrip = cy;
-            const int activeOrder = controls.config.wallpaperCycleOrder == "random" ? 1 : 0;
-            const int hovOrd = hover.part == WPart::OrderBtn ? hover.sub : -1;
-            const int prsOrd = down.part == WPart::OrderBtn ? down.sub : -1;
-            orderStrip.layout(r, 0.f, cy, kBodyW, 38.f, activeOrder, hovOrd, prsOrd, look, moving);
-            cy += 38.f;
-        }
-
-        // 7. Optional error banner
-        const string errMsg = !controls.wallpaperPathError.empty() ? controls.wallpaperPathError
-                                                                   : controls.wallpaperDirError;
+        const string &errMsg = controls.wallpaperPathError;
         errorBanner->setVisible(!errMsg.empty());
         if (!errMsg.empty()) {
             cy += 8.f;
@@ -1250,8 +1081,8 @@ struct WallpaperPage::Impl {
         place(*libToolbar, 0.f, 0.f, kBodyW, toolbarH);
         libToolbar->setFill(cardBg);
 
-        dirHover.target(hover.part == WPart::DirPick ? 1.f : 0.f);
-        dirPress.target(down.part == WPart::DirPick ? 1.f : 0.f);
+        dirHover.target(hover.part == WPart::OpenSettings ? 1.f : 0.f);
+        dirPress.target(down.part == WPart::OpenSettings ? 1.f : 0.f);
         moving |= dirHover.advance(fast, look.reduce);
         moving |= dirPress.advance(fast, look.reduce);
         const float dirW = kBodyW - 48.f;
@@ -1264,7 +1095,7 @@ struct WallpaperPage::Impl {
                                     ? wallpaper_util::shortenHomePath(cat->resolvedDir())
                                     : (!controls.config.wallpaperDir.empty()
                                            ? wallpaper_util::shortenHomePath(controls.config.wallpaperDir)
-                                           : string("点击选择壁纸目录"));
+                                           : string("前往设置选择目录"));
         dirPathLbl->setText(shownDir);
         dirPathLbl->setMaxWidth(max(24.f, dirW - 30.f));
         alignText(r, *dirPathLbl, 26.f, 13.f);
@@ -1273,7 +1104,7 @@ struct WallpaperPage::Impl {
         refreshBtn.draw(r, kBodyW - 34.f, 6.f, 26.f, 26.f, hover.part == WPart::DirRefresh,
                         down.part == WPart::DirRefresh, true, scanning, false, true, false, spinAngle, look, moving);
 
-        // Bottom row of toolbar: Sort dropdown trigger (102) | Recursive toggle (78) | Orient segmented (148)
+        // Sort and orientation filters
         const bool sortOpen = (openDrop == WDrop::Sort);
         sortHover.target((hover.part == WPart::SortDropTrigger || sortOpen) ? 1.f : 0.f);
         sortPress.target(down.part == WPart::SortDropTrigger ? 1.f : 0.f);
@@ -1306,16 +1137,10 @@ struct WallpaperPage::Impl {
             dropMenuW = 152.f;
         }
 
-        const bool recOn = controls.config.wallpaperRecursive;
-        recBtn.draw(r, 116.f, 38.f, 78.f, 26.f, hover.part == WPart::RecursiveToggle,
-                    down.part == WPart::RecursiveToggle, true, false, false, true, recOn, spinAngle, look, moving,
-                    nullopt, recOn);
-
-        const float orientW = kBodyW - 8.f - 200.f; // 148px
         const int activeOrient = orientFilter == OrientFilter::Landscape ? 1
                                  : orientFilter == OrientFilter::Portrait ? 2
                                                                           : 0;
-        orientStrip.layout(r, 200.f, 38.f, orientW, 26.f, activeOrient,
+        orientStrip.layout(r, kOrientX, 38.f, kOrientW, 26.f, activeOrient,
                            hover.part == WPart::OrientBtn ? hover.sub : -1,
                            down.part == WPart::OrientBtn ? down.sub : -1, look, moving);
 
@@ -1324,9 +1149,7 @@ struct WallpaperPage::Impl {
         if (libItems.empty()) {
             libEmptyCard->setVisible(true);
             const bool failed = cat && !cat->error().empty();
-            const bool showPick = !scanning && (failed || (lastQuery.empty() && orientFilter == OrientFilter::All));
-            libEmptyBtnVisible = showPick;
-            const float emptyH = showPick ? 116.f : 72.f;
+            constexpr float emptyH = 72.f;
             place(*libEmptyCard, 0.f, libGridTopLocalY, kBodyW, emptyH);
             libEmptyIcon->setVisible(!scanning);
             libEmptySpinner->setVisible(scanning);
@@ -1341,6 +1164,9 @@ struct WallpaperPage::Impl {
             string msg;
             if (scanning)
                 msg = "正在扫描壁纸目录…";
+            else if (controls.config.wallpaperDir.empty() && controls.config.wallpaperPath.empty() &&
+                     (!cat || cat->resolvedDir().empty()))
+                msg = "选择壁纸文件或设置目录后，即可在这里浏览";
             else if (failed)
                 msg = cat->error();
             else if (!lastQuery.empty())
@@ -1353,19 +1179,10 @@ struct WallpaperPage::Impl {
             libEmptyLbl->setMaxWidth(kBodyW - 24.f);
             alignText(r, *libEmptyLbl, kBodyW * 0.5f, 48.f, true);
 
-            libEmptyPickBtn.setVisible(showPick);
-            if (showPick) {
-                libEmptyBtnY = libGridTopLocalY + 68.f;
-                // inlineNested=true fixes light-mode contrast inside libEmptyCard (look.face)
-                libEmptyPickBtn.draw(r, 84.f, 68.f, kBodyW - 168.f, 34.f, hover.part == WPart::EmptyPickDir,
-                                     down.part == WPart::EmptyPickDir, true, controls.wallpaperDirPickerBusy, false,
-                                     true, false, spinAngle, look, moving);
-            }
             return libGridTopLocalY + emptyH;
         }
 
         libEmptyCard->setVisible(false);
-        libEmptyBtnVisible = false;
         drawThumbGrid(r, *sections[2].body, libItems, libNodes, libGridTopLocalY, bodyAbsTop, WPart::LibCard,
                       WPart::LibStar, hover, moving);
         const int rows = int((libItems.size() + 1) / 2);
@@ -1431,7 +1248,7 @@ struct WallpaperPage::Impl {
             float bodyH = 0.f;
             if (openFrac > 0.001f) {
                 if (s == 0)
-                    bodyH = layoutSwitcherBody(r, bodyAbsTop, hover, spinAngle, moving);
+                    bodyH = layoutSwitcherBody(r, hover, spinAngle, moving);
                 else if (s == 1)
                     bodyH = layoutFavoritesBody(r, bodyAbsTop, hover, moving);
                 else
@@ -1480,20 +1297,6 @@ struct WallpaperPage::Impl {
                 r, dropMenuX, dropMenuY, dropMenuW, dropOptionCount(kind),
                 [&](int idx) { return dropOptionLabel(kind, idx); }, dropSelectedIndex(kind), dropHighlighted, look,
                 13.f);
-        }
-
-        if (!pendingFocusPath.empty()) {
-            const string target = exchange(pendingFocusPath, {});
-            for (size_t i = 0; i < libItems.size(); ++i) {
-                if (libItems[i].path == target) {
-                    shell.ensureSectionExpanded(pageIdx, "library", false);
-                    const float targetScroll = max(0.f, libNodes[i].absY - max(0.f, (viewH - kThumbH) * 0.5f));
-                    shell.setScrollTarget(targetScroll, false);
-                    if (libNodes[i].root)
-                        libNodes[i].flash.restart(look.reduce);
-                    break;
-                }
-            }
         }
 
         return max(y, 1.f);
@@ -1560,43 +1363,10 @@ struct WallpaperPage::Impl {
                     controls.onStepWallpaper(at.sub == 0 ? -1 : (at.sub == 1 ? 0 : 1));
             }
             return true;
-        case WPart::SourceBtn:
-            if (at.sub == 0) {
-                sourceBtns[0].triggerFlash(look.reduce);
-                if (controls.onPickWallpaperFile)
-                    controls.onPickWallpaperFile();
-            } else if (at.sub == 1) {
-                sourceBtns[1].triggerFlash(look.reduce);
-                if (controls.onPickWallpaperDir)
-                    controls.onPickWallpaperDir();
-            }
-            return true;
-        case WPart::ModeChoice:
-            if (!controls.config.managed) {
-                modeChoice.triggerFlash(look.reduce);
-                toggleDrop(WDrop::Mode);
-            }
-            return true;
-        case WPart::CycleChoice:
-            if (!controls.config.managed) {
-                cycleChoice.triggerFlash(look.reduce);
-                toggleDrop(WDrop::Interval);
-            }
-            return true;
-        case WPart::OrderBtn:
-            if (at.sub == 0 || at.sub == 1) {
-                orderStrip.flash(at.sub, look.reduce);
-                writeAppearanceSetting("wallpaperCycleOrder", Json(at.sub == 1 ? "random" : "sequential").dump());
-            }
-            return true;
-        case WPart::DirPick:
-        case WPart::EmptyPickDir:
-            if (at.part == WPart::DirPick)
-                dirFlash.restart(look.reduce);
-            else
-                libEmptyPickBtn.triggerFlash(look.reduce);
-            if (controls.onPickWallpaperDir)
-                controls.onPickWallpaperDir();
+        case WPart::OpenSettings:
+            dirFlash.restart(look.reduce);
+            if (owner.onOpenSettings)
+                owner.onOpenSettings();
             return true;
         case WPart::DirRefresh:
             if (controls.wallpaperCatalog && controls.wallpaperCatalog->scanning())
@@ -1608,10 +1378,6 @@ struct WallpaperPage::Impl {
         case WPart::SortDropTrigger:
             sortFlash.restart(look.reduce);
             toggleDrop(WDrop::Sort);
-            return true;
-        case WPart::RecursiveToggle:
-            recBtn.triggerFlash(look.reduce);
-            writeAppearanceSetting("wallpaperRecursive", Json(!controls.config.wallpaperRecursive).dump());
             return true;
         case WPart::OrientBtn:
             if (at.sub >= 0 && at.sub < 3) {
@@ -1720,45 +1486,26 @@ struct WallpaperPage::Impl {
 };
 
 WallpaperPage::WallpaperPage(SidebarShell &shell, Controls &controls, int pageIndex)
-    : d(make_unique<Impl>(shell, controls, pageIndex)) {}
+    : d(make_unique<Impl>(shell, controls, pageIndex, *this)) {}
 WallpaperPage::~WallpaperPage() = default;
 
 vector<SubSectionDef> WallpaperPage::defaultSubSections() const {
     return {
-        {"switcher", "切换控制", "icons/shuffle.svg"},
+        {"switcher", "当前壁纸", "icons/shuffle.svg"},
         {"favorites", "收藏壁纸", "icons/star.svg"},
         {"library", "壁纸库", "icons/folder.svg"},
     };
 }
 
-string WallpaperPage::badge() const {
-    return {};
-}
-
 vector<BottomAction> WallpaperPage::bottomActions() const {
-    const bool scanning = d->controls.wallpaperCatalog && d->controls.wallpaperCatalog->scanning();
-    return {
-        {.id = "wallpaper-random",
-         .iconPath = "icons/shuffle.svg",
-         .label = "随机壁纸",
-         .active = false,
-         .busy = false,
-         .onInvoke =
-             [this] {
-                 if (d->controls.onStepWallpaper)
-                     d->controls.onStepWallpaper(0);
-             }},
-        {.id = "wallpaper-refresh",
-         .iconPath = "icons/refresh.svg",
-         .label = scanning ? "正在刷新…" : "刷新目录",
-         .active = scanning,
-         .busy = scanning,
-         .onInvoke =
-             [this] {
-                 if (d->controls.onRefreshWallpaperCatalog)
-                     d->controls.onRefreshWallpaperCatalog();
-             }},
-    };
+    return {{.id = "wallpaper-file",
+             .iconPath = "icons/folder.svg",
+             .label = "选择文件",
+             .busy = d->controls.wallpaperFilePickerBusy,
+             .onInvoke = [this] {
+                 if (!d->controls.wallpaperFilePickerBusy && d->controls.onPickWallpaperFile)
+                     d->controls.onPickWallpaperFile();
+             }}};
 }
 
 float WallpaperPage::layoutAndDraw(Node &host, Renderer &r, float viewH, float scrollY, string_view foldedQuery,
@@ -1785,7 +1532,6 @@ void WallpaperPage::onOpen() {
     d->syncColors();
     d->down = {};
     d->itemsDirty = true;
-    d->orderStrip.resetSlide();
     d->orientStrip.resetSlide();
     d->openDrop = d->activeDrop = WDrop::None;
     d->dropdownMenu.jumpClosed();
@@ -1802,67 +1548,13 @@ void WallpaperPage::onClose() {
 void WallpaperPage::onSectionCollapsed(string_view secKey) {
     if (d->openDrop == WDrop::None)
         return;
-    if ((secKey == "switcher" && (d->openDrop == WDrop::Mode || d->openDrop == WDrop::Interval)) ||
-        (secKey == "library" && d->openDrop == WDrop::Sort)) {
+    if (secKey == "library" && d->openDrop == WDrop::Sort) {
         d->dismissMenu();
     }
 }
 
 bool WallpaperPage::hasDropdownOpen() const { return d->openDrop != WDrop::None; }
 void WallpaperPage::dismissDropdown() { d->dismissMenu(); }
-
-void WallpaperPage::focusWallpaperPath(string_view path) {
-    if (path.empty())
-        return;
-    d->orientFilter = OrientFilter::All;
-    d->itemsDirty = true;
-    d->pendingFocusPath = string(path);
-    d->shell.ensureSectionExpanded(d->pageIdx, "library", false);
-    d->shell.markDirty();
-}
-
-vector<SearchHit> WallpaperPage::searchHits(string_view foldedQuery) const {
-    vector<SearchHit> out;
-    if (foldedQuery.empty())
-        return out;
-
-    const auto matchTerm = [&](string_view hay) { return fold(string(hay)).contains(foldedQuery); };
-    if (matchTerm("壁纸切换 随机壁纸 定时切换 自动切换 显示模式 switcher random cycle")) {
-        out.push_back({.pageIdx = d->pageIdx,
-                       .sectionKey = "switcher",
-                       .itemKey = "switcher",
-                       .rowIndex = -1,
-                       .title = "壁纸切换与定时轮换",
-                       .subtitle = "切换控制",
-                       .stateText = d->controls.config.wallpaperCycleInterval > 0 ? "定时开启" : "",
-                       .iconRel = "icons/shuffle.svg",
-                       .accentState = d->controls.config.wallpaperCycleInterval > 0});
-    }
-
-    const auto *cat = d->controls.wallpaperCatalog;
-    if (!cat)
-        return out;
-    const string &activePath = d->controls.config.wallpaperPath;
-    constexpr size_t kMaxCrossHits = 24;
-    for (const auto &e : cat->entries()) {
-        if (out.size() >= kMaxCrossHits)
-            break;
-        if (!e.foldedSearch.contains(foldedQuery))
-            continue;
-        const bool isCurrent = !activePath.empty() && e.path == activePath;
-        out.push_back({.pageIdx = d->pageIdx,
-                       .sectionKey = "library",
-                       .itemKey = e.path,
-                       .rowIndex = -1,
-                       .title = e.stem,
-                       .subtitle = e.parentLabel.empty() ? wallpaper_util::formatWallpaperDims(e.width, e.height)
-                                                         : e.parentLabel,
-                       .stateText = isCurrent ? "当前" : shortDimBadge(e.width, e.height),
-                       .iconRel = "icons/wallpaper.svg",
-                       .accentState = isCurrent});
-    }
-    return out;
-}
 
 bool WallpaperPage::handlePointer(const PointerEvent &e, float contentX, float topChromeH, float viewH) {
     return d->handlePointer(e, contentX, topChromeH, viewH);

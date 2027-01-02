@@ -24,7 +24,7 @@ namespace {
 using Json = nlohmann::json;
 
 constexpr float choiceHeaderHeight = ui_controls::kChoiceHeaderH, menuGap = ui_controls::kDropdownGap,
-                menuBottomGap = 9.f, wallpaperPreviewHeight = 228.f;
+                menuBottomGap = 9.f, wallpaperPreviewHeight = 228.f, browseButtonHeight = 32.f;
 constexpr int menuLimit = ui_controls::kDropdownMaxVisible;
 constexpr array<const char *, 7> kFallbackSectionIcons = {
     "settings.svg", "podium.svg", "bell.svg", "control-center.svg", "power.svg", "widget-add.svg", "screenshot.svg",
@@ -110,6 +110,7 @@ struct CardNode {
 };
 
 struct WallpaperPreviewNodes {
+    ui_controls::RetainedActionButton browse;
     Box *canvas = nullptr;
     Box *floorPlate = nullptr;
     Image *image = nullptr;
@@ -180,20 +181,32 @@ float cardsHeight(const AppIndex::Preference &f) {
     return cardsTitleBand(f) + rowCount * 64.f + max(0, rowCount - 1) * 6.f + 12.f;
 }
 
-bool rowMatchesQuery(const AppIndex::Preference &f, string_view q) {
-    if (q.empty())
-        return true;
-    string hay = f.title + " " + f.key + " " + f.keywords;
-    for (const auto &lbl : f.labels) {
-        hay += ' ';
-        hay += lbl;
+// Search the same descriptors that draw and commit the rows. External system groups
+// do not have comparable reset values and are handled by their own provider.
+struct SettingsQuery {
+    vector<string_view> terms;
+    bool modified = false;
+
+    explicit SettingsQuery(string_view query) {
+        while (!query.empty()) {
+            const auto sep = query.find(' ');
+            const auto term = query.substr(0, sep);
+            if (term == "@modified")
+                modified = true;
+            else if (!term.empty())
+                terms.push_back(term);
+            if (sep == string_view::npos)
+                break;
+            query.remove_prefix(sep + 1);
+        }
     }
-    for (const auto &c : f.cards) {
-        hay += ' ';
-        hay += c.label;
+
+    bool matches(const AppIndex::Preference &f, const string &index) const {
+        if (modified && !f.changed && !(f.kind == "cards" && f.value != f.reset))
+            return false;
+        return ranges::all_of(terms, [&](string_view term) { return index.contains(term); });
     }
-    return fold(hay).contains(q);
-}
+};
 
 } // namespace
 
@@ -206,8 +219,10 @@ struct SettingsPage::Impl {
     Node *hostNode = nullptr;
     Node *pageRoot = nullptr;
     ui_controls::RetainedDropdownMenu dropdownMenu{};
-    Label *emptyLbl = nullptr;
-    Label *emptyHintLbl = nullptr;
+    const function<void()> &openWallpaper;
+    vector<int> keyboardOrder;
+    mutable int indexedRevision = -1;
+    mutable vector<string> searchIndex;
 
     vector<SectionSlot> sections;
     vector<Row> rows;
@@ -236,8 +251,25 @@ struct SettingsPage::Impl {
     float mouseX = -1.f, mouseY = -1.f;
     bool editingFieldPointer = false;
 
-    Impl(SidebarShell &s, Controls &c, const AppIndex &apps, int pIdx)
-        : shell(s), controls(c), model(apps.preferences), pageIdx(pIdx) {}
+    Impl(SidebarShell &s, Controls &c, const AppIndex &apps, int pIdx, const function<void()> &browse)
+        : shell(s), controls(c), model(apps.preferences), pageIdx(pIdx), openWallpaper(browse) {}
+
+    void ensureSearchIndex() const {
+        if (indexedRevision == model.revision)
+            return;
+        searchIndex.clear();
+        searchIndex.reserve(model.rows.size());
+        for (const auto &f : model.rows) {
+            string hay = model.sections[size_t(f.group)] + " " + sectionKeyFor(f.group) + " " + f.title + " " +
+                         f.key + " " + f.path + " " + f.keywords;
+            for (const auto &lbl : f.labels)
+                hay += " " + lbl;
+            for (const auto &card : f.cards)
+                hay += " " + card.label;
+            searchIndex.push_back(fold(hay));
+        }
+        indexedRevision = model.revision;
+    }
 
     string sectionKeyFor(int group) const {
         if (group >= 0 && group < int(model.sectionKeys.size()) && !model.sectionKeys[size_t(group)].empty())
@@ -268,8 +300,6 @@ struct SettingsPage::Impl {
         if (!mounted)
             return;
         dropdownMenu.recolor(look);
-        emptyLbl->setColor(look.ink);
-        emptyHintLbl->setColor(look.muted);
 
         for (size_t i = 0; i < rows.size() && i < model.rows.size(); ++i) {
             auto &row = rows[i];
@@ -289,6 +319,7 @@ struct SettingsPage::Impl {
             if (f.kind == "wallpaperPreview" && row.preview) {
                 row.card->setFill(look.face);
                 row.title->setColor(inactive);
+                row.preview->browse.recolor(look);
                 row.preview->canvas->setFill(sectionColor);
                 row.preview->emptyLabel->setColor(look.muted);
                 const Color infoPrimary = lerpColor(look.muted, look.ink, 0.55f);
@@ -299,7 +330,7 @@ struct SettingsPage::Impl {
                 row.preview->viewFrame->setBorder(look.accent, 2.f);
                 continue;
             }
-            const float radius = f.kind == "choice" ? choiceRadius : cardRadius;
+            const float radius = cardRadius;
             row.value->setColor(look.ink);
             row.note->setColor(look.muted);
             row.warning->setColor(warning);
@@ -338,7 +369,7 @@ struct SettingsPage::Impl {
         sections.clear();
         rows.clear();
         dropdownMenu.resetNodes();
-        emptyLbl = emptyHintLbl = nullptr;
+        keyboardOrder.clear();
         mounted = false;
     }
 
@@ -372,11 +403,6 @@ struct SettingsPage::Impl {
 
         rows.resize(model.rows.size());
         dropdownMenu.mount(*pageRoot, look, 30);
-
-        emptyLbl = label(*pageRoot, model.empty.empty() ? "无匹配项" : model.empty, 15.f, look.ink);
-        emptyLbl->setVisible(false);
-        emptyHintLbl = label(*pageRoot, "尝试其他关键词", 12.f, look.muted);
-        emptyHintLbl->setVisible(false);
 
         mounted = true;
         snap = true;
@@ -424,13 +450,14 @@ struct SettingsPage::Impl {
         }
     }
 
-    void mountWallpaperPreview(Row &row, Node &bodyParent, const AppIndex::Preference &f) {
+    void mountWallpaperPreview(Renderer &r, Row &row, Node &bodyParent, const AppIndex::Preference &f) {
         row.root = child<Node>(bodyParent);
         row.card = box(*row.root, look.face, cardRadius);
         row.card->setZIndex(1);
         row.title = label(*row.card, f.title, 11.f, inactive);
         row.title->setZIndex(2);
         auto p = make_unique<WallpaperPreviewNodes>();
+        p->browse.mount(*row.card, r, "wallpaper.svg", "浏览壁纸库", look);
         p->canvas = box(*row.card, sectionColor, 4.f);
         p->canvas->setClipChildren(true);
         p->canvas->setZIndex(2);
@@ -485,10 +512,10 @@ struct SettingsPage::Impl {
             return;
         }
         if (f.kind == "wallpaperPreview") {
-            mountWallpaperPreview(row, bodyParent, f);
+            mountWallpaperPreview(r, row, bodyParent, f);
             return;
         }
-        const float rRadius = f.kind == "choice" ? choiceRadius : cardRadius;
+        const float rRadius = cardRadius;
         const Radii resetRadii(0.f, rRadius, rRadius, 0.f);
         row.root = child<Node>(bodyParent);
         row.reset = box(*row.root, resetColor, 0.f);
@@ -496,14 +523,15 @@ struct SettingsPage::Impl {
         row.resetFlash.mount(*row.reset, look, resetRadii);
         row.undo = svg(*row.reset, r, "undo.svg", 14.f, look.muted);
         row.undo->setZIndex(2);
-        row.card = box(*row.root, f.kind == "choice" ? fieldColor : look.face, rRadius);
+        row.card = box(*row.root, look.face, rRadius);
         row.card->setZIndex(1);
-        row.title = label(*row.card, f.title, f.kind == "toggle" ? 14.f : 11.f, inactive);
+        row.title = label(*row.card, f.title, f.kind == "toggle" ? 14.f : f.kind == "choice" ? 13.f : 11.f, inactive);
         row.note = label(*row.root, "", 11.f, look.muted);
         row.note->setZIndex(3);
         row.warning = label(*row.root, "!", 12.f, warning, FontWeight::Bold);
         row.warning->setZIndex(3);
-        row.value = label(*row.card, "", 14.f, look.ink, FontWeight::SemiBold);
+        row.value = label(*row.card, "", f.kind == "choice" ? 13.f : 14.f, look.ink,
+                          f.kind == "choice" ? FontWeight::Normal : FontWeight::SemiBold);
         if (f.kind == "text") {
             row.control = box(*row.card, fieldColor, 4.f);
             row.field = child<Input>(*row.control);
@@ -813,6 +841,12 @@ struct SettingsPage::Impl {
 
     void activate(int i) {
         const auto &f = model.rows[size_t(i)];
+        if (f.kind == "wallpaperPreview" && openWallpaper) {
+            if (auto &preview = rows[size_t(i)].preview)
+                preview->browse.triggerFlash(look.reduce);
+            openWallpaper();
+            return;
+        }
         if (!f.enabled)
             return;
         if (f.kind == "choice")
@@ -857,7 +891,7 @@ struct SettingsPage::Impl {
     bool pointOverMenu(float contentLocalX, float sy) const {
         if (dropdown < 0 || dropdown >= int(rows.size()))
             return false;
-        const float my = rows[size_t(dropdown)].absY + choiceHeaderHeight + menuGap + lastTopChromeH - lastScrollY;
+        const float my = rows[size_t(dropdown)].absY + rows[size_t(dropdown)].baseHeight + menuGap + lastTopChromeH - lastScrollY;
         return sy >= lastTopChromeH && sy <= lastTopChromeH + lastViewH &&
                dropdownMenu.contains(contentLocalX, sy, 8.f, my, kContentW - 44.f);
     }
@@ -866,7 +900,7 @@ struct SettingsPage::Impl {
         if (dropdown >= 0) {
             if (sy >= lastTopChromeH && sy <= lastTopChromeH + lastViewH) {
                 const float my =
-                    rows[size_t(dropdown)].absY + choiceHeaderHeight + menuGap + lastTopChromeH - lastScrollY;
+                    rows[size_t(dropdown)].absY + rows[size_t(dropdown)].baseHeight + menuGap + lastTopChromeH - lastScrollY;
                 const int optIdx = dropdownMenu.hitOption(contentLocalX, sy, 8.f, my, kContentW - 44.f);
                 if (optIdx >= 0)
                     return {Part::Option, optIdx};
@@ -892,7 +926,7 @@ struct SettingsPage::Impl {
         for (int i = 0; i < int(rows.size()); ++i) {
             const auto &row = rows[size_t(i)];
             const auto &f = model.rows[size_t(i)];
-            if (!row.shown || !f.enabled)
+            if (!row.shown || (!f.enabled && f.kind != "wallpaperPreview"))
                 continue;
             const int g = f.group;
             if (g < 0 || g >= int(sections.size()) || !sections[size_t(g)].visible ||
@@ -902,6 +936,13 @@ struct SettingsPage::Impl {
             const float activeH = f.kind == "choice" ? row.baseHeight : row.height;
             if (py < row.absY || py >= row.absY + activeH || contentLocalX < 8.f || contentLocalX > kContentW - 8.f)
                 continue;
+            if (f.kind == "wallpaperPreview") {
+                const float buttonY = row.absY + wallpaperPreviewHeight;
+                if (openWallpaper && contentLocalX >= 20.f && contentLocalX < kContentW - 48.f &&
+                    py >= buttonY && py < buttonY + browseButtonHeight)
+                    return {Part::ActionBtn, i, 0};
+                return {};
+            }
             if (f.kind == "cards") {
                 const float localX = contentLocalX - 8.f, localY = py - row.absY;
                 const float gridW = (kContentW - 44.f) - 24.f;
@@ -977,7 +1018,14 @@ struct SettingsPage::Impl {
             alignText(r, *row.title, 12.f, 15.f);
 
             const float canvasX = 12.f, canvasY = 30.f;
-            const float canvasW = max(40.f, width - 24.f), canvasH = max(40.f, row.height - 80.f);
+            const float canvasW = max(40.f, width - 24.f), canvasH = wallpaperPreviewHeight - 80.f;
+            p.browse.setVisible(bool(openWallpaper));
+            if (openWallpaper) {
+                const Hit browseHit{Part::ActionBtn, i, 0};
+                p.browse.draw(r, 12.f, wallpaperPreviewHeight, canvasW, browseButtonHeight, hover == browseHit,
+                              down == browseHit, true, false, false, true, false, 0.f, look, moving);
+                p.browse.bg->setBorder(look.accent, selected == i ? 1.5f : 0.f);
+            }
             p.canvas->setFill(sectionColor);
             place(*p.canvas, canvasX, canvasY, canvasW, canvasH);
 
@@ -1377,7 +1425,7 @@ struct SettingsPage::Impl {
         }
 
         const bool isChoice = f.kind == "choice";
-        const float rRadius = isChoice ? choiceRadius : cardRadius;
+        const float rRadius = cardRadius;
         const float cardH = isChoice ? row.baseHeight : row.height;
         const float resetH = isChoice ? row.baseHeight : row.height;
         const bool hovering = hover.id == i && (hover.part == Part::Slider || hover.part == Part::Card);
@@ -1405,7 +1453,7 @@ struct SettingsPage::Impl {
         row.card->setOpacity(f.enabled ? 1.f : kDisabledOpacity);
         place(*row.root, -(1.f - alpha) * 8.f, row.localY, kContentW - 16.f, row.height);
         place(*row.card, 0.f, 0.f, width, cardH);
-        const Color baseFill = isChoice ? fieldColor : look.face;
+        const Color baseFill = look.face;
         row.card->setFill(lerpColor(baseFill, look.hoverFill, row.hover.current));
         row.card->setBorder(look.accent, row.cardBorder.current);
 
@@ -1446,16 +1494,18 @@ struct SettingsPage::Impl {
             }
         }
 
-        row.title->setText(f.title);
-        row.title->setMaxWidth(
-            max(1.f, width - (row.tick.track ? trackWidth() + 46.f : row.toggleSw.track ? 86.f : 44.f)));
-        row.title->setColor(f.kind == "toggle" ? look.ink : inactive);
-        alignText(r, *row.title, 12.f, f.kind == "toggle" ? 22.f : 14.f);
-        row.value->setVisible(f.kind != "toggle" && !row.field);
-        if (row.value->visible() && val >= 0 && val < int(f.labels.size())) {
-            row.value->setText(f.labels[size_t(val)]);
-            row.value->setMaxWidth(max(1.f, width - (row.tick.track ? trackWidth() + 46.f : 44.f)));
-            alignText(r, *row.value, 12.f, 35.f);
+        if (!isChoice) {
+            row.title->setText(f.title);
+            row.title->setMaxWidth(
+                max(1.f, width - (row.tick.track ? trackWidth() + 46.f : row.toggleSw.track ? 86.f : 44.f)));
+            row.title->setColor(f.kind == "toggle" ? look.ink : inactive);
+            alignText(r, *row.title, 12.f, f.kind == "toggle" ? 22.f : 14.f);
+            row.value->setVisible(f.kind != "toggle" && !row.field);
+            if (row.value->visible() && val >= 0 && val < int(f.labels.size())) {
+                row.value->setText(f.labels[size_t(val)]);
+                row.value->setMaxWidth(max(1.f, width - (row.tick.track ? trackWidth() + 46.f : 44.f)));
+                alignText(r, *row.value, 12.f, 35.f);
+            }
         }
         if (row.field) {
             const bool hasActions = bool(row.pathActions);
@@ -1511,11 +1561,11 @@ struct SettingsPage::Impl {
             const bool openHere = isChoice && dropdown == i;
             if (row.arrow) {
                 row.arrow->setVisible(!openHere);
-                row.arrow->setPosition(width - 28.f, 18.f);
+                row.arrow->setPosition(width - 28.f, row.baseHeight * 0.5f - 8.f);
             }
             if (row.arrowUp) {
                 row.arrowUp->setVisible(openHere);
-                row.arrowUp->setPosition(width - 28.f, 18.f);
+                row.arrowUp->setPosition(width - 28.f, row.baseHeight * 0.5f - 8.f);
             }
             moving |= row.flash.draw(0.f, 0.f, width, cardH);
         }
@@ -1528,7 +1578,7 @@ struct SettingsPage::Impl {
         const auto &row = rows[size_t(activeMenuRow)];
         const auto &f = model.rows[size_t(activeMenuRow)];
         return dropdownMenu.layoutAndDraw(
-            r, 8.f, row.absY + choiceHeaderHeight + menuGap, kContentW - 44.f, int(f.labels.size()),
+            r, 8.f, row.absY + row.baseHeight + menuGap, kContentW - 44.f, int(f.labels.size()),
             [&](int idx) -> string_view { return f.labels[size_t(idx)]; }, f.value, highlighted, look, 14.f);
     }
 
@@ -1555,6 +1605,10 @@ struct SettingsPage::Impl {
         }
 
         const bool filtering = !foldedQuery.empty();
+        const SettingsQuery query(foldedQuery);
+        if (filtering)
+            ensureSearchIndex();
+        keyboardOrder.clear();
         const auto &order = shell.sectionOrder(pageIdx);
         vector<int> orderedGroups;
         orderedGroups.reserve(sections.size());
@@ -1572,7 +1626,6 @@ struct SettingsPage::Impl {
 
         for (int g : orderedGroups) {
             auto &sec = sections[size_t(g)];
-            const bool entireSec = !filtering || fold(model.sections[size_t(g)]).contains(foldedQuery);
             int matchedRows = 0;
             float localY = 0.f;
 
@@ -1581,7 +1634,7 @@ struct SettingsPage::Impl {
                 if (f.group != g)
                     continue;
                 auto &row = rows[size_t(i)];
-                const bool matches = entireSec || rowMatchesQuery(f, foldedQuery);
+                const bool matches = !filtering || query.matches(f, searchIndex[size_t(i)]);
                 if (matches && !row.shown && !snap)
                     row.reveal.jump(0.f);
                 row.shown = matches;
@@ -1591,16 +1644,27 @@ struct SettingsPage::Impl {
                     continue;
                 }
                 ++matchedRows;
+                if (f.enabled || (f.kind == "wallpaperPreview" && openWallpaper))
+                    keyboardOrder.push_back(i);
                 row.localY = localY;
                 if (f.kind == "cards") {
                     row.baseHeight = row.height = cardsHeight(f);
                 } else if (f.kind == "wallpaperPreview") {
-                    row.baseHeight = row.height = wallpaperPreviewHeight;
+                    row.baseHeight = row.height = wallpaperPreviewHeight + (openWallpaper ? browseButtonHeight + 12.f : 0.f);
                 } else {
                     row.baseHeight = f.kind == "toggle" ? 44.f
                                      : isPathActionRow(f) ? 112.f
                                      : f.kind == "text" ? 78.f
                                                         : choiceHeaderHeight;
+                    if (f.kind == "choice") {
+                        if (!row.root)
+                            mountRow(r, row, *sec.body, f);
+                        row.title->setText(f.title);
+                        row.title->setColor(look.ink);
+                        row.value->setText(f.value >= 0 && f.value < int(f.labels.size())
+                                               ? string_view(f.labels[size_t(f.value)]) : string_view{});
+                        row.baseHeight = ui_controls::layoutChoiceLabels(r, row.title, row.value, kContentW - 44.f, true);
+                    }
                     const float menuExtra = (i == activeMenuRow) ? dropdownMenu.pushHeight() : 0.f;
                     const float footerExtra = f.note.empty() ? 0.f : 30.f;
                     row.height = row.baseHeight + menuExtra + footerExtra;
@@ -1665,6 +1729,8 @@ struct SettingsPage::Impl {
         }
 
         shell.setSectionMetrics(std::move(metrics));
+        if (selected >= 0 && !rows[size_t(selected)].shown)
+            selected = -1;
 
         if (snap) {
             for (auto &row : rows)
@@ -1682,23 +1748,13 @@ struct SettingsPage::Impl {
             const auto &f = model.rows[size_t(dropdown)];
             const float fullExtra = menuGap + dropdownMenu.targetHeight + menuBottomGap;
             const float neededBottom =
-                rows[size_t(dropdown)].absY + choiceHeaderHeight + fullExtra + (f.note.empty() ? 0.f : 30.f) + 8.f;
+                rows[size_t(dropdown)].absY + rows[size_t(dropdown)].baseHeight + fullExtra + (f.note.empty() ? 0.f : 30.f) + 8.f;
             if (neededBottom > shell.scrollTargetY() + viewH)
                 shell.setScrollTarget(max(0.f, neededBottom - viewH), false);
         }
 
         moving |= drawMenu(r);
 
-        const bool isEmpty = (y <= 0.5f);
-        emptyLbl->setVisible(isEmpty);
-        emptyHintLbl->setVisible(isEmpty);
-        if (isEmpty) {
-            const float cy = viewH * 0.5f;
-            emptyLbl->setText(model.empty.empty() ? "无匹配项" : model.empty);
-            alignText(r, *emptyLbl, kContentW * 0.5f, cy - 10.f, true);
-            alignText(r, *emptyHintLbl, kContentW * 0.5f, cy + 10.f, true);
-            return viewH;
-        }
         return y;
     }
 
@@ -1797,7 +1853,7 @@ struct SettingsPage::Impl {
         case Part::Dismiss:
             if (dropdown >= 0 && dropdown < int(rows.size())) {
                 const float hy = rows[size_t(dropdown)].absY + lastTopChromeH - lastScrollY;
-                if (localX >= 8.f && localX < kContentW - 36.f && e.sy >= hy && e.sy < hy + choiceHeaderHeight &&
+                if (localX >= 8.f && localX < kContentW - 36.f && e.sy >= hy && e.sy < hy + rows[size_t(dropdown)].baseHeight &&
                     rows[size_t(dropdown)].root)
                     rows[size_t(dropdown)].flash.restart(look.reduce);
             }
@@ -1823,6 +1879,10 @@ struct SettingsPage::Impl {
             if (at.id < 0 || at.id >= int(model.rows.size()) || at.sub != 0)
                 return true;
             const auto &f = model.rows[size_t(at.id)];
+            if (f.kind == "wallpaperPreview") {
+                activate(at.id);
+                return true;
+            }
             if (at.id < int(rows.size()) && rows[size_t(at.id)].pathActions)
                 rows[size_t(at.id)].pathActions->button.triggerFlash(look.reduce);
             if (f.key == "wallpaperPath" && controls.onPickWallpaperFile)
@@ -1916,14 +1976,13 @@ struct SettingsPage::Impl {
                               (sym == XKB_KEY_Tab && (e.modifiers & KeyMod::Shift)))
                                  ? -1
                                  : 1;
-            const int count = int(rows.size());
-            int n = selected < 0 ? (step == 1 ? -1 : count) : selected;
-            for (int k = 0; k < count; ++k) {
-                n = (n + count + step) % count;
-                if (rows[size_t(n)].shown && model.rows[size_t(n)].enabled) {
-                    selectRow(n);
-                    return true;
-                }
+            const int count = int(keyboardOrder.size());
+            if (count) {
+                const auto it = ranges::find(keyboardOrder, selected);
+                const int current = it == keyboardOrder.end() ? (step == 1 ? -1 : count)
+                                                              : int(it - keyboardOrder.begin());
+                selectRow(keyboardOrder[size_t((current + count + step) % count)]);
+                return true;
             }
         }
         if (selected >= 0 && selected < int(model.rows.size())) {
@@ -1949,7 +2008,7 @@ struct SettingsPage::Impl {
 // --- SettingsPage Public API ---
 
 SettingsPage::SettingsPage(SidebarShell &shell, Controls &controls, const AppIndex &apps, int pageIndex)
-    : d(make_unique<Impl>(shell, controls, apps, pageIndex)) {}
+    : d(make_unique<Impl>(shell, controls, apps, pageIndex, onOpenWallpaper)) {}
 SettingsPage::~SettingsPage() = default;
 
 vector<SubSectionDef> SettingsPage::defaultSubSections() const {
@@ -1962,7 +2021,11 @@ vector<SubSectionDef> SettingsPage::defaultSubSections() const {
                                 : (g < int(kFallbackSectionIcons.size())
                                        ? (string("icons/") + kFallbackSectionIcons[size_t(g)])
                                        : string("icons/settings.svg"));
-        out.push_back({d->sectionKeyFor(g), d->model.sections[size_t(g)], icon});
+        SubSectionDef sec{d->sectionKeyFor(g), d->model.sections[size_t(g)], icon};
+        if (sec.key == "wallpaper" && !out.empty())
+            out.insert(out.begin() + 1, std::move(sec));
+        else
+            out.push_back(std::move(sec));
     }
     return out;
 }
@@ -2046,40 +2109,6 @@ void SettingsPage::focusRow(int rowIndex) {
     if (g >= 0 && g < int(d->model.sections.size()))
         d->shell.ensureSectionExpanded(d->pageIdx, d->sectionKeyFor(g), false);
     d->shell.markDirty();
-}
-
-vector<SearchHit> SettingsPage::searchHits(string_view foldedQuery) const {
-    vector<SearchHit> out;
-    if (foldedQuery.empty())
-        return out;
-    for (int i = 0; i < int(d->model.rows.size()); ++i) {
-        const auto &f = d->model.rows[size_t(i)];
-        if (f.group < 0 || f.group >= int(d->model.sections.size()))
-            continue;
-        const bool secMatch = fold(d->model.sections[size_t(f.group)]).contains(foldedQuery);
-        if (!secMatch && !rowMatchesQuery(f, foldedQuery))
-            continue;
-        string state;
-        if (f.kind == "toggle")
-            state = f.value ? "已开启" : "已关闭";
-        else if (f.kind == "text")
-            state = f.text;
-        else if (f.value >= 0 && f.value < int(f.labels.size()))
-            state = f.labels[size_t(f.value)];
-        const string icon = f.group < int(d->model.icons.size()) && !d->model.icons[size_t(f.group)].empty()
-                                ? ("icons/" + d->model.icons[size_t(f.group)])
-                                : "icons/settings.svg";
-        out.push_back({.pageIdx = d->pageIdx,
-                       .sectionKey = d->sectionKeyFor(f.group),
-                       .itemKey = f.key,
-                       .rowIndex = i,
-                       .title = f.title,
-                       .subtitle = d->model.sections[size_t(f.group)],
-                       .stateText = std::move(state),
-                       .iconRel = icon,
-                       .accentState = f.changed});
-    }
-    return out;
 }
 
 bool SettingsPage::handlePointer(const PointerEvent &e, float contentX, float topChromeH, float viewH) {

@@ -1,6 +1,7 @@
 #pragma once
 #include "apps.h"
 #include "sidebar_shell.h"
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -9,11 +10,15 @@
 namespace sidebar {
 
 // Retained-node Settings page pluggable into SidebarShell (LeftSidebar page "settings").
-// Renders all 6 settings sub-categories as collapsible, drag-reorderable full-bleed
+// Renders standard settings sub-categories as collapsible, drag-reorderable full-bleed
 // sections synced with the navigation rail sub-menu, preserving retained row nodes
 // (sliders, toggles, inline dropdowns, IME text inputs, theme cards, wallpaper preview,
 // and crescent revert buttons).
 class SettingsPage {
+  public:
+    std::function<void()> onOpenWallpaper;
+
+  private:
     struct Impl;
     std::unique_ptr<Impl> d;
 
@@ -31,7 +36,6 @@ class SettingsPage {
     void onClose();
     void onSectionCollapsed(std::string_view secKey);
     void focusRow(int rowIndex);
-    std::vector<SearchHit> searchHits(std::string_view foldedQuery) const;
 
     bool handlePointer(const PointerEvent &e, float contentX, float topChromeH, float viewH);
     bool handleWheel(float delta, float sx, float sy, float contentX, float topChromeH);

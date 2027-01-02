@@ -4,12 +4,18 @@
 #include "system_page.h"
 #include "wallpaper_page.h"
 
+#include <sstream>
+
 using namespace std;
 using namespace sidebar;
 
 struct LeftSidebar::Impl : SidebarDelegate {
     Controls &host;
     int pendingTargetRow = -1;
+    float standardHeight = 0.f;
+    bool systemGesture = false;
+    bool systemEntry = false;
+    string pendingSection;
 
     // shell is created first, then pages referencing shell; declare shell before pages
     // and destroy pages before shell in ~Impl() so teardown order stays strict.
@@ -27,11 +33,14 @@ struct LeftSidebar::Impl : SidebarDelegate {
             .sectionLayoutKey = "leftSidebarSectionLayoutJson",
             .collapsedSectionsKey = "leftSidebarCollapsedSections",
             .allowFlingOverflow = false,
+            .localSearch = true,
         };
         shell = make_unique<SidebarShell>(host, wayland, context, std::move(cfg), *this, target);
         settingsPage = make_unique<SettingsPage>(*shell, host, host.index, 0);
         wallpaperPage = make_unique<WallpaperPage>(*shell, host, 1);
-        systemPage = make_unique<SystemPage>(*shell, host, 2);
+        systemPage = make_unique<SystemPage>(*shell, host, 0);
+        settingsPage->onOpenWallpaper = [this] { shell->selectPageIndex(1, true); };
+        wallpaperPage->onOpenSettings = [this] { openSection("wallpaper"); };
         shell->reloadLayoutSettings();
     }
 
@@ -42,88 +51,93 @@ struct LeftSidebar::Impl : SidebarDelegate {
         shell.reset();
     }
 
-    // --- SidebarDelegate ---
-    int pageCount() const override { return 3; }
+    void openSection(string_view key) {
+        if (shell->activePageIndex() != 0)
+            shell->selectPageIndex(0, true);
+        else if (shell->hasQuery())
+            shell->clearSearch();
+        pendingSection = key;
+        shell->ensureSectionExpanded(0, key, true);
+        shell->markDirty();
+    }
+
+    // The gallery is a content browser, not a second settings provider.
+    int pageCount() const override { return 2; }
 
     PageMeta pageMeta(int pageIdx) const override {
-        if (pageIdx == 1) {
-            return {
-                .key = "wallpaper",
-                .title = "壁纸",
-                .iconPath = "icons/wallpaper.svg",
-                .allowUnclippedContent = false,
+        const bool gallery = pageIdx == 1;
+        return {.key = gallery ? "wallpaper" : "settings",
+                .title = gallery ? "壁纸库" : "设置",
+                .iconPath = gallery ? "icons/wallpaper.svg" : "icons/settings.svg",
                 .retainedBody = true,
-                .bodyInsetX = kDefaultBodyInsetX,
-                .bodyW = kDefaultBodyW,
-            };
-        }
-        if (pageIdx == 2) {
-            return {
-                .key = "system",
-                .title = "系统",
-                .iconPath = "icons/niri.svg",
-                .allowUnclippedContent = false,
-                .retainedBody = false,
-                .bodyInsetX = kDefaultBodyInsetX,
-                .bodyW = kDefaultBodyW,
-            };
-        }
-        return {
-            .key = "settings",
-            .title = "设置",
-            .iconPath = "icons/settings.svg",
-            .allowUnclippedContent = false,
-            .retainedBody = true,
-            .bodyInsetX = 8.f,
-            .bodyW = kContentW - 16.f,
-        };
+                .immediateTail = !gallery,
+                .bodyInsetX = 8.f,
+                .bodyW = kContentW - 16.f};
     }
 
-    std::string pageBadge(int pageIdx) const override {
-        if (pageIdx == 1 && wallpaperPage)
-            return wallpaperPage->badge();
-        if (pageIdx == 2 && systemPage)
-            return systemPage->badge();
-        return {};
+    string pageBadge(int pageIdx) const override {
+        return pageIdx == 0 && systemPage ? systemPage->badge() : string{};
     }
 
-    std::vector<BottomAction> bottomActions(int pageIdx) const override {
-        if (pageIdx == 1 && wallpaperPage)
-            return wallpaperPage->bottomActions();
-        if (pageIdx == 2 && systemPage)
-            return systemPage->bottomActions();
-        return {};
+    vector<BottomAction> bottomActions(int pageIdx) const override {
+        if (pageIdx == 1)
+            return wallpaperPage ? wallpaperPage->bottomActions() : vector<BottomAction>{};
+        if (!shell)
+            return {};
+        istringstream words{string(shell->foldedQuery())};
+        bool modified = false;
+        string rest;
+        for (string term; words >> term;) {
+            if (term == "@modified")
+                modified = true;
+            else {
+                if (!rest.empty())
+                    rest += ' ';
+                rest += term;
+            }
+        }
+        return {{"modified", "icons/check.svg", "已修改", modified, false, [this, modified, rest] {
+            shell->filterSettings(modified ? rest : rest.empty() ? "@modified" : "@modified " + rest);
+        }}};
+    }
+
+    bool isTailSection(int page, string_view key) const override {
+        if (page != 0 || !systemPage)
+            return false;
+        for (const auto &sec : systemPage->defaultSubSections())
+            if (sec.key == key)
+                return true;
+        return false;
     }
 
     vector<SubSectionDef> defaultSubSections(int pageIdx) const override {
-        if (pageIdx == 0 && settingsPage)
-            return settingsPage->defaultSubSections();
         if (pageIdx == 1 && wallpaperPage)
             return wallpaperPage->defaultSubSections();
-        if (pageIdx == 2 && systemPage)
-            return systemPage->defaultSubSections();
-        return {};
+        if (pageIdx != 0 || !settingsPage || !systemPage)
+            return {};
+        auto sections = settingsPage->defaultSubSections();
+        auto system = systemPage->defaultSubSections();
+        sections.insert(sections.end(), system.begin(), system.end());
+        return sections;
     }
 
-    float buildImmediatePage(int pageIdx, Node &body, Renderer &r, float viewH, string_view foldedQuery) override {
-        if (pageIdx == 2 && systemPage)
-            return systemPage->build(body, r, viewH, foldedQuery);
-        return 0.f;
+    float buildImmediatePage(int pageIdx, Node &body, Renderer &r, float viewH, string_view q) override {
+        if (pageIdx != 0)
+            return 0.f;
+        const float end = systemPage->build(body, r, viewH, q, standardHeight);
+        if (end <= 0.f && standardHeight <= 0.f && !q.empty()) {
+            shell->drawLine(body, r, q == "@modified" ? "没有已修改的设置" : "无匹配设置",
+                            16.f, 32.f, kContentW - 32.f, 14.f, FontWeight::Normal, true);
+        }
+        return max(standardHeight, end);
     }
 
     float layoutRetainedPage(int pageIdx, Node &retainedHost, Renderer &r, float viewH, float scrollY,
                              string_view foldedQuery, bool &moving) override {
-        if (pageIdx == 0 && settingsPage) {
-            if (wallpaperPage)
-                wallpaperPage->hide();
-            return settingsPage->layoutAndDraw(retainedHost, r, viewH, scrollY, foldedQuery, moving);
-        }
-        if (pageIdx == 1 && wallpaperPage) {
-            if (settingsPage)
-                settingsPage->hide();
+        if (pageIdx == 1)
             return wallpaperPage->layoutAndDraw(retainedHost, r, viewH, scrollY, foldedQuery, moving);
-        }
-        return 0.f;
+        standardHeight = settingsPage->layoutAndDraw(retainedHost, r, viewH, scrollY, foldedQuery, moving);
+        return standardHeight;
     }
 
     void hideRetainedPages() override {
@@ -139,81 +153,59 @@ struct LeftSidebar::Impl : SidebarDelegate {
     }
 
     void onAfterRebuild() override {
-        if (systemPage)
-            systemPage->onAfterRebuild();
+        if (shell->activePageIndex() != 0)
+            return;
+        systemPage->onAfterRebuild();
+        if (!pendingSection.empty())
+            shell->scrollToSection(exchange(pendingSection, {}), true);
     }
 
     void updateOverlays(float topChromeH, float viewH, bool &moving) override {
-        if (shell->activePageIndex() == 2 && systemPage)
+        if (shell->activePageIndex() == 0)
             systemPage->updateOverlays(topChromeH, viewH, moving);
     }
 
-    vector<SearchHit> searchPage(int pageIdx, string_view foldedQuery) override {
-        if (pageIdx == 0 && settingsPage)
-            return settingsPage->searchHits(foldedQuery);
-        if (pageIdx == 1 && wallpaperPage)
-            return wallpaperPage->searchHits(foldedQuery);
-        if (pageIdx == 2 && systemPage)
-            return systemPage->searchHits(foldedQuery);
-        return {};
-    }
-
-    void onJumpToHit(const SearchHit &hit) override {
-        if (hit.pageIdx == 0 && settingsPage && hit.rowIndex >= 0)
-            settingsPage->focusRow(hit.rowIndex);
-        else if (hit.pageIdx == 1 && wallpaperPage) {
-            if (hit.sectionKey == "library" && !hit.itemKey.empty())
-                wallpaperPage->focusWallpaperPath(hit.itemKey);
-            else if (!hit.sectionKey.empty())
-                shell->scrollToSection(hit.sectionKey, true);
-        } else if (hit.pageIdx == 2 && systemPage && !hit.sectionKey.empty())
-            systemPage->focusSection(hit.sectionKey);
+    void onSearchQueryChanged(string_view) override {
+        if (systemPage)
+            systemPage->dismissDropdown();
     }
 
     void onPageSwitched(int oldPage, int newPage) override {
-        if (oldPage == 0 && settingsPage)
+        systemEntry = false;
+        pendingSection.clear();
+        if (oldPage == 0) {
             settingsPage->hide();
-        if (oldPage == 1 && wallpaperPage)
+            systemPage->dismissDropdown();
+            systemPage->onPointerLeave();
+        } else {
             wallpaperPage->hide();
-        if (oldPage == 2 && systemPage)
-            systemPage->onClose();
-        if (newPage == 0 && settingsPage)
-            settingsPage->onOpen(-1);
-        if (newPage == 1 && wallpaperPage)
-            wallpaperPage->onOpen();
-        if (newPage == 2 && systemPage)
-            systemPage->onOpen();
+        }
+        onOpen(newPage);
     }
 
     void onSectionCollapsed(int pageIdx, string_view secKey) override {
-        if (pageIdx == 0 && settingsPage)
-            settingsPage->onSectionCollapsed(secKey);
-        if (pageIdx == 1 && wallpaperPage)
+        if (pageIdx == 1)
             wallpaperPage->onSectionCollapsed(secKey);
-        if (pageIdx == 2 && systemPage)
+        else {
+            settingsPage->onSectionCollapsed(secKey);
             systemPage->onSectionCollapsed(secKey);
+        }
     }
 
     void onPrepareBegin(bool &moving, bool &needRebuild) override {
-        if (shell->activePageIndex() == 2 && systemPage)
+        if (shell->activePageIndex() == 0)
             systemPage->onPrepareBegin(moving, needRebuild);
     }
 
     void onOpen(int pageIdx) override {
+        systemGesture = false;
         const int target = exchange(pendingTargetRow, -1);
-        if (pageIdx == 0 && settingsPage) {
-            if (wallpaperPage)
-                wallpaperPage->hide();
-            settingsPage->onOpen(target);
-        } else if (pageIdx == 1 && wallpaperPage) {
-            if (settingsPage)
-                settingsPage->hide();
+        if (pageIdx == 1) {
+            settingsPage->hide();
             wallpaperPage->onOpen();
-        } else if (pageIdx == 2 && systemPage) {
-            if (settingsPage)
-                settingsPage->hide();
-            if (wallpaperPage)
-                wallpaperPage->hide();
+        } else {
+            wallpaperPage->hide();
+            settingsPage->onOpen(target);
             systemPage->onOpen();
         }
     }
@@ -237,33 +229,41 @@ struct LeftSidebar::Impl : SidebarDelegate {
     }
 
     bool handlePointer(const PointerEvent &e, float contentX, float topChromeH, float viewH) override {
-        if (shell->activePageIndex() == 0 && settingsPage)
-            return settingsPage->handlePointer(e, contentX, topChromeH, viewH);
-        if (shell->activePageIndex() == 1 && wallpaperPage)
+        if (shell->activePageIndex() == 1)
             return wallpaperPage->handlePointer(e, contentX, topChromeH, viewH);
-        if (shell->activePageIndex() == 2 && systemPage)
-            return systemPage->handlePointer(e, contentX, topChromeH, viewH);
-        return false;
+        using P = PointerEvent::Type;
+        if (e.type == P::Button && e.pressed) {
+            systemGesture = e.sy >= topChromeH + standardHeight - shell->scrollY();
+            if (systemGesture) {
+                settingsPage->dismissDropdown();
+                if (settingsPage->hasInlineEditor())
+                    settingsPage->exitInlineEditor();
+            } else {
+                systemPage->dismissDropdown();
+            }
+        }
+        if (e.type == P::Button) {
+            if (systemGesture)
+                return systemPage->handlePointer(e, contentX, topChromeH, viewH);
+            return settingsPage->handlePointer(e, contentX, topChromeH, viewH);
+        }
+        const bool handled = settingsPage->handlePointer(e, contentX, topChromeH, viewH);
+        return systemPage->handlePointer(e, contentX, topChromeH, viewH) || handled;
     }
 
     bool handleWheel(float delta, float sx, float sy, float contentX, float topChromeH) override {
-        if (shell->activePageIndex() == 0 && settingsPage)
-            return settingsPage->handleWheel(delta, sx, sy, contentX, topChromeH);
-        if (shell->activePageIndex() == 1 && wallpaperPage)
+        if (shell->activePageIndex() == 1)
             return wallpaperPage->handleWheel(delta, sx, sy, contentX, topChromeH);
-        if (shell->activePageIndex() == 2 && systemPage)
-            return systemPage->handleWheel(delta, sx, sy, contentX, topChromeH);
-        return false;
+        return systemPage->handleWheel(delta, sx, sy, contentX, topChromeH) ||
+               settingsPage->handleWheel(delta, sx, sy, contentX, topChromeH);
     }
 
     bool handleKey(const KeyboardEvent &e) override {
-        if (shell->activePageIndex() == 0 && settingsPage)
-            return settingsPage->handleKey(e);
-        if (shell->activePageIndex() == 1 && wallpaperPage)
+        if (shell->activePageIndex() == 1)
             return wallpaperPage->handleKey(e);
-        if (shell->activePageIndex() == 2 && systemPage)
+        if (systemPage->hasDropdownOpen())
             return systemPage->handleKey(e);
-        return false;
+        return settingsPage->handleKey(e);
     }
 
     void onPointerLeave() override {
@@ -279,25 +279,17 @@ struct LeftSidebar::Impl : SidebarDelegate {
         return shell->activePageIndex() == 0 && settingsPage && settingsPage->hasInlineEditor();
     }
     bool hasDropdownOpen() const override {
-        if (shell->activePageIndex() == 0 && settingsPage)
-            return settingsPage->hasDropdownOpen();
-        if (shell->activePageIndex() == 1 && wallpaperPage)
-            return wallpaperPage->hasDropdownOpen();
-        if (shell->activePageIndex() == 2 && systemPage)
-            return systemPage->hasDropdownOpen();
-        return false;
+        return shell->activePageIndex() == 1 ? wallpaperPage->hasDropdownOpen()
+                                             : settingsPage->hasDropdownOpen() || systemPage->hasDropdownOpen();
     }
-    void exitInlineEditor() override {
-        if (settingsPage)
-            settingsPage->exitInlineEditor();
-    }
+    void exitInlineEditor() override { settingsPage->exitInlineEditor(); }
     void dismissDropdown() override {
-        if (shell->activePageIndex() == 0 && settingsPage)
-            settingsPage->dismissDropdown();
-        else if (shell->activePageIndex() == 1 && wallpaperPage)
+        if (shell->activePageIndex() == 1)
             wallpaperPage->dismissDropdown();
-        else if (shell->activePageIndex() == 2 && systemPage)
+        else {
+            settingsPage->dismissDropdown();
             systemPage->dismissDropdown();
+        }
     }
 };
 
@@ -310,17 +302,38 @@ wl_surface *LeftSidebar::wlSurface() const { return d->shell->wlSurface(); }
 wl_output *LeftSidebar::targetOutput() const { return d->shell->targetOutput(); }
 bool LeftSidebar::isClosing() const { return d->shell->isClosing(); }
 bool LeftSidebar::isFinished() const { return d->shell->isFinished(); }
-bool LeftSidebar::isOpenPage(string_view page) const { return d->shell->isOpenPage(page); }
+bool LeftSidebar::isOpenPage(string_view page) const {
+    if (page == "system")
+        return d->systemEntry && d->shell->isOpenPage("settings");
+    return d->shell->isOpenPage(page);
+}
 string_view LeftSidebar::activePage() const { return d->shell->activePageKey(); }
 
 void LeftSidebar::open(string_view page, int targetRow) {
     d->pendingTargetRow = targetRow;
-    d->shell->open(page);
+    d->systemEntry = page == "system";
+    d->pendingSection.clear();
+    d->shell->open(d->systemEntry ? "settings" : page);
+    if (d->systemEntry)
+        d->openSection("displays");
 }
 
-void LeftSidebar::selectPage(string_view page) { d->shell->selectPage(page); }
+void LeftSidebar::selectPage(string_view page) {
+    if (isClosing()) {
+        open(page, -1);
+        return;
+    }
+    if (page == "system")
+        d->openSection("displays");
+    else
+        d->shell->selectPage(page);
+    d->systemEntry = page == "system";
+}
 
 void LeftSidebar::focusSettingsRow(int targetRow) {
+    d->systemEntry = false;
+    if (d->shell->hasQuery())
+        d->shell->clearSearch();
     if (d->shell->isClosing()) {
         open("settings", targetRow);
         return;

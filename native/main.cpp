@@ -2116,6 +2116,10 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
     });
     auto &timers = TimerManager::instance();
     bool done = false;
+    // Opening the overlay destroys the sidebar. Do it after input dispatch unwinds.
+    bool shortcutsRequested = false;
+    if (barHost)
+        barHost->controls.onOpenShortcuts = [&] { shortcutsRequested = true; };
     while (!done) {
         if (wl_display_dispatch_pending(display) < 0)
             throw runtime_error(wayland.describeDisplayError());
@@ -2141,6 +2145,8 @@ int serve(Endpoint *ipc, bool shell = false, bool managed = false) {
             }
         }
         if (barHost) {
+            if (exchange(shortcutsRequested, false))
+                launch("openShortcuts", barHost->controls.leftSidebarTargetOutput());
             wl_output *toggleOutput = nullptr;
             bool toggled = false;
             for (auto &b : bars) {

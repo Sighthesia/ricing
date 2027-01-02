@@ -7,6 +7,7 @@
 #include <deque>
 #include <functional>
 #include <mutex>
+#include <map>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -41,11 +42,13 @@ struct NiriOutputMode {
     int refreshMHz = 0; // millihertz as reported by niri msg --json outputs
     bool preferred = false;
 
+    bool operator==(const NiriOutputMode &) const = default;
     std::string label() const;
     std::string kdlSpec() const;
 };
 
 struct NiriOutputInfo {
+    bool operator==(const NiriOutputInfo &) const = default;
     std::string name;
     std::string make;
     std::string model;
@@ -157,18 +160,13 @@ class SystemControlService {
 
     // Async refresh & actions
     void refresh();
-    void setPortalRoute(std::string interfaceKey, std::string chain, bool restartPortal = true);
+    void applyPortalRoutes(std::map<std::string, std::string> changes);
     void restartService(std::string unit);
     void unmaskService(std::string unit);
     void restorePortalBackup();
 
     // Display actions (live apply via `niri msg output` + 10s confirm/rollback)
-    void applyOutputMode(std::string outputName, int modeIndex);
-    void applyOutputScale(std::string outputName, double scale);
-    void applyOutputTransform(std::string outputName, std::string transform);
-    void applyOutputPosition(std::string outputName, int x, int y);
-    void applyOutputVrr(std::string outputName, bool enabled);
-    void applyOutputPower(std::string outputName, bool enabled);
+    void applyDisplayChanges(std::vector<NiriOutputInfo> targets);
     void confirmDisplayChange();
     void revertDisplayChange();
 
@@ -184,8 +182,8 @@ class SystemControlService {
         bool active = false;
         std::string outputName;
         std::string summary;
-        NiriOutputInfo previous;
-        NiriOutputInfo target;
+        std::vector<NiriOutputInfo> previous;
+        std::vector<NiriOutputInfo> targets;
         std::chrono::steady_clock::time_point deadline{};
     };
 
@@ -204,8 +202,7 @@ class SystemControlService {
     bool writeManagedNiriKdl(const NiriInputState &in, const NiriLayoutState &lay,
                              const std::vector<NiriOutputInfo> &persistedOutputs, std::string &errorOut);
     bool applyOutputLive(const NiriOutputInfo &out, std::string &errorOut);
-    void beginDisplayChange(const std::string &outputName, const std::string &summary,
-                            std::function<void(NiriOutputInfo &)> mutate);
+    bool restoreOutputs(const std::vector<NiriOutputInfo> &previous);
 
     int eventFd_ = -1;
     std::thread worker_;

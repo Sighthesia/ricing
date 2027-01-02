@@ -121,6 +121,7 @@ struct HitAction {
         DropdownToggle,
         PortalPick,
         PortalRestoreBackup,
+        ToggleOverrides,
         ServiceRestart,
         ServiceUnmask,
         OutputSelect,
@@ -138,10 +139,14 @@ struct HitAction {
         CursorThemePick,
         LayoutToggle,
         LayoutCenterSet,
-        ShortcutDetails,
+        Refresh,
+        ReloadNiri,
+        OpenShortcuts,
         ConfigErrorDetails,
-        ShortcutsConflictFilter,
-        ShortcutsShowAll,
+        ApplyPortals,
+        CancelPortals,
+        ApplyDisplays,
+        CancelDisplays,
     } kind = None;
     string key;
     string extra;
@@ -171,7 +176,7 @@ struct HitRegion {
 struct SystemPage::Impl {
     SidebarShell &shell;
     Controls &controls;
-    int pageIdx = 2;
+    int pageIdx = 0;
     SidebarColors col{};
 
     // Interactive UI state
@@ -181,10 +186,36 @@ struct SystemPage::Impl {
     int portalFocus = -1;
 
     string selectedOutput;
-    bool conflictsOnly = false;
     bool showConfigError = false;
-    string expandedShortcut;
-    bool showAllShortcuts = false;
+    bool showingDisplayConfirm = false;
+    bool showOverrides = false;
+    map<string, string> portalDraft;
+    map<string, NiriOutputInfo> displayDraft;
+
+    const string &portalValue(const PortalRoute &route) const {
+        auto it = portalDraft.find(route.interfaceKey);
+        return it == portalDraft.end() ? route.currentChain : it->second;
+    }
+
+    const NiriOutputInfo &displayValue(const NiriOutputInfo &out) const {
+        auto it = displayDraft.find(out.name);
+        return it == displayDraft.end() ? out : it->second;
+    }
+
+    void editDisplay(const string &name, const auto &change) {
+        const auto &snap = svc()->snapshot();
+        const auto it = ranges::find(snap.outputs, name, &NiriOutputInfo::name);
+        if (it == snap.outputs.end() || snap.pendingDisplayConfirm)
+            return;
+        auto next = displayValue(*it);
+        change(next);
+        if (next == *it)
+            displayDraft.erase(name);
+        else
+            displayDraft[name] = std::move(next);
+        shell.markDirty();
+    }
+
     string pendingFocusSection;
 
     // Smooth segmented-bar slide tweens
@@ -320,20 +351,27 @@ struct SystemPage::Impl {
 
     float drawSegmented(Node &parent, Renderer &r, float y, float w,
                         span<const pair<const char *, const char *>> opts, int activeIdx, Tween &slide,
-                        bool &slideInit, const function<HitAction(size_t)> &makeAct, bool mono = false) {
+                        bool &slideInit, const function<HitAction(size_t)> &makeAct, string_view title) {
         if (!slideInit) {
             slide.jump(float(activeIdx));
             slideInit = true;
         } else {
             slide.target(float(activeIdx));
         }
-        auto seg = ui_controls::buildSegmentedBar(parent, r, 0.f, y, w, opts, slide.current, col.look, true, true,
-                                                  false, mono, monoFamily());
+        const float inset = title.empty() ? 0.f : 112.f;
+        if (!title.empty()) {
+            place(*box(parent, col.cardBg, cardRadius), 0.f, y, w, 42.f);
+            shell.drawLine(parent, r, title, 12.f, y + 21.f, inset - 16.f, 13.f, FontWeight::Normal, false);
+        }
+        auto seg = ui_controls::buildSegmentedBar(parent, r, inset, y + (title.empty() ? 0.f : 5.f),
+                                                  w - inset - (title.empty() ? 0.f : 6.f), opts, slide.current,
+                                                  col.look, true, true, !title.empty(), title.empty(), monoFamily(),
+                                                  title.empty() ? 38.f : 32.f);
         for (size_t i = 0; i < seg.items.size(); ++i) {
             const auto &item = seg.items[i];
             addAction(parent, {item.x, item.y, item.w, item.h}, makeAct(i), item.radius, item.hoverColor);
         }
-        return y + seg.height + 6.f;
+        return y + (title.empty() ? seg.height : 42.f) + 6.f;
     }
 
     // Canonical Choice card + inline animated Dropdown menu (identical to SettingsPage).
@@ -360,7 +398,7 @@ struct SystemPage::Impl {
             auto built = ui_controls::buildDropdownMenu(parent, r, 0.f, menuY, w, opts, selectedIdx,
                                                         dropdown.firstOption, dropdown.reveal.current, col.look,
                                                         false, monoFamily(), 30,
-                                                        portal ? "更改后将重启 Portal" : "",
+                                                        {},
                                                         portal ? portalFocus : -1);
             if (isOpen) {
                 activeMenuRect = {originX, originY + menuY, w, built.visibleHeight};
@@ -384,46 +422,33 @@ struct SystemPage::Impl {
         return y;
     }
 
-    float buildPortalsSection(Node &parent, Renderer &r, float y, float viewH, string_view foldedQ,
-                              const SystemSnapshot &snap) {
-        const bool filtering = !foldedQ.empty();
-        bool anyMatch = !filtering || matchFolded(foldedQ, "portal 路由 服务 polkit xdg-desktop-portal 恢复备份");
-        if (!anyMatch) {
-            for (const auto &rt : snap.portalRoutes) {
-                if (matchFolded(foldedQ, rt.label) || matchFolded(foldedQ, rt.interfaceKey) ||
-                    matchFolded(foldedQ, rt.currentChain)) {
-                    anyMatch = true;
-                    break;
-                }
-            }
-            for (const auto &u : snap.services) {
-                if (matchFolded(foldedQ, u.label) || matchFolded(foldedQ, u.unit)) {
-                    anyMatch = true;
-                    break;
-                }
-            }
-        }
-        if (filtering)
-            shell.setSectionSearchMatched(pageIdx, "portals", anyMatch);
-        if (filtering && !anyMatch)
-            return y;
+    float draftActions(Node &parent, Renderer &r, float y, float w, bool portal) {
+        const float bw = (w - 6.f) * .5f;
+        drawActionBtn(parent, r, 0.f, y, bw, "取消", "",
+                      {portal ? HitAction::CancelPortals : HitAction::CancelDisplays});
+        drawActionBtn(parent, r, bw + 6.f, y, bw, portal ? "应用并重启 Portal" : "应用显示设置", "",
+                      {portal ? HitAction::ApplyPortals : HitAction::ApplyDisplays}, true);
+        return y + 42.f;
+    }
 
-        auto sb = shell.beginSection(parent, r, y, "portals", "Portal 与服务", "icons/globe.svg", {}, nullopt,
+    float buildPortalsSection(Node &parent, Renderer &r, float y, float viewH, const SystemSnapshot &snap) {
+        auto sb = shell.beginSection(parent, r, y, "portals", "Portal", "icons/globe.svg", {}, nullopt,
                                      false, true, originX, originY);
-        const float w = kSectionW - 20.f;
+        const float w = kContentW - 16.f;
         float cy = 0.f;
 
         if (!snap.loaded) {
             shell.addSpinner(*sb.body, 8.f, 9.f, 14.f);
-            shell.drawLine(*sb.body, r, "正在读取 Portal 与服务状态…", 30.f, 16.f, w - 38.f, 12.f, FontWeight::Normal,
+            shell.drawLine(*sb.body, r, "正在读取 Portal…", 30.f, 16.f, w - 38.f, 12.f, FontWeight::Normal,
                            true);
             cy = 34.f;
         } else {
+            const bool listAll = showOverrides || shell.hasQuery();
             for (const auto &rt : snap.portalRoutes) {
-                if (filtering && !matchFolded(foldedQ, "portal 路由") && !matchFolded(foldedQ, rt.label) &&
-                    !matchFolded(foldedQ, rt.interfaceKey) && !matchFolded(foldedQ, rt.currentChain))
+                if (!listAll && rt.interfaceKey != "default" && rt.currentChain.empty() &&
+                    !portalDraft.contains(rt.interfaceKey))
                     continue;
-                string val = portalLabel(rt.interfaceKey, rt.currentChain);
+                string val = portalLabel(rt.interfaceKey, portalValue(rt));
                 if (rt.candidates.size() <= 1)
                     val += "（无其他后端）";
                 vector<ui_controls::DropdownOption> opts;
@@ -432,7 +457,7 @@ struct SystemPage::Impl {
                 for (size_t i = 0; i < rt.candidates.size(); ++i) {
                     const auto &cand = rt.candidates[i];
                     opts.push_back({portalLabel(rt.interfaceKey, cand), {}});
-                    if (cand == rt.currentChain)
+                    if (cand == portalValue(rt))
                         selIdx = int(i);
                 }
                 const string dropId = "portal:" + rt.interfaceKey;
@@ -446,56 +471,21 @@ struct SystemPage::Impl {
                     !snap.busy);
             }
 
-            if (snap.portalBackupExists && (!filtering || matchFolded(foldedQ, "portal 恢复备份"))) {
+            if (!shell.hasQuery()) {
+                shell.drawLine(*sb.body, r, showOverrides ? "收起默认接口" : "显示全部接口", 12.f, cy + 17.f,
+                               w - 48.f, 13.f, FontWeight::Normal, true);
+                svg(*sb.body, r, showOverrides ? "chevron-up.svg" : "chevron-down.svg", 16.f, col.secondary)
+                    ->setPosition(w - 28.f, cy + 9.f);
+                addAction(*sb.body, {0.f, cy, w, 34.f}, {HitAction::ToggleOverrides}, cardRadius);
+                cy += 40.f;
+            }
+            if (!portalDraft.empty()) {
+                cy = draftActions(*sb.body, r, cy, w, true);
+            } else if (snap.portalBackupExists) {
                 cy += 2.f;
                 drawActionBtn(*sb.body, r, 0.f, cy, w, "恢复 Portal 上次备份并重启", "icons/undo.svg",
                               {HitAction::PortalRestoreBackup}, false, !snap.busy, snap.busy);
                 cy += 42.f;
-            }
-
-            const bool showServices = !filtering || matchFolded(foldedQ, "portal 服务 polkit") ||
-                any_of(snap.services.begin(), snap.services.end(), [&](const auto &u) {
-                    return matchFolded(foldedQ, u.label) || matchFolded(foldedQ, u.unit);
-                });
-            if (showServices) {
-                cy += 4.f;
-                shell.drawLine(*sb.body, r, "会话服务", 4.f, cy + 8.f, w - 8.f, 11.f,
-                               FontWeight::SemiBold, true);
-                cy += 20.f;
-            }
-
-            if (showServices && snap.services.empty()) {
-                shell.drawLine(*sb.body, r, "当前会话未检测到 systemd 用户服务", 8.f, cy + 12.f, w - 16.f, 11.f,
-                               FontWeight::Normal, true);
-                cy += 26.f;
-            }
-
-            for (const auto &u : snap.services) {
-                if (filtering && !matchFolded(foldedQ, "portal 服务 polkit") && !matchFolded(foldedQ, u.label) &&
-                    !matchFolded(foldedQ, u.unit))
-                    continue;
-                constexpr float rowH = 48.f;
-                place(*box(*sb.body, col.cardBg, cardRadius), 0.f, cy, w, rowH);
-
-                const bool running = (u.activeState == "active");
-                const Color dotC = u.masked ? col.amberCol : (running ? col.greenCol : col.secondary);
-                place(*box(*sb.body, dotC, 4.f), 12.f, cy + 20.f, 8.f, 8.f);
-
-                shell.drawLine(*sb.body, r, u.label, 28.f, cy + 16.f, w - 112.f, 13.f, FontWeight::Normal, false);
-                const string sub = u.masked ? "已屏蔽" : running ? "运行中" :
-                                   u.activeState == "inactive" ? "未运行" : u.activeState == "failed" ? "启动失败" : u.activeState;
-                shell.drawLine(*sb.body, r, sub, 28.f, cy + 33.f, w - 112.f, 11.f, FontWeight::Normal, true);
-
-                if (u.masked) {
-                    drawActionBtn(*sb.body, r, w - 76.f, cy + 10.f, 66.f, "解除屏蔽", "",
-                                  {HitAction::ServiceUnmask, u.unit}, false, !snap.busy, false, false, false, true,
-                                  28.f);
-                } else {
-                    drawActionBtn(*sb.body, r, w - 64.f, cy + 10.f, 54.f, "重启", "",
-                                  {HitAction::ServiceRestart, u.unit}, false, !snap.busy, false, false, false, true,
-                                  28.f);
-                }
-                cy += rowH + 6.f;
             }
         }
 
@@ -505,26 +495,47 @@ struct SystemPage::Impl {
         return shell.finishSection(sb, cy > 0.f ? max(0.f, cy - 6.f) : 0.f, viewH, prune, originX, originY);
     }
 
-    float buildDisplaysSection(Node &parent, Renderer &r, float y, float viewH, string_view foldedQ,
-                               const SystemSnapshot &snap) {
-        const bool filtering = !foldedQ.empty();
-        bool anyMatch = !filtering || matchFolded(foldedQ, "显示器 输出 分辨率 刷新率 缩放 旋转 vrr display output");
-        if (!anyMatch) {
-            for (const auto &o : snap.outputs) {
-                if (matchFolded(foldedQ, o.name) || matchFolded(foldedQ, o.model)) {
-                    anyMatch = true;
-                    break;
-                }
-            }
+    float buildServicesSection(Node &parent, Renderer &r, float y, float viewH, const SystemSnapshot &snap) {
+        auto sb = shell.beginSection(parent, r, y, "services", "会话服务", "icons/control-center.svg",
+                                     {}, nullopt, false, true, originX, originY);
+        const float w = kContentW - 16.f;
+        float cy = 0.f;
+        if (snap.services.empty()) {
+            shell.drawLine(*sb.body, r, snap.loaded ? "未检测到会话服务" : "正在读取会话服务…", 12.f,
+                           16.f, w - 24.f, 12.f, FontWeight::Normal, true);
+            cy += 36.f;
         }
-        if (filtering)
-            shell.setSectionSearchMatched(pageIdx, "displays", anyMatch);
-        if (filtering && !anyMatch)
-            return y;
+        for (const auto &u : snap.services) {
+            constexpr float rowH = 34.f;
+            const string sub = u.masked ? "已屏蔽" : u.activeState == "active" ? "" :
+                               u.activeState == "inactive" ? "未运行" : u.activeState == "failed" ? "启动失败" : u.activeState;
+            shell.drawLine(*sb.body, r, u.label, 12.f, cy + 17.f, w - 166.f, 13.f, FontWeight::Normal, false);
+            if (!sub.empty())
+                shell.drawLine(*sb.body, r, sub, w - 144.f, cy + 17.f, 64.f, 12.f, FontWeight::Normal, true);
+            if (u.masked) {
+                drawActionBtn(*sb.body, r, w - 76.f, cy + 3.f, 66.f, "解除屏蔽", "",
+                              {HitAction::ServiceUnmask, u.unit}, false, !snap.busy, false, false, false, true,
+                              28.f);
+            } else {
+                drawActionBtn(*sb.body, r, w - 76.f, cy + 3.f, 66.f, "重启", "",
+                              {HitAction::ServiceRestart, u.unit}, false, !snap.busy, false, false, false, true,
+                              28.f);
+            }
+            cy += rowH + 6.f;
+        }
+        drawActionBtn(*sb.body, r, 0.f, cy, w, "刷新状态", "icons/refresh.svg",
+                      {HitAction::Refresh}, false, !snap.busy, snap.busy);
+        cy += 42.f;
+        auto prune = [&](float cutY) {
+            erase_if(regions, [&](const HitRegion &hr) { return hr.rect.y >= originY && hr.rect.y >= cutY; });
+        };
+        return shell.finishSection(sb, cy > 0.f ? max(0.f, cy - 6.f) : 0.f, viewH, prune, originX, originY);
+    }
 
+    float buildDisplaysSection(Node &parent, Renderer &r, float y, float viewH, const SystemSnapshot &snap) {
         auto sb = shell.beginSection(parent, r, y, "displays", "显示器", "icons/desktop.svg", {}, nullopt, false,
                                      true, originX, originY);
-        const float w = kSectionW - 20.f;
+        const float w = kContentW - 16.f;
         float cy = 0.f;
 
         // 10-second anti-blackscreen confirmation banner (shared StatusBanner)
@@ -539,9 +550,7 @@ struct SystemPage::Impl {
             drawActionBtn(*sb.body, r, 18.f + bw, by, bw, "立即恢复", "icons/undo.svg", {HitAction::DisplayRevert},
                           false, true, false, false, false, true);
             cy += ban.height + 8.f;
-        }
-
-        if (snap.outputs.empty()) {
+        } else if (snap.outputs.empty()) {
             shell.drawLine(*sb.body, r, "未能从 Niri 读取输出信息", 8.f, cy + 16.f, w - 16.f, 12.f, FontWeight::Normal,
                            true);
             cy += 34.f;
@@ -553,7 +562,7 @@ struct SystemPage::Impl {
                     break;
                 }
             }
-            const NiriOutputInfo *cur = &snap.outputs[size_t(curIdx)];
+            const NiriOutputInfo *cur = &displayValue(snap.outputs[size_t(curIdx)]);
             selectedOutput = cur->name;
 
             if (snap.outputs.size() > 1) {
@@ -563,22 +572,17 @@ struct SystemPage::Impl {
                     outOpts.push_back({o.name.c_str(), o.name.c_str()});
                 cy = drawSegmented(
                     *sb.body, r, cy, w, outOpts, curIdx, outputSlide, outputSlideInit,
-                    [&](size_t i) -> HitAction { return {HitAction::OutputSelect, snap.outputs[i].name}; }, true);
+                    [&](size_t i) -> HitAction { return {HitAction::OutputSelect, snap.outputs[i].name}; }, {});
             }
 
-            // Output summary card
-            {
-                place(*box(*sb.body, col.cardBg, cardRadius), 0.f, cy, w, 48.f);
-                string title = cur->name;
-                if (!cur->make.empty() || !cur->model.empty())
-                    title += " · " + cur->make + (cur->model.empty() ? "" : " " + cur->model);
-                shell.drawLine(*sb.body, r, title, 12.f, cy + 16.f, w - 24.f, 13.f, FontWeight::SemiBold, false);
-                const string meta = cur->enabled ? ("逻辑 " + to_string(cur->logicalW) + "×" + to_string(cur->logicalH) +
-                                                    " · 位置 (" + to_string(cur->logicalX) + ", " +
-                                                    to_string(cur->logicalY) + ") · " + fmtDouble(cur->scale) + "x")
-                                                 : "已关闭";
-                shell.drawMonoLine(*sb.body, r, meta, 12.f, cy + 33.f, w - 24.f, 10.f, FontWeight::Normal, true);
-                cy += 54.f;
+            string title = cur->make;
+            if (!cur->model.empty() && cur->model != title)
+                title += (title.empty() ? "" : " ") + cur->model;
+            if (snap.outputs.size() == 1)
+                title = title.empty() ? cur->name : title + " · " + cur->name;
+            if (!title.empty()) {
+                shell.drawLine(*sb.body, r, title, 4.f, cy + 12.f, w - 8.f, 12.f, FontWeight::SemiBold, true);
+                cy += 28.f;
             }
 
             // Resolution & Refresh canonical dropdown
@@ -647,13 +651,15 @@ struct SystemPage::Impl {
             // Output power toggle (disabled if only 1 enabled output)
             int enabledCount = 0;
             for (const auto &o : snap.outputs)
-                if (o.enabled)
+                if (displayValue(o).enabled)
                     ++enabledCount;
             const bool canTogglePower = !cur->enabled || enabledCount > 1;
             cy = drawToggleRow(*sb.body, r, cy, w, "启用该显示器",
                                canTogglePower ? "关闭后可在 10 秒内自动恢复" : "唯一的活动显示器不可关闭",
                                cur->enabled, {HitAction::OutputPowerToggle, cur->name, {}, cur->enabled ? 0 : 1},
                                canTogglePower);
+            if (!displayDraft.empty())
+                cy = draftActions(*sb.body, r, cy, w, false);
         }
 
         auto prune = [&](float cutY) {
@@ -662,98 +668,118 @@ struct SystemPage::Impl {
         return shell.finishSection(sb, cy > 0.f ? max(0.f, cy - 6.f) : 0.f, viewH, prune, originX, originY);
     }
 
-    float buildInputSection(Node &parent, Renderer &r, float y, float viewH, string_view foldedQ,
-                            const SystemSnapshot &snap) {
-        const bool filtering = !foldedQ.empty();
-        const bool match = !filtering ||
-                           matchFolded(foldedQ, "输入 键盘 触控板 鼠标 光标 速度 自然滚动 重复率 cursor input touchpad mouse");
-        if (filtering)
-            shell.setSectionSearchMatched(pageIdx, "input", match);
-        if (filtering && !match)
-            return y;
+    static constexpr array<string_view, 4> inputKeywords = {
+        "输入与光标 input 键盘与焦点 按键重复速率 按键重复延迟 启动时开启 numlock 鼠标悬停聚焦窗口 keyboard repeat",
+        "输入与光标 input 触控板 自然滚动 灵敏度 加速方式 线性 自适应 轻点点击 打字时禁用触控板 插入鼠标时禁用触控板 touchpad dwt",
+        "输入与光标 input 鼠标 自然滚动 灵敏度 加速方式 线性 自适应 mouse",
+        "输入与光标 input 光标主题与大小 cursor"
+    };
 
+    static bool matchesInput(string_view query, string_view keywords, string_view cursorTheme) {
+        istringstream words{string(query)};
+        string term;
+        while (words >> term)
+            if (!matchFolded(term, keywords) && !(keywords == inputKeywords.back() && matchFolded(term, cursorTheme)))
+                return false;
+        return true;
+    }
+
+    float buildInputSection(Node &parent, Renderer &r, float y, float viewH, const SystemSnapshot &snap) {
         auto sb = shell.beginSection(parent, r, y, "input", "输入与光标", "icons/keyboard.svg",
                                      {}, nullopt, false, true, originX, originY);
-        const float w = kSectionW - 20.f;
+        const float w = kContentW - 16.f;
         float cy = 0.f;
         const auto &in = snap.input;
 
-        shell.drawLine(*sb.body, r, "键盘与焦点", 4.f, cy + 8.f, w - 8.f, 11.f, FontWeight::SemiBold, true);
-        cy += 20.f;
-        cy = drawSliderRow(*sb.body, r, cy, w, "repeatDelay", {}, "按键重复延迟", double(in.repeatDelay),
-                           to_string(in.repeatDelay) + " ms");
-        cy = drawSliderRow(*sb.body, r, cy, w, "repeatRate", {}, "按键重复速率", double(in.repeatRate),
-                           to_string(in.repeatRate) + " /s");
-        cy = drawToggleRow(*sb.body, r, cy, w, "启动时开启 NumLock", "", in.numlock,
-                           {HitAction::InputToggle, "numlock"});
-        cy = drawToggleRow(*sb.body, r, cy, w, "鼠标悬停聚焦窗口", "", in.focusFollowsMouse,
-                           {HitAction::InputToggle, "focusFollowsMouse"});
-
-        cy += 4.f;
-        shell.drawLine(*sb.body, r, "触控板", 4.f, cy + 8.f, w - 8.f, 11.f, FontWeight::SemiBold, true);
-        cy += 20.f;
-        cy = drawToggleRow(*sb.body, r, cy, w, "轻点点击", "", in.touchpadTap,
-                           {HitAction::InputToggle, "touchpadTap"});
-        cy = drawToggleRow(*sb.body, r, cy, w, "触控板自然滚动", "", in.touchpadNaturalScroll,
-                           {HitAction::InputToggle, "touchpadNaturalScroll"});
-        cy = drawToggleRow(*sb.body, r, cy, w, "打字时禁用触控板", "", in.touchpadDwt,
-                           {HitAction::InputToggle, "touchpadDwt"});
-        cy = drawToggleRow(*sb.body, r, cy, w, "插入鼠标时禁用触控板", "", in.touchpadDisabledOnExternalMouse,
-                           {HitAction::InputToggle, "touchpadDisabledOnExternalMouse"});
-        cy = drawSliderRow(*sb.body, r, cy, w, "touchpadAccel", {}, "触控板灵敏度", in.touchpadAccelSpeed,
-                           fmtDouble(in.touchpadAccelSpeed, 1));
-        {
-            static constexpr array<pair<const char *, const char *>, 2> kAccelOpts = {{
-                {"adaptive", "自适应加速"},
-                {"flat", "线性无加速"},
-            }};
-            cy = drawSegmented(*sb.body, r, cy, w, kAccelOpts, in.touchpadAccelProfile == "flat" ? 1 : 0, tpAccelSlide,
-                               tpAccelSlideInit, [](size_t i) -> HitAction {
-                                   return {HitAction::InputAccelProfile, "touchpad", kAccelOpts[i].first};
-                               });
+        auto showGroup = [&](size_t idx) {
+            return matchesInput(shell.foldedQuery(), inputKeywords[idx], in.cursorTheme);
+        };
+        if (showGroup(0)) {
+            if (cy > 0.f)
+                cy += 4.f;
+            shell.drawLine(*sb.body, r, "键盘与焦点", 4.f, cy + 8.f, w - 8.f, 11.f, FontWeight::SemiBold, true);
+            cy += 20.f;
+            cy = drawSliderRow(*sb.body, r, cy, w, "repeatDelay", {}, "按键重复延迟", double(in.repeatDelay),
+                               to_string(in.repeatDelay) + " ms");
+            cy = drawSliderRow(*sb.body, r, cy, w, "repeatRate", {}, "按键重复速率", double(in.repeatRate),
+                               to_string(in.repeatRate) + " /s");
+            cy = drawToggleRow(*sb.body, r, cy, w, "启动时开启 NumLock", "", in.numlock,
+                               {HitAction::InputToggle, "numlock"});
+            cy = drawToggleRow(*sb.body, r, cy, w, "鼠标悬停聚焦窗口", "", in.focusFollowsMouse,
+                               {HitAction::InputToggle, "focusFollowsMouse"});
         }
-
-        cy += 4.f;
-        shell.drawLine(*sb.body, r, "鼠标", 4.f, cy + 8.f, w - 8.f, 11.f, FontWeight::SemiBold, true);
-        cy += 20.f;
-        cy = drawToggleRow(*sb.body, r, cy, w, "鼠标自然滚动", "", in.mouseNaturalScroll,
-                           {HitAction::InputToggle, "mouseNaturalScroll"});
-        cy = drawSliderRow(*sb.body, r, cy, w, "mouseAccel", {}, "鼠标灵敏度", in.mouseAccelSpeed,
-                           fmtDouble(in.mouseAccelSpeed, 1));
-        {
-            static constexpr array<pair<const char *, const char *>, 2> kAccelOpts = {{
-                {"adaptive", "自适应加速"},
-                {"flat", "线性无加速"},
-            }};
-            cy = drawSegmented(*sb.body, r, cy, w, kAccelOpts, in.mouseAccelProfile == "flat" ? 1 : 0, mouseAccelSlide,
-                               mouseAccelSlideInit, [](size_t i) -> HitAction {
-                                   return {HitAction::InputAccelProfile, "mouse", kAccelOpts[i].first};
-                               });
-        }
-
-        cy += 4.f;
-        shell.drawLine(*sb.body, r, "光标主题与大小", 4.f, cy + 8.f, w - 8.f, 11.f, FontWeight::SemiBold, true);
-        cy += 20.f;
-        {
-            vector<ui_controls::DropdownOption> themeOpts;
-            themeOpts.reserve(in.availableCursorThemes.size());
-            int curThemeIdx = 0;
-            for (size_t i = 0; i < in.availableCursorThemes.size(); ++i) {
-                themeOpts.push_back({in.availableCursorThemes[i], {}});
-                if (in.availableCursorThemes[i] == in.cursorTheme)
-                    curThemeIdx = int(i);
+        if (showGroup(1)) {
+            if (cy > 0.f)
+                cy += 4.f;
+            shell.drawLine(*sb.body, r, "触控板", 4.f, cy + 8.f, w - 8.f, 11.f, FontWeight::SemiBold, true);
+            cy += 20.f;
+            cy = drawToggleRow(*sb.body, r, cy, w, "轻点点击", "", in.touchpadTap,
+                               {HitAction::InputToggle, "touchpadTap"});
+            cy = drawToggleRow(*sb.body, r, cy, w, "触控板自然滚动", "", in.touchpadNaturalScroll,
+                               {HitAction::InputToggle, "touchpadNaturalScroll"});
+            cy = drawToggleRow(*sb.body, r, cy, w, "打字时禁用触控板", "", in.touchpadDwt,
+                               {HitAction::InputToggle, "touchpadDwt"});
+            cy = drawToggleRow(*sb.body, r, cy, w, "插入鼠标时禁用触控板", "", in.touchpadDisabledOnExternalMouse,
+                               {HitAction::InputToggle, "touchpadDisabledOnExternalMouse"});
+            cy = drawSliderRow(*sb.body, r, cy, w, "touchpadAccel", {}, "触控板灵敏度", in.touchpadAccelSpeed,
+                               fmtDouble(in.touchpadAccelSpeed, 1));
+            {
+                static constexpr array<pair<const char *, const char *>, 2> kAccelOpts = {{
+                    {"adaptive", "自适应"},
+                    {"flat", "线性"},
+                }};
+                cy = drawSegmented(*sb.body, r, cy, w, kAccelOpts, in.touchpadAccelProfile == "flat" ? 1 : 0, tpAccelSlide,
+                                   tpAccelSlideInit, [](size_t i) -> HitAction {
+                                       return {HitAction::InputAccelProfile, "touchpad", kAccelOpts[i].first};
+                                   }, "加速方式");
             }
-            cy = drawChoiceDropdown(
-                *sb.body, r, cy, w, "input:cursorTheme", "光标主题", in.cursorTheme, themeOpts, curThemeIdx,
-                [&in](int idx) -> HitAction {
-                    const string th = (idx >= 0 && idx < int(in.availableCursorThemes.size()))
-                                          ? in.availableCursorThemes[size_t(idx)]
-                                          : in.cursorTheme;
-                    return {HitAction::CursorThemePick, th, {}, idx};
-                });
         }
-        cy = drawSliderRow(*sb.body, r, cy, w, "cursorSize", {}, "光标大小", double(in.cursorSize),
-                           to_string(in.cursorSize) + " px");
+        if (showGroup(2)) {
+            if (cy > 0.f)
+                cy += 4.f;
+            shell.drawLine(*sb.body, r, "鼠标", 4.f, cy + 8.f, w - 8.f, 11.f, FontWeight::SemiBold, true);
+            cy += 20.f;
+            cy = drawToggleRow(*sb.body, r, cy, w, "鼠标自然滚动", "", in.mouseNaturalScroll,
+                               {HitAction::InputToggle, "mouseNaturalScroll"});
+            cy = drawSliderRow(*sb.body, r, cy, w, "mouseAccel", {}, "鼠标灵敏度", in.mouseAccelSpeed,
+                               fmtDouble(in.mouseAccelSpeed, 1));
+            {
+                static constexpr array<pair<const char *, const char *>, 2> kAccelOpts = {{
+                    {"adaptive", "自适应"},
+                    {"flat", "线性"},
+                }};
+                cy = drawSegmented(*sb.body, r, cy, w, kAccelOpts, in.mouseAccelProfile == "flat" ? 1 : 0, mouseAccelSlide,
+                                   mouseAccelSlideInit, [](size_t i) -> HitAction {
+                                       return {HitAction::InputAccelProfile, "mouse", kAccelOpts[i].first};
+                                   }, "加速方式");
+            }
+        }
+        if (showGroup(3)) {
+            if (cy > 0.f)
+                cy += 4.f;
+            shell.drawLine(*sb.body, r, "光标主题与大小", 4.f, cy + 8.f, w - 8.f, 11.f, FontWeight::SemiBold, true);
+            cy += 20.f;
+            {
+                vector<ui_controls::DropdownOption> themeOpts;
+                themeOpts.reserve(in.availableCursorThemes.size());
+                int curThemeIdx = 0;
+                for (size_t i = 0; i < in.availableCursorThemes.size(); ++i) {
+                    themeOpts.push_back({in.availableCursorThemes[i], {}});
+                    if (in.availableCursorThemes[i] == in.cursorTheme)
+                        curThemeIdx = int(i);
+                }
+                cy = drawChoiceDropdown(
+                    *sb.body, r, cy, w, "input:cursorTheme", "光标主题", in.cursorTheme, themeOpts, curThemeIdx,
+                    [&in](int idx) -> HitAction {
+                        const string th = (idx >= 0 && idx < int(in.availableCursorThemes.size()))
+                                              ? in.availableCursorThemes[size_t(idx)]
+                                              : in.cursorTheme;
+                        return {HitAction::CursorThemePick, th, {}, idx};
+                    });
+            }
+            cy = drawSliderRow(*sb.body, r, cy, w, "cursorSize", {}, "光标大小", double(in.cursorSize),
+                               to_string(in.cursorSize) + " px");
+        }
 
         auto prune = [&](float cutY) {
             erase_if(regions, [&](const HitRegion &hr) { return hr.rect.y >= originY && hr.rect.y >= cutY; });
@@ -761,32 +787,21 @@ struct SystemPage::Impl {
         return shell.finishSection(sb, cy > 0.f ? max(0.f, cy - 6.f) : 0.f, viewH, prune, originX, originY);
     }
 
-    float buildLayoutSection(Node &parent, Renderer &r, float y, float viewH, string_view foldedQ,
-                             const SystemSnapshot &snap) {
-        const bool filtering = !foldedQ.empty();
-        const bool match = !filtering || matchFolded(foldedQ, "布局 间隙 焦点环 边框 居中 layout gaps focus-ring border");
-        if (filtering)
-            shell.setSectionSearchMatched(pageIdx, "layout", match);
-        if (filtering && !match)
-            return y;
-
+    float buildLayoutSection(Node &parent, Renderer &r, float y, float viewH, const SystemSnapshot &snap) {
         auto sb = shell.beginSection(parent, r, y, "layout", "Niri 布局", "icons/layout.svg",
                                      {}, nullopt, false, true, originX, originY);
-        const float w = kSectionW - 20.f;
+        const float w = kContentW - 16.f;
         float cy = 0.f;
         const auto &lay = snap.layout;
 
         cy = drawSliderRow(*sb.body, r, cy, w, "gaps", {}, "窗口间隙", double(lay.gaps),
                            to_string(lay.gaps) + " px");
 
-        shell.drawLine(*sb.body, r, "聚焦列居中方式", 4.f, cy + 8.f, w - 8.f, 11.f,
-                       FontWeight::SemiBold, true);
-        cy += 20.f;
         {
             static constexpr array<pair<const char *, const char *>, 3> kModes = {{
-                {"never", "从不居中"},
-                {"on-overflow", "溢出居中"},
-                {"always", "始终居中"},
+                {"never", "从不"},
+                {"on-overflow", "溢出时"},
+                {"always", "始终"},
             }};
             int modeIdx = 0;
             if (lay.centerFocusedColumn == "on-overflow")
@@ -794,7 +809,7 @@ struct SystemPage::Impl {
             else if (lay.centerFocusedColumn == "always")
                 modeIdx = 2;
             cy = drawSegmented(*sb.body, r, cy, w, kModes, modeIdx, centerSlide, centerSlideInit,
-                               [](size_t i) -> HitAction { return {HitAction::LayoutCenterSet, kModes[i].first}; });
+                               [](size_t i) -> HitAction { return {HitAction::LayoutCenterSet, kModes[i].first}; }, "聚焦列居中");
         }
 
         cy = drawToggleRow(*sb.body, r, cy, w, "高亮当前窗口边框", "", lay.focusRingEnabled,
@@ -811,36 +826,20 @@ struct SystemPage::Impl {
                                to_string(lay.borderWidth) + " px");
         }
 
+        drawActionBtn(*sb.body, r, 0.f, cy, w, "重载 Niri 配置", "icons/niri.svg",
+                      {HitAction::ReloadNiri}, false, !snap.pendingDisplayConfirm && !snap.busy);
+        cy += 42.f;
+
         auto prune = [&](float cutY) {
             erase_if(regions, [&](const HitRegion &hr) { return hr.rect.y >= originY && hr.rect.y >= cutY; });
         };
         return shell.finishSection(sb, cy > 0.f ? max(0.f, cy - 6.f) : 0.f, viewH, prune, originX, originY);
     }
 
-    float buildShortcutsSection(Node &parent, Renderer &r, float y, float viewH, string_view foldedQ,
-                                const SystemSnapshot &snap) {
-        const bool filtering = !foldedQ.empty();
-        if (!snap.shortcutConflictCount)
-            conflictsOnly = false;
-        vector<const NiriShortcutRow *> visible;
-        for (const auto &sc : snap.shortcuts) {
-            if (!filtering && conflictsOnly && !sc.conflict)
-                continue;
-            if (!filtering || matchFolded(foldedQ, "快捷键 binds niri") ||
-                matchFolded(foldedQ, sc.sequence) || matchFolded(foldedQ, sc.title) ||
-                matchFolded(foldedQ, sc.detail) || matchFolded(foldedQ, sc.source)) {
-                visible.push_back(&sc);
-            }
-        }
-        const bool anyMatch = !filtering || matchFolded(foldedQ, "快捷键 binds niri") || !visible.empty();
-        if (filtering)
-            shell.setSectionSearchMatched(pageIdx, "shortcuts", anyMatch);
-        if (filtering && !anyMatch)
-            return y;
-
+    float buildShortcutsSection(Node &parent, Renderer &r, float y, float viewH, const SystemSnapshot &snap) {
         auto sb = shell.beginSection(parent, r, y, "shortcuts", "快捷键", "icons/niri.svg", {}, nullopt,
                                      false, true, originX, originY);
-        const float w = kSectionW - 20.f;
+        const float w = kContentW - 16.f;
         float cy = 0.f;
 
         if (!snap.niriConfigValid) {
@@ -858,58 +857,10 @@ struct SystemPage::Impl {
                 detail->setPosition(12.f, cy);
                 cy += detail->height() + 8.f;
             }
-        } else if (snap.shortcuts.empty() && snap.loaded) {
-            shell.drawLine(*sb.body, r, "未找到快捷键", 12.f, cy + 16.f, w - 24.f, 13.f, FontWeight::Normal, true);
-            cy += 38.f;
         }
-        if (!filtering && snap.shortcutConflictCount > 0) {
-            drawActionBtn(*sb.body, r, 0.f, cy, w, conflictsOnly ? "显示全部快捷键" : "仅看重复绑定",
-                          "", {HitAction::ShortcutsConflictFilter}, false, true, false, false, conflictsOnly);
-            cy += 42.f;
-        }
-
-        const size_t limit = (filtering || showAllShortcuts) ? visible.size() : min<size_t>(visible.size(), 30);
-        for (size_t i = 0; i < limit; ++i) {
-            const auto &sc = *visible[i];
-            const string id = to_string(&sc - snap.shortcuts.data()) + ":" + sc.sequence;
-            const bool expanded = expandedShortcut == id;
-            auto *face = box(*sb.body, col.cardBg, cardRadius);
-            auto *title = label(*face, sc.title, 13.f, col.inkColor);
-            auto *keys = label(*face, sc.sequence, 12.f, col.inkColor, FontWeight::SemiBold);
-            keys->setFontFamily(monoFamily());
-            const float inner = w - 24.f;
-            for (auto *line : {title, keys}) {
-                line->setMaxWidth(inner);
-                line->setMaxLines(0);
-                line->measure(r);
-            }
-            const bool stack = title->width() + keys->width() + 16.f > inner;
-            float rowH = stack ? title->height() + keys->height() + 24.f
-                               : max(40.f, max(title->height(), keys->height()) + 16.f);
-            title->setPosition(12.f, stack ? 10.f : round((rowH - title->height()) / 2.f));
-            keys->setPosition(stack ? 12.f : round(w - 12.f - keys->width()),
-                              stack ? 14.f + title->height() : round((rowH - keys->height()) / 2.f));
-            if (expanded || sc.conflict) {
-                string info = sc.conflict ? "重复绑定" : "";
-                if (expanded)
-                    info += (sc.conflict ? " · " : "") + sc.source;
-                auto *source = label(*face, info, 12.f, sc.conflict ? col.amberCol : col.secondary);
-                source->setMaxWidth(inner);
-                source->setMaxLines(0);
-                source->measure(r);
-                source->setPosition(12.f, rowH - 5.f);
-                rowH += source->height() + 4.f;
-            }
-            place(*face, 0.f, cy, w, rowH);
-            addAction(*sb.body, {0.f, cy, w, rowH}, {HitAction::ShortcutDetails, id}, cardRadius);
-            cy += rowH + 6.f;
-        }
-
-        if (!filtering && !showAllShortcuts && visible.size() > limit) {
-            drawActionBtn(*sb.body, r, 0.f, cy, w, "展开全部快捷键（共 " + to_string(visible.size()) + " 条）",
-                          "icons/chevron-down.svg", {HitAction::ShortcutsShowAll});
-            cy += 42.f;
-        }
+        drawActionBtn(*sb.body, r, 0.f, cy, w, "打开快捷键速查", "icons/keyboard.svg",
+                      {HitAction::OpenShortcuts}, false, bool(controls.onOpenShortcuts));
+        cy += 42.f;
 
         auto prune = [&](float cutY) {
             erase_if(regions, [&](const HitRegion &hr) { return hr.rect.y >= originY && hr.rect.y >= cutY; });
@@ -917,7 +868,44 @@ struct SystemPage::Impl {
         return shell.finishSection(sb, cy > 0.f ? max(0.f, cy - 6.f) : 0.f, viewH, prune, originX, originY);
     }
 
-    float build(Node &body, Renderer &r, float viewH, string_view foldedQ) {
+    bool matches(string_view key, string_view q, const SystemSnapshot &snap) const {
+        if (key == "displays" && snap.pendingDisplayConfirm)
+            return true;
+        if (key == "input")
+            return ranges::any_of(inputKeywords, [&](const auto &terms) {
+                return matchesInput(q, terms, snap.input.cursorTheme);
+            });
+        if (q.contains(' ')) {
+            istringstream words{string(q)};
+            string term;
+            while (words >> term)
+                if (!matches(key, term, snap))
+                    return false;
+            return true;
+        }
+        if (q == "@modified")
+            return false;
+        auto has = [&](string_view text) { return matchFolded(q, text); };
+        if (key == "portals")
+            return has("portal 路由 xdg-desktop-portal 恢复备份 重启 默认后端 接口") ||
+                ranges::any_of(snap.portalRoutes, [&](const auto &rt) {
+                    return has(rt.label) || has(rt.interfaceKey) || has(portalValue(rt));
+                });
+        if (key == "services")
+            return has("会话服务 polkit 重启 刷新状态 systemd service") || ranges::any_of(snap.services, [&](const auto &u) { return has(u.label) || has(u.unit); });
+        if (key == "displays")
+            return has("显示器 输出 分辨率与刷新率 缩放比例 旋转与翻转 位置 可变刷新率 vrr display output") ||
+                ranges::any_of(snap.outputs, [&](const auto &o) { return has(o.name) || has(o.make) || has(o.model); });
+        if (key == "layout")
+            return has("重载 niri 配置 布局 窗口间隙 焦点环宽度 边框宽度 高亮当前窗口边框 所有窗口显示边框 聚焦列居中 layout gaps focus-ring border");
+        if (key == "shortcuts")
+            return has("快捷键速查 binds shortcuts niri") || ranges::any_of(snap.shortcuts, [&](const auto &sc) {
+                return has(sc.sequence) || has(sc.title) || has(sc.detail);
+            });
+        return false;
+    }
+
+    float build(Node &body, Renderer &r, float viewH, string_view foldedQ, float startY) {
         col = shell.colors();
         originX = 0.f;
         buildOriginY = shell.topChromeHeight() - shell.scrollY();
@@ -927,48 +915,58 @@ struct SystemPage::Impl {
 
         auto *s = svc();
         if (!s) {
-            shell.drawLine(body, r, "系统控制服务未初始化", 20.f, 40.f, kContentW - 40.f, 13.f, FontWeight::Normal,
+            shell.drawLine(body, r, "系统控制服务未初始化", 20.f, startY + 40.f, kContentW - 40.f, 13.f, FontWeight::Normal,
                            true);
-            return viewH;
+            return startY + 64.f;
         }
 
         const auto &snap = s->snapshot();
-        float y = 0.f;
+        float y = startY;
 
-        if (snap.lastError && !snap.lastStatus.empty()) {
+        if (snap.pendingDisplayConfirm) {
+            if (!shell.isSectionExpanded(pageIdx, "displays"))
+                shell.setSectionExpanded(pageIdx, "displays", true, false);
+            if (!showingDisplayConfirm)
+                pendingFocusSection = "displays";
+        }
+        showingDisplayConfirm = snap.pendingDisplayConfirm;
+
+        if (snap.lastError && !snap.lastStatus.empty() && !foldedQ.contains("@modified")) {
             auto *message = label(body, snap.lastStatus, 12.f, col.errorCol);
-            message->setMaxWidth(kDefaultBodyW);
+            message->setMaxWidth(kContentW - 16.f);
             message->setMaxLines(0);
             message->measure(r);
-            message->setPosition(kDefaultBodyInsetX, 10.f);
-            shell.registerWave(message, kDefaultBodyInsetX, 10.f);
-            y = message->height() + 20.f;
+            message->setPosition(8.f, y + 10.f);
+            shell.registerWave(message, 8.f, y + 10.f);
+            y += message->height() + 20.f;
         }
 
-        const float beforeSectionsY = y;
         const auto &order = shell.sectionOrder(pageIdx);
         for (const auto &secKey : order) {
+            if (secKey != "portals" && secKey != "displays" && secKey != "input" &&
+                secKey != "layout" && secKey != "shortcuts" && secKey != "services")
+                continue;
+            if (!foldedQ.empty()) {
+                const bool found = matches(secKey, foldedQ, snap);
+                shell.setSectionSearchMatched(pageIdx, secKey, found);
+                if (!found)
+                    continue;
+            }
             if (secKey == "portals")
-                y = buildPortalsSection(body, r, y, viewH, foldedQ, snap);
+                y = buildPortalsSection(body, r, y, viewH, snap);
+            else if (secKey == "services")
+                y = buildServicesSection(body, r, y, viewH, snap);
             else if (secKey == "displays")
-                y = buildDisplaysSection(body, r, y, viewH, foldedQ, snap);
+                y = buildDisplaysSection(body, r, y, viewH, snap);
             else if (secKey == "input")
-                y = buildInputSection(body, r, y, viewH, foldedQ, snap);
+                y = buildInputSection(body, r, y, viewH, snap);
             else if (secKey == "layout")
-                y = buildLayoutSection(body, r, y, viewH, foldedQ, snap);
+                y = buildLayoutSection(body, r, y, viewH, snap);
             else if (secKey == "shortcuts")
-                y = buildShortcutsSection(body, r, y, viewH, foldedQ, snap);
+                y = buildShortcutsSection(body, r, y, viewH, snap);
         }
 
-        if (!foldedQ.empty() && y == beforeSectionsY) {
-            auto *el1 = label(body, "无匹配项", 14.f, col.inkColor, FontWeight::SemiBold);
-            alignText(r, *el1, kContentW * 0.5f, y + 64.f, true);
-            auto *el2 = label(body, "尝试其他关键词或切换范围", 12.f, col.secondary, FontWeight::Normal);
-            alignText(r, *el2, kContentW * 0.5f, y + 88.f, true);
-            return max(y + 120.f, viewH);
-        }
-
-        return max(y, 0.f);
+        return y == startY ? 0.f : y;
     }
 
     void clearOverlayNodes() {
@@ -1088,7 +1086,7 @@ struct SystemPage::Impl {
             return;
         const auto &snap = s->snapshot();
         if (a.key == "outputScale") {
-            s->applyOutputScale(a.extra, round(val * 100.0) / 100.0);
+            editDisplay(a.extra, [&](auto &out) { out.scale = round(val * 100.0) / 100.0; });
         } else if (a.key == "repeatDelay" || a.key == "repeatRate" || a.key == "touchpadAccel" ||
                    a.key == "mouseAccel" || a.key == "cursorSize") {
             auto next = snap.input;
@@ -1131,12 +1129,28 @@ struct SystemPage::Impl {
             dropdown.close(col.reduce);
             shell.markDirty();
             for (const auto &route : snap.portalRoutes) {
-                if (route.interfaceKey == a.key && !snap.busy && route.currentChain != a.extra &&
+                if (route.interfaceKey == a.key && !snap.busy &&
                     find(route.candidates.begin(), route.candidates.end(), a.extra) != route.candidates.end()) {
-                    s->setPortalRoute(a.key, a.extra, true);
+                    if (route.currentChain == a.extra)
+                        portalDraft.erase(a.key);
+                    else
+                        portalDraft[a.key] = a.extra;
                     break;
                 }
             }
+            break;
+        case HitAction::ApplyPortals:
+            s->applyPortalRoutes(exchange(portalDraft, {}));
+            shell.markDirty();
+            break;
+        case HitAction::CancelPortals:
+            portalDraft.clear();
+            shell.markDirty();
+            break;
+        case HitAction::ToggleOverrides:
+            showOverrides = !showOverrides;
+            dropdown.jumpClosed();
+            shell.markDirty();
             break;
         case HitAction::PortalRestoreBackup:
             s->restorePortalBackup();
@@ -1155,31 +1169,36 @@ struct SystemPage::Impl {
             break;
         case HitAction::OutputModePick:
             dropdown.close(col.reduce);
-            s->applyOutputMode(a.key, a.intVal);
+            editDisplay(a.key, [&](auto &out) { out.currentMode = a.intVal; });
             break;
         case HitAction::OutputTransformPick:
             dropdown.close(col.reduce);
-            s->applyOutputTransform(a.key, a.extra);
+            editDisplay(a.key, [&](auto &out) { out.transform = a.extra; });
             break;
-        case HitAction::OutputPosStep: {
-            for (const auto &o : snap.outputs) {
-                if (o.name == a.key) {
-                    const int nx = (a.extra == "x") ? a.intVal : o.logicalX;
-                    const int ny = (a.extra == "y") ? a.intVal : o.logicalY;
-                    s->applyOutputPosition(a.key, nx, ny);
-                    break;
-                }
-            }
+        case HitAction::OutputPosStep:
+            editDisplay(a.key, [&](auto &out) { (a.extra == "x" ? out.logicalX : out.logicalY) = a.intVal; });
             break;
-        }
         case HitAction::OutputPosReset:
-            s->applyOutputPosition(a.key, 0, 0);
+            editDisplay(a.key, [](auto &out) { out.logicalX = out.logicalY = 0; });
             break;
         case HitAction::OutputVrrToggle:
-            s->applyOutputVrr(a.key, a.intVal != 0);
+            editDisplay(a.key, [&](auto &out) { out.vrrEnabled = a.intVal != 0; });
             break;
         case HitAction::OutputPowerToggle:
-            s->applyOutputPower(a.key, a.intVal != 0);
+            editDisplay(a.key, [&](auto &out) { out.enabled = a.intVal != 0; });
+            break;
+        case HitAction::ApplyDisplays: {
+            vector<NiriOutputInfo> targets;
+            for (auto &[_, out] : displayDraft)
+                targets.push_back(std::move(out));
+            displayDraft.clear();
+            s->applyDisplayChanges(std::move(targets));
+            shell.markDirty();
+            break;
+        }
+        case HitAction::CancelDisplays:
+            displayDraft.clear();
+            shell.markDirty();
             break;
         case HitAction::DisplayConfirm:
             s->confirmDisplayChange();
@@ -1239,20 +1258,19 @@ struct SystemPage::Impl {
             s->updateLayout(next);
             break;
         }
-        case HitAction::ShortcutDetails:
-            expandedShortcut = expandedShortcut == a.key ? string{} : a.key;
-            shell.markDirty();
+        case HitAction::Refresh:
+            s->refresh();
+            break;
+        case HitAction::ReloadNiri:
+            if (!snap.pendingDisplayConfirm)
+                s->reloadNiriConfig();
+            break;
+        case HitAction::OpenShortcuts:
+            if (controls.onOpenShortcuts)
+                controls.onOpenShortcuts();
             break;
         case HitAction::ConfigErrorDetails:
             showConfigError = !showConfigError;
-            shell.markDirty();
-            break;
-        case HitAction::ShortcutsConflictFilter:
-            conflictsOnly = !conflictsOnly;
-            shell.markDirty();
-            break;
-        case HitAction::ShortcutsShowAll:
-            showAllShortcuts = true;
             shell.markDirty();
             break;
         case HitAction::None:
@@ -1268,11 +1286,12 @@ SystemPage::~SystemPage() = default;
 
 vector<SubSectionDef> SystemPage::defaultSubSections() const {
     return {
-        {"portals", "Portal 与服务", "icons/globe.svg"},
         {"displays", "显示器", "icons/desktop.svg"},
         {"input", "输入与光标", "icons/keyboard.svg"},
         {"layout", "Niri 布局", "icons/layout.svg"},
         {"shortcuts", "快捷键", "icons/niri.svg"},
+        {"portals", "Portal", "icons/globe.svg"},
+        {"services", "会话服务", "icons/control-center.svg"},
     };
 }
 
@@ -1286,25 +1305,8 @@ string SystemPage::badge() const {
     return {};
 }
 
-vector<BottomAction> SystemPage::bottomActions() const {
-    auto *s = d->svc();
-    const bool busy = s && s->snapshot().busy;
-    return {
-        {"refresh", "icons/refresh.svg", busy ? "正在刷新…" : "刷新状态", busy, busy,
-         [this] {
-             if (auto *svcPtr = d->svc())
-                 svcPtr->refresh();
-         }},
-        {"reload", "icons/niri.svg", "重载 Niri", false, busy,
-         [this] {
-             if (auto *svcPtr = d->svc())
-                 svcPtr->reloadNiriConfig();
-         }},
-    };
-}
-
-float SystemPage::build(Node &body, Renderer &r, float viewH, string_view foldedQuery) {
-    return d->build(body, r, viewH, foldedQuery);
+float SystemPage::build(Node &body, Renderer &r, float viewH, string_view foldedQuery, float startY) {
+    return d->build(body, r, viewH, foldedQuery, startY);
 }
 
 void SystemPage::clearOverlayNodes() { d->clearOverlayNodes(); }
@@ -1343,6 +1345,9 @@ void SystemPage::onOpen() {
 }
 
 void SystemPage::onClose() {
+    d->showingDisplayConfirm = false;
+    d->portalDraft.clear();
+    d->displayDraft.clear();
     d->px = d->py = -1.f;
     d->pressed.reset();
     d->dragSlider.reset();
@@ -1355,85 +1360,6 @@ void SystemPage::onLookChanged(const SidebarColors &colors) {
 }
 
 void SystemPage::onDataChanged() {
-    d->shell.markDirty();
-}
-
-vector<SearchHit> SystemPage::searchHits(string_view foldedQuery) const {
-    vector<SearchHit> out;
-    auto *s = d->svc();
-    if (!s || foldedQuery.empty())
-        return out;
-    const auto &snap = s->snapshot();
-
-    for (const auto &rt : snap.portalRoutes) {
-        if (matchFolded(foldedQuery, "portal 路由") || matchFolded(foldedQuery, rt.label) ||
-            matchFolded(foldedQuery, rt.interfaceKey) || matchFolded(foldedQuery, rt.currentChain)) {
-            out.push_back({.pageIdx = d->pageIdx,
-                           .sectionKey = "portals",
-                           .itemKey = rt.interfaceKey,
-                           .title = rt.label,
-                           .subtitle = portalLabel(rt.interfaceKey, rt.currentChain),
-                           .iconRel = "icons/globe.svg"});
-        }
-    }
-    for (const auto &u : snap.services) {
-        if (matchFolded(foldedQuery, u.label) || matchFolded(foldedQuery, u.unit)) {
-            out.push_back({.pageIdx = d->pageIdx,
-                           .sectionKey = "portals",
-                           .itemKey = u.unit,
-                           .title = u.label,
-                           .subtitle = u.activeState,
-                           .iconRel = "icons/globe.svg"});
-        }
-    }
-    for (const auto &o : snap.outputs) {
-        if (matchFolded(foldedQuery, o.name) || matchFolded(foldedQuery, "显示器 分辨率 缩放 旋转 vrr")) {
-            out.push_back({.pageIdx = d->pageIdx,
-                           .sectionKey = "displays",
-                           .itemKey = o.name,
-                           .title = "显示器 " + o.name,
-                           .subtitle = to_string(o.logicalW) + "×" + to_string(o.logicalH) + " · " +
-                                       fmtDouble(o.scale) + "x",
-                           .iconRel = "icons/desktop.svg"});
-        }
-    }
-    if (matchFolded(foldedQuery, "触控板 鼠标 键盘 光标 自然滚动 repeat touchpad mouse cursor")) {
-        out.push_back({.pageIdx = d->pageIdx,
-                       .sectionKey = "input",
-                       .itemKey = "input",
-                       .title = "输入与光标设置",
-                       .subtitle = snap.input.cursorTheme,
-                       .iconRel = "icons/keyboard.svg"});
-    }
-    if (matchFolded(foldedQuery, "布局 间隙 焦点环 边框 gaps focus-ring border")) {
-        out.push_back({.pageIdx = d->pageIdx,
-                       .sectionKey = "layout",
-                       .itemKey = "layout",
-                       .title = "Niri 布局设置",
-                       .subtitle = "间隙 " + to_string(snap.layout.gaps) + "px",
-                       .iconRel = "icons/layout.svg"});
-    }
-    int scAdded = 0;
-    for (const auto &sc : snap.shortcuts) {
-        if (scAdded >= 8)
-            break;
-        if (matchFolded(foldedQuery, sc.sequence) || matchFolded(foldedQuery, sc.title) ||
-            matchFolded(foldedQuery, sc.detail)) {
-            out.push_back({.pageIdx = d->pageIdx,
-                           .sectionKey = "shortcuts",
-                           .itemKey = sc.sequence,
-                           .title = sc.title,
-                           .subtitle = sc.sequence,
-                           .iconRel = "icons/niri.svg"});
-            ++scAdded;
-        }
-    }
-    return out;
-}
-
-void SystemPage::focusSection(string_view sectionKey) {
-    d->shell.ensureSectionExpanded(d->pageIdx, sectionKey, true);
-    d->pendingFocusSection = string(sectionKey);
     d->shell.markDirty();
 }
 
@@ -1530,7 +1456,7 @@ bool SystemPage::handleKey(const KeyboardEvent &e) {
         int &focus = d->portalFocus;
         if (e.sym == XKB_KEY_Up || e.sym == XKB_KEY_Down) {
             if (focus < 0) {
-                const auto current = find(opts.begin(), opts.end(), route.currentChain);
+                const auto current = find(opts.begin(), opts.end(), d->portalValue(route));
                 focus = current == opts.end() ? -1 : int(current - opts.begin());
             }
             focus = clamp(focus + (e.sym == XKB_KEY_Up ? -1 : 1), 0, count - 1);

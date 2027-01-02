@@ -8,13 +8,8 @@
 
 namespace sidebar {
 
-// Immediate-mode System Control Center page for LeftSidebar (page 2).
-// Manages:
-//   - "portals": xdg-desktop-portal routing (niri-portals.conf) & systemd user services
-//   - "displays": Niri output mode/scale/transform/position/VRR with 10s rollback guard
-//   - "input": Niri keyboard, touchpad, mouse & cursor settings (afloat-system.kdl)
-//   - "layout": Niri gaps, center-focused-column, focus-ring & border settings
-//   - "shortcuts": Parsed Niri keybindings (with conflict detection) & `niri validate`
+// Specialized groups in the settings catalogue. The shell owns the scroll
+// position and section headers; this provider owns drafts and their actions.
 class SystemPage {
     struct Impl;
     std::unique_ptr<Impl> d;
@@ -25,9 +20,8 @@ class SystemPage {
 
     std::vector<SubSectionDef> defaultSubSections() const;
     std::string badge() const;
-    std::vector<BottomAction> bottomActions() const;
 
-    float build(Node &body, Renderer &r, float viewH, std::string_view foldedQuery);
+    float build(Node &body, Renderer &r, float viewH, std::string_view foldedQuery, float startY = 0.f);
     void clearOverlayNodes();
     void onPrepareBegin(bool &moving, bool &needRebuild);
     void onAfterRebuild();
@@ -41,8 +35,6 @@ class SystemPage {
     void onLookChanged(const SidebarColors &colors);
     void onDataChanged();
 
-    std::vector<SearchHit> searchHits(std::string_view foldedQuery) const;
-    void focusSection(std::string_view sectionKey);
 
     bool handlePointer(const PointerEvent &e, float contentX, float topChromeH, float viewH);
     bool handleWheel(float delta, float sx, float sy, float contentX, float topChromeH);

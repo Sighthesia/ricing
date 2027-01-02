@@ -55,6 +55,7 @@ struct PageMeta {
     std::string iconPath;
     bool allowUnclippedContent = false;
     bool retainedBody = false;
+    bool immediateTail = false;
     float bodyInsetX = kDefaultBodyInsetX;
     float bodyW = kDefaultBodyW;
 };
@@ -123,6 +124,7 @@ struct ShellConfig {
     std::string sectionLayoutKey = "sidebarSectionLayoutJson";
     std::string collapsedSectionsKey = "rightSidebarCollapsedSections";
     bool allowFlingOverflow = false;
+    bool localSearch = false;
 };
 
 class SidebarShell;
@@ -135,6 +137,8 @@ class SidebarDelegate {
     virtual PageMeta pageMeta(int pageIdx) const = 0;
     virtual std::vector<SubSectionDef> defaultSubSections(int pageIdx) const = 0;
     virtual std::string pageBadge(int /*pageIdx*/) const { return {}; }
+    // Within a hybrid page the retained and immediate sections each keep their own order.
+    virtual bool isTailSection(int, std::string_view) const { return false; }
     virtual bool isSectionOrderPersisted(int /*pageIdx*/) const { return true; }
     virtual bool isFilterSubMenu(int /*pageIdx*/) const { return false; }
     virtual std::set<std::string> filterActiveSubKeys(int /*pageIdx*/) const { return {}; }
@@ -241,6 +245,7 @@ class SidebarShell final : public Surface {
     bool hasQuery() const;
     bool inCrossPageSearch() const;
     void clearSearch(bool keepFocus = false);
+    void filterSettings(std::string_view query);
     void focusSearch();
 
     // Editor / IME arbitration for pages.

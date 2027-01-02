@@ -265,6 +265,7 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look,
     scaleSlider("fontDefaultScale", "普通字号", "appearance.fontDefaultScale");
     scaleSlider("fontFixedScale", "等宽字号", "appearance.fontFixedScale");
 
+    constexpr int wallpaperGroup = 7;
     const string wallpaperPath = stringValue("appearance.wallpaperPath", "");
     const string wallpaperDir = stringValue("appearance.wallpaperDir", "");
     const string wallpaperModeRaw = lowerText(stringValue("appearance.wallpaperMode", "crop"));
@@ -273,41 +274,6 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look,
          wallpaperModeRaw == "center")
             ? wallpaperModeRaw
             : "crop";
-    string wallpaperPathNote;
-    if (context.wallpaperPathError && !context.wallpaperPathError->empty()) {
-        wallpaperPathNote = *context.wallpaperPathError;
-    } else if (!wallpaperPath.empty()) {
-        error_code ec;
-        if (!filesystem::is_regular_file(wallpaperPath, ec))
-            wallpaperPathNote = "文件不存在或无法读取";
-    }
-    textRow(0, "wallpaperPath", "壁纸路径", "appearance.wallpaperPath", "输入路径或点击下方选择文件", "",
-            wallpaperPath, true, wallpaperPathNote, "壁纸 路径 文件 选择 图片 wallpaper path file browse");
-
-    string wallpaperDirPlaceholder = "留空则自动跟随当前壁纸所在目录";
-    if (context.wallpaperCatalog && !context.wallpaperCatalog->resolvedDir().empty()) {
-        wallpaperDirPlaceholder =
-            "自动：" + wallpaper_util::shortenHomePath(context.wallpaperCatalog->resolvedDir());
-    }
-    string wallpaperDirNote;
-    if (context.wallpaperDirError && !context.wallpaperDirError->empty()) {
-        wallpaperDirNote = *context.wallpaperDirError;
-    } else if (!wallpaperDir.empty()) {
-        error_code ec;
-        if (!filesystem::is_directory(wallpaperDir, ec))
-            wallpaperDirNote = "目录不存在";
-    }
-    if (wallpaperDirNote.empty() && context.wallpaperCatalog) {
-        if (context.wallpaperCatalog->scanning())
-            wallpaperDirNote = "正在扫描壁纸目录…";
-        else if (context.wallpaperCatalog->loaded() && !context.wallpaperCatalog->error().empty())
-            wallpaperDirNote = context.wallpaperCatalog->error();
-    }
-    textRow(0, "wallpaperDir", "壁纸目录", "appearance.wallpaperDir", wallpaperDirPlaceholder, "",
-            wallpaperDir, true, wallpaperDirNote, "壁纸 目录 文件夹 壁纸库 扫描 切换 wallpaper dir folder library");
-    choice(0, "wallpaperMode", "壁纸显示", "appearance.wallpaperMode",
-           {"crop", "fit", "stretch", "tile", "center"}, {"裁剪填充", "完整显示", "拉伸", "平铺", "居中"}, "crop",
-           true, "", "壁纸 wallpaper mode");
     bool parallaxVert = false;
     bool legacyVertOn = false;
     if (const Json v = value("appearance.wallpaperParallaxVertical", Json(false)); v.is_boolean()) {
@@ -356,12 +322,12 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look,
         const float minZoomY = computeWallpaperParallaxMinZoom(previewCfg, context.parallaxWsCount);
         const Color floor = context.palette ? context.palette->surface : context.floorColor;
         rows.push_back(
-            {{"group", 0},
+            {{"group", wallpaperGroup},
              {"key", "wallpaperPreview"},
              {"title", "壁纸预览"},
              {"kind", "wallpaperPreview"},
              {"note", ""},
-             {"keywords", "壁纸 预览 裁剪 分辨率 比例 视差 wallpaper preview crop resolution aspect"},
+             {"keywords", "壁纸 浏览 壁纸库 收藏 预览 裁剪 分辨率 比例 视差 wallpaper preview crop resolution aspect"},
              {"labels", Json::array()},
              {"value", 0},
              {"reset", -1},
@@ -391,25 +357,71 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look,
                {"floorColor", {floor.r, floor.g, floor.b, 1.f}}}}});
     }
 
+    string wallpaperPathNote;
+    if (context.wallpaperPathError && !context.wallpaperPathError->empty()) {
+        wallpaperPathNote = *context.wallpaperPathError;
+    } else if (!wallpaperPath.empty()) {
+        error_code ec;
+        if (!filesystem::is_regular_file(wallpaperPath, ec))
+            wallpaperPathNote = "文件不存在或无法读取";
+    }
+    textRow(wallpaperGroup, "wallpaperPath", "壁纸路径", "appearance.wallpaperPath", "输入路径或点击下方选择文件", "",
+            wallpaperPath, true, wallpaperPathNote, "壁纸 路径 文件 选择 图片 wallpaper path file browse");
+
+    string wallpaperDirPlaceholder = "留空则自动跟随当前壁纸所在目录";
+    if (context.wallpaperCatalog && !context.wallpaperCatalog->resolvedDir().empty()) {
+        wallpaperDirPlaceholder =
+            "自动：" + wallpaper_util::shortenHomePath(context.wallpaperCatalog->resolvedDir());
+    }
+    string wallpaperDirNote;
+    if (context.wallpaperDirError && !context.wallpaperDirError->empty()) {
+        wallpaperDirNote = *context.wallpaperDirError;
+    } else if (!wallpaperDir.empty()) {
+        error_code ec;
+        if (!filesystem::is_directory(wallpaperDir, ec))
+            wallpaperDirNote = "目录不存在";
+    }
+    if (wallpaperDirNote.empty() && context.wallpaperCatalog) {
+        if (context.wallpaperCatalog->scanning())
+            wallpaperDirNote = "正在扫描壁纸目录…";
+        else if (context.wallpaperCatalog->loaded() && (!wallpaperDir.empty() || !wallpaperPath.empty()) &&
+                 !context.wallpaperCatalog->error().empty())
+            wallpaperDirNote = context.wallpaperCatalog->error();
+    }
+    textRow(wallpaperGroup, "wallpaperDir", "壁纸目录", "appearance.wallpaperDir", wallpaperDirPlaceholder, "",
+            wallpaperDir, true, wallpaperDirNote, "壁纸 目录 文件夹 壁纸库 扫描 切换 wallpaper dir folder library");
+    choice(wallpaperGroup, "wallpaperMode", "显示模式", "appearance.wallpaperMode",
+           {"crop", "fit", "stretch", "tile", "center"}, {"裁剪填充", "完整显示", "拉伸", "平铺", "居中"}, "crop",
+           true, "", "壁纸 wallpaper mode");
+    toggle(wallpaperGroup, "wallpaperRecursive", "包含子目录", "appearance.wallpaperRecursive", false, true, "",
+           "壁纸 目录 递归 扫描 recursive subfolders");
+    addRow(wallpaperGroup, "wallpaperCycleInterval", "自动切换间隔", "choice", {0, 5, 15, 30, 60, 180, 1440},
+           {"关闭", "5 分钟", "15 分钟", "30 分钟", "1 小时", "3 小时", "每天"},
+           0, value("appearance.wallpaperCycleInterval", 0), "appearance.wallpaperCycleInterval",
+           true, "", "壁纸 定时 自动切换 轮换 interval slideshow");
+    choice(wallpaperGroup, "wallpaperCycleOrder", "切换顺序", "appearance.wallpaperCycleOrder",
+           {"sequential", "random"}, {"按顺序", "随机"}, "sequential", true, "",
+           "壁纸 定时 自动切换 轮换 顺序 随机 shuffle cycle order");
+
     const string parallaxOffNote =
         parallaxForce ? "开启「横向视差」或「纵向视差」后可用" : "开启「壁纸视差」后可用";
     const string forceOnlyNote = "「壁纸视差」选「自定义」后可用";
-    addRow(0, "wallpaperParallax", "壁纸视差", "choice", {Json("adaptive"), Json("force"), Json("off")},
+    addRow(wallpaperGroup, "wallpaperParallax", "壁纸视差", "choice", {Json("adaptive"), Json("force"), Json("off")},
            {"自动", "自定义", "关闭"}, Json("adaptive"), Json(parallaxPolicy), "appearance.wallpaperParallax",
            true, "", "壁纸 视差 自动 自定义 自适应 强制 关闭 parallax wallpaper");
-    toggle(0, "wallpaperParallaxHorizontal", "横向视差", "appearance.wallpaperParallaxHorizontal", true,
+    toggle(wallpaperGroup, "wallpaperParallaxHorizontal", "横向视差", "appearance.wallpaperParallaxHorizontal", true,
            parallaxForce, parallaxForce ? "" : forceOnlyNote, "壁纸 视差 横向 窗口 parallax horizontal");
-    addRow(0, "wallpaperParallaxVertical", "纵向视差", "toggle", {false, true}, {"", ""}, Json(false),
+    addRow(wallpaperGroup, "wallpaperParallaxVertical", "纵向视差", "toggle", {false, true}, {"", ""}, Json(false),
            Json(parallaxVert), "appearance.wallpaperParallaxVertical", parallaxForce,
            parallaxForce ? "" : forceOnlyNote, "壁纸 视差 纵向 工作区 parallax vertical workspace");
-    choice(0, "wallpaperParallaxMode", "视差分配", "appearance.wallpaperParallaxMode",
+    choice(wallpaperGroup, "wallpaperParallaxMode", "视差分配", "appearance.wallpaperParallaxMode",
            {"adaptive", "fixed"}, {"按窗口数均分", "按固定列数"}, "adaptive", parallaxAnyActive,
            parallaxAnyActive ? "" : parallaxOffNote, "壁纸 视差 均分 固定 列数 百分比 parallax mode adaptive");
-    slider(0, "wallpaperParallaxSpan", "视差跨度", "appearance.wallpaperParallaxSpan", 2, 8, 1, 1.0, " 列", 4,
+    slider(wallpaperGroup, "wallpaperParallaxSpan", "视差跨度", "appearance.wallpaperParallaxSpan", 2, 8, 1, 1.0, " 列", 4,
            parallaxAnyActive && !parallaxAdaptive,
            !parallaxAnyActive ? parallaxOffNote : (parallaxAdaptive ? "视差分配选「按固定列数」后可用" : ""),
            "壁纸 视差 列数 范围 parallax span columns");
-    choice(0, "wallpaperParallaxSingleAlign", "单窗/单区对齐", "appearance.wallpaperParallaxSingleAlign",
+    choice(wallpaperGroup, "wallpaperParallaxSingleAlign", "单窗/单区对齐", "appearance.wallpaperParallaxSingleAlign",
            {"center", "start"}, {"居中", "最左 / 最顶"}, "center", parallaxAnyActive,
            parallaxAnyActive ? "" : parallaxOffNote, "壁纸 视差 单个 工作区 居中 左侧 parallax single align center");
     bool autoPureNatural = false;
@@ -429,10 +441,10 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look,
     const bool zoomEnabled = parallaxAnyActive && !autoPureNatural;
     const string zoomNote = !parallaxAnyActive ? parallaxOffNote
                                                : (autoPureNatural ? "当前壁纸已自然超出，无需额外放大" : "");
-    slider(0, "wallpaperParallaxZoom", parallaxAdaptive ? "放大留边上限" : "最小放大留边",
+    slider(wallpaperGroup, "wallpaperParallaxZoom", parallaxAdaptive ? "放大留边上限" : "最小放大留边",
            "appearance.wallpaperParallaxZoom", 0, 30, 5, 100.0, "%", 0.15, zoomEnabled,
            zoomNote, "壁纸 视差 放大 留边 parallax zoom overscan");
-    choice(0, "wallpaperParallaxCurve", "视差动效", "appearance.wallpaperParallaxCurve",
+    choice(wallpaperGroup, "wallpaperParallaxCurve", "视差动效", "appearance.wallpaperParallaxCurve",
            {"smooth", "heavy", "sync"}, {"远景丝滑", "远景弹簧", "紧跟窗口"}, "smooth", parallaxAnyActive,
            parallaxAnyActive ? "" : parallaxOffNote,
            "壁纸 视差 动效 动画 曲线 丝滑 厚重 同步 弹簧 parallax curve animation");
@@ -807,10 +819,10 @@ bool refreshStandalonePreferences(AppIndex &index, const lazer::Look &look,
         colors.push_back(Json::array({entry[0], entry[1], entry[2], entry[3]}));
     }
 
-    Json view = {{"sections", {"外观", "顶部栏", "通知", "操控", "电源", "组件", "截图"}},
-                 {"sectionKeys", {"appearance", "bar", "notifications", "controls", "power", "widgets", "screenshot"}},
+    Json view = {{"sections", {"外观", "顶部栏", "通知", "操控", "电源", "组件", "截图", "壁纸"}},
+                 {"sectionKeys", {"appearance", "bar", "notifications", "controls", "power", "widgets", "screenshot", "wallpaper"}},
                  {"icons", {"settings.svg", "podium.svg", "bell.svg", "control-center.svg", "power.svg",
-                            "widget-add.svg", "screenshot.svg"}},
+                            "widget-add.svg", "screenshot.svg", "wallpaper.svg"}},
                  {"title", "壳层设置"},
                  {"empty", "无匹配项"},
                  {"placeholder", "搜索设置"},

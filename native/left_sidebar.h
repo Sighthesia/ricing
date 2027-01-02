@@ -3,10 +3,8 @@
 #include <memory>
 #include <string_view>
 
-// Left-aligned general-purpose multi-page sidebar built on the shared SidebarShell.
-// Ships with "settings" as top-level page 0 (with its 6 collapsible/reorderable
-// categories expanded in the left rail sub-menu) and is architected to host
-// additional pages via the exact same SidebarDelegate contract as RightSidebar.
+// Unified settings and wallpaper browser. The legacy "system" entry jumps
+// directly to the display controls within settings.
 class LeftSidebar final {
     struct Impl;
     std::unique_ptr<Impl> d;

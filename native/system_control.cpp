@@ -1,6 +1,7 @@
 #include "system_control.h"
 #include "shortcut_parser.h"
 #include <algorithm>
+#include <utility>
 #include <array>
 #include <cctype>
 #include <cerrno>
@@ -12,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <nlohmann/json.hpp>
 #include <regex>
 #include <set>
@@ -247,6 +249,31 @@ string normalizeTransformFromJson(string_view raw) {
     if (low == "flipped180" || low == "flipped-180") return "flipped-180";
     if (low == "flipped270" || low == "flipped-270") return "flipped-270";
     return "normal";
+}
+
+bool sameDisplay(const NiriOutputInfo &expected, const NiriOutputInfo &actual) {
+    return expected.name == actual.name && expected.make == actual.make && expected.model == actual.model &&
+           expected.modes == actual.modes;
+}
+
+// Niri may acknowledge a request without applying it. A mode index only has
+// meaning against the same mode list; an automatic mode accepts any selection.
+bool outputsMatch(const vector<NiriOutputInfo> &expected, const SystemSnapshot &live) {
+    if (ranges::none_of(live.outputs, &NiriOutputInfo::enabled))
+        return false;
+    for (const auto &out : expected) {
+        auto it = ranges::find(live.outputs, out.name, &NiriOutputInfo::name);
+        if (it == live.outputs.end() || !sameDisplay(out, *it) || it->enabled != out.enabled)
+            return false;
+        if (!out.enabled)
+            continue;
+        if ((out.currentMode >= 0 && (out.currentMode >= int(out.modes.size()) || it->currentMode != out.currentMode)) ||
+            it->transform != out.transform || it->logicalX != out.logicalX || it->logicalY != out.logicalY ||
+            !isfinite(it->scale) || !isfinite(out.scale) || abs(it->scale - out.scale) > .01 ||
+            it->vrrSupported != out.vrrSupported || it->vrrEnabled != out.vrrEnabled)
+            return false;
+    }
+    return true;
 }
 
 string formatDoubleCompact(double v) {
@@ -498,6 +525,8 @@ SystemControlService::~SystemControlService() {
     cv_.notify_all();
     if (worker_.joinable())
         worker_.join();
+    if (rollback_.active)
+        restoreOutputs(rollback_.previous);
     if (eventFd_ >= 0) {
         close(eventFd_);
         eventFd_ = -1;
@@ -528,7 +557,7 @@ bool SystemControlService::drain() {
 
 long long SystemControlService::due() const {
     lock_guard lock(mutex_);
-    if (!rollback_.active)
+    if (!rollback_.active || rollback_.deadline == chrono::steady_clock::time_point{})
         return 0;
     using namespace std::chrono;
     const auto now = steady_clock::now();
@@ -544,11 +573,14 @@ bool SystemControlService::tick() {
     int nextSec = 0;
     {
         lock_guard lock(mutex_);
-        if (!rollback_.active)
+        if (!rollback_.active || rollback_.deadline == chrono::steady_clock::time_point{})
             return false;
         using namespace std::chrono;
         const auto now = steady_clock::now();
         if (now >= rollback_.deadline) {
+            // Keep the rollback armed for shutdown, but stop polling while the
+            // worker finishes its current operation and drains this one request.
+            rollback_.deadline = {};
             expired = true;
         } else {
             const auto rem = duration_cast<milliseconds>(rollback_.deadline - now).count();
@@ -603,7 +635,7 @@ void SystemControlService::publish(SystemSnapshot next) {
             next.pendingDisplayConfirm = true;
             next.pendingOutputName = rollback_.outputName;
             next.pendingSummary = rollback_.summary;
-            next.pendingSecondsLeft = max(0, int((rem + 999) / 1000));
+            next.pendingSecondsLeft = rem <= 0 ? 0 : int((rem + 999) / 1000);
         } else {
             next.pendingDisplayConfirm = false;
             next.pendingOutputName.clear();
@@ -903,70 +935,50 @@ void SystemControlService::loadShortcutsAndValidate(SystemSnapshot &snap) {
     }
 }
 
-void SystemControlService::setPortalRoute(string interfaceKey, string chain, bool restartPortal) {
-    enqueue([this, interfaceKey = std::move(interfaceKey), chain = std::move(chain), restartPortal] {
+void SystemControlService::applyPortalRoutes(map<string, string> changes) {
+    if (changes.empty())
+        return;
+    enqueue([this, changes = std::move(changes)] {
         const fs::path conf = portalConfPath();
         const fs::path bak = portalBackupPath();
         const string existing = readTextFile(conf);
 
-        // Save backup before mutating (if none yet, or update backup to pre-change state)
-        if (!existing.empty()) {
-            string bakErr;
-            writeTextAtomic(bak, existing, bakErr);
-        }
-
-        // Update [preferred] section preserving other lines/comments
+        // Keep the first occurrence at its old location, drop shadowing
+        // duplicates, and clear every occurrence when removing an override.
         vector<string> lines;
-        {
-            istringstream iss(existing);
-            string line;
-            while (getline(iss, line))
-                lines.push_back(line);
-        }
-        if (lines.empty())
-            lines.push_back("[preferred]");
-
+        set<string> seen;
+        optional<size_t> insertPos;
         bool inPreferred = false;
-        bool sawPreferred = false;
-        bool updated = false;
-        size_t insertPos = lines.size();
-
-        for (size_t i = 0; i < lines.size(); ++i) {
-            string t = trim(lines[i]);
+        istringstream iss(existing);
+        string line;
+        while (getline(iss, line)) {
+            const string t = trim(line);
             if (!t.empty() && t.front() == '[' && t.back() == ']') {
-                if (inPreferred) {
-                    insertPos = i;
-                    inPreferred = false;
-                }
-                if (t == "[preferred]") {
-                    inPreferred = true;
-                    sawPreferred = true;
-                    insertPos = i + 1;
-                }
-                continue;
-            }
-            if (inPreferred) {
-                insertPos = i + 1;
-                if (!t.empty() && t[0] != '#' && t[0] != ';') {
-                    size_t eq = t.find('=');
-                    if (eq != string::npos && trim(t.substr(0, eq)) == interfaceKey) {
-                        if (chain.empty())
-                            lines.erase(lines.begin() + static_cast<ptrdiff_t>(i));
-                        else
-                            lines[i] = interfaceKey + "=" + chain;
-                        updated = true;
-                        break;
+                inPreferred = t == "[preferred]";
+            } else if (inPreferred && !t.empty() && t.front() != '#' && t.front() != ';') {
+                const size_t eq = t.find('=');
+                if (eq != string::npos) {
+                    auto it = changes.find(trim(t.substr(0, eq)));
+                    if (it != changes.end()) {
+                        if (it->second.empty() || !seen.insert(it->first).second)
+                            continue;
+                        line = it->first + "=" + it->second;
                     }
                 }
             }
+            lines.push_back(line);
+            if (inPreferred)
+                insertPos = lines.size();
         }
-        if (!updated && !chain.empty()) {
-            if (!sawPreferred) {
+        for (const auto &[key, chain] : changes) {
+            if (chain.empty() || seen.contains(key))
+                continue;
+            if (!insertPos) {
                 lines.push_back("[preferred]");
-                lines.push_back(interfaceKey + "=" + chain);
-            } else {
-                lines.insert(lines.begin() + static_cast<ptrdiff_t>(insertPos), interfaceKey + "=" + chain);
+                insertPos = lines.size();
             }
+            lines.insert(lines.begin() + static_cast<ptrdiff_t>(*insertPos), key + "=" + chain);
+            ++*insertPos;
         }
 
         ostringstream out;
@@ -974,12 +986,15 @@ void SystemControlService::setPortalRoute(string interfaceKey, string chain, boo
             out << l << '\n';
 
         string err;
+        if (existing == out.str())
+            return publish(collectAll());
+        if (!existing.empty() && !writeTextAtomic(bak, existing, err))
+            return publish(collectAll("无法备份 Portal 配置：" + err, true));
         if (!writeTextAtomic(conf, out.str(), err)) {
             publish(collectAll(err, true));
             return;
         }
-        const bool failed = restartPortal &&
-                            runSubprocess({"systemctl", "--user", "restart", "xdg-desktop-portal.service"}).exitCode != 0;
+        const bool failed = runSubprocess({"systemctl", "--user", "restart", "xdg-desktop-portal.service"}).exitCode != 0;
         publish(collectAll(failed ? "配置已写入，但 Portal 自动重启失败，请手动重试" : "", failed));
     });
 }
@@ -1067,129 +1082,156 @@ bool SystemControlService::applyOutputLive(const NiriOutputInfo &out, string &er
         }
     }
     if (out.vrrSupported) {
-        runSubprocess({"niri", "msg", "output", out.name, "vrr", out.vrrEnabled ? "on" : "off"}, true);
+        auto vr = runSubprocess({"niri", "msg", "output", out.name, "vrr", out.vrrEnabled ? "on" : "off"}, true);
+        if (vr.exitCode != 0) {
+            errorOut = "设置可变刷新率失败";
+            return false;
+        }
     }
     return true;
 }
 
-void SystemControlService::beginDisplayChange(const string &outputName, const string &summary,
-                                              function<void(NiriOutputInfo &)> mutate) {
-    enqueue([this, outputName, summary, mutate = std::move(mutate)] {
+bool SystemControlService::restoreOutputs(const vector<NiriOutputInfo> &previous) {
+    // Bring the old outputs back before switching off any newly enabled ones.
+    string err;
+    bool ok = true;
+    SystemSnapshot before;
+    loadOutputs(before);
+    auto restore = [&](const NiriOutputInfo &out, const SystemSnapshot &current) {
+        auto it = ranges::find(current.outputs, out.name, &NiriOutputInfo::name);
+        // A hot-plug can reuse the same connector for a different monitor.
+        return it != current.outputs.end() && sameDisplay(out, *it) && applyOutputLive(out, err);
+    };
+    for (const auto &out : previous)
+        if (out.enabled && !restore(out, before))
+            ok = false;
+    // An accepted output command does not guarantee that the requested output
+    // still exists. Never turn off the fallback if no other output came back.
+    SystemSnapshot live;
+    loadOutputs(live);
+    const bool hasFallback = ranges::any_of(live.outputs, [&](const auto &o) {
+        auto it = ranges::find(previous, o.name, &NiriOutputInfo::name);
+        return o.enabled && (it == previous.end() || it->enabled);
+    });
+    if (!hasFallback)
+        return false;
+    if (ok) {
+        for (const auto &out : previous)
+            if (!out.enabled && !restore(out, live))
+                ok = false;
+    }
+    SystemSnapshot restored;
+    loadOutputs(restored);
+    return ok && outputsMatch(previous, restored);
+}
+
+void SystemControlService::applyDisplayChanges(vector<NiriOutputInfo> targets) {
+    if (targets.empty())
+        return;
+    enqueue([this, targets = std::move(targets)]() mutable {
+        {
+            lock_guard lock(mutex_);
+            if (rollback_.active)
+                return;
+        }
         SystemSnapshot cur;
         loadOutputs(cur);
-        auto it = find_if(cur.outputs.begin(), cur.outputs.end(),
-                          [&](const NiriOutputInfo &o) { return o.name == outputName; });
-        if (it == cur.outputs.end()) {
-            publish(collectAll("未找到显示器: " + outputName, true));
-            return;
+        PendingRollback draft;
+        int enabled = int(ranges::count(cur.outputs, true, &NiriOutputInfo::enabled));
+        stable_partition(targets.begin(), targets.end(), [](const auto &o) { return o.enabled; });
+        for (const auto &out : targets) {
+            auto it = ranges::find(cur.outputs, out.name, &NiriOutputInfo::name);
+            if (it == cur.outputs.end() || !sameDisplay(out, *it))
+                return publish(collectAll("显示器已变更，请重新设置：" + out.name, true));
+            enabled += int(out.enabled) - int(it->enabled);
+            draft.previous.push_back(*it);
+            if (!draft.summary.empty())
+                draft.summary += "、";
+            draft.summary += out.name;
         }
-        NiriOutputInfo previous = *it;
+        if (enabled <= 0)
+            return publish(collectAll("请至少保留一台启用的显示器", true));
+        for (const auto &out : targets) {
+            string err;
+            if (!out.enabled) {
+                SystemSnapshot live;
+                loadOutputs(live);
+                if (ranges::none_of(live.outputs, [&](const auto &o) { return o.name != out.name && o.enabled; }))
+                    err = "未检测到其他活动显示器，已取消关闭";
+            }
+            if (!err.empty() || !applyOutputLive(out, err)) {
+                if (!restoreOutputs(draft.previous))
+                    err += "，未能完全恢复原配置";
+                return publish(collectAll(err, true));
+            }
+        }
+        SystemSnapshot live;
+        loadOutputs(live);
+        if (!outputsMatch(targets, live)) {
+            const bool ok = restoreOutputs(draft.previous);
+            return publish(collectAll(ok ? "显示设置未完全生效，已恢复原配置" : "显示器变更失败，未能完全恢复原配置", true));
+        }
+        draft.active = true;
+        draft.outputName = targets.front().name;
+        draft.targets = std::move(targets);
+        draft.deadline = chrono::steady_clock::now() + chrono::seconds(kDisplayRollbackSeconds);
         {
             lock_guard lock(mutex_);
-            if (rollback_.active && rollback_.outputName == outputName)
-                previous = rollback_.previous;
+            rollback_ = std::move(draft);
         }
-        NiriOutputInfo target = *it;
-        mutate(target);
-
-        string err;
-        if (!applyOutputLive(target, err)) {
-            publish(collectAll(err, true));
-            return;
-        }
-        {
-            lock_guard lock(mutex_);
-            rollback_.active = true;
-            rollback_.outputName = outputName;
-            rollback_.summary = summary;
-            rollback_.previous = previous;
-            rollback_.target = target;
-            rollback_.deadline = chrono::steady_clock::now() + chrono::seconds(kDisplayRollbackSeconds);
-        }
-        publish(collectAll("已临时应用：" + summary + "（请在 10 秒内确认）", false));
+        publish(collectAll());
     });
-}
-
-void SystemControlService::applyOutputMode(string outputName, int modeIndex) {
-    beginDisplayChange(outputName, outputName + " 切换分辨率", [modeIndex](NiriOutputInfo &o) {
-        if (modeIndex >= 0 && modeIndex < int(o.modes.size()))
-            o.currentMode = modeIndex;
-    });
-}
-
-void SystemControlService::applyOutputScale(string outputName, double scale) {
-    double clamped = clamp(scale, 0.5, 3.0);
-    beginDisplayChange(outputName, outputName + " 缩放 " + formatDoubleCompact(clamped) + "x",
-                       [clamped](NiriOutputInfo &o) { o.scale = clamped; });
-}
-
-void SystemControlService::applyOutputTransform(string outputName, string transform) {
-    beginDisplayChange(outputName, outputName + " 旋转 " + transform,
-                       [transform](NiriOutputInfo &o) { o.transform = transform; });
-}
-
-void SystemControlService::applyOutputPosition(string outputName, int x, int y) {
-    beginDisplayChange(outputName, outputName + " 位置 (" + to_string(x) + ", " + to_string(y) + ")",
-                       [x, y](NiriOutputInfo &o) {
-                           o.logicalX = x;
-                           o.logicalY = y;
-                       });
-}
-
-void SystemControlService::applyOutputVrr(string outputName, bool enabled) {
-    beginDisplayChange(outputName, outputName + (enabled ? " 开启 VRR" : " 关闭 VRR"),
-                       [enabled](NiriOutputInfo &o) { o.vrrEnabled = enabled; });
-}
-
-void SystemControlService::applyOutputPower(string outputName, bool enabled) {
-    beginDisplayChange(outputName, outputName + (enabled ? " 开启显示" : " 关闭显示"),
-                       [enabled](NiriOutputInfo &o) { o.enabled = enabled; });
 }
 
 void SystemControlService::confirmDisplayChange() {
     enqueue([this] {
-        NiriOutputInfo target;
-        NiriInputState in;
-        NiriLayoutState lay;
-        vector<NiriOutputInfo> persisted;
+        PendingRollback draft;
         {
             lock_guard lock(mutex_);
             if (!rollback_.active)
                 return;
-            target = rollback_.target;
-            rollback_.active = false;
-            in = lastKnownInput_;
-            lay = lastKnownLayout_;
-            auto it = find_if(persistedOutputs_.begin(), persistedOutputs_.end(),
-                              [&](const NiriOutputInfo &o) { return o.name == target.name; });
-            if (it != persistedOutputs_.end())
+            draft = exchange(rollback_, {});
+        }
+        if (chrono::steady_clock::now() >= draft.deadline) {
+            const bool ok = restoreOutputs(draft.previous);
+            return publish(collectAll(ok ? "" : "未能完全恢复显示配置", !ok));
+        }
+        SystemSnapshot live;
+        loadOutputs(live);
+        if (!outputsMatch(draft.targets, live)) {
+            const bool ok = restoreOutputs(draft.previous);
+            return publish(collectAll(ok ? "显示器状态已变更，已恢复原配置" : "显示器变更失败，未能完全恢复原配置", true));
+        }
+        auto persisted = persistedOutputs_;
+        for (const auto &target : draft.targets) {
+            auto it = ranges::find(persisted, target.name, &NiriOutputInfo::name);
+            if (it != persisted.end())
                 *it = target;
             else
-                persistedOutputs_.push_back(target);
-            persisted = persistedOutputs_;
+                persisted.push_back(target);
         }
         string err;
-        if (!writeManagedNiriKdl(in, lay, persisted, err)) {
-            publish(collectAll("已保留临时显示，但写入配置失败: " + err, true));
-            return;
+        if (!writeManagedNiriKdl(lastKnownInput_, lastKnownLayout_, persisted, err)) {
+            if (!restoreOutputs(draft.previous))
+                err += "，未能完全恢复原配置";
+            return publish(collectAll("写入显示配置失败：" + err, true));
         }
-        publish(collectAll("已确认并保存显示器配置到 afloat-system.kdl", false));
+        persistedOutputs_ = std::move(persisted);
+        publish(collectAll());
     });
 }
 
 void SystemControlService::revertDisplayChange() {
     enqueue([this] {
-        NiriOutputInfo prev;
+        PendingRollback draft;
         {
             lock_guard lock(mutex_);
             if (!rollback_.active)
                 return;
-            prev = rollback_.previous;
-            rollback_.active = false;
+            draft = exchange(rollback_, {});
         }
-        string err;
-        applyOutputLive(prev, err);
-        publish(collectAll("已恢复原显示器配置", false));
+        const bool ok = restoreOutputs(draft.previous);
+        publish(collectAll(ok ? "" : "未能完全恢复显示配置", !ok));
     });
 }
 
@@ -1251,6 +1293,27 @@ bool SystemControlService::writeManagedNiriKdl(const NiriInputState &in, const N
         ss << "    xcursor-theme \"" << in.cursorTheme << "\"\n";
     ss << "    xcursor-size " << in.cursorSize << "\n";
     ss << "}\n";
+
+    // The in-memory list starts empty after a restart. Retain our generated
+    // output blocks verbatim unless this write supplies a replacement, even
+    // for currently disconnected displays.
+    istringstream old(prevKdl);
+    string line;
+    constexpr string_view prefix = "output \"", suffix = "\" {";
+    while (getline(old, line)) {
+        if (!line.starts_with(prefix) || !line.ends_with(suffix))
+            continue;
+        const string name = line.substr(prefix.size(), line.size() - prefix.size() - suffix.size());
+        const bool keep = ranges::find(persistedOutputs, name, &NiriOutputInfo::name) == persistedOutputs.end();
+        if (keep)
+            ss << '\n' << line << '\n';
+        while (getline(old, line)) {
+            if (keep)
+                ss << line << '\n';
+            if (line == "}")
+                break;
+        }
+    }
 
     for (const auto &o : persistedOutputs) {
         ss << "\noutput \"" << o.name << "\" {\n";

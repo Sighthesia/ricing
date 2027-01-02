@@ -128,6 +128,15 @@ struct SidebarShell::Impl {
     vector<CollapseStore> collapseStores;
     vector<map<string, SectionState>> sectionStates;
     vector<SectionMetric> sectionMetrics;
+    vector<SectionMetric> tailMetrics;
+    float retainedHeight = 0.f, tailHeight = 0.f;
+    float railPitch = kRailSubRowH;
+    float railScroll = 0.f, railOverflow = 0.f;
+    string pendingJump;
+
+    SearchScope initialScope() const {
+        return cfg.localSearch ? SearchScope{false, pageIdx} : defaultSearchScope(delegate.pageCount(), pageIdx);
+    }
     set<string> activeSubKeys;
     set<string> expandedSubKeys;
     bool railSubSnap = true;
@@ -195,7 +204,7 @@ struct SidebarShell::Impl {
         railSubT.resize(size_t(n));
         cachedHitsByPage.resize(size_t(n));
         loadSettings();
-        scope = defaultSearchScope(delegate.pageCount(), pageIdx);
+        scope = initialScope();
         railW.jump(railExpanded ? kRailExpandedW : kRailCollapsedW);
         waveT.jump(1.f);
         scopeReveal.jump(0.f);
@@ -288,7 +297,7 @@ struct SidebarShell::Impl {
         }
         scopeChips.clear();
         const int n = delegate.pageCount();
-        if (n < 2)
+        if (cfg.localSearch || n < 2)
             return;
         scopeChips.resize(size_t(n + 1));
         for (int idx = 0; idx <= n; ++idx) {
@@ -354,6 +363,19 @@ struct SidebarShell::Impl {
         delegate.onLookChanged(col);
     }
 
+    // Import the old system rail into settings on read. Keep the original file
+    // untouched until the user actually changes section order or expansion.
+    void mergeLegacySections(nlohmann::json &layout) const {
+        if (!cfg.localSearch || !layout.contains("system") || !layout["system"].is_array())
+            return;
+        auto &settings = layout["settings"];
+        if (!settings.is_array())
+            settings = nlohmann::json::array();
+        for (const auto &key : layout["system"])
+            if (key.is_string() && delegate.isTailSection(0, key.get<string>()))
+                settings.push_back(key);
+    }
+
     void loadSettings() {
         const int n = max(1, delegate.pageCount());
         sectionOrders.resize(size_t(n));
@@ -380,6 +402,7 @@ struct SidebarShell::Impl {
                 ui[cfg.sectionLayoutKey].is_string()) {
                 auto parsed = nlohmann::json::parse(ui[cfg.sectionLayoutKey].get<string>(), nullptr, false);
                 if (parsed.is_object()) {
+                    mergeLegacySections(parsed);
                     for (int i = 0; i < n; ++i) {
                         const string pk = delegate.pageMeta(i).key;
                         if (parsed.contains(pk))
@@ -395,6 +418,7 @@ struct SidebarShell::Impl {
                 else if (raw.is_string())
                     parsed = nlohmann::json::parse(raw.get<string>(), nullptr, false);
                 if (parsed.is_object()) {
+                    mergeLegacySections(parsed);
                     for (int i = 0; i < n; ++i) {
                         const string pk = delegate.pageMeta(i).key;
                         if (parsed.contains(pk)) {
@@ -407,6 +431,10 @@ struct SidebarShell::Impl {
         }
 
         for (int i = 0; i < n; ++i) {
+            if (delegate.pageMeta(i).immediateTail)
+                ranges::stable_partition(sectionOrders[size_t(i)], [&](const auto &key) {
+                    return !delegate.isTailSection(i, key);
+                });
             for (const auto &k : sectionOrders[size_t(i)]) {
                 const bool exp = !collapseStores[size_t(i)].isUserCollapsed(k);
                 auto &st = sectionStates[size_t(i)][k];
@@ -525,7 +553,7 @@ struct SidebarShell::Impl {
         activeFieldInput = nullptr;
         if (foldedQ.empty() && delegate.pageCount() >= 2 && !scope.all) {
             // Keep locked scope if user clicked a chip? Reset on blur with empty query for cleanliness.
-            scope = defaultSearchScope(delegate.pageCount(), pageIdx);
+            scope = initialScope();
         }
         syncKeyboardMode();
         dirty = true;
@@ -610,7 +638,7 @@ struct SidebarShell::Impl {
         if (keepFocus) {
             focusSearch();
         } else {
-            scope = defaultSearchScope(delegate.pageCount(), pageIdx);
+            scope = initialScope();
             if (editorOwner == EditorOwner::TopSearch)
                 releaseEditor();
         }
@@ -643,6 +671,8 @@ struct SidebarShell::Impl {
 
     string searchPlaceholder() const {
         const int n = delegate.pageCount();
+        if (cfg.localSearch)
+            return "搜索" + delegate.pageMeta(pageIdx).title;
         if (n >= 2 && scope.all)
             return "搜索全部";
         const int target = n >= 2 ? clamp(scope.pageIdx, 0, n - 1) : 0;
@@ -715,7 +745,7 @@ struct SidebarShell::Impl {
         for (const auto &m : sectionMetrics) {
             if (m.expanded) {
                 expandedSubKeys.insert(m.key);
-                if (m.bottomY > top && m.topY < bottom)
+                if (m.bottomY > top + 8.f && m.topY < bottom - 8.f)
                     activeSubKeys.insert(m.key);
             }
         }
@@ -782,8 +812,8 @@ struct SidebarShell::Impl {
         }
 
         const bool hasSpan = !crossMode && firstActIdx >= 0 && lastActIdx >= firstActIdx;
-        const float tgtTop = hasSpan ? (6.f + float(firstActIdx) * kRailSubRowH + 2.f) : vpBoxTopT.current;
-        const float tgtBot = hasSpan ? (6.f + float(lastActIdx) * kRailSubRowH + kRailSubRowH - 2.f) : vpBoxBotT.current;
+        const float tgtTop = hasSpan ? (6.f + float(firstActIdx) * railPitch + 2.f) : vpBoxTopT.current;
+        const float tgtBot = hasSpan ? (6.f + float(lastActIdx) * railPitch + railPitch - 2.f) : vpBoxBotT.current;
         const float tgtAlpha = hasSpan ? 1.f : 0.f;
         if (snap) {
             if (hasSpan) {
@@ -1117,6 +1147,15 @@ struct SidebarShell::Impl {
 
         const int n = delegate.pageCount();
         const bool crossMode = isCrossPageSearch(n, !foldedQ.empty(), scope);
+        float available = H - 58.f - kRailContentTop - float(n) * kRailNavPitch;
+        for (const auto &[_, slot] : bottomSlots)
+            available -= 44.f * clamp(slot.slotT.current, 0.f, 1.f);
+        if (cfg.localSearch) {
+            const float count = float(max<size_t>(1, sectionOrders[size_t(pageIdx)].size()));
+            railPitch = clamp(floor((available - 12.f) / count), 28.f, kRailSubRowH);
+            railOverflow = max(0.f, count * railPitch + 12.f - available);
+            railScroll = clamp(railScroll, 0.f, railOverflow);
+        }
         float curY = kRailContentTop;
         float activeNavY = kRailContentTop + float(pageIdx) * kRailNavPitch;
 
@@ -1126,8 +1165,10 @@ struct SidebarShell::Impl {
             if (sel)
                 activeNavY = curY;
             const auto &subKeys = sectionOrders[size_t(i)];
-            const float fullDrawerH = subKeys.empty() ? 0.f : (float(subKeys.size()) * kRailSubRowH + 12.f);
-            const float subH = round(fullDrawerH * clamp(railSubT[size_t(i)].current, 0.f, 1.f));
+            const float fullDrawerH = subKeys.empty() ? 0.f : (float(subKeys.size()) * railPitch + 12.f);
+            const float capacity = cfg.localSearch ? min(fullDrawerH, max(0.f, available)) : fullDrawerH;
+            const float subH = round(capacity * clamp(railSubT[size_t(i)].current, 0.f, 1.f));
+            const float offset = sel ? railScroll : 0.f;
             const float openP = fullDrawerH > 0.f ? min(1.f, subH / fullDrawerH) : 0.f;
             const float cardW = max(0.f, colW - 4.f);
 
@@ -1189,7 +1230,7 @@ struct SidebarShell::Impl {
 
                 const float rowInset = lerp(4.f, 6.f, expProg);
                 const float rowW = max(1.f, cardW - rowInset * 2.f);
-                const float rowH = kRailSubRowH - 4.f;
+                const float rowH = railPitch - 4.f;
                 const float markX = lerp(4.f, 13.f, expProg);
                 const float markW = lerp(3.f, 4.f, expProg);
                 const float subIconSize = 15.f;
@@ -1199,8 +1240,8 @@ struct SidebarShell::Impl {
                 // Decoupled from individual section collapse states: any collapsed item between two
                 // visible expanded sections stays visually dimmed with its 4px dot inside the range.
                 if (sel && vpBoxAlphaT.current > 0.01f) {
-                    const float vpTop = vpBoxTopT.current;
-                    const float vpH = max(0.f, vpBoxBotT.current - vpTop);
+                    const float vpTop = vpBoxTopT.current - offset;
+                    const float vpH = max(0.f, vpBoxBotT.current - vpBoxTopT.current);
                     if (vpH > 1.f) {
                         place(*box(*drawer,
                                    withAlpha(col.selectedFill,
@@ -1214,10 +1255,10 @@ struct SidebarShell::Impl {
                 if (subKeys.size() > 1 && expProg > 0.05f) {
                     auto *guide = box(*drawer, col.dividerCol, 1.f);
                     guide->setOpacity(0.45f * expProg * drawerAlpha);
-                    place(*guide, 14.f, 6.f + kRailSubRowH * 0.5f, 2.f, float(subKeys.size() - 1) * kRailSubRowH);
+                    place(*guide, 14.f, 6.f - offset + railPitch * 0.5f, 2.f, float(subKeys.size() - 1) * railPitch);
                 }
                 if (sel)
-                    reorder.subColTopY = drawerTopY + 6.f;
+                    reorder.subColTopY = drawerTopY + 6.f - offset;
 
                 const auto defs = delegate.defaultSubSections(i);
                 auto findDef = [&](string_view k) -> SubSectionDef {
@@ -1230,7 +1271,7 @@ struct SidebarShell::Impl {
                 for (size_t si = 0; si < subKeys.size(); ++si) {
                     const string &sk = subKeys[si];
                     const auto def = findDef(sk);
-                    const float sy = 6.f + float(si) * kRailSubRowH;
+                    const float sy = 6.f - offset + float(si) * railPitch;
                     const bool isSubDrag = reorder.dragging && reorder.fromRail && reorder.page == i && reorder.key == sk;
                     float act = 0.f;
                     float exp = 1.f;
@@ -1244,27 +1285,31 @@ struct SidebarShell::Impl {
 
                     if (isSubDrag)
                         place(*box(*drawer, col.selectedFill, 6.f), rowInset, sy + 2.f, rowW, rowH);
-                    addShellAction(*drawer, {rowInset, sy + 2.f, rowW, rowH},
+                    const float hitY = max(0.f, sy + 2.f);
+                    const float hitH = min(subH, sy + 2.f + rowH) - hitY;
+                    if (hitH <= 0.f)
+                        continue;
+                    addShellAction(*drawer, {rowInset, hitY, rowW, hitH},
                                    {ShellAction::RailSubItem, i, int(si), sk}, 6.f, ShellRegion::Rail, 12.f,
                                    drawerTopY);
 
                     const float markH = lerp(4.f, 14.f, exp);
                     auto *sm = box(*drawer, lerpColor(col.secondary, col.accent, act), markW * 0.5f);
                     sm->setOpacity(lerp(lerp(0.38f, 0.72f, exp), 1.f, act) * drawerAlpha);
-                    place(*sm, markX, sy + (kRailSubRowH - markH) * 0.5f, markW, markH);
+                    place(*sm, markX, sy + (railPitch - markH) * 0.5f, markW, markH);
 
                     const float collapsedDim = lerp(0.56f, 1.f, max(exp, act));
                     if (!def.iconPath.empty()) {
                         auto *ic = sidebarSvg(*drawer, r, def.iconPath, subIconSize,
                                               lerpColor(col.look.inactive, col.accent, act));
                         ic->setOpacity(drawerAlpha * collapsedDim);
-                        ic->setPosition(subIconX, round(sy + (kRailSubRowH - subIconSize) * 0.5f));
+                        ic->setPosition(subIconX, round(sy + (railPitch - subIconSize) * 0.5f));
                     }
 
                     if (expProg > 0.35f) {
                         const float textAlpha = clamp((expProg - 0.35f) / 0.65f, 0.f, 1.f) * drawerAlpha * collapsedDim;
                         const float subLblX = 52.f;
-                        auto *sl = self.drawLine(*drawer, r, def.label, subLblX, sy + kRailSubRowH * 0.5f,
+                        auto *sl = self.drawLine(*drawer, r, def.label, subLblX, sy + railPitch * 0.5f,
                                                  max(1.f, cardW - subLblX - 8.f), 12.f,
                                                  act >= 0.5f ? FontWeight::SemiBold : FontWeight::Normal, false,
                                                  lerpColor(col.look.inactive, col.inkColor, act));
@@ -1347,6 +1392,8 @@ struct SidebarShell::Impl {
         regions.clear();
         waveSlots.clear();
         sectionMetrics.clear();
+        tailMetrics.clear();
+        tailHeight = 0.f;
         spinNodes.clear();
         waveSlotCounter = 0;
 
@@ -1391,8 +1438,17 @@ struct SidebarShell::Impl {
             immediateBody->setVisible(false);
             retainedHost->setVisible(true);
             bool dummyMoving = false;
-            const float totalLen =
+            retainedHeight =
                 delegate.layoutRetainedPage(pageIdx, *retainedHost, r, viewH, scrollT.current, foldedQ, dummyMoving);
+            float totalLen = retainedHeight;
+            if (meta.immediateTail) {
+                const auto first = sectionMetrics.size();
+                immediateBody->setVisible(true);
+                totalLen = max(retainedHeight, delegate.buildImmediatePage(pageIdx, *immediateBody, r, viewH, foldedQ));
+                tailHeight = totalLen - retainedHeight;
+                tailMetrics.assign(sectionMetrics.begin() + first, sectionMetrics.end());
+                place(*immediateBody, 0.f, -round(scrollT.current), kContentW, max(viewH, totalLen));
+            }
             moving |= dummyMoving;
             maxScroll = max(0.f, totalLen - viewH);
             if (scrollT.current > maxScroll || scrollT.to > maxScroll || scrollT.current < 0.f || scrollT.to < 0.f)
@@ -1436,6 +1492,8 @@ struct SidebarShell::Impl {
                 it->level = old.level;
         }
         delegate.onAfterRebuild();
+        if (!pendingJump.empty())
+            self.scrollToSection(exchange(pendingJump, {}), true);
     }
 
     const ShellRegion *hitShell() const {
@@ -1500,6 +1558,12 @@ struct SidebarShell::Impl {
             break;
         }
         case ShellAction::RailSubItem: {
+            if (cfg.localSearch && !foldedQ.empty()) {
+                clearSearch(false);
+                self.ensureSectionExpanded(pageIdx, a.key, true);
+                pendingJump = a.key;
+                break;
+            }
             if (delegate.isFilterSubMenu(pageIdx)) {
                 if (delegate.onFilterSubClick(pageIdx, a.key)) {
                     scrollT.jump(0.f);
@@ -1594,7 +1658,7 @@ struct SidebarShell::Impl {
                          : reveal.advance(revDur, reduce, Ease::OutQuint);
 
         // Animate scope strip reveal (0..1, 240ms OutQuint).
-        const bool wantScope =
+        const bool wantScope = !cfg.localSearch &&
             shouldShowScopeBand(delegate.pageCount(), editorOwner == EditorOwner::TopSearch, !foldedQ.empty(), scope);
         scopeReveal.target(wantScope ? 1.f : 0.f);
         if (scopeReveal.to != scopeReveal.current) {
@@ -1607,10 +1671,13 @@ struct SidebarShell::Impl {
             dirty = true;
         }
         const bool crossModeNow = isCrossPageSearch(delegate.pageCount(), !foldedQ.empty(), scope);
-        const bool isRetainedNow = !crossModeNow && delegate.pageMeta(pageIdx).retainedBody;
+        const auto currentPage = delegate.pageMeta(pageIdx);
+        const bool isRetainedNow = !crossModeNow && currentPage.retainedBody;
+        const bool hybrid = isRetainedNow && currentPage.immediateTail;
         if (scrollT.advance(maxScroll, reduce)) {
             moving = true;
-            if (!isRetainedNow)
+            if (!isRetainedNow || (hybrid && (scrollT.current + float(self.height()) >= retainedHeight ||
+                                              -immediateBody->y() + float(self.height()) >= retainedHeight)))
                 dirty = true;
         }
 
@@ -1633,22 +1700,22 @@ struct SidebarShell::Impl {
             for (auto &[key, st] : sectionStates[size_t(pageIdx)]) {
                 if (st.openT.to != st.openT.current) {
                     moving |= st.openT.advance(280.f, reduce, Ease::OutQuint);
-                    if (!isRetainedNow)
+                    if (!isRetainedNow || hybrid)
                         dirty = true;
                 }
                 if (st.chevronT.to != st.chevronT.current) {
                     moving |= st.chevronT.advance(220.f, reduce, Ease::OutQuint);
-                    if (!isRetainedNow)
+                    if (!isRetainedNow || hybrid)
                         dirty = true;
                 }
                 if (st.flashStart) {
                     if (elapsed(st.flashStart) < clickFlashDuration) {
                         moving = true;
-                        if (!isRetainedNow)
+                        if (!isRetainedNow || hybrid)
                             dirty = true;
                     } else {
                         st.flashStart = 0;
-                        if (!isRetainedNow)
+                        if (!isRetainedNow || hybrid)
                             dirty = true;
                     }
                 }
@@ -1664,8 +1731,15 @@ struct SidebarShell::Impl {
             // Retained pages animate smoothly every frame without tearing down nodes.
             const float topChromeH = currentTopChromeH();
             const float viewH = max(1.f, float(self.height()) - topChromeH);
-            const float totalLen =
+            const float height =
                 delegate.layoutRetainedPage(pageIdx, *retainedHost, renderer, viewH, scrollT.current, foldedQ, moving);
+            if (hybrid) {
+                sectionMetrics.insert(sectionMetrics.end(), tailMetrics.begin(), tailMetrics.end());
+                if (height != retainedHeight)
+                    dirty = moving = true;
+                immediateBody->setPosition(0.f, -round(scrollT.current));
+            }
+            const float totalLen = height + tailHeight;
             maxScroll = max(0.f, totalLen - viewH);
             if (scrollT.current > maxScroll || scrollT.to > maxScroll || scrollT.current < 0.f || scrollT.to < 0.f)
                 moving = true;
@@ -1773,6 +1847,12 @@ struct SidebarShell::Impl {
             delta = (raw > 0 ? 1.f : -1.f) * 80.f;
         }
 
+        if (railOverflow > 0.f && railNode && e.sx >= railNode->x() && e.sx < railNode->x() + railNode->width()) {
+            railScroll = clamp(railScroll + delta, 0.f, railOverflow);
+            dirty = true;
+            self.requestUpdate();
+            return;
+        }
         const float cx = contentNode ? contentNode->x() : 0.f;
         const float topChromeH = currentTopChromeH();
         if (!isCrossPageSearch(delegate.pageCount(), !foldedQ.empty(), scope) &&
@@ -1906,7 +1986,7 @@ struct SidebarShell::Impl {
                     int targetIdx = curIdx;
                     if (reorder.fromRail) {
                         targetIdx =
-                            clamp(int(floor((py - reorder.subColTopY) / kRailSubRowH)), 0, int(order.size()) - 1);
+                            clamp(int(floor((py - reorder.subColTopY) / railPitch)), 0, int(order.size()) - 1);
                     } else {
                         const float contentY = (py - topChromeH) + scrollT.current;
                         for (const auto &m : sectionMetrics) {
@@ -1918,7 +1998,8 @@ struct SidebarShell::Impl {
                             }
                         }
                     }
-                    if (targetIdx != curIdx) {
+                    if (targetIdx != curIdx && delegate.isTailSection(reorder.page, reorder.key) ==
+                                                   delegate.isTailSection(reorder.page, order[size_t(targetIdx)])) {
                         string moved = order[size_t(curIdx)];
                         order.erase(order.begin() + curIdx);
                         order.insert(order.begin() + targetIdx, std::move(moved));
@@ -2021,7 +2102,7 @@ struct SidebarShell::Impl {
                 clearSearch(editorOwner == EditorOwner::TopSearch);
                 break;
             case EscapeAction::BlurSearch:
-                scope = defaultSearchScope(delegate.pageCount(), pageIdx);
+                scope = initialScope();
                 releaseEditor();
                 break;
             case EscapeAction::CloseSidebar:
@@ -2112,7 +2193,7 @@ struct SidebarShell::Impl {
             self.requestUpdate();
             return;
         }
-        if (e.pressed && delegate.pageCount() >= 2 && (e.sym == XKB_KEY_Up || e.sym == XKB_KEY_Down)) {
+        if (!cfg.localSearch && e.pressed && delegate.pageCount() >= 2 && (e.sym == XKB_KEY_Up || e.sym == XKB_KEY_Down)) {
             const int dir = e.sym == XKB_KEY_Up ? -1 : 1;
             const int n = delegate.pageCount();
             self.selectPageIndex((pageIdx + n + dir) % n, false);
@@ -2227,6 +2308,8 @@ int SidebarShell::pageIndexOf(string_view key) const {
 
 void SidebarShell::open(string_view pageKey) {
     d->pageIdx = pageIndexOf(pageKey);
+    d->railScroll = 0.f;
+    d->pendingJump.clear();
     d->closing = d->finished = false;
     d->scrollT.jump(0.f);
     d->searchInput->setValue("");
@@ -2236,7 +2319,7 @@ void SidebarShell::open(string_view pageKey) {
     d->searchCacheDirty = true;
     d->crossHighlight = -1;
     d->collapsedSearchGroups.clear();
-    d->scope = defaultSearchScope(d->delegate.pageCount(), d->pageIdx);
+    d->scope = d->initialScope();
     d->scopeReveal.jump(0.f);
     for (int i = 0; i < int(d->collapseStores.size()); ++i) {
         d->collapseStores[size_t(i)].clearSearchOverrides();
@@ -2275,13 +2358,15 @@ void SidebarShell::selectPageIndex(int next, bool clearSearchFlag) {
     const int n = d->delegate.pageCount();
     if (next < 0 || next >= n)
         return;
-    if (clearSearchFlag && !d->foldedQ.empty())
+    if ((clearSearchFlag || d->cfg.localSearch) && !d->foldedQ.empty())
         d->clearSearch(false);
     const int old = d->pageIdx;
     d->pageSlideSign = next >= old ? 1 : -1;
     d->pageIdx = next;
+    d->railScroll = 0.f;
+    d->pendingJump.clear();
     if (d->foldedQ.empty() && d->editorOwner != EditorOwner::TopSearch)
-        d->scope = defaultSearchScope(n, d->pageIdx);
+        d->scope = d->initialScope();
     if (d->editorOwner != EditorOwner::TopSearch)
         d->releaseEditor();
     d->scrollT.jump(0.f);
@@ -2350,6 +2435,10 @@ bool SidebarShell::hasQuery() const { return !d->foldedQ.empty(); }
 bool SidebarShell::inCrossPageSearch() const {
     return isCrossPageSearch(d->delegate.pageCount(), !d->foldedQ.empty(), d->scope);
 }
+void SidebarShell::filterSettings(string_view query) {
+    d->searchInput->setValue(string(query));
+    d->onSearchTextChanged(string(query));
+}
 void SidebarShell::clearSearch(bool keepFocus) { d->clearSearch(keepFocus); }
 void SidebarShell::focusSearch() { d->focusSearch(); }
 
@@ -2373,6 +2462,8 @@ float SidebarShell::maxScrollY() const { return d->maxScroll; }
 
 void SidebarShell::setScrollTarget(float y, bool instant) {
     const float clamped = clamp(y, 0.f, max(0.f, d->maxScroll));
+    if (d->delegate.pageMeta(d->pageIdx).immediateTail)
+        d->dirty = true;
     if (instant)
         d->scrollT.jump(clamped);
     else
@@ -2510,7 +2601,7 @@ void SidebarShell::scrollToSection(string_view key, bool flash) {
         d->sectionStates[size_t(d->pageIdx)][string(key)].flashStart = micros();
     for (const auto &m : d->sectionMetrics) {
         if (m.key == key) {
-            setScrollTarget(max(0.f, m.topY - 8.f), false);
+            setScrollTarget(max(0.f, m.topY - (d->cfg.localSearch ? 0.f : 8.f)), false);
             return;
         }
     }
@@ -2767,7 +2858,7 @@ void SidebarShell::syncRetainedSectionHeader(Renderer &r, RetainedHeaderHandles 
 void SidebarShell::reloadLayoutSettings() {
     d->loadSettings();
     d->rebuildScopeChipNodes();
-    d->scope = defaultSearchScope(d->delegate.pageCount(), d->pageIdx);
+    d->scope = d->initialScope();
     d->dirty = true;
     requestUpdate();
 }

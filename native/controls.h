@@ -146,6 +146,7 @@ class Controls {
     std::function<void(uint64_t)> onFocusWindow;
     std::function<wl_output *()> resolveOutput;
     std::function<void()> onOpenPreferences;
+    std::function<void()> onOpenShortcuts;
     std::function<void()> onPreferencesOpened;
     std::function<void(const std::string &)> onGeocodeCity;
     std::function<void()> onStandaloneConfigChanged;

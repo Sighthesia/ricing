@@ -611,11 +611,7 @@ struct ChoiceCardResult {
 };
 
 // Compact form row: the setting name, not the selected value, anchors the scan column.
-inline ChoiceCardResult buildChoiceRow(Node &parent, Renderer &r, float x, float y, float w, std::string_view title,
-                                       std::string_view value, bool open, const Look &look, bool selectable) {
-    auto *row = child<Node>(parent);
-    auto *name = label(*row, title, 13.f, look.ink, FontWeight::Normal);
-    auto *current = label(*row, value, 13.f, selectable ? look.ink : look.muted, FontWeight::Normal);
+inline float layoutChoiceLabels(Renderer &r, Label *name, Label *current, float w, bool selectable) {
     const float right = w - (selectable ? 36.f : 12.f);
     name->setMaxWidth(right - 12.f);
     current->setMaxWidth(right - 12.f);
@@ -624,6 +620,17 @@ inline ChoiceCardResult buildChoiceRow(Node &parent, Renderer &r, float x, float
     current->measure(r);
     const bool stacked = name->width() + current->width() + 28.f > right;
     const float h = stacked ? std::max(kChoiceHeaderH, 36.f + current->height()) : 40.f;
+    alignText(r, *name, 12.f, stacked ? 15.f : h * 0.5f);
+    alignText(r, *current, stacked ? 12.f : right - current->width(), stacked ? 26.f + current->height() * 0.5f : h * 0.5f);
+    return h;
+}
+
+inline ChoiceCardResult buildChoiceRow(Node &parent, Renderer &r, float x, float y, float w, std::string_view title,
+                                       std::string_view value, bool open, const Look &look, bool selectable) {
+    auto *row = child<Node>(parent);
+    auto *name = label(*row, title, 13.f, look.ink, FontWeight::Normal);
+    auto *current = label(*row, value, 13.f, selectable ? look.ink : look.muted, FontWeight::Normal);
+    const float h = layoutChoiceLabels(r, name, current, w, selectable);
     place(*row, x, y, w, h);
     row->setTransformOrigin(w * 0.5f, h * 0.5f);
     auto *card = box(*row, look.face, cardRadius);
@@ -631,8 +638,6 @@ inline ChoiceCardResult buildChoiceRow(Node &parent, Renderer &r, float x, float
     place(*card, 0.f, 0.f, w, h);
     if (open)
         card->setBorder(look.accent, 2.f);
-    alignText(r, *name, 12.f, stacked ? 15.f : h * 0.5f);
-    alignText(r, *current, stacked ? 12.f : right - current->width(), stacked ? 26.f + current->height() * 0.5f : h * 0.5f);
     if (selectable)
         svg(*row, r, open ? "chevron-up.svg" : "chevron-down.svg", 16.f, open ? look.accent : look.inactive)
             ->setPosition(w - 28.f, h * 0.5f - 8.f);
