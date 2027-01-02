@@ -36,6 +36,9 @@ XKB_BLOCK_RE = re.compile(r"xkb\s*\{([^}]*)\}", re.DOTALL)
 
 
 def config_dir() -> str:
+    root = os.environ.get("XDG_CONFIG_HOME", "")
+    if os.path.isabs(root):
+        return os.path.join(root, "niri")
     home = os.environ.get("HOME") or ""
     if home == "":
         home = os.path.expanduser("~")
